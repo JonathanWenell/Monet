@@ -29,7 +29,7 @@ def overlap_client(click_log):
     return app.exec()
 
 
-def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False):
+def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False, safe_area=False, x11=False):
     output.mkdir(parents=True, exist_ok=True)
     with private_session() as env:
         env.update(KWIN_COMPOSE='O2', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2',
@@ -151,19 +151,37 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                     shutil.copytree('/usr/share/kwin/scripts/monet-titles' if installed else ROOT/'linux/share/kwin/scripts/monet-titles',titles)
                     if not installed:
                         qml=titles/'contents/ui/TitleBar.qml';qml.write_text(qml.read_text().replace('@DATADIR@',str(ROOT/'linux/share')))
+                if safe_area:
+                    config_dir=Path(env['XDG_CONFIG_HOME'])
+                    (config_dir/'kwinrc').write_text('[Plugins]\nmonet-workEnabled=true\nmonet-snapEnabled=true\n'
+                        '[Windows]\nElectricBorderMaximize=false\nElectricBorderTiling=false\n')
+                    for plugin in ('monet-work','monet-snap'):
+                        shutil.copytree(Path('/usr/share/kwin/scripts' if installed else ROOT/'linux/share/kwin/scripts')/plugin,data/'kwin/scripts'/plugin)
                 services=Path(env['HOME'])/'services';services.mkdir()
                 (services/'org.monet.KeepAwake.service').write_text('[D-BUS Service]\nName=org.monet.KeepAwake\nExec='+str(ROOT/'linux/libexec/monet-keep-awake')+'\n')
                 config=Path(env['HOME']).parent/'bus.conf'
                 config.write_text(config.read_text().replace('</busconfig>','<servicedir>'+str(services)+'</servicedir></busconfig>'))
                 bus('call','org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','ReloadConfig')
                 compositor=Path(env['HOME'])/'kwin_wayland';shutil.copyfile(shutil.which('kwin_wayland'),compositor);compositor.chmod(0o700)
-                launch([str(compositor),'--virtual','--width',str(round(1280*scale)),'--height',str(round(900*scale)),
-                        '--no-lockscreen','--no-global-shortcuts','--no-kactivities','--socket','monet-compact'])
+                x11_args=[]
+                if x11:
+                    # The compositor supplies the private XWayland display to
+                    # its child; never borrow DISPLAY from the user's session.
+                    session=Path(env['HOME'])/'x11-environment'
+                    session.write_text('#!/usr/bin/python3\nimport os,json\nfrom pathlib import Path\nPath('+repr(str(Path(env['HOME'])/'x11.json'))+').write_text(json.dumps({k:os.environ[k] for k in ("DISPLAY","XAUTHORITY") if k in os.environ}))\n')
+                    session.chmod(0o700)
+                    x11_args=['--xwayland',str(session)]
+                launch([str(compositor),'--virtual','--output-count','2' if safe_area else '1','--width',str(round(1280*scale)),'--height',str(round(900*scale)),
+                        '--no-lockscreen','--no-global-shortcuts','--no-kactivities','--socket','monet-compact']+x11_args)
                 until(lambda:Path(env['XDG_RUNTIME_DIR'],'monet-compact').exists(),'KWin did not start')
                 env.update(QT_QPA_PLATFORM='wayland',WAYLAND_DISPLAY='monet-compact')
+                if x11:
+                    until(lambda:Path(env['HOME'],'x11.json').exists(),'Private XWayland did not start')
+                    env.update(json.loads(Path(env['HOME'],'x11.json').read_text()))
                 if scale!=1:
                     outputs=json.loads(subprocess.check_output(['kscreen-doctor','-j'],env=env,text=True))['outputs']
-                    subprocess.run(['kscreen-doctor',f'output.{outputs[0]["name"]}.scale.{scale}'],env=env,check=True,stdout=log,stderr=log)
+                    scaled=min(outputs,key=lambda o:o.get('pos',{}).get('x',0)) if safe_area else outputs[0]
+                    subprocess.run(['kscreen-doctor',f'output.{scaled["name"]}.scale.{scale}'],env=env,check=True,stdout=log,stderr=log)
                 launch([sys.executable,str(ROOT/'tests/fixtures/keep-awake-native.py'),'fake'])
                 launch(['/usr/libexec/kactivitymanagerd'])
                 launch([sys.executable,str(ROOT/'tests/fixtures/media-keys-wayland.py'),'--player','Music'])
@@ -180,6 +198,10 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                 events=Path(env['HOME'])/'events'
                 calls=lambda:events.read_text().splitlines() if events.exists() else []
                 pointer=Pointer(Path(env['XDG_RUNTIME_DIR'])/'monet-compact',version=4)
+                if safe_area:
+                    from notch_safe_area import exercise
+                    exercise(output,env,launch,until,pointer,state,logpath,x11)
+                    return
                 if steady:
                     before=state()['controls']['notchCompactNext']
                     pointer.point(before['x'],before['y']);time.sleep(.3)
@@ -285,4 +307,6 @@ if __name__=='__main__':
     parser.add_argument('--edge',action='store_true')
     parser.add_argument('--steady',action='store_true')
     parser.add_argument('--dismiss',action='store_true')
-    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss)
+    parser.add_argument('--safe-area',action='store_true')
+    parser.add_argument('--x11',action='store_true')
+    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss,args.safe_area,args.x11)

@@ -15,6 +15,7 @@ import org.kde.kwin
 Item {
     id: root
     WindowPlacement { id: placement }
+    NotchSafeArea {}
     property var watches: Object.create(null)
 
     // The windows Monet reopens: an app's own, in the taskbar, with a menu entry.
