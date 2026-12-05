@@ -138,6 +138,7 @@ Item {
         id: hoverPreview
         allowed: !root.embedded && !root.editPreview && root.configuration.hoverControls && !root.editing && power.active
         opened: root.islandOpen
+        closing: root.folding
         overPill: root.compactRepresentationItem?.hoveredForPreview ?? false
         overPreview: popupPointer.hovered || (root.compactRepresentationItem?.railHovered ?? false)
         held: root.pinned || root.draggingShelf || root.searching || !!body.item?.menuOpen
@@ -1251,6 +1252,29 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: pages.drawnWidth; height: pages.drawnHeight
             clip: true
+            // Only the frame is a dismiss target. Keep the page's buttons,
+            // editors, scrolling and empty content areas outside these regions.
+            component DismissArea: MouseArea {
+                z: 1
+                enabled: root.islandOpen && !root.embedded && !root.editPreview && !root.editing
+                acceptedButtons: Qt.LeftButton
+                onClicked: root.collapse()
+            }
+            DismissArea {
+                width: Math.max(0, (parent.width - pageColumn.width) / 2); height: parent.height
+            }
+            DismissArea {
+                anchors.right: parent.right
+                width: Math.max(0, (parent.width - pageColumn.width) / 2); height: parent.height
+            }
+            DismissArea {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: pageColumn.width; height: pageColumn.y
+            }
+            DismissArea {
+                anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom
+                width: pageColumn.width; height: Math.max(0, parent.height - pageColumn.y - pageColumn.height)
+            }
             C.Control {
                 id: skin
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -1265,6 +1289,7 @@ Item {
                 Kirigami.Theme.alternateBackgroundColor: "#262629"; Kirigami.Theme.highlightColor: "#527ba6"
                 contentItem: Item {
                     ColumnLayout {
+                        id: pageColumn
                         anchors.horizontalCenter: parent.horizontalCenter
                         y: 2; width: parent.width - 16; height: pages.contentHeight - 24
                         opacity: Math.max(0, (pages.revealProgress - 0.15) / 0.85)
@@ -1294,13 +1319,17 @@ Item {
                                 font.weight: Font.DemiBold; font.pixelSize: 13; color: "#f7f7fa"
                                 Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.fillHeight: true
                                 verticalAlignment: Text.AlignVCenter
-                                TapHandler { onTapped: root.openPill() }
+                                TapHandler { onTapped: root.collapse() }
                             }
                             C.Label {
                                 objectName: "notchHeaderClock"
                                 visible: root.configuration.headerClock
                                 text: root.clockText; color: "#bdbdc7"; font.pixelSize: 12
                                 Accessible.name: i18n("Time: %1", text)
+                                TapHandler {
+                                    enabled: !root.embedded && !root.editPreview && !root.editing
+                                    onTapped: root.collapse()
+                                }
                             }
                             CompanionSeat { id: headerRight }
                             IslandButton { id: searchButton; plain: true; visible: root.offerSearch; icon.name: "system-search"; text: i18n("Command Bar"); onClicked: root.searching = true }

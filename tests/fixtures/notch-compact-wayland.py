@@ -29,7 +29,7 @@ def overlap_client(click_log):
     return app.exec()
 
 
-def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False):
+def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False):
     output.mkdir(parents=True, exist_ok=True)
     with private_session() as env:
         env.update(KWIN_COMPOSE='O2', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2',
@@ -93,7 +93,20 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
             }
             for(const child of item.children)todo.push(child)
         }
-        return {controls:controls,playing:scene.playing,opened:scene.islandOpen,route:scene.currentRoute,
+        const pages=scene.panelSurface, origin=pages.mapToGlobal(0,0), openControls={}
+        const pending=[pages]
+        while(pending.length) {
+            const item=pending.pop()
+            const key=item.objectName || (item.presentedTitle!==undefined ? "heading" : item.text)
+            if(key && item.visible && item.width>0 && item.height>0) {
+                const p=item.mapToGlobal(item.width/2,item.height/2)
+                openControls[key]={x:p.x,y:p.y,w:item.width,h:item.height,enabled:item.enabled}
+            }
+            for(const child of item.children)pending.push(child)
+        }
+        return {controls:controls,openControls:openControls,pinned:scene.pinned,timerMinutes:scene.configuration.timerMinutes,
+                surface:{x:origin.x,y:origin.y,w:pages.visualWidth,h:pages.contentHeight,progress:pages.revealProgress},
+                playing:scene.playing,opened:scene.islandOpen,route:scene.currentRoute,pageReady:scene.previewReady,
                 editing:scene.editing,preview:scene.editPreview,ownEdge:scene.ownEdge,awake:!!controls.notchCompactAwake?.checked,title:scene.media?.track}
     }
     property string lastOpeningGeometry: ""
@@ -125,7 +138,7 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                     'var w=p.addWidget("org.monet.notch");w.currentConfigGroup=["General"];'
                     f'w.writeConfig("hoverControls",{str(hover).lower()});w.writeConfig("alerts",false);w.writeConfig("previews",false);'
                     'w.writeConfig("notificationBadge",false);w.writeConfig("awake",true);'
-                    'w.writeConfig("closedClock",true);w.writeConfig("levels",true);w.reloadConfig();')
+                    'w.writeConfig("closedClock",true);w.writeConfig("headerClock",true);w.writeConfig("levels",true);w.reloadConfig();')
                 Path(env['XDG_CONFIG_HOME'],'kdeglobals').write_text('[KDE]\nLookAndFeelPackage=org.monet.fixture.desktop\nAnimationDurationFactor=1\n[General]\nfont=Inter,12,-1,5,400,0,0,0,0,0,0,0,0,0,0,1\n')
                 Path(env['XDG_CONFIG_HOME'],'plasmarc').write_text('[Theme]\nname=monet\n')
                 if overlap:
@@ -213,11 +226,47 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                     assert all(direction*(b-a)>=-1 for a,b in zip(widths,widths[1:])),dict(reason='Opening changed size in the wrong direction',widths=widths)
                 until(lambda:state()['opened'],'Background click did not open notch',3)
                 assert state()['route']=='sections',state()
+                if dismiss:
+                    until(lambda:state()['surface']['progress']==1,'Opening animation did not settle before dismissal checks',4)
+                    def open_again():
+                        pointer.point(150,150);time.sleep(.12)
+                        click('notchCompactTitle',hover=.02)
+                        until(lambda:state()['opened'] and state()['surface']['progress']==1,'Notch did not reopen',4)
+                    def open_click(name):
+                        item=state()['openControls'][name];assert item['enabled'],item
+                        pointer.point(item['x'],item['y']);pointer.click()
+                    # Pinning is a real header control. Deliberate dismissal still
+                    # closes a pinned notch, and must not reopen under the pointer.
+                    open_click('Keep open')
+                    until(lambda:state()['pinned'],'Pin click was intercepted',3)
+                    assert state()['opened']
+                    checked=[]
+                    for target in ('notchHeaderClock','left','right','bottom','heading'):
+                        if target in ('left','right','bottom'):
+                            box=state()['surface']
+                            x=12 if target=='left' else box['w']-12 if target=='right' else box['w']/2
+                            y=box['h']-10 if target=='bottom' else box['h']/2
+                            pointer.point(box['x']+x,box['y']+y);pointer.click()
+                        else:open_click(target)
+                        until(lambda:not state()['opened'],target+' did not close the notch',3)
+                        time.sleep(.5)
+                        assert not state()['opened'],target+' reopened under the pointer'
+                        assert not state()['pinned']
+                        checked.append(target)
+                        open_again()
+                    # Content controls must remain usable beneath the dismiss areas.
+                    open_click('island-section-time')
+                    until(lambda:state()['route']=='time' and state()['pageReady'] and 'notchTimerPreset-45' in state()['openControls'],'Time page did not finish opening',3)
+                    assert state()['opened']
+                    open_click('notchTimerPreset-45')
+                    until(lambda:state()['timerMinutes']==45,'Timer preset click was intercepted',3)
+                    assert state()['opened'] and state()['route']=='time'
+                    (output/'dismissal.json').write_text(json.dumps(dict(closed=checked,pinWorked=True,contentWorked=True),indent=2)+'\n')
                 if overlap:
                     assert not (output/'behind-clicks.jsonl').exists(),'A notch click reached the window behind it'
                 failures=[line for line in logpath.read_text().splitlines() if any(token in line for token in ('TypeError:','ReferenceError:','Binding loop','Cannot assign','is not a type'))]
                 assert not failures,failures
-                report=dict(ok=True,scale=scale,panelHeight=height,hoverOpening=hover,installed=installed,overlap=overlap,quick=quick,screenEdge=edge,steadyMetadata=steady,calls=calls(),state=state())
+                report=dict(ok=True,scale=scale,panelHeight=height,hoverOpening=hover,installed=installed,overlap=overlap,quick=quick,screenEdge=edge,steadyMetadata=steady,dismissal=dismiss,calls=calls(),state=state())
                 (output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
                 print(json.dumps({k:v for k,v in report.items() if k!='state'}))
             finally:
@@ -235,4 +284,5 @@ if __name__=='__main__':
     parser.add_argument('--quick',action='store_true')
     parser.add_argument('--edge',action='store_true')
     parser.add_argument('--steady',action='store_true')
-    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady)
+    parser.add_argument('--dismiss',action='store_true')
+    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss)

@@ -6,6 +6,7 @@ Item {
     id: preview
     property bool allowed: true
     property bool opened: false
+    property bool closing: false
     property bool overPill: false
     property bool overPreview: false
     property bool held: false
@@ -23,11 +24,20 @@ Item {
     }
     function cancel() {
         previewing = false
-        suppressed = underPointer
+        suppressed = suppressed || underPointer
+        if (suppressed) surfaceHandoff.restart()
     }
-    onUnderPointerChanged: if (!underPointer) suppressed = false
+    // Closing transfers the pointer from the popup to the compact panel. The
+    // compositor can briefly report neither surface hovered during that handoff.
+    onUnderPointerChanged: if (!underPointer && !closing && !surfaceHandoff.running) suppressed = false
+    onClosingChanged: if (!closing && suppressed) surfaceHandoff.restart()
     onOpenedChanged: if (!opened) cancel()
     onAllowedChanged: if (!allowed && previewing) { cancel(); dismissed() }
+    Timer {
+        id: surfaceHandoff
+        interval: 120
+        onTriggered: if (!preview.closing && !preview.underPointer) preview.suppressed = false
+    }
     Timer {
         interval: 320
         running: preview.allowed && !preview.opened && preview.overPill && !preview.suppressed

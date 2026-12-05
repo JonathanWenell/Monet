@@ -553,3 +553,19 @@ tests cover a window/resource refresh during a mouse click and keyboard focus
 across a title change; repeated minimize-and-switch checks with the actual Bambu
 app pass with the correction. The final candidate must include this correction
 and repeat the release gates before publication.
+
+### Notch dismissal correction — 6 December
+
+The expanded notch now closes when its clock, heading or blank outer frame is
+clicked. The frame targets exclude page content and are disabled during layout
+editing. Explicit dismissal also survives the pointer transfer from the closing
+popup to the compact panel, preventing hover from immediately reopening it.
+
+Native Wayland checks reproduce the previous clock failure and cover dismissal
+at 100% and 150% scaling, including hover opening, a pinned notch, and working
+media, navigation and timer controls. Preview lifecycle, gestures and popup
+regressions also pass. The account-local correction preserves the existing notch
+preferences and removes adjacent compiled QML before Plasma is reloaded.
+
+This correction follows the qualified beta.4 draft and must be included in the
+next candidate build before publishing the updated source.

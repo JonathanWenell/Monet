@@ -243,3 +243,19 @@ class MusicPreview(unittest.TestCase):
         self.assertTrue(root.property('opened'))
         hover.setProperty('held',False);QTest.qWait(480)
         self.assertFalse(root.property('opened'))
+
+    def test_close_survives_pointer_handoff_back_to_the_compact_panel(self):
+        view, root, hover = self.hover()
+        QTest.mouseMove(view,QPoint(50,15));QTest.qWait(380)
+        self.assertTrue(root.property('opened'))
+        hover.setProperty('closing',True)
+        hover.cancel()
+        # Native surfaces briefly lose hover while the popup is unmapped.
+        hover.setProperty('overPill',False)
+        root.setProperty('opened',False);QTest.qWait(180)
+        hover.setProperty('closing',False);QTest.qWait(30)
+        hover.setProperty('overPill',True);QTest.qWait(400)
+        self.assertFalse(root.property('opened'))
+        hover.setProperty('overPill',False)
+        hover.setProperty('overPill',True);QTest.qWait(380)
+        self.assertTrue(root.property('opened'))

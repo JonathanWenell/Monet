@@ -8,6 +8,7 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 - **Open the folder you chose.** Downloads repairs a stale built-in bookmark that could open Desktop. New Files profiles use a familiar Details view with folders first and Name, Size, Type and Modified columns.
 - **See what starts and what is running.** Task Manager's Startup page shows application icons, explicit statuses, counts and filters. Applications also lists windows from terminal-launched programs and AppImages, including minimized windows.
 - **Reach the right window controls.** Monet's dropdown starts reliably after reloading and reacts when changing desktops or enabling hover controls. Apps with their own controls, including Bambu Studio's main window, avoid a duplicate bar; ordinary dialogs retain their controls.
+- **Close the notch with one click.** The clock, heading and black outer margins close the open notch. Hover does not immediately reopen it, and its page controls remain usable.
 - **A quieter first boot.** Steam waits for you to open it instead of launching its updater automatically. Explicit personal startup choices are preserved.
 - **Choose an app's folder access.** Privacy adds read-only and writable folder grants, removal of grants and Flatpak's combined audio access control, with confirmation of the saved result.
 - **Restore applications with your files.** Backups lets you select Flatpak apps from a saved inventory and reinstall from configured sources, with per-app progress, cancellation and retry.

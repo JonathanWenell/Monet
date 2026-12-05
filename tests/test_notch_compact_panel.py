@@ -15,23 +15,24 @@ NATIVE=(shutil.which('kwin_wayland') and shutil.which('plasmashell')
 
 @unittest.skipUnless(NATIVE, 'requires the native Qt/Plasma test runtime')
 class CompactPanel(unittest.TestCase):
-    def exercise(self, scale, height, hover, overlap=False, quick=False):
+    def exercise(self, scale, height, hover, overlap=False, quick=False, dismiss=False):
         with tempfile.TemporaryDirectory(prefix='monet-compact-panel-') as folder:
             args=[sys.executable,str(ROOT/'tests/fixtures/notch-compact-wayland.py'),folder,
                   '--scale',str(scale),'--height',str(height)]
             if hover:args.append('--hover')
             if overlap:args.extend(['--overlap','--steady','--edge'])
             if quick:args.append('--quick')
+            if dismiss:args.append('--dismiss')
             result=subprocess.run(args,cwd=ROOT,capture_output=True,text=True,timeout=70)
             if os.environ.get('MONET_NOTCH_PANEL_EVIDENCE'):
                 shutil.copytree(folder,Path(os.environ['MONET_NOTCH_PANEL_EVIDENCE'])/self._testMethodName,dirs_exist_ok=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
     def test_theme_padding_and_repeated_tooltip_clicks(self):
-        self.exercise(1,25,False)
+        self.exercise(1,25,False,dismiss=True)
 
     def test_fractional_scale_tall_panel_and_hover_opening(self):
-        self.exercise(1.5,64,True)
+        self.exercise(1.5,64,True,dismiss=True)
 
     def test_quick_clicks_over_a_window_after_notch_growth(self):
         self.exercise(1.5,44,False,overlap=True,quick=True)
