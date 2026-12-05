@@ -543,3 +543,13 @@ not restore the window; Alt+F3's Maximize toggle did. The same limitation occurr
 without Monet's title script and with Breeze, so it remains a documented app
 compatibility limitation. These candidate results do not replace the required
 fresh-install walkthrough or physical hardware qualification.
+
+The `0.9.9-2-beta.3` candidate passed the complete fresh-install walkthrough,
+including Terminal, the app menu, Files, Settings, locking and unlocking. Testing
+the real Bambu app then exposed an intermittent Task Manager click loss: a live
+window-state refresh recreated the supplemental app rows between mouse press and
+release. Those rows now retain their window identity and update in place. Native
+tests cover a window/resource refresh during a mouse click and keyboard focus
+across a title change; repeated minimize-and-switch checks with the actual Bambu
+app pass with the correction. The final candidate must include this correction
+and repeat the release gates before publication.

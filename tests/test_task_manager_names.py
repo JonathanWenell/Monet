@@ -971,8 +971,11 @@ class Tables(unittest.TestCase):
             dest = Path(os.environ['MONET_DESKTOP_CAPTURE']); dest.mkdir(parents=True, exist_ok=True)
             QTest.qWait(50)
             self.assertTrue(self.scene.grabWindow().save(str(dest / 'applications.png')))
-        button = next(i for i in self.items() if i.objectName() == 'switchOpenApplication'
-                      and i.parentItem().property('modelData')['appName'] == 'Bambu Studio')
+        def bambu_buttons():
+            return [i for i in self.items() if i.objectName() == 'switchOpenApplication'
+                    and i.parentItem().property('windowData')['appName'] == 'Bambu Studio']
+        self.assertTrue(self.wait_for(lambda: len(bambu_buttons()) == 1))
+        button = bambu_buttons()[0]
         button.forceActiveFocus(); QTest.keyClick(self.scene, Qt.Key_Space); QTest.qWait(20)
         self.assertEqual(self.call(self.scene, 'windowActions').toVariant(), [dict(action='activate', ids=['child'])])
         key = shown()[0]['key']
@@ -993,6 +996,32 @@ class Tables(unittest.TestCase):
         self.assertTrue(self.wait_for(lambda: not shown()))
         self.assertFalse(panel.isVisible())
         self.assertFalse(self.call(self.scene, 'windowAction', key, True))
+
+    def test_open_app_button_survives_live_refresh_during_mouse_click(self):
+        child = dict(appId='com.bambulab.BambuStudio', appName='Bambu Studio', pid=777,
+                     title='Print', ids=['child'], minimized=True)
+        self.call(self.scene, 'setWindows', [child])
+        def buttons():
+            return [i for i in self.items() if i.objectName() == 'switchOpenApplication' and i.isVisible()]
+        self.assertTrue(self.wait_for(lambda: len(buttons()) == 1))
+        QTest.qWait(100)
+        button = buttons()[0]
+        position = button.mapToScene(button.boundingRect().center()).toPoint()
+        QTest.mousePress(self.scene, Qt.LeftButton, Qt.NoModifier, position)
+        self.model.rows[0]['usage'] += 1
+        self.model.dataChanged.emit(self.model.index(0, 1), self.model.index(0, 1), [ROLES['Value']])
+        self.call(self.scene, 'setWindows', [dict(child, order=1, active=False)])
+        QTest.qWait(150)
+        QTest.mouseRelease(self.scene, Qt.LeftButton, Qt.NoModifier, position)
+        QTest.qWait(30)
+        self.assertEqual(self.call(self.scene, 'windowActions').toVariant(), [dict(action='activate', ids=['child'])])
+        close = next(i for i in self.items() if i.objectName() == 'closeOpenApplication' and i.isVisible())
+        close.forceActiveFocus()
+        self.call(self.scene, 'setWindows', [dict(child, title='Print updated', minimized=False)])
+        QTest.qWait(100)
+        self.assertTrue(close.hasActiveFocus())
+        QTest.keyClick(self.scene, Qt.Key_Space)
+        self.assertEqual(self.call(self.scene, 'windowActions').toVariant()[-1], dict(action='close', ids=['child']))
 
     def test_the_first_cell_is_monets_and_the_rest_kdes(self):
         cells = self.cells()
