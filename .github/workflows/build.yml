@@ -68,6 +68,13 @@ jobs:
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 \
             https://addons.mozilla.org/firefox/downloads/file/5078406/keepassxc_browser-1.10.4.1.xpi \
             -o target/desktop-tests/upstream.xpi
+      - name: Audit the complete Electron SDK dependency graph
+        run: |
+          podman run --rm --cap-drop=ALL --security-opt=no-new-privileges \
+            -v "$PWD:/src:ro" --workdir /src/linux/share/monet/app-integration/electron \
+            localhost/monet-desktop-tests:44 \
+            npm audit --package-lock-only --include=optional --audit-level=low --json \
+            > target/desktop-tests/electron-dependency-audit.json
       - name: Required desktop tests (private home, bus and sound server)
         run: |
           mkdir -p target/desktop-tests
@@ -93,6 +100,7 @@ jobs:
           path: |
             target/desktop-tests/summary.json
             target/desktop-tests/device-services.json
+            target/desktop-tests/electron-dependency-audit.json
           if-no-files-found: warn
 
   linux:
