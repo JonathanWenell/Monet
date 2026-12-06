@@ -10,14 +10,16 @@
  * fill the screen, right-click it for the window's menu. It fades away a moment after
  * the pointer leaves it. The window never moves or changes size for it: the bar lies over it.
  *
- * Never for a window that draws its own title bar (GTK, Chromium, Zen, Monet's own apps), one
- * that's full screen (games), Plasma's or KWin's own, or under a menu or panel. Pointing at an
+ * Apps drawing their own controls only get compact fallback actions when the notch covers a
+ * title-button corner. Zen and Monet's adapted frames keep their original controls. Never for
+ * full screen, Plasma's own surfaces, or under a menu or panel. Pointing at an
  * exposed top edge reveals its controls even when another ordinary app overlaps their position.
  * KWin's Alt+F3 shortcut still opens the window's menu.
  * Settings → Light & Wallpaper turns it off (monet-quick pref titles: kwinrc [Script-monet-titles]
  * Hover, and monet-light gives the windows their glass title bars back).
  */
 import QtQuick
+import QtQml.Models
 import org.kde.kwin
 import org.kde.kirigami as Kirigami
 import "hover.js" as Hover
@@ -92,7 +94,7 @@ Item {
 
     function coveredNow(w) {
         const stack = Workspace.stackingOrder
-        const layout = Hover.barLayout(w.clientGeometry, w.output.geometry, stack)
+        const layout = Hover.windowLayout(w, stack)
         return Hover.covered(w, layout.main, stack, Workspace.currentDesktop, ours)
             || (layout.side !== null && Hover.covered(w, layout.side, stack, Workspace.currentDesktop, ours))
     }
@@ -110,7 +112,7 @@ Item {
     }
 
     function canShow(w) {
-        return Hover.titleless(w) && w.output
+        return (Hover.titleless(w) || Hover.notchControls(w, bar.panels)) && w.output
             && (w.onAllDesktops || w.desktops.indexOf(Workspace.currentDesktop) >= 0) && !coveredNow(w)
     }
 
@@ -138,6 +140,18 @@ Item {
 
     function edgeChanged() {
         if (root.hovering && !bar.held && nearEdge(Workspace.cursorPos)) root.queueEvaluation()
+    }
+
+    Instantiator {
+        model: bar.panels
+        delegate: Connections {
+            required property var modelData
+            target: modelData
+            ignoreUnknownSignals: true
+            function onFrameGeometryChanged() { root.edgeChanged() }
+            function onHiddenChanged() { root.edgeChanged() }
+            function onMinimizedChanged() { root.edgeChanged() }
+        }
     }
 
     // As the pointer moves (once a frame at most): the bar stays while the pointer's on it or

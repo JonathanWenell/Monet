@@ -20,7 +20,7 @@ from tests.notch_fixture import system_share
 from wayland_pointer import Pointer
 
 
-def run(output,scale,compact=False):
+def run(output,scale,compact=False,hover_lifecycle=False):
     output.mkdir(parents=True,exist_ok=True)
     (output/'result.json').unlink(missing_ok=True)
     with private_session() as env:
@@ -128,6 +128,7 @@ def run(output,scale,compact=False):
                     pointer=Pointer(Path(env['XDG_RUNTIME_DIR'],env['WAYLAND_DISPLAY']),version=4)
                     zen=lambda:next(w for w in windows() if w['name']=='app.zen_browser.zen')
                     ident=zen()['id']
+                    zen=lambda:next(w for w in windows() if w['id']==ident)
                     def control(script):return kwin('const w=workspace.stackingOrder.find(w=>String(w.internalId)==='+json.dumps(ident)+');'+script+';reply(true)')
                     def notch():return next(w['frame'] for w in windows() if w['dock'] and not w['hidden'])
                     def place(x=0,y=0):
@@ -147,8 +148,8 @@ def run(output,scale,compact=False):
                             r=item['rect'];x=frame['x']+r['x']*ratio;y=frame['y']+r['y']*ratio
                             if x<n['x']+n['width'] and x+r['width']*ratio>n['x'] and y<n['y']+n['height'] and y+r['height']*ratio>n['y']:return False
                         return True
-                    def reveal():
-                        frame=zen()['client'];pointer.point(frame['x']+500,frame['y'])
+                    def reveal(x=500,y=2):
+                        frame=zen()['client'];pointer.point(frame['x']+x,frame['y']+y)
                         until(reachable,'Compact-mode window controls remain covered or cannot receive pointer input')
                         time.sleep(.3)
                     def hide():
@@ -170,6 +171,52 @@ def run(output,scale,compact=False):
                     place();hide()
                     original=header()['content'];assert original['y']<1 and original['x']<1,original
                     assert same_rect(zen()['area'],zen()['screen']) and zen()['frame']['y']==0,zen()
+                    if hover_lifecycle:
+                        js("w.OpenBrowserWindow();return true;")
+                        until(lambda:len([v for v in windows() if v['name']=='app.zen_browser.zen'])==2,'Second browser did not open')
+                        second=next(v for v in windows() if v['name']=='app.zen_browser.zen' and v['id']!=ident)
+                        kwin('const other=workspace.stackingOrder.find(w=>String(w.internalId)==='+json.dumps(second['id'])+');other.setMaximize(false,false);other.frameGeometry={x:1100,y:150,width:850,height:800};reply(true)')
+                        for cycle in range(5):
+                            hide()
+                            kwin('workspace.activeWindow=workspace.stackingOrder.find(w=>String(w.internalId)==='+json.dumps(second['id'])+');reply(true)')
+                            time.sleep(.2)
+                            reveal();settled();assert reachable(),'Inactive browser did not reveal its controls'
+                            control('workspace.activeWindow=w')
+                            time.sleep(.2);assert reachable(),'Activating browser hid the controls'
+                            hide();control('w.minimized=true')
+                            until(lambda:zen()['minimized'],'Browser did not minimize')
+                            control('w.minimized=false;workspace.activeWindow=w')
+                            until(lambda:not zen()['minimized'],'Browser did not restore')
+                            reveal();settled();assert reachable(),'Restored browser did not reveal its controls'
+                            assert header()['content']==original,'Focus or restore moved page content'
+                        checks.append('five focus and minimize/restore cycles retain usable hover controls and full-height pages')
+                        kwin('workspace.stackingOrder.find(w=>String(w.internalId)==='+json.dumps(second['id'])+').closeWindow();reply(true)')
+                        until(lambda:len([v for v in windows() if v['name']=='app.zen_browser.zen'])==1,'Second browser did not close')
+                        # Respect the browser mode and explicit user preference.
+                        for setting in ['fullscreen','customizing','experimental']:
+                            if setting=='fullscreen':control('w.fullScreen=true')
+                            elif setting=='customizing':js("doc.documentElement.setAttribute('customizing','true');return true;")
+                            else:js("Services.prefs.setBoolPref('zen.view.experimental-no-window-controls',true);return true;")
+                            until(lambda:js("return w.getComputedStyle(doc.getElementById('zen-appcontent-navbar-wrapper'),'::before').content==='none';"),'Hover area remained enabled for '+setting)
+                            if setting=='fullscreen':control('w.fullScreen=false')
+                            elif setting=='customizing':js("doc.documentElement.removeAttribute('customizing');return true;")
+                            else:js("Services.prefs.clearUserPref('zen.view.experimental-no-window-controls');return true;")
+                            time.sleep(.5);hide();reveal();assert reachable(),setting+' did not restore hover behavior'
+                        checks.append('fullscreen customization and explicit no-controls preference disable the hover target and restore cleanly')
+                        assert js("return [...doc.querySelectorAll('.titlebar-button')].filter(e=>e.getBoundingClientRect().height>1).every(e=>{const r=e.getBoundingClientRect(),hit=doc.elementFromPoint(r.x+r.width/2,r.y+1);return hit===e||e.contains(hit);});"),'Hover area blocks the top of the native buttons'
+                        checks.append('native window buttons remain clickable along their top edge')
+                        evidence('lifecycle-final');settled()
+                        (output/'result.json').write_text(json.dumps(dict(ok=True,scale=scale,checks=checks),indent=2))
+                        print(json.dumps(dict(ok=True,scale=scale,checks=checks)),flush=True)
+                        browser.close();pointer.sock.close()
+                        return
+                    for x,y in [(200,0),(500,2),(650,4)]:
+                        hide();reveal(x,y);settled()
+                        assert reachable() and header()['content']==original,'Hover target shifted page or lost controls'
+                    checks.append('top-edge hover works at multiple positions without exact-pixel aiming or flicker')
+                    hide();frame=zen()['client'];pointer.point(frame['x']+500,frame['y']+10);time.sleep(.5)
+                    assert js("return w.getComputedStyle(doc.getElementById('zen-appcontent-navbar-wrapper')).opacity==='0';"),'Hover target covers page below the edge'
+                    checks.append('page below the narrow hover edge does not open the toolbar')
                     for cycle in range(3):
                         reveal();assert header()['content']==original,'Hover reveal moved page content'
                         assert reachable();settled()
@@ -334,4 +381,7 @@ def run(output,scale,compact=False):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('output',type=Path);parser.add_argument('--scale',type=float,default=1)
     parser.add_argument('--compact',action='store_true')
-    args=parser.parse_args();run(args.output.resolve(),args.scale,args.compact)
+    parser.add_argument('--hover-lifecycle',action='store_true',help='Check focus, restore and excluded modes; requires --compact')
+    args=parser.parse_args()
+    if args.hover_lifecycle and not args.compact:parser.error('--hover-lifecycle requires --compact')
+    run(args.output.resolve(),args.scale,args.compact,args.hover_lifecycle)

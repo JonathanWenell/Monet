@@ -56,7 +56,7 @@ def prepare(include_dock=False):
     if _prepared and (not include_dock or _dock_prepared):
         return
     data = read()
-    qml, plugins = [], []
+    qml, plugins, libraries = [], [], []
     managed_qml, managed_plugins, managed_libraries = [], [], []
     for name, component in data['components'].items():
         if not isinstance(component, dict):
@@ -64,12 +64,14 @@ def prepare(include_dock=False):
         if component.get('qml'): managed_qml.append(component['qml'])
         if component.get('plugins'): managed_plugins.append(component['plugins'])
         if component.get('libraries'): managed_libraries.append(component['libraries'])
-        needed = component.get('qml') or include_dock and name in ('dock', 'notifications') and component.get('plugins')
+        needed = component.get('qml') or name == 'file-dialogs' or include_dock and name in ('dock', 'notifications') and component.get('plugins')
         if needed and valid(component):
             if component.get('qml'):
                 qml.append(component['qml'])
             if component.get('plugins'):
                 plugins.append(component['plugins'])
+            if name == 'file-dialogs' and component.get('libraries'):
+                libraries.append(component['libraries'])
     # Each module has its own import root, so a valid module never exposes a
     # second, mismatched native module to the QML loader.
     prepend('QML_IMPORT_PATH', qml, managed_qml)
@@ -77,7 +79,7 @@ def prepare(include_dock=False):
     prepend('QT_PLUGIN_PATH', plugins, managed_plugins)
     # A child of an older preview Files process can inherit its private library
     # directory. Remove it before either a guarded launch or system fallback.
-    prepend('LD_LIBRARY_PATH', [], managed_libraries)
+    prepend('LD_LIBRARY_PATH', libraries, managed_libraries)
     if data.get('bin'):
         prepend('PATH', [data['bin']])
     _prepared = True
@@ -95,6 +97,18 @@ def launch(name, fallback, arguments):
             prepend('LD_LIBRARY_PATH', [component['libraries']])
         os.execv(component['executable'], [name, *arguments])
     os.execv(fallback, [name, *arguments])
+
+
+def prepare_process():
+    """Apply guarded library paths before the ELF loader initializes Python/Qt.
+
+    Changing LD_LIBRARY_PATH after process startup does not change dlopen's
+    cached search path. Re-exec a Python app once, before it imports Qt.
+    """
+    previous = os.environ.get('LD_LIBRARY_PATH')
+    prepare()
+    if os.environ.get('LD_LIBRARY_PATH') != previous:
+        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
 
 
 def launch_shell():

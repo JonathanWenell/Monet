@@ -3,6 +3,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch,MagicMock
@@ -75,6 +78,25 @@ class Socket(unittest.TestCase):
 
 
 class Preview(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('systemd-tmpfiles'), 'requires systemd-tmpfiles')
+    def test_cli_installs_browser_integration_and_prepares_first_launch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            env=dict(os.environ)
+            for key,leaf in [('HOME','home'),('XDG_DATA_HOME','data'),('XDG_CONFIG_HOME','config'),
+                             ('XDG_STATE_HOME','state'),('XDG_RUNTIME_DIR','runtime')]:
+                path=root/leaf;path.mkdir(mode=0o700);env[key]=str(path)
+            result=subprocess.run([sys.executable,str(ROOT/'tools/install-desktop-preview.py'),
+                                   '--zen-notch','--apply'],env=env,capture_output=True,text=True,timeout=15)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            receipt=json.loads(result.stdout)
+            self.assertGreater(receipt['installed_files'],0)
+            installed=root/'data/monet-desktop-preview/zen-notch/systemconfig/monet-notch.cfg'
+            self.assertEqual(installed.read_bytes(),(ROOT/'linux/share/monet/zen/systemconfig/monet-notch.cfg').read_bytes())
+            directory=root/'runtime/monet-notch'
+            self.assertTrue(directory.is_dir())
+            self.assertEqual(directory.stat().st_mode & 0o777,0o700)
+
     def test_scoped_permission_preserves_other_overrides_and_profiles(self):
         p=load('zen_preview','install-desktop-preview.py')
         with tempfile.TemporaryDirectory() as folder:

@@ -238,6 +238,41 @@ class Arithmetic(unittest.TestCase):
         self.assertTrue(covered(f"[w, {preview.replace('Monet snap preview', '')}]"))
         self.assertFalse(self.run_js(f"covered(w, {bar}, [w, other(100, 100, 800, 40)], 'one', o => true)"))
 
+    def test_custom_controls_get_fallback_only_for_obstructed_corners(self):
+        self.js.evaluate('var screen=rect(0,0,1920,1080), dock={dock:true,frameGeometry:rect(750,0,420,44)};')
+        def needed(**kw):
+            data=dict(noBorder=True,resourceClass='discord',output={'geometry':dict(x=0,y=0,width=1920,height=1080)},
+                      clientGeometry=dict(x=0,y=0,width=960,height=1080))
+            data.update(kw)
+            return self.run_js('notchControls('+self.window(**data)+',[dock])')
+        self.assertTrue(needed())
+        self.assertTrue(needed(resourceClass='unknown-app'))
+        self.assertTrue(needed(noBorder=False,clientSideDecorated=True))
+        self.assertTrue(needed(noBorder=False,decorationHasAlpha=False))
+        self.assertFalse(needed(noBorder=False,decorationHasAlpha=False,frameGeometry=dict(x=0,y=-36,width=960,height=1116)))
+        self.assertTrue(needed(noBorder=False,resourceClass='BambuStudio'))
+        self.assertTrue(needed(clientGeometry=dict(x=1000,y=0,width=900,height=900)))
+        self.assertFalse(needed(clientGeometry=dict(x=0,y=0,width=1920,height=1080)))
+        self.assertFalse(needed(clientGeometry=dict(x=0,y=80,width=960,height=900)))
+        for flag in ('fullScreen','hidden','minimized','deleted','specialWindow','popupWindow','outline'):
+            self.assertFalse(needed(**{flag:True}),flag)
+        for name in ('app.zen_browser.zen','monet-settings','monet-store','monet-games','monet-apps','monet-notch-settings'):
+            self.assertFalse(needed(resourceClass=name),name)
+        self.js.evaluate('dock.hidden=true')
+        self.assertFalse(needed())
+
+    def test_custom_fallback_is_compact_and_does_not_cover_the_notch(self):
+        self.js.evaluate('var screen=rect(-1920,0,1920,1080), dock={dock:true,frameGeometry:rect(-1170.25,0,420.5,44)};')
+        for x,width in [(-1920,960),(-1000,900),(-1200,400),(-1080,180),(-1230,540)]:
+            window=self.window(noBorder=True,output={'geometry':dict(x=-1920,y=0,width=1920,height=1080)},
+                clientGeometry=dict(x=x,y=0,width=width,height=600))
+            layout=self.run_js('windowLayout('+window+',[dock])')
+            for area in (layout['main'],layout['side']):
+                if area:
+                    self.assertLessEqual(area['width'],176)
+                    self.assertEqual(area['y'],0)
+                    self.assertFalse(self.run_js('overlaps('+json.dumps(area)+',dock.frameGeometry)'))
+
     def test_overlapping_apps_leave_controls_reachable_but_modal_surfaces_do_not(self):
         self.js.evaluate("var w={}; var other={managed:true,normalWindow:true,frameGeometry:rect(700,80,400,400)};")
         covered=lambda: self.run_js("covered(w,rect(100,100,800,40),[w,other],'one',null)")
@@ -334,6 +369,10 @@ Item {
         property bool outline: false
         property bool dock: false
         property bool decorationHasAlpha: true
+        property bool noBorder: false
+        property bool clientSideDecorated: false
+        property string resourceClass: ""
+        property string desktopFileName: ""
         property rect frameGeometry: Qt.rect(100, 100, 800, 600)
         property rect clientGeometry: frameGeometry
         property var output: ({ geometry: Qt.rect(0, 0, 1920, 1080) })
@@ -623,6 +662,38 @@ class Behaviour(unittest.TestCase):
         self.click('titleMinimize')
         self.assertTrue(self.js('scene.app.minimized'))
         self.assertEqual(self.js('scene.app.frameGeometry'),self.js('Qt.rect(400,0,550,370)'))
+
+    def test_custom_app_obstruction_offers_only_compact_actions(self):
+        self.js('scene.gtk.noBorder=true;scene.gtk.resourceClass="discord";scene.gtk.frameGeometry=Qt.rect(0,0,960,1080)')
+        self.js('scene.topPanel.frameGeometry=Qt.rect(750,0,420,44);scene.topPanel.hidden=false')
+        self.stack('gtk','topPanel');self.js('Workspace.windowAdded(scene.topPanel)')
+        self.point(600,2,350)
+        self.assertEqual(self.shown_for(),'GTK app')
+        self.assertEqual((self.bar.x(),self.bar.y(),self.bar.width()),(574,0,176))
+        self.click('titleMinimize')
+        self.assertTrue(self.js('scene.gtk.minimized'))
+        self.js('scene.gtk.minimized=false')
+        self.point(600,200,600);self.point(600,2,350)
+        self.click('titleClose')
+        self.assertEqual(self.js('scene.gtk.log'),['close'])
+        self.js('scene.gtk.frameGeometry=Qt.rect(0,0,1920,1080)')
+        QTest.qWait(250)
+        self.assertIsNone(self.shown_for())
+        self.assertEqual(self.js('scene.gtk.frameGeometry'),self.js('Qt.rect(0,0,1920,1080)'))
+
+    def test_notch_growth_rechecks_custom_controls_at_a_stationary_pointer(self):
+        self.js('scene.gtk.frameGeometry=Qt.rect(0,0,900,1080);scene.gtk.noBorder=true')
+        self.js('scene.topPanel.frameGeometry=Qt.rect(940,0,40,44);scene.topPanel.hidden=false')
+        self.stack('gtk','topPanel');self.js('Workspace.windowAdded(scene.topPanel)')
+        self.point(600,2,350)
+        self.assertIsNone(self.shown_for())
+        self.js('scene.topPanel.frameGeometry=Qt.rect(800,0,320,44)')
+        QTest.qWait(350)
+        self.assertEqual(self.shown_for(),'GTK app')
+        self.assertEqual((self.bar.x(),self.bar.y(),self.bar.width()),(624,0,176))
+        self.js('scene.topPanel.hidden=true')
+        QTest.qWait(350)
+        self.assertIsNone(self.shown_for())
 
     def test_button_order_survives_split_restore_and_notch_resize(self):
         self.js('scene.topPanel.frameGeometry=Qt.rect(899,0,122,44);scene.topPanel.hidden=false')

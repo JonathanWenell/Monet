@@ -12,7 +12,7 @@ import tempfile
 
 PLUGIN = 'libmonetactivityplugin.so'
 FILES = (PLUGIN, 'qmldir', 'source.tar.xz', 'README.md')
-LIBRARIES = ('libQt6Core.so.6', 'libQt6DBus.so.6', 'libQt6Qml.so.6', 'libKWaylandClient.so.6')
+LIBRARIES = ('libQt6Core.so.6', 'libQt6DBus.so.6', 'libQt6Qml.so.6', 'libQt6Gui.so.6', 'libQt6Network.so.6', 'libwayland-client.so.0', 'libKWaylandClient.so.6')
 
 
 def run(*args):

@@ -309,9 +309,11 @@ class NotchSettingsWindow(QMainWindow):
         outer=QVBoxLayout(self.surface);outer.setContentsMargins(self.RESIZE_EDGE,0,self.RESIZE_EDGE,self.RESIZE_EDGE);outer.setSpacing(0)
         self.titlebar=SettingsTitleBar();self.titlebar.setObjectName('settingsTitleBar')
         self.titlebar.setFixedHeight(40)
-        header=QHBoxLayout(self.titlebar);header.setContentsMargins(0,0,0,0);header.setSpacing(2)
+        header=QHBoxLayout(self.titlebar);self.header_layout=header
+        header.setContentsMargins(0,0,0,0);header.setSpacing(2)
         header.addSpacing(124)
-        caption=QLabel(tr('Notch & Tools'));caption.setFont(heading_font(15));caption.setAlignment(Qt.AlignCenter);header.addWidget(caption,1)
+        caption=QLabel(tr('Notch & Tools'));self.header_caption=caption
+        caption.setFont(heading_font(15));caption.setAlignment(Qt.AlignCenter);header.addWidget(caption,1)
         for key,text,glyph,action in (
                 ('minimize','Minimize','−',self.showMinimized),
                 ('maximize','Maximize','□',self.toggle_maximized),
@@ -398,6 +400,7 @@ class NotchSettingsWindow(QMainWindow):
         # Layouts finish moving the header buttons after the resize event.
         if hasattr(self,'resize_edges'):QTimer.singleShot(0,self.place_resize_edges)
         if hasattr(self,'surface'):self.surface.update_outline()
+        if hasattr(self,'header_layout'):QTimer.singleShot(0,self.place_header_controls)
         if hasattr(self,'sidebar'):
             self.sidebar.setFixedWidth(242 if self.width()>=860 else 208)
             self.sidebar_title.setFont(heading_font(30 if self.width()>=860 else 25))
@@ -417,7 +420,46 @@ class NotchSettingsWindow(QMainWindow):
     def showEvent(self,event):
         super().showEvent(event)
         if self.windowHandle():self.windowHandle().installEventFilter(self)
+        if not hasattr(self,'notch_client') and self.windowHandle():
+            from PySide6.QtQml import QQmlEngine, QQmlComponent
+            from PySide6.QtCore import QUrl
+            self.notch_engine=QQmlEngine(self)
+            component=QQmlComponent(self.notch_engine)
+            component.setData(b'import org.monet.activity 1.0\nNotchAccess {}',QUrl())
+            self.notch_client=component.create() if component.status()==QQmlComponent.Ready else None
+            if self.notch_client:
+                self.notch_client.setParent(self.notch_engine)
+                self.notch_client.obstructionChanged.connect(self.place_header_controls)
+                self.notch_client.setProperty('surface',self.windowHandle())
         self.update_preview_activity()
+
+    def place_header_controls(self):
+        inset=0
+        client=getattr(self,'notch_client',None)
+        if client:
+            n=client.property('obstruction')
+            origin=self.titlebar.mapTo(self,self.titlebar.rect().topLeft())
+            right=origin.x()+self.titlebar.width()
+            if (n.width()>0 and n.top()<origin.y()+40 and n.bottom()>origin.y()
+                    and n.left()<right and n.right()>right-124):
+                inset=max(0,min(self.titlebar.width()-124,right-n.left()+8))
+        if self.header_layout.contentsMargins().right()!=round(inset):
+            self.header_layout.setContentsMargins(0,0,round(inset),0)
+        self.header_layout.activate()
+        caption=self.header_caption;title=tr('Notch & Tools')
+        alignment=Qt.AlignCenter;available=caption.width()
+        if client:
+            origin=caption.mapTo(self,caption.rect().topLeft())
+            if (n.width()>0 and n.top()<origin.y()+caption.height() and n.bottom()>origin.y()
+                    and n.left()<origin.x()+caption.width() and n.right()>origin.x()):
+                left=max(0,min(caption.width(),n.left()-8-origin.x()))
+                right=max(0,min(caption.width(),origin.x()+caption.width()-n.right()-8))
+                available=max(left,right)
+                alignment=(Qt.AlignLeft if left>=right else Qt.AlignRight)|Qt.AlignVCenter
+        caption.setAlignment(alignment)
+        caption.setText(caption.fontMetrics().elidedText(title,Qt.ElideRight,int(available)))
+        self.header_layout.activate()
+        self.place_resize_edges()
 
     def hideEvent(self,event):
         super().hideEvent(event);self.update_preview_activity()

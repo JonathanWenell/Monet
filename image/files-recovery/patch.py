@@ -25,6 +25,19 @@ patch('src/CMakeLists.txt', 'add_library(dolphinstatic STATIC)',
 patch('src/views/dolphinview.h','#include <QWidget>', '#include <QWidget>\n#include <QJsonObject>')
 patch('src/views/dolphinview.h','    int selectedItemsCount() const;',
       '    int selectedItemsCount() const;\n    QJsonObject monetViewState() const;')
+# Downloads is a special view even when other folders share one global view.
+# Keep its preferences in Dolphin's private data, not in the person's files.
+patch('src/views/viewproperties.cpp',
+      '    } else if (useGlobalViewProps) {\n        m_filePath = destinationDir(QStringLiteral("global"));',
+      '    } else if (useGlobalViewProps && url.isLocalFile()\n'
+      '               && QDir::cleanPath(url.toLocalFile()) == QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))) {\n'
+      '        m_filePath = destinationDir(QStringLiteral("downloads"));\n'
+      '        useDownloadsView = true;\n'
+      '    } else if (useGlobalViewProps) {\n        m_filePath = destinationDir(QStringLiteral("global"));')
+# A plain newest-first list is easier to scan than date groups. Explicit later
+# sort choices remain in the native per-Downloads view properties.
+patch('src/views/viewproperties.cpp', '            setGroupedSorting(true);',
+      '            setGroupedSorting(useRecentDocumentsView);')
 for target, source in [('src/dolphinmainwindow.cpp','window-state.cpp'), ('src/views/dolphinview.cpp','view-state.cpp')]:
     path=root/target
     text=path.read_text()

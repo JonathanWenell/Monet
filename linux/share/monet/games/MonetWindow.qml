@@ -18,6 +18,18 @@ Window {
     readonly property int titleHeight: visibility === Window.FullScreen ? 0 : 40
     readonly property color frameInk: frameDark ? "#F1EEE8" : "#1C1B19"
     property int restoreVisibility: Window.Windowed
+    readonly property rect notchObstruction: notchAccess.item ? notchAccess.item.obstruction : Qt.rect(0, 0, 0, 0)
+    // Keep the frame full height. Only move controls when their own row is
+    // covered; maximized windows retain the usable space beside the notch.
+    readonly property real controlsRight: {
+        const margin = frameMaximized ? 0 : 8
+        const n = notchObstruction
+        const right = width - margin
+        if (n.width <= 0 || n.y >= titleHeight || n.y + n.height <= 0
+                || n.x >= right || n.x + n.width <= right - controls.width)
+            return right
+        return Math.max(controls.width + margin, n.x - 8)
+    }
 
     // Opening an existing app brings back its previous state after minimizing.
     function bringForward() {
@@ -42,6 +54,23 @@ Window {
 
     // Explicit data keeps the frame outside the default property used by the app's children.
     data: [
+        // Local previews can outlive their native runtime. A missing optional
+        // geometry client must never prevent an app window from opening.
+        QtObject {
+            id: notchAccess
+            property var item: null
+            property var component: null
+            function attach() {
+                if (!item && component.status === Component.Ready)
+                    item = component.createObject(window.contentItem, {surface: window})
+            }
+            Component.onCompleted: {
+                component = Qt.createComponent(Qt.resolvedUrl("WindowNotch.qml"))
+                if (component.status === Component.Loading) component.statusChanged.connect(attach)
+                else attach()
+            }
+            Component.onDestruction: if (item) item.destroy()
+        },
         Connections {
             target: window
             function onVisibilityChanged(state) {
@@ -115,7 +144,7 @@ Window {
                 // No second background: the same WindowGlass is behind the title and sidebar.
                 Item {
                     anchors.fill: parent
-                    anchors.rightMargin: controls.width + 8
+                    anchors.rightMargin: parent.width - controls.x
                     DragHandler {
                         target: null
                         onActiveChanged: if (active) window.startSystemMove()
@@ -125,8 +154,21 @@ Window {
                     }
                 }
                 Text {
-                    anchors.centerIn: parent
-                    width: Math.max(0, parent.width - 2 * (controls.width + 16))
+                    objectName: "windowTitleLabel"
+                    readonly property rect room: {
+                        const n = window.notchObstruction
+                        const end = controls.x - 16
+                        if (n.width <= 0 || n.y >= titleBar.height || n.y + n.height <= 0)
+                            return Qt.rect(controls.width + 16, 0, Math.max(0, end - controls.width - 16), titleBar.height)
+                        const leftEnd = Math.min(end, n.x - 8)
+                        const rightStart = Math.max(16, n.x + n.width + 8)
+                        return end - rightStart > leftEnd - 16
+                            ? Qt.rect(rightStart, 0, Math.max(0, end - rightStart), titleBar.height)
+                            : Qt.rect(16, 0, Math.max(0, leftEnd - 16), titleBar.height)
+                    }
+                    x: room.x
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: room.width
                     text: window.title
                     color: window.frameInk
                     opacity: window.active ? 1 : 0.68
@@ -138,8 +180,7 @@ Window {
                 }
                 Row {
                     id: controls
-                    anchors.right: parent.right
-                    anchors.rightMargin: window.frameMaximized ? 0 : 8
+                    x: window.controlsRight - width
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: window.frameMaximized ? 0 : 2
                     FrameButton {

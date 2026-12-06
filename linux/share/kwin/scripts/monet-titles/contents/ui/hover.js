@@ -43,17 +43,22 @@ function barRect(client, screen) {
     return rect(x, y, width, height)
 }
 
+function topNotch(dock, screen) {
+    if (!dock || !dock.dock || dock.deleted || dock.hidden || dock.minimized) return false
+    const d = dock.frameGeometry
+    return Math.abs(d.y - screen.y) <= 1 && d.width < screen.width / 2
+        && Math.abs(d.x + d.width / 2 - screen.x - screen.width / 2) <= 2
+}
+
 // Keep the native title and the panel independently clickable. Round the gap
 // outwards so neither surface takes a pixel of the notch on fractional scales.
 function barLayout(client, screen, stack) {
     var bar = barRect(client, screen)
     for (var i = 0; i < stack.length; ++i) {
         var dock = stack[i]
-        if (!dock || !dock.dock || dock.deleted || dock.hidden || dock.minimized) continue
+        if (!topNotch(dock, screen)) continue
         var d = dock.frameGeometry
-        if (Math.abs(d.y - screen.y) > 1 || d.width >= screen.width / 2
-                || Math.abs(d.x + d.width / 2 - screen.x - screen.width / 2) > 2
-                || !overlaps(d, bar)) continue
+        if (!overlaps(d, bar)) continue
         var leftWidth = Math.max(0, Math.min(bar.width, Math.floor(d.x) - bar.x))
         var right = Math.max(bar.x, Math.ceil(d.x + d.width))
         var rightWidth = Math.max(0, bar.x + bar.width - right)
@@ -154,14 +159,56 @@ function ownControls(w) {
 }
 
 function titleless(w) {
+    if (!available(w) || !w.decorationHasAlpha || ownControls(w)) return false
+    return w.clientGeometry.y - w.frameGeometry.y <= BARE
+}
+
+function available(w) {
     if (!w || w.deleted || !w.managed || w.minimized || w.hidden || w.fullScreen)
         return false
     if (!(w.normalWindow || w.dialog || w.utility) || w.specialWindow || w.popupWindow || w.outline)
         return false
-    if (!w.decorationHasAlpha || ownControls(w))
+    return w.clientGeometry.width > 0 && w.clientGeometry.height > 0
+}
+
+function notchControls(w, stack) {
+    if (!available(w) || !customHeader(w) || !w.output) return false
+    // These shipped integrations move their original buttons. Other apps get
+    // compositor actions only while a title-button corner is obstructed; their
+    // UI is neither inspected nor modified. Never identify an app by its title.
+    const adapted = ["app.zen_browser.zen", "zen", "zen-bin", "monet-settings",
+        "monet-store", "monet-games", "monet-apps", "monet-notch-settings", "plasmashell"]
+    if ([w.resourceClass, w.desktopFileName].some(id => adapted.includes(String(id || "").toLowerCase().replace(/\.desktop$/, ""))))
         return false
-    var frame = w.frameGeometry, client = w.clientGeometry
-    return client.y - frame.y <= BARE && client.width > 0 && client.height > 0
+    const client = w.clientGeometry, screen = w.output.geometry
+    // Include left-side layouts too. A central notch over a maximized app's
+    // content does not justify duplicating its unobstructed corner controls.
+    const width = Math.min(3 * BUTTON_WIDTH, client.width)
+    const height = Math.min(BAR, client.height)
+    const left = rect(client.x, client.y, width, height)
+    const right = rect(client.x + client.width - width, client.y, width, height)
+    return stack.some(dock => topNotch(dock, screen)
+        && (overlaps(dock.frameGeometry, left) || overlaps(dock.frameGeometry, right)))
+}
+
+function customHeader(w) {
+    // Wayland CSD windows in KWin need not set noBorder, and older scripting
+    // APIs do not expose clientSideDecorated. Use the same absent-frame evidence
+    // that excludes them from titleless(), without including a normal frame.
+    return ownControls(w) || (!w.decorationHasAlpha && w.clientGeometry.y - w.frameGeometry.y <= BARE)
+}
+
+function windowLayout(w, stack, compact) {
+    const layout = barLayout(w.clientGeometry, w.output.geometry, stack)
+    if ((compact === undefined ? customHeader(w) : compact) && !layout.sideButtons) {
+        // A small group of actions, not a second full-width title bar. Preserve
+        // the existing split/menu layouts when exposed room is unusually tight.
+        const area = layout.main, width = Math.min(area.width, 4 * BUTTON_WIDTH)
+        const x = area.x > Math.round(w.clientGeometry.x) ? area.x : area.x + area.width - width
+        layout.main = rect(x, area.y, width, area.height)
+        layout.side = null
+    }
+    return layout
 }
 
 // A fading snap surface can cover the screen visually while clicks already reach the app.

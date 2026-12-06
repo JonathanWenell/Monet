@@ -696,6 +696,30 @@ start. The service remains on demand, and its restarts preserve the directory
 already mounted by the browser. The real-browser fixtures deliberately start
 Zen before the service, in addition to checking reconnects and native controls.
 
+#### Hover reliability follow-up after beta 6
+
+With zero page padding, Zen's hidden single-toolbar controls had a reveal area
+only 0.1 CSS pixels high. The previous pointer tests always aimed at exactly
+the top edge, missing the failure when the pointer stopped slightly below it.
+The integration now gives Zen's existing hover handler a transparent six-pixel
+target over the page. It stays present through the opening animation so the
+pointer cannot fall out before the toolbar expands. No space is reserved and
+the page and window keep their full height. Fullscreen, customization and an
+explicit preference to remove window controls exclude this target.
+
+The real-browser compact fixture now enters at different horizontal positions
+and at zero, two and four pixels below the top, then checks that the toolbar
+settles and the page does not move. A point below the narrow target must leave
+the toolbar hidden. Both 100% and 190% runs pass these checks alongside the
+existing native buttons, notch resizing, left/right placement and sidebar tests.
+The `--compact --hover-lifecycle` mode additionally covers repeated focus and
+minimize/restore cycles, fullscreen and preference exclusions, and button hit
+testing along the top edge. The focused component suite also exercises the
+preview installer's full command path, including runtime-directory preparation;
+this caught and corrected a missing import after the files had been installed.
+This follow-up is newer than the published beta 6 and needs inclusion in a later
+qualified image; the user-scoped preview loads at the next normal Zen restart.
+
 #### Publishing the qualified draft
 
 The existing **Publish qualified images** workflow can publish a prepared beta
@@ -729,3 +753,74 @@ refreshes before native compilation, and the OS runtime refresh includes the ELF
 dependency closure of both wallet prompt owners. The existing before/after ABI
 checks remain enforced; development headers cannot silently replace the runtime
 used by the tests or the shipped image.
+
+#### Own-window controls, Downloads and import dialogs after beta 6
+
+Settings and the shared Monet window frame now move their title buttons beside
+the notch when those buttons overlap it. The native Notch & Tools window follows
+the same geometry. Titles use an exposed part of the header; the window and app
+content keep their full height, without a reserved strip. Geometry identifies
+each Wayland surface separately, including multiple windows from one process.
+Clients clear stale geometry when hidden or disconnected and reconnect with
+bounded backoff. An unavailable optional geometry module does not prevent an app
+from opening.
+
+Downloads now defaults to modification date, newest first, even when Files uses
+one shared view for other folders. Its subsequent explicit sort choices are kept
+separately, without writing view metadata into personal Downloads. Other folders
+retain their existing shared sort preferences.
+
+The Open/Import dialog's Size and Date columns could truncate their values even
+in a wide window: the theme's size calculation discarded margins that the native
+KIO painter subsequently subtracted. The matching KIO delegate now includes those
+margins in its metadata size hints. File dialogs also default to inline previews
+with recognizable thumbnail sizes, while retaining explicit preview and zoom
+preferences. These defaults apply to KDE file dialogs, including the KDE portal;
+applications with their own file chooser retain that chooser's behavior.
+
+Qualification used actual KWin/Plasma, the native Settings view and pointer input
+at 100% and 190% scaling. Checks cover left-half and wider windows, changing notch
+width, full-height maximization, native button actions, fullscreen, service
+reconnection and independent surfaces in one process. The installed Zen compact
+and hover-lifecycle regression also passes. Native Files tests check actual item
+order, a custom XDG Downloads location, isolated preferences and saved sort choices.
+Native picker tests reproduce the original clipping before the patch and verify
+the actual painted text and image-thumbnail pixels afterward, including dark
+mode, large text, Swedish locale formatting and 190% scaling. The focused frame
+suite passes 32 checks without skips; the 53-check settings/navigation/preview
+suite has one expected skip for the unavailable host Files accessibility runtime.
+
+The reversible account preview was tested through actual Settings, Store, Games
+and portal launches, runtime-library validation and rollback before installation.
+Its native replacements are scoped to guarded launchers, not a global login
+library override. The idle KDE portal was reloaded and its patched library
+verified; existing personal app windows were preserved. Other affected apps load
+their changes at their next normal process start. This follow-up remains newer
+than published beta 6 and needs a new qualified image before distribution.
+
+#### Custom app controls behind the notch
+
+Discord exposed a separate gap: the dropdown-title policy excludes apps that
+draw their own controls, so those apps had no reachable replacement when a
+title-button corner fell behind the notch. The compositor now offers a compact
+group of window actions beside the notch when the pointer reaches an exposed
+top edge of such a window. This uses native minimize, maximize and close actions;
+it does not modify Discord or require an app-specific plugin. Normal controls
+remain unduplicated when neither corner is obstructed. Zen and the adapted Monet
+frames retain their original integration. Window and work-area geometry do not
+change, and fullscreen windows, menus and desktop surfaces remain excluded.
+
+This is a fallback for window actions, not general rearrangement of arbitrary
+app content. For a field or toolbar button beneath the notch, Super+Shift+N still
+hides the notch temporarily. Geometry changes, including a growing media title,
+recheck the fallback without requiring another pointer movement.
+
+The reusable `csd-notch-wayland.py` fixture reproduces the old failure in the
+installed Discord Flatpak and an ordinary GTK header window, using disposable
+profiles and a private desktop. Qualification checks actual pointer actions,
+both screen halves, full-height maximization, fullscreen exclusion and no
+duplicate controls away from the notch at 100% and 190% scaling. Discord's test
+profile is signed out; it does not exercise messaging or the personal account.
+The native Task Manager hover/reload regression and the focused title/temporary
+hide suites also run against this shared change. This follow-up is local and is
+not included in published beta 6.

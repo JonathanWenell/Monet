@@ -32,7 +32,7 @@ cmake -S "$source" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_P
     "-DCMAKE_SHARED_LINKER_FLAGS=$linker_flags" "-DCMAKE_EXE_LINKER_FLAGS=$linker_flags" \
     -DBUILD_TESTING=OFF -DBUILD_QCH=OFF
 cmake --build "$work/build" --target dolphin --parallel "$(nproc)"
-cmake -S "$here/tests" -B "$work/experience-test" -DCMAKE_BUILD_TYPE=Release "-DMONET_DOLPHIN_SOURCE=$source"
+cmake -S "$here/tests" -B "$work/experience-test" -DCMAKE_BUILD_TYPE=Release "-DMONET_DOLPHIN_SOURCE=$source" "-DMONET_DOLPHIN_BUILD=$work/build"
 cmake --build "$work/experience-test" --parallel 2
 ctest --test-dir "$work/experience-test" --output-on-failure
 install -m 755 "$work/build/bin/dolphin" "$out/dolphin"

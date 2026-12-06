@@ -32,7 +32,8 @@ Window {
     // The frames' own buttons (tools/make-decoration.py; install.sh fills in where Monet's files are).
     property string art: "file://@DATADIR@/monet/window-buttons/"
     property var panels: []
-    readonly property var layout: window && window.output ? Hover.barLayout(window.clientGeometry, window.output.geometry, panels)
+    property bool compactControls: false
+    readonly property var layout: window && window.output ? Hover.windowLayout(window, panels, compactControls)
                                                           : {main: Hover.rect(0, 0, 1, 1), side: null}
     readonly property var area: layout.main
     readonly property int sideButtonCount: layout.sideButtons ?? 0
@@ -73,6 +74,7 @@ Window {
     // Out over w's top, or at once over another window's top if it's out already.
     function openFor(w, stack) {
         updatePanels(stack)
+        compactControls = Hover.customHeader(w)
         settle.stop()
         if (!open || window !== w) {
             letGo()

@@ -6,6 +6,13 @@ signals and KWin's per-output DPMS protocol. It never requests locking, sleep or
 a display power change. Unsupported display state stays usable rather than
 guessing that the screen is off.
 
+`NotchAccess` supplies per-window obstruction geometry to Monet's own frames.
+It authenticates the native Wayland surface through the existing KWin resolver
+and local geometry bridge; neither process IDs alone nor QWindow positions are
+used to guess the window. It clears stale geometry on disconnect/fullscreen and
+reconnects visible surfaces without polling once connected. Frames move their
+controls and title within the existing header, without reserving screen space.
+
 Power consumers share UPower snapshots and property-change subscriptions. No
 timer polls hardware; subscriptions stop when no active view needs them. Resume
 reads a fresh snapshot. Generations and unique bus owners reject stale replies.

@@ -118,6 +118,12 @@ COPY image/session /src/session
 COPY image/download-source-rpm.py /src/session/download-source-rpm.py
 RUN sh /src/session/build.sh /out
 
+FROM runtime AS file-dialogs
+COPY image/file-dialogs /src/file-dialogs
+COPY linux/share/Kvantum/Monet /src/file-dialogs/tests/Monet
+COPY image/download-source-rpm.py /src/file-dialogs/download-source-rpm.py
+RUN sh /src/file-dialogs/build.sh /out
+
 FROM runtime AS files-recovery
 COPY image/files-recovery /src/files-recovery
 COPY image/download-source-rpm.py /src/files-recovery/download-source-rpm.py
@@ -196,6 +202,8 @@ RUN --mount=type=bind,from=session,source=/out,target=/tmp/monet-session,ro \
     python3 /tmp/monet-session/bundle.py install /tmp/monet-session \
  && python3 /tmp/monet-session/mediakeys/guard.py install /tmp/monet-session/mediakeys
 
+RUN --mount=type=bind,from=file-dialogs,source=/out,target=/tmp/monet-file-dialogs,ro \
+    python3 /tmp/monet-file-dialogs/bundle.py install /tmp/monet-file-dialogs
 RUN --mount=type=bind,from=files-recovery,source=/out,target=/tmp/monet-files-recovery,ro \
     python3 /tmp/monet-files-recovery/bundle.py install /tmp/monet-files-recovery \
  && mkdir -p /usr/share/monet && touch /usr/share/monet/files-free-space-v1

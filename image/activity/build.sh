@@ -7,7 +7,7 @@ mkdir -p "$out"
 python3 "$here/bundle.py" capture "$out/runtime.json"
 dnf5 -y install --setopt=install_weak_deps=False \
     cmake gcc-c++ make tar xz python3 binutils extra-cmake-modules \
-    qt6-qtbase-devel qt6-qtdeclarative-devel kwayland-devel
+    qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel kwayland-devel wayland-devel
 testing=OFF
 if [ "${MONET_ACTIVITY_TESTING:-0}" = 1 ]; then
     testing=ON
@@ -26,7 +26,7 @@ if [ "$testing" = ON ]; then
     install -m 755 "$here/tests/run.sh" "$out/tests/run.sh"
 fi
 mkdir "$work/monet-activity"
-for name in CMakeLists.txt activity.cpp activity.h monitor.cpp monitor.h power.cpp power.h plugin.cpp qmldir build.sh bundle.py README.md LICENSE; do
+for name in CMakeLists.txt activity.cpp activity.h monitor.cpp monitor.h power.cpp power.h notch.cpp notch.h plugin.cpp qmldir build.sh bundle.py README.md LICENSE; do
     cp "$here/$name" "$work/monet-activity/"
 done
 mkdir "$work/monet-activity/tests"

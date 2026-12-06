@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(MonetFileDialogTests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
+find_package(KF6KIO REQUIRED)
+add_executable(file-dialog-test metadata-test.cpp)
+target_link_libraries(file-dialog-test Qt6::Widgets Qt6::Test KF6::KIOFileWidgets)

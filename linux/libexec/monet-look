@@ -798,6 +798,13 @@ kw_default dolphinrc General ShowToolTips false
 # Contents inspection remains an explicit right-click Open action.
 kw_default dolphinrc General BrowseThroughArchives false
 kw_default kiorc PreviewSettings MaximumRemoteSize 0
+# Open/import dialogs use KDirOperator, independently of Dolphin's icon size.
+# A 16px thumbnail is indistinguishable from an icon on this desktop. Keep
+# chosen zoom levels, but give untouched pickers useful image previews.
+kw_default kdeglobals "KFileDialog Settings" "Show Inline Previews" true
+kw_default kdeglobals "KFileDialog Settings" detailViewIconSize 48
+kw_default kdeglobals "KFileDialog Settings" iconViewIconSize 96
+kw_default kdeglobals "KFileDialog Settings" listViewIconSize 48
 # KDE adds our page to customized layouts itself; only order an untouched profile.
 kw_default systemmonitorrc General pageOrder monet-applications.page,monet-performance.page,monet-processes.page,monet-startup.page,monet-system.page,applications.page,processes.page,overview.page,history.page
 kw_default systemmonitorrc General startPage monet-applications.page

@@ -6,14 +6,15 @@ Item {
     id: root
     property var watches: Object.create(null)
     property string last: ""
-    function zen(w) {
-        return w && !w.deleted && [w.resourceClass,w.desktopFileName].some(value =>
-            ["app.zen_browser.zen","zen","zen-bin"].includes(String(value).toLowerCase().replace(/\.desktop$/,"")))
+    function supported(w) {
+        // The socket authenticates each client against its exact wl_surface.
+        // Include native Monet windows too, including editors hosted by Plasma.
+        return w && !w.deleted && w.normalWindow && !w.specialWindow
     }
     function rect(r) { return {x:r.x,y:r.y,width:r.width,height:r.height} }
     function changed() { if (!settle.running) settle.start() }
     function watch(w) {
-        if (!w || (!zen(w) && !w.dock)) return
+        if (!w || (!supported(w) && !w.dock)) return
         const id=String(w.internalId)
         if (!watches[id]) watches[id]=watcher.createObject(root,{window:w})
     }
@@ -22,7 +23,7 @@ Item {
         for (const w of Workspace.stackingOrder) {
             if (!w || w.deleted || !w.output) continue
             const screen=w.output.geometry,frame=w.frameGeometry
-            if (zen(w)) windows.push({id:String(w.internalId),pid:w.pid,rect:rect(w.clientGeometry),
+            if (supported(w)) windows.push({id:String(w.internalId),pid:w.pid,rect:rect(w.clientGeometry),
                 fullscreen:w.fullScreen,hidden:w.hidden||w.minimized,
                 current:w.onAllDesktops||w.desktops.includes(Workspace.currentDesktop)})
             if (w.dock && !w.hidden && !w.minimized && Math.abs(frame.y-screen.y)<1
