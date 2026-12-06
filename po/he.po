@@ -102,26 +102,26 @@ msgid_plural "%2 and %1 more"
 msgstr[0] "%2 ועוד 1"
 msgstr[1] "%2 ועוד %1"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:116
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:119
 msgid "%1 (%2)"
 msgstr "%1 (%2)"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:117
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:120
 msgid "Other processes from you"
 msgstr "התהליכים האחרים שלך"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:118
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:121
 msgid "Yours, outside your apps"
 msgstr "שלך, מחוץ לאפליקציות"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:130 linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/DeviceDetails.qml:64 linux/share/ksysguard/sensorfaces/org.monet.system/contents/ui/SystemDetails.qml:69
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:133 linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/DeviceDetails.qml:64 linux/share/ksysguard/sensorfaces/org.monet.system/contents/ui/SystemDetails.qml:69
 #: linux/share/monet/games/Apps.qml:194 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:269 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293
 #: linux/share/plasma/plasmoids/org.monet.system/contents/ui/ReadingStrip.qml:25 linux/share/plasma/plasmoids/org.monet.system/contents/ui/main.qml:51 linux/share/monet/utilities/actions.py:130
 #: linux/share/monet/utilities/actions.py:244 linux/share/monet/utilities/actions.py:262
 msgid "System"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:131
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:134
 msgid "Services and the kernel"
 msgstr "שירותים והליבה"
 
@@ -129,32 +129,36 @@ msgstr "שירותים והליבה"
 msgid "Other open apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:108 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1026 linux/libexec/monet-quick:9911
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1026 linux/libexec/monet-quick:9911
 #: linux/libexec/monet-files-tools:861
 msgid "Application"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:113
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:125
 msgid "Minimized"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:133
 msgid "Switch to"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:128
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:136
+msgid "Restores this minimized window."
+msgstr ""
+
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:147
 msgid "Close window"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:153
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:154
 msgid "Hide what's in %1"
 msgstr "הסתרת התוכן של %1"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:153
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:154
 msgid "Show what's in %1"
 msgstr "הצגת התוכן של %1"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:189
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:191
 msgid "Nothing busy right now."
 msgstr "שום דבר לא עמוס כרגע."
 
@@ -580,15 +584,15 @@ msgstr ""
 msgid "All startup apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:117 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:216
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:117 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:233
 msgid "Enabled"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:117 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:215
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:117 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:232
 msgid "Disabled"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:118 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:216 linux/share/monet/settings-app/SettingsWifi.qml:70
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:118 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:233 linux/share/monet/settings-app/SettingsWifi.qml:70
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:735 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:757 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:735
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:757 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:735 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:757
 #: linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:735 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:757 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:165
@@ -656,52 +660,56 @@ msgstr ""
 msgid "No startup apps here yet."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:193
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:210
 msgid "Managed desktop component"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:194
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:211
 msgid "Open automatically at sign-in"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:195
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:212
 msgid "Does not open at sign-in"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:196
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:213 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:246
 msgid "App missing or unavailable on this desktop"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:197
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:214
 msgid "Also follows the app's own startup preference"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:198
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:215
 msgid "Opens at sign-in"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:204
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:221
 msgid "Your startup settings"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:204
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:221
 msgid "System startup entry"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:214
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:231
 msgid "Managed"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:224
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:242
 msgid "Add to startup"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:224
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:242
 msgid "Disable"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:224
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:242
 msgid "Enable"
+msgstr ""
+
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:247
+msgid "Changes take effect next time you sign in."
 msgstr ""
 
 #: linux/share/ksysguard/sensorfaces/org.monet.system/contents/ui/SystemDetails.qml:23
@@ -853,27 +861,27 @@ msgid ""
 "Hardware identity is read on demand. Refresh after changing devices. Select text to copy it."
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:206 linux/share/monet/games/MonetWindow.qml:150 linux/share/monet/panel/WindowControls.qml:11
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:208 linux/share/monet/games/MonetWindow.qml:191 linux/share/monet/panel/WindowControls.qml:11
 msgid "Minimize"
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:225 linux/share/monet/games/MonetWindow.qml:160
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:227 linux/share/monet/games/MonetWindow.qml:201
 msgid "Restore"
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:225 linux/share/monet/games/MonetWindow.qml:160
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:227 linux/share/monet/games/MonetWindow.qml:201
 msgid "Maximize"
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:239 linux/share/monet/games/Games.qml:1138 linux/share/monet/games/Games.qml:1188
-#: linux/share/monet/games/Games.qml:1831 linux/share/monet/games/MonetWindow.qml:170 linux/share/monet/panel/WindowControls.qml:13
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:241 linux/share/monet/games/Games.qml:1138 linux/share/monet/games/Games.qml:1188
+#: linux/share/monet/games/Games.qml:1831 linux/share/monet/games/MonetWindow.qml:211 linux/share/monet/panel/WindowControls.qml:13
 #: linux/share/monet/store-app/Store.qml:1187 linux/share/monet/widgets/DayNotes.qml:188 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:135
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1366 linux/libexec/monet-leave:282
 #: linux/share/monet/utilities/ports.py:75 linux/share/monet/passwords/app_support_ui.py:42 crates/monet-usb/src/gui.rs:157
 msgid "Close"
 msgstr "סגירה"
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:260
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:262
 msgid "Window controls"
 msgstr ""
 
