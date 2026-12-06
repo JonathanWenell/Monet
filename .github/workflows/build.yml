@@ -33,9 +33,17 @@ jobs:
         run: |
           tools/configure-ci-apt.sh
           sudo apt-get update -q
-          sudo apt-get install -y -q cryptsetup-bin fdisk ntfs-3g dosfstools wimtools
+          sudo apt-get install -y -q cryptsetup-bin fdisk ntfs-3g dosfstools wimtools skopeo
       - name: Tests
         run: cargo test --workspace
+      - name: Publication interruption and retry on a private registry
+        run: python3 tests/fixtures/publication-registry.py --output target/publication-registry.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: publication-test-results
+          path: target/publication-registry.json
+          if-no-files-found: warn
       - name: Windows discovery and encrypted-drive retry at boot
         run: sudo unshare --mount --propagation private --fork sh -ec 'mount -t tmpfs tmpfs /run; python3 tests/fixtures/windows-boot-probe.py target/debug/monet'
       - name: Read-only boot cleanup in a private mount namespace

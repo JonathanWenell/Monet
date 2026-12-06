@@ -43,6 +43,8 @@ ColumnLayout {
             }
         }
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.accessInfo.reduced === true
             tone: look
             tappable: true
             title: i18n("Reduce motion")
@@ -55,6 +57,8 @@ ColumnLayout {
             }
         }
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.accessInfo.reader === true
             tone: look
             visible: typeof sheet.accessInfo.reader === "boolean"
             tappable: true
@@ -67,6 +71,8 @@ ColumnLayout {
             }
         }
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.accessInfo.zoom === true
             tone: look
             visible: typeof sheet.accessInfo.zoom === "boolean"
             tappable: true

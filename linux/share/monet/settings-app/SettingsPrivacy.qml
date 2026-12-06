@@ -75,6 +75,8 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.privacyInfo.remember !== false
             tone: look
             divider: false
             tappable: true

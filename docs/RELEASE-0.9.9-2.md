@@ -1,6 +1,6 @@
 # Monet 0.9.9-2 beta qualification and development
 
-Updated 6 December 2026. The current published release is
+Updated 7 December 2026. The current published release is
 [0.9.9-2 beta.9](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.9),
 from `d52fb5c18591361f29e798ea7df12e130cae0b14`.
 [Build 47691215007](https://github.com/JonathanWenell/Monet/actions/runs/47691215007)
@@ -25,6 +25,12 @@ checks passed within the scopes below. Bambu's own Restore behavior and duplicat
 Ctrl+P Preferences windows also reproduced with stock Breeze and remain documented
 application limits. NVIDIA has signed-image build coverage; its physical GPU
 behavior and the laptop matrix below remain unqualified.
+
+The subsequent [stable-readiness checks](STABLE-0.9.9-2.md) passed a direct signed
+0.9.9-1 → beta.9 upgrade, second boot and protected rollback to 0.9.9-1. Real Orca
+testing found two accessibility defects: Settings switch states and Startup focus
+after a save. Their source fixes passed native and disposable-desktop checks;
+they require a newly qualified image and are not in the published beta.9.
 
 The Task Manager, accessibility, recovery and dependency changes below are in
 beta.9. Later sections preserve the development record begun on 5 December from
@@ -143,7 +149,7 @@ in its own process with a disposable home and private session bus.
 
 | Requested area | Current source work | Remaining qualification or implementation |
 | --- | --- | --- |
-| Consistent updates | Beta.9 completed candidate staging, both installers, signature verification, public downloads, signed update and rollback | Interrupted registry publication recovery; repeat qualification for future candidates |
+| Consistent updates | Beta.9 completed candidate staging, both installers, signature verification, public downloads, direct stable upgrade and rollback; real private-registry interruption/retry checks passed | Repeat installed qualification for the new accessibility candidate and verify final stable delivery |
 | First boot | Beta.9 fresh-install walkthrough, apps/Files/Settings and lock/unlock passed; Steam default disabled | Repeat on future candidates and physical hardware |
 | Smoothness and laptops | Opt-in Spotify frame/input timing report; existing adaptive effects retained | Matched laptop traces; native notch/window-switch timing; sleep, wireless, displays and battery matrix below |
 | App permissions | Folder grants with read-only/read-write/removal; combined audio access; confirmation and accessible labels; installed permission and reboot/update/rollback preservation checks | Named/system installations and portal-specific permission controls |

@@ -103,6 +103,8 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.backup.versions !== false
             tone: look
             divider: false
             tappable: true

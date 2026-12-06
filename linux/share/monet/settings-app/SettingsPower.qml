@@ -86,6 +86,8 @@ ColumnLayout {
         }
         // Battery care, where the battery can do it (ThinkPads and many others): it stops at 80%.
         SettingsControls.SettingRow {
+            checkable: sheet.batteryCare.supported === true
+            checked: sheet.batteryCare.limit <= 80
             tone: look
             visible: sheet.batteryCare.supported === true || sheet.currentAnchor === "battery-limit"
             tappable: sheet.batteryCare.supported === true

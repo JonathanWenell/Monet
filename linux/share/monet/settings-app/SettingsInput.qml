@@ -57,6 +57,8 @@ ColumnLayout {
                     ].filter(s => pointerKind.settings[s[0]] !== undefined &&
                         !(s[0] === "tap" && Array.isArray(sheet.inputInfo.touchpads)))
                     SettingsControls.SettingRow {
+                        checkable: true
+                        checked: pointerKind.settings[pointerRow.modelData[0]] === true
                         id: pointerRow
                         required property var modelData
                         required property int index

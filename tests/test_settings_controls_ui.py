@@ -8,7 +8,7 @@ from tests.settings_support import select_settings_page, visual_item
 
 if feedback.QT:
     from PySide6.QtCore import QObject, Qt
-    from PySide6.QtGui import QAccessible, QWindow
+    from PySide6.QtGui import QAccessible, QAccessibleActionInterface, QWindow
     from PySide6.QtQml import QQmlEngine, QQmlExpression
     from PySide6.QtTest import QTest
     from shiboken6 import isValid
@@ -64,6 +64,42 @@ class SettingsControls(unittest.TestCase):
 
     def answer(self, ticket, result, code=0):
         self.helper.done.emit(ticket, json.dumps(result), code, '')
+
+    def test_accessibility_toggles_expose_one_named_checkbox_and_live_state(self):
+        select_settings_page(self.window, 'accessibility')
+        self.window.setProperty('accessInfo', dict(reduced=False, reader=False, zoom=False))
+        QTest.qWait(30)
+
+        def find(item, title):
+            if item.property('title') == title and item.property('tappable') is not None:
+                return item
+            for child in item.childItems():
+                found = find(child, title)
+                if found is not None:
+                    return found
+
+        for title, command in [('Reduce motion', 'access-motion'), ('Screen reader', 'access-reader'),
+                               ('Magnifier', 'access-zoom')]:
+            with self.subTest(control=title):
+                row = find(self.window.contentItem(), title)
+                self.assertIsNotNone(row)
+                face = QAccessible.queryAccessibleInterface(row)
+                self.assertEqual(face.role(), QAccessible.CheckBox)
+                self.assertEqual(face.text(QAccessible.Name), title)
+                self.assertTrue(face.state().checkable)
+                self.assertFalse(face.state().checked)
+                # The visual switch must not add an unnamed second checkbox.
+                self.assertEqual(face.childCount(), 0)
+                row.forceActiveFocus()
+                QTest.keyClick(self.window, Qt.Key_Space)
+                self.assertTrue(face.state().checked)
+                self.assertEqual(self.helper.commands[-1][1], command)
+                self.assertEqual(self.helper.commands[-1][-1], 'reduced' if command == 'access-motion' else 'on')
+                action = face.actionInterface()
+                self.assertIn(QAccessibleActionInterface.toggleAction(), action.actionNames())
+                action.doAction(QAccessibleActionInterface.toggleAction())
+                self.wait_for(lambda: not face.state().checked)
+                self.assertEqual(self.helper.commands[-1][-1], 'normal' if command == 'access-motion' else 'off')
 
     def test_unchanged_status_refresh_preserves_keyboard_focus(self):
         profile = dict(id='11111111-1111-1111-1111-111111111111', name='Work VPN', connected=False)

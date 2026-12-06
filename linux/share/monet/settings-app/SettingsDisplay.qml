@@ -74,6 +74,8 @@ ColumnLayout {
             onMoved: value => sheet.queue("brightness", value)
         }
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.info.night === true
             tone: look
             divider: brightnessRows.count > 0 || defaultBrightness.visible
             tappable: true
@@ -196,6 +198,8 @@ ColumnLayout {
             required property var modelData
             tone: look
             SettingsControls.SettingRow {
+                checkable: true
+                checked: screenCard.modelData.hdr === true
                 tone: look
                 divider: false
                 visible: screenCard.modelData.hdr !== null
@@ -209,6 +213,8 @@ ColumnLayout {
                 }
             }
             SettingsControls.SettingRow {
+                checkable: true
+                checked: screenCard.modelData.vrr === true
                 tone: look
                 divider: screenCard.modelData.hdr !== null
                 visible: screenCard.modelData.vrr !== null

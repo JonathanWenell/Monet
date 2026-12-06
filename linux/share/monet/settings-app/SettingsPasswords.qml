@@ -24,6 +24,8 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.walletInfo.appOffers === true
             objectName: "appLoginOffersRow"
             tone: look
             divider: false

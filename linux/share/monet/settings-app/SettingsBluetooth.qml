@@ -44,6 +44,8 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            checkable: typeof sheet.info.bluetooth === "boolean"
+            checked: sheet.info.bluetooth === true
             tone: look
             divider: false
             tappable: typeof sheet.info.bluetooth === "boolean"

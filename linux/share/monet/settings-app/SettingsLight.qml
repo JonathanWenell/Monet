@@ -245,6 +245,8 @@ ColumnLayout {
                 ["titles", i18n("Title bars appear when you point at the top"), i18n("Windows go without a title bar until you move the pointer to the top of one. Then it slides down, with the buttons. Off, every window keeps its glass title bar")]
             ]
             SettingsControls.SettingRow {
+                checkable: true
+                checked: sheet.prefs[modelData[0]] !== false
                 tone: look
                 divider: index > 0
                 tappable: true

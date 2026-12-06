@@ -246,6 +246,8 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.guestInfo.on === true
             tone: look
             divider: false
             tappable: !sheet.guestBusy

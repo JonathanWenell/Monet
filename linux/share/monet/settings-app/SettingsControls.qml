@@ -352,8 +352,9 @@ QtObject {
             color: "#FFFFFF"
             Behavior on x { NumberAnimation { duration: Math.round(220 * toggle.tone.speed); easing.type: Easing.Bezier; easing.bezierCurve: [0.2, 0.9, 0.25, 1.2, 1, 1] } }
         }
-        Accessible.role: Accessible.CheckBox
-        Accessible.checked: active
+        // The enclosing SettingRow owns the name, state, keyboard and toggle
+        // action. This switch is only its visual indicator.
+        Accessible.ignored: true
     }
 
     component Check: Rectangle {

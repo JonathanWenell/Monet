@@ -98,6 +98,8 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            checkable: typeof sheet.info.wifi === "boolean"
+            checked: sheet.info.wifi === true
             tone: look
             divider: false
             tappable: typeof sheet.info.wifi === "boolean"
@@ -253,6 +255,8 @@ ColumnLayout {
         tone: look
         visible: sheet.hotspot.on === true || sheet.hotspot.possible === true
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.hotspot.on === true
             tone: look
             divider: false
             tappable: sheet.hotspotState !== "starting"

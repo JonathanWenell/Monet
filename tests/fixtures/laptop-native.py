@@ -582,6 +582,7 @@ def files():
 
 def startup(large=False):
     import json
+    import shlex
     os.environ["QT_QUICK_BACKEND"] = "software"
     os.environ["QT_QUICK_CONTROLS_STYLE"] = "Basic"
     os.environ.pop("QT_QPA_PLATFORMTHEME", None)
@@ -631,19 +632,35 @@ def startup(large=False):
         for _ in range(200):
             if predicate(): return
             QTest.qWait(20)
-        raise AssertionError(view.property('problem'))
+        focused = window.activeFocusItem()
+        raise AssertionError((view.property('problem'), view.property('pendingFocusId'),
+                              focused.objectName() if focused is not None else None,
+                              view.property('filtered').toVariant()))
     wait(lambda: view.property('loaded') and not view.property('busy'))
     assert not view.property('problem'), view.property('problem')
     toggle = find('startupToggle-0'); assert toggle is not None
     toggle.forceActiveFocus(); QTest.keyClick(window, Qt.Key_Return)
     wait(lambda: 'Hidden=true' in entry.read_text() and not view.property('busy'))
     assert 'next time you sign in' in view.property('message')
+    wait(lambda: window.activeFocusItem() is not None and window.activeFocusItem().objectName().startswith('startupToggle-'))
+    assert QAccessible.queryAccessibleInterface(window.activeFocusItem()).text(QAccessible.Name) == 'Enable · Example'
     QMetaObject.invokeMethod(find('startupAdd'), 'clicked')
     wait(lambda: not view.property('busy'))
     assert view.property('adding')
     QMetaObject.invokeMethod(find('startupToggle-0'), 'clicked')
     wait(lambda: (folder/second.name).exists() and not view.property('busy'))
     assert not view.property('adding')
+    # Enabling the disabled app reorders the model. Focus follows the app ID,
+    # including after a second keyboard activation returns it to disabled.
+    find('startupToggle-1').forceActiveFocus()
+    QTest.keyClick(window, Qt.Key_Space)
+    wait(lambda: 'Hidden=false' in entry.read_text() and not view.property('busy'))
+    wait(lambda: window.activeFocusItem() is not None and window.activeFocusItem().objectName() == 'startupToggle-0')
+    assert QAccessible.queryAccessibleInterface(window.activeFocusItem()).text(QAccessible.Name) == 'Disable · Example'
+    QTest.keyClick(window, Qt.Key_Space)
+    wait(lambda: 'Hidden=true' in entry.read_text() and not view.property('busy'))
+    wait(lambda: window.activeFocusItem() is not None and window.activeFocusItem().objectName() == 'startupToggle-1')
+    assert QAccessible.queryAccessibleInterface(window.activeFocusItem()).text(QAccessible.Name) == 'Enable · Example'
     (folder/'conditional.desktop').write_text(desktop.replace('Example', 'Conditional')
         + 'Hidden=true\nX-KDE-autostart-condition=example,General,AutoStart,true\n')
     (folder/'missing.desktop').write_text(desktop.replace('Example', 'Missing') + 'TryExec=/nonexistent/startup-fixture\n')
@@ -700,6 +717,17 @@ def startup(large=False):
     for index in range(count - 1):
         QTest.keyClick(window, Qt.Key_Backtab); QTest.qWait(20)
     assert window.activeFocusItem().objectName() == 'startupToggle-0'
+    # A slow save must not take focus back after the user moves to search.
+    delayed = CONFIG / 'delayed-startup'
+    delayed.write_text('#!/bin/sh\nsleep 0.3\nexec ' + shlex.quote(str(ROOT / 'linux/libexec/monet-startup')) + ' "$@"\n')
+    delayed.chmod(0o700)
+    view.setProperty('helper', str(delayed))
+    QTest.keyClick(window, Qt.Key_Return)
+    assert view.property('busy')
+    find('startupSearch').forceActiveFocus()
+    wait(lambda: not view.property('busy'))
+    QTest.qWait(30)
+    assert window.activeFocusItem().objectName() == 'startupSearch'
     view.setProperty('helper', '/nonexistent/monet-startup')
     QMetaObject.invokeMethod(find('startupRefresh'), 'clicked')
     wait(lambda: not view.property('busy'))

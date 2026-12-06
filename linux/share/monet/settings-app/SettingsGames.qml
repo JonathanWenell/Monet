@@ -35,6 +35,8 @@ ColumnLayout {
         tone: look
         visible: (sheet.gameInfo.functionKeys || {}).supported === true
         SettingsControls.SettingRow {
+            checkable: true
+            checked: (sheet.gameInfo.functionKeys || {}).ready === true && (sheet.gameInfo.functionKeys || {}).enabled === true
             objectName: "gameFunctionKeysSetting"
             tone: look
             divider: false
@@ -100,6 +102,8 @@ ColumnLayout {
         tone: look
         visible: typeof sheet.gameInfo.overlay === "boolean" || typeof sheet.gameInfo.replay === "boolean"
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.gameInfo.overlay === true
             tone: look
             divider: false
             visible: typeof sheet.gameInfo.overlay === "boolean"
@@ -114,6 +118,8 @@ ColumnLayout {
         }
         // As Xbox Game Bar has it: the last 30 seconds, kept to save.
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.gameInfo.replay === true
             tone: look
             divider: typeof sheet.gameInfo.overlay === "boolean"
             visible: typeof sheet.gameInfo.replay === "boolean"

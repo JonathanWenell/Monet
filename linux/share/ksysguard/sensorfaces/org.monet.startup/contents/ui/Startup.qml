@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
+import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasma5support as P5Support
 import "../../../org.monet.performance/contents/ui" as Performance
@@ -16,6 +17,7 @@ ColumnLayout {
     property string problem: ""
     property string message: ""
     property int serial: 0
+    property string pendingFocusId: ""
     readonly property bool dark: Kirigami.Theme.backgroundColor.hslLightness < 0.5
     readonly property color ink: dark ? "#F1EEE8" : "#1C1B19"
     readonly property color lily: dark ? "#62B6A6" : "#357F72"
@@ -43,10 +45,20 @@ ColumnLayout {
         reader.connectSource("'" + helper.replace(/'/g, "'\\''") + "' " + args + " # startup-" + (++serial))
     }
     function refresh() { request(adding ? "available" : "list") }
-    function change(item) {
+    function change(item, keyboardFocus) {
         // Only opaque IDs and revision hashes cross the executable engine.
         if (!/^(?:[0-9a-f]{2}){1,512}$/.test(item.id) || !/^[0-9a-f]{64}$/.test(item.token)) return
+        if (busy) return
+        pendingFocusId = keyboardFocus ? item.id : ""
         request((adding ? "add " : "set ") + item.id + " " + item.token + (adding ? "" : item.enabled ? " off" : " on"))
+    }
+    function listHasFocus() {
+        let item = startup.Window.window ? startup.Window.window.activeFocusItem : null
+        while (item) {
+            if (item === list) return true
+            item = item.parent
+        }
+        return false
     }
     Component.onCompleted: if (activity.active) refresh()
     Connections {
@@ -59,6 +71,10 @@ ColumnLayout {
         connectedSources: []
         onNewData: (source, data) => {
             disconnectSource(source)
+            // A saved entry may move when enabled apps are sorted first. Keep
+            // keyboard focus on its identity, unless the user moved elsewhere.
+            const focusId = activity.active && startup.listHasFocus() ? startup.pendingFocusId : ""
+            startup.pendingFocusId = ""
             startup.busy = false
             try {
                 const result = JSON.parse(data.stdout)
@@ -75,6 +91,12 @@ ColumnLayout {
             } catch (_) {
                 startup.problem = i18nd("monet", "Startup apps could not be read or saved. An app may have changed its entry. Refresh and try again.")
             }
+            if (focusId) Qt.callLater(() => {
+                if (!activity.active) return
+                const index = startup.filtered.findIndex(item => item.id === focusId && item.available && !item.managed)
+                if (index >= 0) list.focusEntry(index, 1)
+                else search.forceActiveFocus(Qt.TabFocusReason)
+            })
         }
     }
     component Action: QQC2.Button {
@@ -250,7 +272,11 @@ ColumnLayout {
                             Keys.onBacktabPressed: event => { event.accepted = list.focusEntry(row.index - 1, -1) }
                             Keys.onDownPressed: event => { event.accepted = list.focusEntry(row.index + 1, 1) }
                             Keys.onUpPressed: event => { event.accepted = list.focusEntry(row.index - 1, -1) }
-                            onClicked: { list.currentIndex = row.index; startup.change(row.modelData) }
+                            onClicked: {
+                                const keyboardFocus = activeFocus
+                                list.currentIndex = row.index
+                                startup.change(row.modelData, keyboardFocus)
+                            }
                         }
                     }
                 }

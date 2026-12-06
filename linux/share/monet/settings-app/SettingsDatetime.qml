@@ -62,6 +62,8 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            checkable: typeof sheet.clock.ntp === "boolean"
+            checked: sheet.clock.ntp === true
             tone: look
             divider: false
             tappable: typeof sheet.clock.ntp === "boolean"
@@ -75,6 +77,8 @@ ColumnLayout {
             }
         }
         SettingsControls.SettingRow {
+            checkable: true
+            checked: clockRow.on24
             id: clockRow
             readonly property bool on24: sheet.hours24(sheet.timeLocale())
             tone: look

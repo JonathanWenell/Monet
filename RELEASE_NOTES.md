@@ -2,6 +2,14 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 
 **Start here: [Install Monet](https://github.com/JonathanWenell/Monet/blob/HEAD/docs/INSTALL.md)**
 
+### In development after beta.9
+
+- **Hear Settings switch states.** Settings exposes each switch as one named checkbox, including its current on/off state, instead of a button and an unnamed visual checkbox.
+- **Keep your place in Startup.** Enabling or disabling an app keeps keyboard focus on that same app as the list reorders. A save does not take focus back after you move to search.
+- **Exercise interrupted publication.** CI now tests real image-manifest transfers against a private registry, including a failure between the two update channels and a retry that leaves completed work intact.
+
+These changes require a newly qualified image. They are not included in the published beta.9.
+
 ### New in 0.9.9-2 beta.9 — published 6 December 2026
 
 - **Clearer Task Manager searches.** Aggregate System and Other groups disappear while filtering applications and return when the search is cleared.

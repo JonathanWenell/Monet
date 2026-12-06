@@ -326,6 +326,8 @@ ColumnLayout {
         tone: look
         visible: !windowsColumn.noWindows
         SettingsControls.SettingRow {
+            checkable: true
+            checked: sheet.ready.on === true
             tone: look
             divider: false
             tappable: true
