@@ -1,26 +1,37 @@
 # Monet 0.9.9-2 beta qualification and development
 
 Updated 6 December 2026. The current published release is
-[0.9.9-2 beta.8](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.8),
-from `f9370ca9f77395c3185c4b035c42090e8476ae03`.
-[Build 47658442133](https://github.com/JonathanWenell/Monet/actions/runs/47658442133)
-prepared both variants and installers; [publication 47677052857](https://github.com/JonathanWenell/Monet/actions/runs/47677052857)
+[0.9.9-2 beta.9](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.9),
+from `d52fb5c18591361f29e798ea7df12e130cae0b14`.
+[Build 47691215007](https://github.com/JonathanWenell/Monet/actions/runs/47691215007)
+prepared both signed graphics variants and installers;
+[publication 47709124294](https://github.com/JonathanWenell/Monet/actions/runs/47709124294)
 published the checked downloads and advanced only the beta channels.
-The release's `qualification.json` is the immutable image qualification record.
+All seven public release assets answered without authentication, their recorded
+SHA-256 values matched, and both stable image channels remained unchanged.
+The release's immutable `qualification.json` has SHA-256
+`6e877c1b9736096c29916eee648570b5167835367c5dcd05fe9ca522c3a14c2c`.
 
-Beta.8 passed 3,344 desktop checks (19 expected skips), nine isolated device-service
-checks and 151 Rust tests. Installed-image checks covered first boot, app launches,
-Files, Settings, lock/unlock, actual Zen, Discord and Bambu Studio, and a signed
-beta.6 → beta.8 update, second boot and rollback with data preservation, Secure
-Boot and SELinux enforcing. Bambu's own Restore behavior and duplicate Preferences
-windows also reproduced with stock Breeze and remain documented application limits.
+Beta.9 completed 3,350 desktop checks (19 expected environment/opt-in skips),
+nine isolated device-service checks, 151 Rust tests, 85 JavaScript checks and
+11 browser form checks. The complete Electron dependency audit reported zero
+vulnerabilities. Fresh Setup installation, Terminal, the app menu, Files,
+Settings and lock/unlock passed; installer and desktop screenshots were reviewed.
 
-The next-beta work below is newer than beta.8 and is **not yet published**.
-The remainder preserves the development record begun on 5 December from
-`536c9b2d`, on branch `codex/0.9.9-2-beta`; historical local-preview results are
-distinct from the published image checks above.
+The exact signed AMD/Intel image completed a beta.8 → beta.9 update, a second
+boot and rollback to beta.8 with data preservation, Secure Boot enabled and
+SELinux enforcing. Actual Zen, Discord, Settings, Task Manager and Bambu Studio
+checks passed within the scopes below. Bambu's own Restore behavior and duplicate
+Ctrl+P Preferences windows also reproduced with stock Breeze and remain documented
+application limits. NVIDIA has signed-image build coverage; its physical GPU
+behavior and the laptop matrix below remain unqualified.
 
-## Next beta: Task Manager, accessibility and recovery
+The Task Manager, accessibility, recovery and dependency changes below are in
+beta.9. Later sections preserve the development record begun on 5 December from
+`536c9b2d`, on branch `codex/0.9.9-2-beta`; historical local-preview results and
+their then-outstanding work are distinct from this published image qualification.
+
+## Beta.9: Task Manager, accessibility and recovery
 
 Application searches hide aggregate System and Other rows while keeping resource
 accounting intact. Clearing the search restores those groups. The group expanders
@@ -53,7 +64,7 @@ alerts fixed, leaving zero open alerts; no alerts were dismissed. The backport
 keeps VERSION at the already-published 0.9.9-1 and does not publish an OS release.
 The SDK does not require the removed abstract-socket or Unix-file-descriptor support.
 
-Source `0c35e9d1f7b9f72f73231d3619934bc4952ce57d` passed
+Before the image build, source `0c35e9d1f7b9f72f73231d3619934bc4952ce57d` passed
 [Build 47684500043](https://github.com/JonathanWenell/Monet/actions/runs/47684500043)
 with a freshly built native desktop test runtime:
 
@@ -64,22 +75,63 @@ with a freshly built native desktop test runtime:
 - A complete Electron SDK audit reporting zero vulnerabilities, retained with
   the desktop and service results in the run's `desktop-test-results` artifact.
 
-Separate local qualification passed eight real Wayland window-list checks,
+Separate source qualification passed eight real Wayland window-list checks,
 normal and doubled-font Startup navigation, Settings and desktop accessibility
-fixtures, and the real full-disk/interrupted-worker recovery cases. A disposable
-KVM guest passed all 22 native/Flatpak Electron scenarios plus the HTTP app-restore
-failure, cancellation and retry sequence, with Secure Boot enabled and SELinux
-enforcing. All three restored fixture apps launched after retry. The Wayland
-window-list fixture uses a Bambu identity; the actual Bambu application checks
-belong to the published beta.8 qualification above.
+fixtures, and the real full-disk/interrupted-worker recovery cases. Those local
+receipts remain under `target/beta0992-next/`. Initial reused-runtime fixture
+failures and their passing reruns are retained; the fresh CI build passed without
+those runtime replacements.
 
-Detailed local receipts are under `target/beta0992-next/`. The initial reused
-local runtime needed current-launcher-wrapper and SANE reruns; its raw failure
-record is preserved alongside those passing reruns. The fresh CI run above
-passed without those replacements. These are source and integration checks:
-the next OS image still needs its own build, install/update/rollback qualification,
-and the physical laptop checks below remain open. No new beta was published by
-this work.
+The new image was then qualified independently in a disposable KVM guest. All
+evidence below is under `target/beta0992-beta9/`, bound to the exact beta.9 source
+and AMD/Intel image. The test guest used installed production modules under
+`/usr/share`; 61 installed source files were checked, with no account-local
+preview shadows. The native bundles and their source/ABI seals also matched.
+
+- `upgrade/vm/candidate-ui-regressions.json`: five installed Task Manager checks
+  passed without skips, covering search groups, keyboard and accessibility
+  activation, long lists and doubled system-font Startup navigation.
+- `upgrade/vm/candidate-recovery-regressions.json`: 12 installed checks passed
+  without skips, including a real killed worker and real destination ENOSPC in a
+  private tmpfs. Current and completed files survived, staging files were cleaned
+  up and retry did not duplicate completed work.
+- `upgrade/vm/installed-flatpak-checks.json`: actual network isolation,
+  read-only/writable folder access, revocation and override preservation passed.
+  The loopback HTTP app repository exercised missing refs, offline access,
+  stalled-download cancellation and persisted retry; all three fixture apps
+  launched after recovery.
+- `upgrade/vm/candidate-electron-regressions.json`: all 22 native and actual
+  Flatpak Electron scenarios passed against the installed SDK's default transport.
+  Two local harness attempts exposed a missing fixture import and executable/HOME
+  setup errors. Their raw failures are retained; the corrected harness passed
+  against the unchanged production image. This is SDK integration coverage, not
+  a complete desktop screen-reader qualification.
+- `final-installed-ui-result.json`: actual Bambu Studio 2.9.2.62 AppImage controls,
+  dialog controls, a 20 mm model import and 100-layer slice, Startup icon/toggle,
+  Task Manager controls and one-click Downloads navigation passed. Five actual
+  minimize-and-Switch-to cycles restored the same Bambu window. Search hid the
+  aggregate groups and closing Bambu removed its row.
+- `upgrade/vm/installed-zen/result.json`, `upgrade/vm/installed-settings.json` and
+  `upgrade/vm/installed-discord.json`: actual controls worked on both sides of the notch
+  with full-height windows. Zen also passed cold-start geometry, compact hover,
+  address-entry and temporary notch-hide checks. Installed native Files and
+  import dialogs passed metadata, default-view and thumbnail checks.
+- `upgrade/vm/roundtrip.json`: signed beta.8 → beta.9 → beta.8 passed. Rollback
+  used the installed Settings helper and its observed authorization prompt,
+  cleared a pending deployment and remained idempotent on a repeated request.
+  Documents, Flatpak permissions, layouts, restored files, preferences, printer
+  and VPN fixtures, bookmarks and the Startup entry/icon survived both candidate
+  boots and rollback. No failed units were reported; the guest was shut down.
+- `ci/setup-screens/desktop-tour.json`, `installer-visual-review.json` and
+  `published-beta.json`: the separate fresh-install walkthrough and reviewed
+  screenshots passed, followed by public download and channel verification.
+
+Both image signatures were independently verified before publication. AMD/Intel:
+`sha256:13024978fb55d9ab515f1ece708be65b7ded361bd880b8f205a67c075faa1fa5`.
+NVIDIA: `sha256:12e47b09b4220abcb49a118975d701506f3ee1a52c5778392875244ff6ac4024`.
+Previous published qualification receipts remain unchanged. Physical laptop,
+printer/scanner, broader assistive-technology and additional Bambu packaging tests
+remain open; the VM results do not certify them.
 
 ## Project map and scope
 
@@ -91,13 +143,13 @@ in its own process with a disposable home and private session bus.
 
 | Requested area | Current source work | Remaining qualification or implementation |
 | --- | --- | --- |
-| Consistent updates | Beta.8 completed candidate staging, both installers, signature verification, download checks, signed update and rollback | Repeat image qualification for the next candidate; interrupted registry publication recovery |
-| First boot | Beta.8 fresh-install walkthrough, apps/Files/Settings and lock/unlock passed; Steam default disabled | Repeat on the next candidate image |
+| Consistent updates | Beta.9 completed candidate staging, both installers, signature verification, public downloads, signed update and rollback | Interrupted registry publication recovery; repeat qualification for future candidates |
+| First boot | Beta.9 fresh-install walkthrough, apps/Files/Settings and lock/unlock passed; Steam default disabled | Repeat on future candidates and physical hardware |
 | Smoothness and laptops | Opt-in Spotify frame/input timing report; existing adaptive effects retained | Matched laptop traces; native notch/window-switch timing; sleep, wireless, displays and battery matrix below |
-| App permissions | Folder grants with read-only/read-write/removal; combined audio access; confirmation and accessible labels | Named/system installations, sign-in and OS-update persistence; portal-specific permission controls |
-| Restore apps | Beta.8 installed-image restore fixture passed; new failure tests cover interrupted writes, full destinations and HTTP repository failures | Qualify the next image and additional system-source authentication flows |
+| App permissions | Folder grants with read-only/read-write/removal; combined audio access; confirmation and accessible labels; installed permission and reboot/update/rollback preservation checks | Named/system installations and portal-specific permission controls |
+| Restore apps | Beta.9 installed restore/retry, interrupted-worker, full-destination and HTTP repository failure checks passed | Additional system-source authentication flows |
 | Utilities and accessibility | Multipage feeder PDFs, device-reported source/duplex controls, bounded atomic output; keyboard, named controls and large-text checks | Flatbed add-page/reorder workflow; physical feeder/duplex hardware and broader assistive-technology qualification |
-| Desktop consistency | Beta.8 installed session checks passed for Files, Settings, Zen, Discord and actual Bambu; next-beta Task Manager keyboard/search fixes described above | Next-image session; additional Bambu packaging and hardware variants |
+| Desktop consistency | Beta.9 installed checks passed for Files, Settings, Zen, Discord, actual Bambu and Task Manager keyboard/search/Startup behavior | Additional Bambu packaging and hardware variants |
 
 ## Files, Task Manager and window controls
 

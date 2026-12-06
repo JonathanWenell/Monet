@@ -1,5 +1,30 @@
 # Testing Monet on real hardware
 
+## 0.9.9-2 beta.9 qualification — 6 December 2026
+
+[Beta.9](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.9)
+is published from `d52fb5c18591361f29e798ea7df12e130cae0b14`. Both signed image
+builds, installers and the fresh Setup desktop walkthrough passed. The AMD/Intel
+image completed beta.8 → beta.9, a second boot and rollback to beta.8 in a
+disposable KVM guest with Secure Boot enabled, SELinux enforcing and saved data
+intact. The production Settings rollback helper and authorization prompt were
+exercised, including removal of a pending deployment and repeated rollback.
+
+The required desktop suite completed 3,350 checks with 19 expected skips and no
+failed modules. Installed-image checks covered Task Manager keyboard/search and
+doubled-font behavior, killed-worker/full-destination recovery, real Flatpak
+permissions and app restore/retry, and all 22 native/Flatpak Electron scenarios.
+Actual Zen, Discord, Settings and Bambu Studio were tested; Bambu imported and
+sliced a local model. Public downloads and both beta channels were verified,
+with stable channels unchanged.
+
+The [full qualification record](RELEASE-0.9.9-2.md) identifies source, image
+digests, workflows, receipts and known Bambu limits. Raw evidence is retained in
+`target/beta0992-beta9/`; earlier published receipts are unchanged. VM coverage
+does not certify physical NVIDIA GPUs, printers/scanners, laptop battery,
+sleep/wake, wireless reconnection, mixed monitors or a complete screen-reader
+session. The historical entries below retain their original scope.
+
 ## Update and rollback consistency — 4 December 2026
 
 Regression coverage now includes a single shared deployment read, stale reads

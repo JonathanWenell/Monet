@@ -2,14 +2,14 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 
 **Start here: [Install Monet](https://github.com/JonathanWenell/Monet/blob/HEAD/docs/INSTALL.md)**
 
-### Next beta — in preparation after 0.9.9-2 beta.8
+### New in 0.9.9-2 beta.9 — published 6 December 2026
 
 - **Clearer Task Manager searches.** Aggregate System and Other groups disappear while filtering applications and return when the search is cleared.
 - **Reach long lists by keyboard.** Applications and Startup keep focused actions visible as Tab, Shift+Tab and arrow keys move through entries. Process groups also support keypad Enter, and window/startup actions provide more useful accessibility descriptions.
 - **Test recovery when things go wrong.** New checks exercise a killed restore worker, a full destination, offline app sources, cancelled downloads and retry without replacing current files or duplicating completed work.
 - **Remove vulnerable SDK dependencies.** The Electron integration drops its obsolete optional native dependency chain. CI now audits the complete dependency graph, including optional packages.
 
-These changes are not in the published beta.8. See the [qualification record](docs/RELEASE-0.9.9-2.md) for test scope and remaining image/hardware checks.
+[Beta.9 is available for testing](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.9). Fresh installation, the signed beta.8 → beta.9 update, a second boot and rollback passed with saved data intact. Both beta channels now offer the tested images; stable channels are unchanged. See the [qualification record](docs/RELEASE-0.9.9-2.md) for actual-app coverage and remaining hardware checks.
 
 ### New in 0.9.9-2: Reliability and everyday consistency
 
