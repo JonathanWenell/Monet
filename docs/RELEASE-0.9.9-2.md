@@ -46,12 +46,40 @@ transport removes the optional native `usocket` build chain responsible for the
 29 open dependency alerts observed during this review. A fresh complete lockfile
 audit reports zero vulnerabilities, down from 11 affected npm packages, including
 three critical packages. CI audits the full graph, including optional packages,
-and fails on any reported vulnerability. GitHub alerts on the default branch
-remain open until the fix lands there and GitHub rescans it; no alerts were dismissed.
+and fails on any reported vulnerability. The dependency-only fix also landed on
+`main` through [PR #1](https://github.com/JonathanWenell/Monet/pull/1), merge
+`c8265e1a35047efec912e68c19ae83c1cffdab76`. GitHub's rescan marked all 29
+alerts fixed, leaving zero open alerts; no alerts were dismissed. The backport
+keeps VERSION at the already-published 0.9.9-1 and does not publish an OS release.
 The SDK does not require the removed abstract-socket or Unix-file-descriptor support.
 
-Detailed local receipts are under `target/beta0992-next/`. These checks do not
-certify physical laptop behavior or replace qualification of the next OS image.
+Source `0c35e9d1f7b9f72f73231d3619934bc4952ce57d` passed
+[Build 47684500043](https://github.com/JonathanWenell/Monet/actions/runs/47684500043)
+with a freshly built native desktop test runtime:
+
+- 3,350 desktop checks, with 19 expected environment/opt-in skips and no failed
+  modules; 85 JavaScript checks and 11 browser form checks.
+- Nine isolated restore, VPN, printing and scanning checks; 151 Rust tests;
+  Linux and Windows builds, lint, script and translation-catalog checks.
+- A complete Electron SDK audit reporting zero vulnerabilities, retained with
+  the desktop and service results in the run's `desktop-test-results` artifact.
+
+Separate local qualification passed eight real Wayland window-list checks,
+normal and doubled-font Startup navigation, Settings and desktop accessibility
+fixtures, and the real full-disk/interrupted-worker recovery cases. A disposable
+KVM guest passed all 22 native/Flatpak Electron scenarios plus the HTTP app-restore
+failure, cancellation and retry sequence, with Secure Boot enabled and SELinux
+enforcing. All three restored fixture apps launched after retry. The Wayland
+window-list fixture uses a Bambu identity; the actual Bambu application checks
+belong to the published beta.8 qualification above.
+
+Detailed local receipts are under `target/beta0992-next/`. The initial reused
+local runtime needed current-launcher-wrapper and SANE reruns; its raw failure
+record is preserved alongside those passing reruns. The fresh CI run above
+passed without those replacements. These are source and integration checks:
+the next OS image still needs its own build, install/update/rollback qualification,
+and the physical laptop checks below remain open. No new beta was published by
+this work.
 
 ## Project map and scope
 

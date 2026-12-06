@@ -2096,6 +2096,17 @@ startup fixture repeats its operations with a doubled system font. This is
 targeted keyboard/accessibility coverage, not certification of every screen-reader
 workflow or every combination of display scale and text size.
 
+The 6 December 2026 next-beta source qualification at
+`0c35e9d1f7b9f72f73231d3619934bc4952ce57d` passed a fresh
+[CI run](https://github.com/JonathanWenell/Monet/actions/runs/47684500043):
+3,350 desktop checks with 19 expected skips, nine isolated service checks,
+85 JavaScript checks, 11 browser form checks and a zero-vulnerability SDK audit.
+Separate disposable-VM runs passed actual Flatpak app-restore failures/retries
+and all 22 native/Flatpak Electron scenarios. Local evidence is under
+`target/beta0992-next/`; see [the qualification notes](RELEASE-0.9.9-2.md)
+for the exact source, GitHub dependency-alert closure and remaining OS-image
+and hardware scope.
+
 Expected skips are limited to the notification checks executed by their passing
 isolated parent, PowerShell checks owned by the Windows job, absent physical
 partitions, restricted nested mount namespaces, the opt-in Flatpak fixtures, and
