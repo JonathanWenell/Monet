@@ -145,8 +145,9 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 z: -1
-                color: Kirigami.Theme.highlightColor
-                opacity: hover.hovered || row.activeFocus ? 0.12 : 0
+                color: hover.hovered || row.activeFocus ? Qt.alpha(Kirigami.Theme.highlightColor, 0.12) : "transparent"
+                border.color: row.activeFocus ? Kirigami.Theme.highlightColor : "transparent"
+                border.width: row.activeFocus ? 2 : 0
             }
             TapHandler { onTapped: pinned.expanded = !pinned.expanded }
             Accessible.role: Accessible.Button
@@ -154,6 +155,7 @@ Rectangle {
             Accessible.onPressAction: pinned.expanded = !pinned.expanded
             Keys.onSpacePressed: pinned.expanded = !pinned.expanded
             Keys.onReturnPressed: pinned.expanded = !pinned.expanded
+            Keys.onEnterPressed: pinned.expanded = !pinned.expanded
         }
 
         // Opened: its busiest processes, with their CPU under the CPU column.

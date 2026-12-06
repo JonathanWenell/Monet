@@ -1,8 +1,57 @@
-# Monet 0.9.9-2 beta preparation
+# Monet 0.9.9-2 beta qualification and development
 
-Development record, 5 December 2026. Base: `536c9b2d`, the current main branch
-when this work began. Branch: `codex/0.9.9-2-beta`. This is an initial source
-implementation, not a published beta or a qualification report for a new image.
+Updated 6 December 2026. The current published release is
+[0.9.9-2 beta.8](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.8),
+from `f9370ca9f77395c3185c4b035c42090e8476ae03`.
+[Build 47658442133](https://github.com/JonathanWenell/Monet/actions/runs/47658442133)
+prepared both variants and installers; [publication 47677052857](https://github.com/JonathanWenell/Monet/actions/runs/47677052857)
+published the checked downloads and advanced only the beta channels.
+The release's `qualification.json` is the immutable image qualification record.
+
+Beta.8 passed 3,344 desktop checks (19 expected skips), nine isolated device-service
+checks and 151 Rust tests. Installed-image checks covered first boot, app launches,
+Files, Settings, lock/unlock, actual Zen, Discord and Bambu Studio, and a signed
+beta.6 → beta.8 update, second boot and rollback with data preservation, Secure
+Boot and SELinux enforcing. Bambu's own Restore behavior and duplicate Preferences
+windows also reproduced with stock Breeze and remain documented application limits.
+
+The next-beta work below is newer than beta.8 and is **not yet published**.
+The remainder preserves the development record begun on 5 December from
+`536c9b2d`, on branch `codex/0.9.9-2-beta`; historical local-preview results are
+distinct from the published image checks above.
+
+## Next beta: Task Manager, accessibility and recovery
+
+Application searches hide aggregate System and Other rows while keeping resource
+accounting intact. Clearing the search restores those groups. The group expanders
+accept Return, keypad Enter, Space and the accessibility press action.
+
+Long Applications and Startup lists explicitly move keyboard focus into rows
+beyond the current viewport. Tab, Shift+Tab and arrow keys keep the focused action
+visible; startup navigation skips unavailable apps and managed components. Window
+actions include their window title in the accessible name, and minimized windows
+explain that Switch to restores them. Startup actions describe when a change takes
+effect. Native tests traverse 20 windows/40 actions and 21 startup entries in both
+directions. The startup fixture also runs with the actual system font doubled.
+
+Recovery tests now terminate a real worker after its second staging-file flush and
+exhaust a private destination tmpfs after preview. Both preserve the current file
+and the first completed conflicting copy, remove incomplete staging files, and
+retry without duplicating completed work. The Flatpak fixture uses a loopback HTTP
+repository to exercise missing apps, an offline source, cancellation during a
+stalled download, and retry from persisted status in a new process.
+
+The Electron SDK now pins `@deltachat/dbus-next` 1.0.1. Its filesystem-session-bus
+transport removes the optional native `usocket` build chain responsible for the
+29 open dependency alerts observed during this review. A fresh complete lockfile
+audit reports zero vulnerabilities, down from 11 affected npm packages, including
+three critical packages. CI audits the full graph, including optional packages,
+and fails on any reported vulnerability. GitHub alerts on the default branch
+remain open until the fix lands there and GitHub rescans it; no alerts were dismissed.
+The SDK does not require the removed abstract-socket or Unix-file-descriptor support.
+
+Detailed local receipts are under `target/beta0992-next/`. These checks do not
+certify physical laptop behavior or replace qualification of the next OS image.
 
 ## Project map and scope
 
@@ -14,13 +63,13 @@ in its own process with a disposable home and private session bus.
 
 | Requested area | Current source work | Remaining qualification or implementation |
 | --- | --- | --- |
-| Consistent updates | Candidate staging, required installer/VM jobs, signature preflight for both variants, complete-download gates | End-to-end workflow and signed image installation; interrupted registry publication recovery |
-| First boot | Steam startup default disabled; explicit personal startup choices preserved; required app and lock evidence | Fresh-account install, apps/Files/Settings and lock/unlock on the candidate image |
+| Consistent updates | Beta.8 completed candidate staging, both installers, signature verification, download checks, signed update and rollback | Repeat image qualification for the next candidate; interrupted registry publication recovery |
+| First boot | Beta.8 fresh-install walkthrough, apps/Files/Settings and lock/unlock passed; Steam default disabled | Repeat on the next candidate image |
 | Smoothness and laptops | Opt-in Spotify frame/input timing report; existing adaptive effects retained | Matched laptop traces; native notch/window-switch timing; sleep, wireless, displays and battery matrix below |
 | App permissions | Folder grants with read-only/read-write/removal; combined audio access; confirmation and accessible labels | Named/system installations, sign-in and OS-update persistence; portal-specific permission controls |
-| Restore apps | Validated app selection, configured-source resolution, persistent per-app progress, cancellation and retry; real Flatpak fixture | Candidate-image recovery, system-source authentication, unavailable sources and slow/offline networks |
+| Restore apps | Beta.8 installed-image restore fixture passed; new failure tests cover interrupted writes, full destinations and HTTP repository failures | Qualify the next image and additional system-source authentication flows |
 | Utilities and accessibility | Multipage feeder PDFs, device-reported source/duplex controls, bounded atomic output; keyboard, named controls and large-text checks | Flatbed add-page/reorder workflow; physical feeder/duplex hardware and broader assistive-technology qualification |
-| Desktop consistency | Downloads bookmark repair, Details defaults, explicit startup states, window-based app coverage and CSD/Bambu title-bar rules; native Wayland, installed-preview and actual Bambu AppImage checks | Candidate-image session; additional Bambu packaging and hardware variants |
+| Desktop consistency | Beta.8 installed session checks passed for Files, Settings, Zen, Discord and actual Bambu; next-beta Task Manager keyboard/search fixes described above | Next-image session; additional Bambu packaging and hardware variants |
 
 ## Files, Task Manager and window controls
 
@@ -717,8 +766,8 @@ minimize/restore cycles, fullscreen and preference exclusions, and button hit
 testing along the top edge. The focused component suite also exercises the
 preview installer's full command path, including runtime-directory preparation;
 this caught and corrected a missing import after the files had been installed.
-This follow-up is newer than the published beta 6 and needs inclusion in a later
-qualified image; the user-scoped preview loads at the next normal Zen restart.
+This follow-up was newer than beta.6 when first tested locally. It is included
+in the subsequently qualified and published beta.8.
 
 #### Publishing the qualified draft
 
@@ -795,8 +844,8 @@ and portal launches, runtime-library validation and rollback before installation
 Its native replacements are scoped to guarded launchers, not a global login
 library override. The idle KDE portal was reloaded and its patched library
 verified; existing personal app windows were preserved. Other affected apps load
-their changes at their next normal process start. This follow-up remains newer
-than published beta 6 and needs a new qualified image before distribution.
+their changes at their next normal process start. This follow-up was subsequently
+included in the qualified and published beta.8.
 
 #### Custom app controls behind the notch
 
@@ -822,8 +871,8 @@ both screen halves, full-height maximization, fullscreen exclusion and no
 duplicate controls away from the notch at 100% and 190% scaling. Discord's test
 profile is signed out; it does not exercise messaging or the personal account.
 The native Task Manager hover/reload regression and the focused title/temporary
-hide suites also run against this shared change. This follow-up is local and is
-not included in published beta 6.
+hide suites also run against this shared change. This follow-up was not in beta.6;
+it was subsequently included and checked in the published beta.8 image.
 
 The first image preparation for these follow-ups stopped at the file-dialog
 build: its hand-maintained dependency list omitted required I18n headers.

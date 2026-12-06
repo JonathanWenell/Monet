@@ -88,11 +88,23 @@ ColumnLayout {
             model: openRows
             spacing: Kirigami.Units.smallSpacing
             boundsBehavior: Flickable.StopAtBounds
+            function focusAction(index, closing) {
+                if (index < 0 || index >= count) return false
+                currentIndex = index
+                positionViewAtIndex(index, ListView.Contain)
+                forceLayout()
+                const row = itemAtIndex(index)
+                if (!row) return false
+                row.focusAction(closing)
+                return true
+            }
             delegate: RowLayout {
                 id: row
+                required property int index
                 required property var windowData
                 width: list.width
                 spacing: Kirigami.Units.smallSpacing
+                function focusAction(closing) { (closing ? closeButton : switchButton).forceActiveFocus(Qt.TabFocusReason) }
                 Kirigami.Icon {
                     source: row.windowData.icon || "application-x-executable"
                     Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
@@ -116,19 +128,30 @@ ColumnLayout {
                     }
                 }
                 Button {
+                    id: switchButton
                     objectName: "switchOpenApplication"
                     text: i18nd("monet", "Switch to")
                     enabled: !!row.windowData.key
                     Accessible.name: text + " · " + (row.windowData.title || row.windowData.appName)
+                    Accessible.description: row.windowData.minimized ? i18nd("monet", "Restores this minimized window.") : ""
+                    onActiveFocusChanged: if (activeFocus) list.positionViewAtIndex(row.index, ListView.Contain)
+                    Keys.onBacktabPressed: event => { event.accepted = list.focusAction(row.index - 1, true) }
+                    Keys.onUpPressed: event => { event.accepted = list.focusAction(row.index - 1, false) }
+                    Keys.onDownPressed: event => { event.accepted = list.focusAction(row.index + 1, false) }
                     onClicked: Performance.MonitorWindows.act(row.windowData.key, false)
                 }
                 ToolButton {
+                    id: closeButton
                     objectName: "closeOpenApplication"
                     icon.name: "window-close"
                     text: i18nd("monet", "Close window")
                     display: AbstractButton.IconOnly
                     enabled: !!row.windowData.key
                     Accessible.name: text + " · " + (row.windowData.title || row.windowData.appName)
+                    onActiveFocusChanged: if (activeFocus) list.positionViewAtIndex(row.index, ListView.Contain)
+                    Keys.onTabPressed: event => { event.accepted = list.focusAction(row.index + 1, false) }
+                    Keys.onUpPressed: event => { event.accepted = list.focusAction(row.index - 1, true) }
+                    Keys.onDownPressed: event => { event.accepted = list.focusAction(row.index + 1, true) }
                     ToolTip.visible: hovered || activeFocus
                     ToolTip.text: text
                     onClicked: Performance.MonitorWindows.act(row.windowData.key, true)

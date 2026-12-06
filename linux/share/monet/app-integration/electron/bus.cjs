@@ -4,7 +4,7 @@
 // the real app/Flatpak identity from D-Bus credentials. No subprocess or socket
 // carrying a claimed PID, and no auto-start of a disabled password service.
 const NAME = 'org.monet.PasswordOffers1';
-function createClient(dbus = require('dbus-next')) {
+function createClient(dbus = require('@deltachat/dbus-next')) {
   async function call(member, body, signal) {
     let bus, timer, abort;
     try {

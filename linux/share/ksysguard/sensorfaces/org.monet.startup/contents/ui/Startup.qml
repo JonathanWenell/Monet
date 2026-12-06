@@ -162,10 +162,27 @@ ColumnLayout {
         ListView {
             id: list; objectName: "startupList"; model: startup.filtered; spacing: 8
             clip: true; boundsBehavior: Flickable.StopAtBounds
+            function focusEntry(index, step) {
+                while (index >= 0 && index < count) {
+                    const entry = startup.filtered[index]
+                    if (!entry.managed && entry.available) {
+                        currentIndex = index
+                        positionViewAtIndex(index, ListView.Contain)
+                        forceLayout()
+                        const row = itemAtIndex(index)
+                        if (!row) return false
+                        row.focusAction()
+                        return true
+                    }
+                    index += step
+                }
+                return false
+            }
             delegate: Rectangle {
                 id: row
                 required property var modelData
                 required property int index
+                function focusAction() { toggle.forceActiveFocus(Qt.TabFocusReason) }
                 width: list.width; height: contents.implicitHeight + 28
                 radius: 16; color: startup.wash
                 RowLayout {
@@ -219,12 +236,20 @@ ColumnLayout {
                             background: Rectangle { radius: 6; color: Qt.alpha(startup.lily, row.modelData.enabled && row.modelData.available ? 0.22 : 0.06) }
                         }
                         Action { tone: startup;
+                            id: toggle
                             Layout.alignment: Qt.AlignRight
                             objectName: "startupToggle-" + row.index
                             text: startup.adding ? i18nd("monet", "Add to startup") : row.modelData.enabled ? i18nd("monet", "Disable") : i18nd("monet", "Enable")
                             visible: !row.modelData.managed
                             enabled: !startup.busy && row.modelData.available
                             Accessible.name: text + " · " + row.modelData.name
+                            Accessible.description: !row.modelData.available ? i18nd("monet", "App missing or unavailable on this desktop")
+                                : i18nd("monet", "Changes take effect next time you sign in.")
+                            onActiveFocusChanged: if (activeFocus) list.positionViewAtIndex(row.index, ListView.Contain)
+                            Keys.onTabPressed: event => { event.accepted = list.focusEntry(row.index + 1, 1) }
+                            Keys.onBacktabPressed: event => { event.accepted = list.focusEntry(row.index - 1, -1) }
+                            Keys.onDownPressed: event => { event.accepted = list.focusEntry(row.index + 1, 1) }
+                            Keys.onUpPressed: event => { event.accepted = list.focusEntry(row.index - 1, -1) }
                             onClicked: { list.currentIndex = row.index; startup.change(row.modelData) }
                         }
                     }

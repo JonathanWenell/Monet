@@ -20,6 +20,9 @@ Item {
     property var pinned: []
     readonly property QtObject names: appNames
     readonly property QtObject sums: accounting
+    // These are whole-account/system totals, not application search results.
+    // Keep accounting intact while hiding unrelated groups during a search.
+    readonly property bool filtering: !!(table && table.filterString)
 
     // The table in KDE's face: what has its app model, view and selection.
     Component { id: headingDelegate; Performance.TableHeading {} }
@@ -120,7 +123,7 @@ Item {
             values: accounting.other
             busiest: accounting.otherBusiest
             cpuMax: accounting.cpuMax
-            visible: accounting.otherCount > 0
+            visible: !apps.filtering && accounting.otherCount > 0
         }
     }
     Component {
@@ -133,6 +136,7 @@ Item {
             values: accounting.system
             busiest: accounting.systemBusiest
             cpuMax: accounting.cpuMax
+            visible: !apps.filtering
         }
     }
 }

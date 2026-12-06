@@ -20,6 +20,19 @@ OS image; copy it into your app's build tree before installing dependencies.
 The connection must originate in the real Electron main process: launching a
 helper process would give that helper a different authenticated app identity.
 
+The transport is pinned to Delta Chat's `@deltachat/dbus-next` 1.0.1 fork. It
+removes the optional native `usocket` dependency and its obsolete build/download
+dependencies, while retaining the D-Bus message API used here. The integration
+uses the session bus's filesystem socket (also exposed by Flatpak), sends only
+strings, and does not require abstract sockets or Unix file-descriptor passing.
+Those native socket features are intentionally unsupported. Install with scripts
+disabled and audit the complete lockfile, including optional dependencies:
+
+```sh
+npm ci --ignore-scripts --omit=optional
+npm audit --package-lock-only --include=optional
+```
+
 ```js
 // Trusted main-process code, after constructing your login BrowserWindow.
 const {createIntegration} = require('./vendor/monet-app-logins');

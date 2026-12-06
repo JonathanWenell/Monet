@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, QMetaObject, Qt, QTimer
-from PySide6.QtGui import QPalette, QWindow
+from PySide6.QtGui import QAccessible, QPalette, QWindow
 from PySide6.QtQml import QQmlEngine, QQmlComponent
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtTest import QTest
@@ -580,7 +580,7 @@ def files():
     space.reject(); QTest.qWait(20)
 
 
-def startup():
+def startup(large=False):
     import json
     os.environ["QT_QUICK_BACKEND"] = "software"
     os.environ["QT_QUICK_CONTROLS_STYLE"] = "Basic"
@@ -601,6 +601,10 @@ def startup():
     executable.write_text('#!/bin/sh\nexit 0\n'); executable.chmod(0o755)
     second = quick_helper().native_shortcut(executable, 'Second', apps=apps)
     app = QApplication([])
+    if large:
+        font = app.font()
+        font.setPointSizeF(font.pointSizeF() * 2)
+        app.setFont(font)
     engine = QQmlEngine(); words = Words(); engine.rootContext().setContextObject(words)
     source = CONFIG / 'StartupFixture.qml'
     qml = ROOT / 'linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui'
@@ -620,6 +624,9 @@ def startup():
             found = find(name, child)
             if found: return found
     view = find('monetStartup')
+    if large:
+        window.setHeight(900)
+        assert find('startupSearch').property('font').pointSizeF() >= font.pointSizeF()
     def wait(predicate):
         for _ in range(200):
             if predicate(): return
@@ -659,14 +666,40 @@ def startup():
     category.setProperty('currentIndex', 0); QTest.qWait(50)
     if os.environ.get('MONET_DESKTOP_CAPTURE'):
         dest = Path(os.environ['MONET_DESKTOP_CAPTURE']); dest.mkdir(parents=True, exist_ok=True)
-        assert window.grabWindow().save(str(dest / 'startup-wide.png'))
+        assert window.grabWindow().save(str(dest / ('startup-large-wide.png' if large else 'startup-wide.png')))
     # Narrow layout, search, failed reader and no polling while hidden.
-    window.setWidth(380); QTest.qWait(80)
+    window.setWidth(680 if large else 380); QTest.qWait(80)
     if os.environ.get('MONET_DESKTOP_CAPTURE'):
-        assert window.grabWindow().save(str(dest / 'startup-narrow.png'))
+        assert window.grabWindow().save(str(dest / ('startup-large-narrow.png' if large else 'startup-narrow.png')))
     find('startupSearch').setProperty('text', 'no-such-startup-app'); QTest.qWait(30)
     assert 'No matching' in find('startupStatus').property('text')
     find('startupSearch').setProperty('text', '')
+    # Long startup lists must remain reachable without a mouse. Virtualized
+    # delegates outside the viewport must be created as Tab moves through them.
+    window.setWidth(660)
+    for index in range(20):
+        (folder/f'keyboard-{index}.desktop').write_text(desktop.replace('Example', f'Keyboard app {index:02}'))
+    QMetaObject.invokeMethod(find('startupRefresh'), 'clicked')
+    wait(lambda: not view.property('busy'))
+    category.setProperty('currentIndex', 1); QTest.qWait(80)
+    count = len(view.property('filtered').toVariant())
+    assert count == 21
+    find('startupToggle-0').forceActiveFocus()
+    names = set()
+    for index in range(count):
+        focused = window.activeFocusItem()
+        assert focused.objectName() == f'startupToggle-{index}', (index, focused.objectName())
+        interface = QAccessible.queryAccessibleInterface(focused)
+        names.add(interface.text(QAccessible.Name))
+        assert 'sign in' in interface.text(QAccessible.Description)
+        center = focused.mapToItem(find('startupList'), focused.boundingRect().center())
+        assert 0 <= center.y() <= find('startupList').height(), (index, center.y())
+        if index < count - 1:
+            QTest.keyClick(window, Qt.Key_Tab); QTest.qWait(20)
+    assert len(names) == count
+    for index in range(count - 1):
+        QTest.keyClick(window, Qt.Key_Backtab); QTest.qWait(20)
+    assert window.activeFocusItem().objectName() == 'startupToggle-0'
     view.setProperty('helper', '/nonexistent/monet-startup')
     QMetaObject.invokeMethod(find('startupRefresh'), 'clicked')
     wait(lambda: not view.property('busy'))
@@ -676,6 +709,6 @@ def startup():
     window.close(); engine.deleteLater(); QTest.qWait(1)
 
 
-{"startup": startup, "theme": theme, "action": action, "hardware": hardware, "performance": performance,
+{"startup": startup, "startup-large": lambda: startup(large=True), "theme": theme, "action": action, "hardware": hardware, "performance": performance,
  "performance-history-render": lambda: performance_history(render=True),
  "performance-history": performance_history, "files": files, "system": system, "tables": tables, "activity": activity}[sys.argv[1]]()

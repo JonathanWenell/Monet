@@ -2052,16 +2052,20 @@ On an SELinux host, add `--security-opt=label=disable` to the build and run
 commands for the private test services and explicitly mounted directories. To use the host's installed runtimes,
 put Node on PATH and set `MONET_TEST_BROWSER_UPSTREAM` to the downloaded archive.
 Also provide `MONET_ELECTRON_BINARY` from `tests/install-electron-runtime.py`
-and `MONET_TEST_ELECTRON_DBUS` pointing to `node_modules/dbus-next` installed
+and `MONET_TEST_ELECTRON_DBUS` pointing to `node_modules/@deltachat/dbus-next` installed
 from `linux/share/monet/app-integration/electron/package-lock.json`. The test
 image installs both pinned Electron and these locked dependencies during build.
+CI separately runs `npm audit --package-lock-only --include=optional --audit-level=low`
+in the SDK directory and retains the JSON report. Omitting optional dependencies
+at installation must never omit them from the security audit.
 `python3 tools/test-browser.py ARCHIVE` independently rebuilds and tests the
 connector's form code without network access.
 
 Native Electron integration tests use the real main process and isolated-world
 DOM filling, with accessibility disabled. The `MONET_FLATPAK_INTEGRATION=1`
-fixtures additionally require an isolated container with nested mount/user
-namespaces, Flatpak and an installed Freedesktop 25.08 runtime. They build and
+fixtures additionally require a disposable VM (or a suitably isolated test
+environment supporting nested mount/user namespaces), Flatpak and an installed
+Freedesktop 25.08 runtime. They build and
 install disposable applications in private HOME/XDG directories, never the
 real account's Flatpak installation. The native integration fixture grants only
 `org.monet.PasswordOffers1` access. The separate accessibility fixture exercises
@@ -2069,6 +2073,28 @@ Monet's actual per-app preference and verifies undo removes the override. Do
 not run these fixtures directly against a real desktop. Local fixture builds
 use Electron's `--no-sandbox` flag inside the test container; the outer Flatpak
 filesystem and D-Bus sandbox remain active. This is not a flag for shipping apps.
+
+`tests/fixtures/app-restore-flatpak.py` runs actual app restore workers against a
+loopback HTTP repository. It covers a missing ref, successful retry after a new
+process starts, an offline source, cancellation while a content download is
+stalled, preservation of previously installed apps, and a final successful retry
+and launch of all three apps. Run it in the same disposable VM; its repository
+is unsigned test data and never changes the real account's configured sources.
+
+`tests.test_restore_failures` kills a real worker after a staging-file flush and
+checks persisted recovery, cleanup and duplicate-free retry. Its ENOSPC case
+requires `MONET_TEST_ARCHIVE_TMPFS` to identify a dedicated, small container
+`/dev/shm`; it deliberately fills only that private tmpfs after preview. Both
+tests preserve a conflicting current file and a completed restored copy. The
+normal desktop test image enables this opt-in; do not point it at host storage.
+
+Task Manager keyboard regressions are in `tests.test_task_manager_names` and
+`tests.test_laptop_native`. They traverse virtualized lists forwards and backwards,
+check that focused actions remain in the viewport, query Qt accessibility names
+and descriptions, and exercise keypad Enter and accessible press actions. The
+startup fixture repeats its operations with a doubled system font. This is
+targeted keyboard/accessibility coverage, not certification of every screen-reader
+workflow or every combination of display scale and text size.
 
 Expected skips are limited to the notification checks executed by their passing
 isolated parent, PowerShell checks owned by the Windows job, absent physical

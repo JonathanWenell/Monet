@@ -72,6 +72,9 @@ class LaptopNative(unittest.TestCase):
     def test_startup_apps_add_toggle_search_failure_and_hidden_idle(self):
         self.run_fixture("startup")
 
+    def test_startup_keyboard_navigation_with_double_size_system_font(self):
+        self.run_fixture("startup-large")
+
     def test_system_details_snapshot_refresh_navigation_and_lazy_readers(self):
         self.run_fixture("system")
 

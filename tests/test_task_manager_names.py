@@ -1023,6 +1023,80 @@ class Tables(unittest.TestCase):
         QTest.keyClick(self.scene, Qt.Key_Space)
         self.assertEqual(self.call(self.scene, 'windowActions').toVariant()[-1], dict(action='close', ids=['child']))
 
+    def test_application_search_hides_aggregate_process_groups_and_restores_them(self):
+        self.call(self.scene, 'setProcesses', [dict(pid=2001, parentPid=1, uid=1000,
+                                                   name='steam', usage=16, vmPSS=500),
+                                              dict(pid=9901, parentPid=1, uid=1000,
+                                                   name='fixture-helper', usage=5, vmPSS=10)])
+        sums = self.apps.property('sums')
+        self.call(sums, 'refresh')
+        groups = [i for i in self.items() if i.objectName() in ('monetOtherRow', 'monetSystemRow')]
+        self.assertEqual(len(groups), 2)
+        self.assertTrue(self.wait_for(lambda: all(i.isVisible() for i in groups)))
+        before = sums.property('other').toVariant()
+        for query in ('Bambu', 'no matching application', ' '):
+            self.call(self.scene, 'filterWindows', query)
+            self.assertTrue(self.wait_for(lambda: not any(i.isVisible() for i in groups)))
+            self.assertEqual(sums.property('other').toVariant(), before)
+        self.call(self.scene, 'filterWindows', '')
+        self.assertTrue(self.wait_for(lambda: all(i.isVisible() for i in groups)))
+
+    def test_long_open_app_list_keeps_keyboard_actions_visible_and_named(self):
+        from PySide6.QtGui import QAccessible
+        windows = [dict(appId=f'org.monet.Fixture{n}', appName=f'Fixture {n:02}',
+                        pid=10000+n, title=f'Document {n:02}', ids=[f'window-{n}'],
+                        minimized=True) for n in range(20)]
+        self.call(self.scene, 'setWindows', windows)
+        view = next(i for i in self.items() if i.objectName() == 'openApplicationsList')
+        self.assertTrue(self.wait_for(lambda: view.property('count') == 20))
+        self.assertTrue(self.wait_for(lambda: any(i.objectName() == 'switchOpenApplication' for i in self.items())))
+        button = next(i for i in self.items() if i.objectName() == 'switchOpenApplication'
+                      and i.parentItem().property('index') == 0)
+        button.forceActiveFocus()
+        seen = set()
+        for _ in range(40):
+            focused = self.scene.activeFocusItem()
+            self.assertIn(focused.objectName(), ('switchOpenApplication', 'closeOpenApplication'), sorted(seen))
+            interface = QAccessible.queryAccessibleInterface(focused)
+            name = interface.text(QAccessible.Name)
+            seen.add(name)
+            center = focused.mapToItem(view, focused.boundingRect().center())
+            self.assertGreaterEqual(center.y(), 0, name)
+            self.assertLessEqual(center.y(), view.height(), name)
+            if focused.objectName() == 'switchOpenApplication':
+                self.assertIn('minimized', interface.text(QAccessible.Description))
+            QTest.keyClick(self.scene, Qt.Key_Tab)
+            QTest.qWait(20)
+        self.assertEqual(len(seen), 40)
+        # Reverse traversal must also materialize rows beyond the viewport.
+        self.call(view, 'focusAction', 19, True)
+        QTest.keyClick(self.scene, Qt.Key_Up); QTest.qWait(20)
+        self.assertEqual(QAccessible.queryAccessibleInterface(self.scene.activeFocusItem()).text(QAccessible.Name),
+                         'Close window · Document 18')
+        QTest.keyClick(self.scene, Qt.Key_Down); QTest.qWait(20)
+        for _ in range(39):
+            QTest.keyClick(self.scene, Qt.Key_Backtab)
+            QTest.qWait(20)
+        self.assertEqual(QAccessible.queryAccessibleInterface(self.scene.activeFocusItem()).text(QAccessible.Name),
+                         'Switch to · Document 00')
+
+    def test_process_group_supports_both_enter_keys_and_accessible_press(self):
+        from PySide6.QtGui import QAccessible
+        group = next(i for i in self.items() if i.objectName() == 'monetSystemRow')
+        control = next(i for i in group.childItems()[0].childItems() if i.property('activeFocusOnTab'))
+        control.forceActiveFocus()
+        for key in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            before = group.property('expanded')
+            QTest.keyClick(self.scene, key)
+            self.assertEqual(group.property('expanded'), not before)
+        accessible = QAccessible.queryAccessibleInterface(control)
+        self.assertIsNotNone(accessible)
+        self.assertIn('System', accessible.text(QAccessible.Name))
+        self.assertTrue(accessible.state().focusable)
+        before = group.property('expanded')
+        accessible.actionInterface().doAction('Press')
+        self.assertEqual(group.property('expanded'), not before)
+
     def test_the_first_cell_is_monets_and_the_rest_kdes(self):
         cells = self.cells()
         self.assertEqual(sorted(cells), sorted(["Steam", "app3241660", "org.chromium.Chromium", "Konsole", "Background Services"]))

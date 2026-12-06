@@ -3,8 +3,6 @@ const {app, BrowserWindow} = require('electron');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const sdk = require(process.env.MONET_ELECTRON_CLIENT);
-const {createClient} = require(path.join(process.env.MONET_ELECTRON_CLIENT, 'bus.cjs'));
-const dbus = require(process.env.MONET_TEST_ELECTRON_DBUS);
 const mode = process.argv.find(x => x.startsWith('--fixture='))?.split('=')[1] || 'fill';
 // The integration must work without the accessibility tree, including Flatpak.
 app.commandLine.appendSwitch('disable-renderer-accessibility');
@@ -14,7 +12,8 @@ app.whenReady().then(async () => {
     const window = new BrowserWindow({width:640,height:480, webPreferences:{sandbox:true, contextIsolation:true,nodeIntegration:false}});
     window.setMenu(null);
     const file=path.join(__dirname,'form.html'), url=pathToFileURL(file).href;
-    const bridge=sdk.createIntegration({allowedDocuments:[url],client:createClient(dbus)});
+    // Exercise the SDK's default transport, including its installed package name.
+    const bridge=sdk.createIntegration({allowedDocuments:[url]});
     await window.loadFile(file);window.show();window.focus();
     const service='server.example.invalid/'+mode;
     await window.webContents.executeJavaScript('server.value='+JSON.stringify(service));
