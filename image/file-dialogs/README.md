@@ -12,3 +12,9 @@ the corresponding source, checks runtime package identities and exported ABI,
 and replaces only `libKF6KIOWidgets`. Image previews use the existing native
 thumbnail generator; Monet seeds useful picker icon sizes independently of
 Dolphin's view settings.
+
+Build dependencies come from that verified source RPM's Fedora spec. KIO's
+configuration also needs private and optional headers outside the widgets
+target's public dependencies. The runtime identity check runs after the complete
+dependency transaction, before compilation, and the final ABI checks still
+reject changes to the installed library's dependencies or exported symbols.

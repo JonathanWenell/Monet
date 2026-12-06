@@ -7,18 +7,18 @@ mkdir -p "$out"
 python3 "$here/bundle.py" capture "$out/runtime.json"
 dnf5 -y install --setopt=install_weak_deps=False \
     cmake gcc-c++ make curl tar xz python3 binutils rpm-build dnf5-plugins \
-    extra-cmake-modules redhat-rpm-config annobin-plugin-gcc \
-    qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qttools-devel dbus-daemon \
-    kf6-kio-devel kf6-kiconthemes-devel kf6-kdbusaddons-devel kf6-karchive-devel \
-    kf6-kded-devel kf6-kdoctools-devel kf6-knotifications-devel kf6-kwallet-devel \
-    kf6-kcrash-devel libacl-devel libmount-devel libattr-devel libxslt-devel
-python3 "$here/bundle.py" verify "$out/runtime.json"
+    extra-cmake-modules redhat-rpm-config annobin-plugin-gcc dbus-daemon kf6-kio-devel
 work="$(mktemp -d "${TMPDIR:-/tmp}/monet-file-dialogs.XXXXXX")"
 helper="$here/download-source-rpm.py"
 [ -f "$helper" ] || helper="$here/../download-source-rpm.py"
 python3 "$helper" kf6-kio-core "$work"
 srpm="$(rpm -q --qf '%{SOURCERPM}' kf6-kio-core)"
 rpm -i --define "_topdir $work/rpm" "$work/$srpm"
+# Configuring KIO requires more than the widgets target's public headers.
+# Use the verified, matching Fedora spec so clean image stages also receive
+# private dependencies and the same optional features as the shipped library.
+dnf5 -y builddep --setopt=install_weak_deps=False "$work/rpm/SPECS/kf6-kio.spec"
+python3 "$here/bundle.py" verify "$out/runtime.json"
 rpmbuild --nodeps -bp --define "_topdir $work/rpm" "$work/rpm/SPECS/kf6-kio.spec"
 source="$(python3 -c 'from pathlib import Path; import sys; paths=list(Path(sys.argv[1]).rglob("src/widgets/kfileitemdelegate.cpp")); assert len(paths)==1; print(paths[0].parents[2])' "$work/rpm/BUILD")"
 python3 "$here/patch.py" "$source"

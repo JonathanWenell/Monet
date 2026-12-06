@@ -824,3 +824,9 @@ profile is signed out; it does not exercise messaging or the personal account.
 The native Task Manager hover/reload regression and the focused title/temporary
 hide suites also run against this shared change. This follow-up is local and is
 not included in published beta 6.
+
+The first image preparation for these follow-ups stopped at the file-dialog
+build: its hand-maintained dependency list omitted required I18n headers.
+The builder now obtains the full dependency set from the verified, matching
+Fedora source spec and checks that installing it leaves the captured runtime
+unchanged. A failed preparation does not advance either public beta channel.
