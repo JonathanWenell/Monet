@@ -16,11 +16,13 @@ class NativeRuntimeRefresh(unittest.TestCase):
         def bundle(path):
             name = Path(path).parent.name
             return {"capture": lambda: {"package_names": ["shared.x86_64", name + ".x86_64"]}}
-        with patch.object(runtime.runpy, "run_path", side_effect=bundle) as capture, \
+        with patch.object(runtime, "wallet_packages", return_value=["gnutls.x86_64", "libsecret.x86_64"]), \
+                patch.object(runtime.runpy, "run_path", side_effect=bundle) as capture, \
                 patch.object(runtime.subprocess, "run") as run:
             runtime.refresh(ROOT / "image")
         self.assertEqual(capture.call_count, len(runtime.BUNDLES))
         expected = sorted({"shared.x86_64", "polkit-kde", "polkit-qt6-1", "kf6-kwallet", "kf6-kwallet-libs", "zstd",
+                           "gnutls.x86_64", "libsecret.x86_64",
                            *(name + ".x86_64" for name in runtime.BUNDLES)})
         self.assertEqual(run.call_args_list, [
             call(["dnf5", "-y", "upgrade", *expected], check=True),
@@ -31,11 +33,30 @@ class NativeRuntimeRefresh(unittest.TestCase):
     def test_missing_or_invalid_dependency_capture_never_runs_a_transaction(self):
         for packages in ([], "all", ["--allowerasing"], ["package; command"], [None]):
             with self.subTest(packages=packages), \
+                    patch.object(runtime, "wallet_packages", return_value=["kf6-kwallet.x86_64"]), \
                     patch.object(runtime.runpy, "run_path", return_value={"capture": lambda: {"package_names": packages}}), \
                     patch.object(runtime.subprocess, "run") as run:
                 with self.assertRaises(ValueError):
                     runtime.refresh(ROOT / "image")
                 run.assert_not_called()
+
+    def test_wallet_dependencies_are_discovered_from_both_prompt_owners(self):
+        with patch.object(runtime.subprocess, "check_output", side_effect=[
+                "libsecret-1.so.0 => /opt/fixture/libsecret-1.so.0 (0x1234)\n",
+                "libgnutls.so.30 => /opt/fixture/libgnutls.so.30 (0x5678)\n",
+                "kf6-kwallet.x86_64\nlibsecret.x86_64\ngnutls.x86_64\n"]) as read:
+            self.assertEqual(runtime.wallet_packages(),
+                             ["kf6-kwallet.x86_64", "libsecret.x86_64", "gnutls.x86_64"])
+        self.assertEqual(read.call_args_list[:2], [call(["ldd", "/usr/bin/ksecretd"], text=True),
+                                                  call(["ldd", "/usr/bin/kwalletd6"], text=True)])
+        self.assertIn(str(Path("/opt/fixture/libgnutls.so.30").resolve()), read.call_args.args[0])
+        self.assertIn(str(Path("/opt/fixture/libsecret-1.so.0").resolve()), read.call_args.args[0])
+
+    def test_missing_wallet_dependency_stops_before_querying_packages(self):
+        with patch.object(runtime.subprocess, "check_output", return_value="libsecret-1.so.0 => not found") as read:
+            with self.assertRaisesRegex(ValueError, "wallet runtime"):
+                runtime.wallet_packages()
+        self.assertEqual(read.call_count, 1)
 
     def test_failed_upgrade_stops_the_build(self):
         with patch.object(runtime, "runtime_packages", return_value=["libplasma.x86_64"]), \

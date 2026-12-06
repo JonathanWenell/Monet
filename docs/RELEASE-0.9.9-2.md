@@ -715,3 +715,10 @@ The grouped-page, shortcut and settings-navigation suites pass 42 checks without
 skips. A separate 500-cycle Cleaning-page creation/disposal stress check retains
 valid native popup views. The replacement candidate still goes through the full
 native gate before image creation.
+
+A subsequent build stopped when wallet development dependencies updated GnuTLS
+after the native runtime had been captured. The shared desktop test runtime now
+refreshes before native compilation, and the OS runtime refresh includes the ELF
+dependency closure of both wallet prompt owners. The existing before/after ABI
+checks remain enforced; development headers cannot silently replace the runtime
+used by the tests or the shipped image.

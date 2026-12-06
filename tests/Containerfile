@@ -27,6 +27,9 @@ COPY linux/share/monet/app-integration/electron/package*.json /opt/monet-electro
 RUN cd /opt/monet-electron-client && npm ci --ignore-scripts --omit=optional --no-fund --no-audit --cache=/tmp/monet-npm-cache \
  && rm -rf /tmp/monet-npm-cache
 RUN dnf -y install xdotool && dnf clean all
+# The Fedora base can lag current development packages (including GnuTLS).
+# Align the shared test runtime before native stages capture and verify it.
+RUN dnf -y upgrade --refresh && dnf clean all
 ENV MONET_TEST_ELECTRON_DBUS=/opt/monet-electron-client/node_modules/dbus-next
 # Only the disposable container opts in to deliberately filling its tmpfs.
 ENV MONET_TEST_ARCHIVE_TMPFS=/dev/shm
