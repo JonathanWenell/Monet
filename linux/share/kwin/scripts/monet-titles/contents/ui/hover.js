@@ -6,6 +6,7 @@
 // The same at every scale: KWin draws the bar at its screen's.
 var BAR = 40     // the bar's height, as on Monet's own apps' title bars
 var BUTTON_WIDTH = 44
+var MIN_BUTTON = 24
 var EDGE_DEPTH = 6   // the pointer stops at the screen edge
 var FLOATING_DEPTH = 18  // an easier target when the pointer can pass the top in either direction
 var ABOVE = 7   // let the pointer just overshoot a floating window's top
@@ -53,22 +54,47 @@ function barLayout(client, screen, stack) {
         if (Math.abs(d.y - screen.y) > 1 || d.width >= screen.width / 2
                 || Math.abs(d.x + d.width / 2 - screen.x - screen.width / 2) > 2
                 || !overlaps(d, bar)) continue
-        var leftWidth = Math.max(0, Math.floor(d.x) - bar.x)
-        var right = Math.ceil(d.x + d.width)
-        var rightWidth = bar.x + bar.width - right
+        var leftWidth = Math.max(0, Math.min(bar.width, Math.floor(d.x) - bar.x))
+        var right = Math.max(bar.x, Math.ceil(d.x + d.width))
+        var rightWidth = Math.max(0, bar.x + bar.width - right)
+        var leftPart = leftWidth > 0 ? rect(bar.x, bar.y, leftWidth, bar.height) : null
+        var rightPart = rightWidth > 0 ? rect(right, bar.y, rightWidth, bar.height) : null
         if (rightWidth >= 3 * BUTTON_WIDTH + BAR) {
-            return {main: rect(right, bar.y, rightWidth, bar.height),
-                    side: leftWidth > 0 ? rect(bar.x, bar.y, leftWidth, bar.height) : null}
+            return {main: rightPart, side: leftPart}
         }
-        // A narrow window may have its close button directly under the notch.
-        // Drop its controls below the panel rather than squeezing or hiding them.
-        var below = Math.ceil(d.y + d.height)
-        var available = Math.floor(client.y + client.height) - below
-        if (available > 0) {
-            bar.y = below
-            bar.height = Math.min(bar.height, available)
+        if (leftWidth >= 3 * BUTTON_WIDTH + BAR) {
+            return {main: leftPart, side: rightPart}
         }
-        break
+        // Keep three usable targets and a grip, even when only a short piece
+        // of the title is visible. Prefer the larger side for compact controls.
+        if (Math.max(leftWidth, rightWidth) >= 4 * MIN_BUTTON)
+            return leftWidth > rightWidth ? {main: leftPart, side: rightPart}
+                                         : {main: rightPart, side: leftPart}
+        // Two short pieces can share the buttons. Their global order stays
+        // minimize, maximize, close, and at least one piece retains a grip.
+        var split = null
+        for (const count of [2, 1]) {
+            for (const gripLeft of [false, true]) {
+                const width = Math.min(BUTTON_WIDTH,
+                    (leftWidth - (gripLeft ? MIN_BUTTON : 0)) / count,
+                    (rightWidth - (gripLeft ? 0 : MIN_BUTTON)) / (3 - count))
+                if (width >= MIN_BUTTON && (!split || width > split.buttonWidth))
+                    split = {main: rightPart, side: leftPart, sideButtons: count, buttonWidth: width}
+            }
+        }
+        if (split) return split
+        // Too little room for all three: expose the native window menu on the
+        // visible piece instead of drawing another row beneath the notch.
+        if (Math.max(leftWidth, rightWidth) >= MIN_BUTTON)
+            return {main: leftWidth > rightWidth ? leftPart : rightPart, side: null, menu: true}
+        // The entire top can be covered on a tiny dialog. Put a menu button
+        // immediately beside the notch, with a pointer route below the panel.
+        const leftRoom = Math.floor(d.x) - screen.x
+        const rightRoom = screen.x + screen.width - Math.ceil(d.x + d.width)
+        const useLeft = leftRoom >= BAR && (rightRoom < BAR || client.x + client.width / 2 <= d.x + d.width / 2)
+        const width = Math.min(BAR, useLeft ? leftRoom : rightRoom)
+        return {main: rect(useLeft ? Math.floor(d.x) - width : Math.ceil(d.x + d.width), bar.y, width, bar.height),
+                side: null, menu: true, detached: true, bridgeY: Math.ceil(d.y + d.height)}
     }
     return {main: bar, side: null}
 }
@@ -81,15 +107,15 @@ function atTop(client, screen, p, panels) {
     var start = Math.max(screen.y, top - ABOVE)
     if (p.x < client.x || p.x >= client.x + client.width || p.y < start) return false
     if (p.y < top + Math.min(depth, (client.y + client.height - top) / 3)) return true
-    // Where a panel covers the actual top, its lower edge is the first part
-    // of the client the pointer can reach. Only a relocated bar reveals here.
+    // When the whole top is covered, reveal the adjacent menu from the first
+    // reachable part of the client. Never render a second title row there.
     for (const dock of panels || []) {
         if (!dock || dock.deleted || dock.hidden || dock.minimized) continue
         const d = dock.frameGeometry
         const edge = Math.ceil(d.y + d.height)
         if (Math.abs(d.y - screen.y) > 1 || top >= edge || p.x < d.x || p.x >= d.x + d.width
                 || p.y < edge || p.y >= edge + EDGE_DEPTH || p.y >= client.y + client.height) continue
-        return barLayout(client, screen, [dock]).main.y === edge
+        return barLayout(client, screen, [dock]).detached === true
     }
     return false
 }

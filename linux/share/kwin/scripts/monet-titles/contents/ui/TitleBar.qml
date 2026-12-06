@@ -35,11 +35,13 @@ Window {
     readonly property var layout: window && window.output ? Hover.barLayout(window.clientGeometry, window.output.geometry, panels)
                                                           : {main: Hover.rect(0, 0, 1, 1), side: null}
     readonly property var area: layout.main
+    readonly property int sideButtonCount: layout.sideButtons ?? 0
+    readonly property real controlWidth: layout.buttonWidth ?? Math.min(Hover.BUTTON_WIDTH, bar.width / 4)
     readonly property bool dragHeld: grip.holding || sideGrip.holding
     readonly property point dragOrigin: sideGrip.holding ? sideGrip.origin : grip.origin
     readonly property var dragSurface: sideGrip.holding ? sideBar : bar
     readonly property bool held: visible && window !== null && (dragHeld || (grip.pressedButtons & Qt.RightButton) !== 0
-        || (sideGrip.pressedButtons & Qt.RightButton) !== 0 || minimize.held || maximize.held || dismiss.held)
+        || (sideGrip.pressedButtons & Qt.RightButton) !== 0 || minimize.held || maximize.held || dismiss.held || menu.held)
     readonly property bool lit: window !== null && window.active
     readonly property bool filling: window !== null && Hover.filling(window.maximizeMode)
     readonly property bool inputReady: visible && window !== null && !window.deleted
@@ -151,14 +153,14 @@ Window {
             id: grip
             surface: bar
             anchors.fill: parent
-            anchors.rightMargin: buttons.width
+            anchors.rightMargin: bar.layout.menu ? menu.width : buttons.width
         }
 
         // The app's icon and title, in the middle, as on the frames.
         Row {
             id: label
-            parent: bar.layout.side && bar.layout.side.width >= bar.width - buttons.width ? sideSheet : sheet
-            readonly property real room: Math.max(0, parent.width - 2 * (parent === sheet ? buttons.width + 24 : 12))
+            parent: bar.layout.side && bar.layout.side.width - sideButtons.width >= bar.width - buttons.width ? sideSheet : sheet
+            readonly property real room: Math.max(0, parent.width - (parent === sheet ? (bar.layout.menu ? menu.width : buttons.width) : sideButtons.width) - 28)
             anchors.left: parent.left
             anchors.leftMargin: 14
             anchors.verticalCenter: parent.verticalCenter
@@ -186,12 +188,19 @@ Window {
             }
         }
 
-        Row {
+        // Explicit slots preserve minimize/maximize/close order when a resize
+        // reparents controls between the two native surfaces.
+        Item {
             id: buttons
             anchors.right: parent.right
             anchors.top: parent.top
+            width: bar.layout.menu ? 0 : (3 - bar.sideButtonCount) * bar.controlWidth
+            height: bar.height
             BarButton {
                 id: minimize
+                parent: bar.sideButtonCount >= 1 ? sideButtons : buttons
+                x: 0
+                visible: !bar.layout.menu
                 objectName: "titleMinimize"
                 kind: "minimize"
                 name: i18nd("monet", "Minimize")
@@ -208,6 +217,9 @@ Window {
             }
             BarButton {
                 id: maximize
+                parent: bar.sideButtonCount >= 2 ? sideButtons : buttons
+                x: bar.sideButtonCount === 1 ? 0 : width
+                visible: !bar.layout.menu
                 objectName: "titleMaximize"
                 kind: bar.filling ? "restore" : "maximize"
                 name: bar.filling ? i18nd("monet", "Restore") : i18nd("monet", "Maximize")
@@ -220,6 +232,8 @@ Window {
             }
             BarButton {
                 id: dismiss
+                x: (2 - bar.sideButtonCount) * width
+                visible: !bar.layout.menu
                 objectName: "titleClose"
                 kind: "close"
                 name: i18nd("monet", "Close")
@@ -234,6 +248,22 @@ Window {
                     target.closeWindow()
                 }
             }
+        }
+        BarButton {
+            id: menu
+            objectName: "titleMenu"
+            anchors.right: parent.right
+            anchors.top: parent.top
+            visible: !!bar.layout.menu
+            width: Math.min(Hover.BAR, bar.width)
+            kind: "menu"
+            name: i18nd("monet", "Window controls") + (bar.window ? ": " + bar.window.caption : "")
+            folder: bar.art
+            smoke: bar.surfaceDark
+            lit: bar.lit
+            ink: bar.ink
+            enabled: bar.inputReady
+            onActivated: bar.menuAsked()
         }
     }
 
@@ -257,7 +287,15 @@ Window {
             TitleGrip {
                 id: sideGrip
                 anchors.fill: parent
+                anchors.rightMargin: sideButtons.width
                 surface: sideBar
+            }
+            Item {
+                id: sideButtons
+                anchors.right: parent.right
+                anchors.top: parent.top
+                width: bar.sideButtonCount * bar.controlWidth
+                height: bar.height
             }
         }
     }
@@ -334,7 +372,7 @@ Window {
         signal activated()
         readonly property bool held: press.pressed
         // Even the narrowest title keeps a grip beside its three buttons.
-        width: Math.min(Hover.BUTTON_WIDTH, bar.width / 4)
+        width: bar.controlWidth
         height: bar.height
         Accessible.role: Accessible.Button
         Accessible.name: name
@@ -347,7 +385,7 @@ Window {
             sourceSize: Qt.size(78, 78)
             readonly property string appearance: press.pressed ? "pressed"
                 : press.containsMouse ? "hover" : button.lit ? "active" : "inactive"
-            source: button.folder + (button.smoke ? "MonetSmoke" : "Monet")
+            source: button.kind === "menu" ? "" : button.folder + (button.smoke ? "MonetSmoke" : "Monet")
                 + "-" + button.kind + "-" + appearance + ".svg"
             opacity: button.enabled ? 1 : 0.35
         }
@@ -364,7 +402,10 @@ Window {
                 const ctx = getContext("2d"); ctx.reset()
                 ctx.strokeStyle = tint; ctx.lineWidth = 1.5; ctx.lineCap = "round"; ctx.lineJoin = "round"
                 ctx.beginPath()
-                if (button.kind === "close") { ctx.moveTo(4,4); ctx.lineTo(12,12); ctx.moveTo(12,4); ctx.lineTo(4,12) }
+                if (button.kind === "menu") {
+                    for (const x of [3, 8, 13]) { ctx.moveTo(x,7.5); ctx.lineTo(x,8.5) }
+                }
+                else if (button.kind === "close") { ctx.moveTo(4,4); ctx.lineTo(12,12); ctx.moveTo(12,4); ctx.lineTo(4,12) }
                 else if (button.kind === "minimize") { ctx.moveTo(3,8); ctx.lineTo(13,8) }
                 else if (button.kind === "restore") { ctx.rect(3,5,8,8); ctx.moveTo(5,3); ctx.lineTo(13,3); ctx.lineTo(13,11) }
                 else { ctx.rect(3.5,3.5,9,9) }

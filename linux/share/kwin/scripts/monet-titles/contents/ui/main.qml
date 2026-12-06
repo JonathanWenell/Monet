@@ -99,11 +99,14 @@ Item {
 
     function aroundBar(p) {
         if (Hover.onBar(bar.area, p) || (bar.layout.side && Hover.onBar(bar.layout.side, p))) return true
-        // A narrow window can only fit its controls below the notch. Keep them
-        // open while the pointer crosses the intervening part of this window.
+        // A completely covered title exposes a small menu beside the notch.
+        // Keep it reachable along the panel's lower edge without treating the
+        // notch itself as part of this window's controls.
         const w = bar.window
-        return w && p.y < bar.area.y && p.y >= Hover.visibleTop(w.clientGeometry, w.output.geometry)
-            && p.x >= bar.area.x && p.x < bar.area.x + bar.area.width && topWindow(p) === w
+        return w && bar.layout.detached && p.y >= bar.layout.bridgeY
+            && p.y < bar.layout.bridgeY + Hover.EDGE_DEPTH + Hover.SLACK
+            && p.x >= Math.min(bar.area.x, w.clientGeometry.x)
+            && p.x < Math.max(bar.area.x + bar.area.width, w.clientGeometry.x + w.clientGeometry.width)
     }
 
     function canShow(w) {

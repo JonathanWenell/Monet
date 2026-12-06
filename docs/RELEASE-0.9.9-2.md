@@ -585,3 +585,31 @@ screen. They check before and after notch metadata and popup changes, including
 the user's 190% display scale. App-drawn controls covered by the compact notch
 remain an open issue; do not describe the withdrawn placement approach as a fix
 or reintroduce a full-width inset to address it.
+
+### Place Monet's window controls beside the notch — 6 December
+
+Monet Titles now keeps its dropdown controls in the exposed parts of a window's
+top edge. It uses the right side when there is room, moves the buttons to the
+left when needed, and shares them across both sides on narrower windows. The
+order remains minimize, maximize/restore, close through window and notch size
+changes. Both the painted title surfaces and their input regions leave the
+notch clear; the application frame and compositor work area stay unchanged.
+
+If the visible space cannot fit three usable buttons, an ellipsis opens KWin's
+window menu. A completely covered title exposes that menu beside the notch,
+reachable from the application's edge just below it. There is no extra title
+row underneath the notch and no reserved wallpaper strip.
+
+Tests cover the layout transitions and real pointer clicks at 100% and 190%
+scaling with the actual Plasma notch, including maximize/restore, minimize,
+close, the small-window menu and its pointer route. The existing compact
+controls, dismissal and full-height window checks also pass at 100%, 150% and
+190%. Wayland/XWayland drag checks and the actual Task Manager's dropdown and
+script-reload checks pass. Screenshots of the left, right, split and menu
+layouts are retained with the native test evidence.
+
+This changes Monet's dropdown title bars. Third-party applications that draw
+their own headers still own that layout: clipping their pixels would conceal
+controls, not rearrange them. The existing exclusion for Bambu Studio's main
+window is preserved. These changes and the dismissal correction still require
+a replacement candidate build and release qualification before publication.

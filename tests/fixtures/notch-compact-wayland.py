@@ -29,7 +29,7 @@ def overlap_client(click_log):
     return app.exec()
 
 
-def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False):
+def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False, side_controls=False):
     output.mkdir(parents=True, exist_ok=True)
     with private_session() as env:
         env.update(KWIN_COMPOSE='O2', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2',
@@ -62,7 +62,7 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                 return subprocess.check_output(['busctl', '--user', *args], env=env, text=True, timeout=5).strip()
 
             def window_state():
-                script='reply(workspace.stackingOrder.filter(w=>!w.deleted).map(w=>({title:w.caption,dock:w.dock,hidden:w.hidden,mode:Number(w.maximizeMode),rect:rect(w.frameGeometry),client:rect(w.clientGeometry),screen:w.output?rect(w.output.geometry):null,area:w.output?rect(workspace.clientArea(KWin.MaximizeArea,w)):null})))'
+                script='reply(workspace.stackingOrder.filter(w=>!w.deleted).map(w=>({title:w.caption,dock:w.dock,hidden:w.hidden,popup:w.popupWindow,minimized:w.minimized,mode:Number(w.maximizeMode),rect:rect(w.frameGeometry),client:rect(w.clientGeometry),screen:w.output?rect(w.output.geometry):null,area:w.output?rect(workspace.clientArea(KWin.MaximizeArea,w)):null})))'
                 return json.loads(subprocess.check_output([sys.executable,'-c','import json;from tests.test_resume import r;print(json.dumps(r.kwin_script('+repr(script)+')))'],cwd=ROOT,env=env,text=True,timeout=10))
 
             def no_reserved_strip():
@@ -163,6 +163,9 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                         shutil.copytree(folder/plugin,data/'kwin/scripts'/plugin)
                     if not installed:
                         qml=titles/'contents/ui/TitleBar.qml';qml.write_text(qml.read_text().replace('@DATADIR@',str(ROOT/'linux/share')))
+                    if side_controls:
+                        from notch_title_sides import instrument
+                        instrument(titles/'contents/ui/TitleBar.qml')
                 services=Path(env['HOME'])/'services';services.mkdir()
                 (services/'org.monet.KeepAwake.service').write_text('[D-BUS Service]\nName=org.monet.KeepAwake\nExec='+str(ROOT/'linux/libexec/monet-keep-awake')+'\n')
                 config=Path(env['HOME']).parent/'bus.conf'
@@ -280,9 +283,13 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                     # Check again after metadata changes, compact controls,
                     # and the opening animation have changed the panel state.
                     (output/'edge-to-edge.json').write_text(json.dumps(no_reserved_strip(),indent=2)+'\n')
+                if side_controls:
+                    from notch_title_sides import exercise
+                    exercise(output,env,logpath,state,window_state,until,pointer,
+                             lambda:launch([sys.executable,__file__,'--client',str(output/'behind-clicks.jsonl')]))
                 failures=[line for line in logpath.read_text().splitlines() if any(token in line for token in ('TypeError:','ReferenceError:','Binding loop','Cannot assign','is not a type'))]
                 assert not failures,failures
-                report=dict(ok=True,scale=scale,panelHeight=height,hoverOpening=hover,installed=installed,overlap=overlap,quick=quick,screenEdge=edge,steadyMetadata=steady,dismissal=dismiss,calls=calls(),state=state())
+                report=dict(ok=True,scale=scale,panelHeight=height,hoverOpening=hover,installed=installed,overlap=overlap,quick=quick,screenEdge=edge,steadyMetadata=steady,dismissal=dismiss,sideControls=side_controls,calls=calls(),state=state())
                 (output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
                 print(json.dumps({k:v for k,v in report.items() if k!='state'}))
             finally:
@@ -301,4 +308,5 @@ if __name__=='__main__':
     parser.add_argument('--edge',action='store_true')
     parser.add_argument('--steady',action='store_true')
     parser.add_argument('--dismiss',action='store_true')
-    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss)
+    parser.add_argument('--side-controls',action='store_true')
+    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss,args.side_controls)

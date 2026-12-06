@@ -77,7 +77,7 @@ class Arithmetic(unittest.TestCase):
         self.assertEqual(self.run_js("barLayout(screen,screen,[dock])"), dict(
             main=dict(x=651, y=50, width=449, height=40), side=dict(x=100, y=50, width=449, height=40)))
         self.assertEqual(self.run_js("barLayout(narrow,screen,[dock])"), dict(
-            main=dict(x=420, y=94, width=270, height=40), side=None))
+            main=dict(x=420, y=55, width=129, height=40), side=dict(x=651,y=55,width=39,height=40)))
         self.assertEqual(self.run_js("barLayout(rect(100,130,500,400),screen,[dock]).main.y"), 130)
         self.assertEqual(self.run_js("barLayout(screen,screen,[Object.assign({},dock,{hidden:true})]).main"),
                          self.run_js("barRect(screen,screen)"))
@@ -91,6 +91,35 @@ class Arithmetic(unittest.TestCase):
         self.assertFalse(self.run_js("atTop(small,screen,{x:640,y:50},[dock])"))
         self.assertFalse(self.run_js("atTop(screen,screen,{x:640,y:44},[dock])"))
         self.assertFalse(self.run_js("atTop(small,screen,{x:640,y:44},[])"))
+
+    def test_notch_uses_either_side_then_splits_then_offers_a_menu(self):
+        self.js.evaluate('var screen=rect(0,0,1280,900), dock={dock:true,frameGeometry:rect(480,0,320,44)};')
+        left=self.run_js('barLayout(rect(100,0,500,400),screen,[dock])')
+        self.assertEqual(left,dict(main=dict(x=100,y=0,width=380,height=40),side=None))
+        right=self.run_js('barLayout(rect(700,0,480,400),screen,[dock])')
+        self.assertEqual(right,dict(main=dict(x=800,y=0,width=380,height=40),side=None))
+        split=self.run_js('barLayout(rect(420,0,440,400),screen,[dock])')
+        self.assertEqual(split['sideButtons'],2)
+        self.assertEqual(split['buttonWidth'],30)
+        self.assertEqual(split['main'],dict(x=800,y=0,width=60,height=40))
+        self.assertEqual(split['side'],dict(x=420,y=0,width=60,height=40))
+        menu=self.run_js('barLayout(rect(450,0,150,400),screen,[dock])')
+        self.assertTrue(menu['menu'])
+        self.assertEqual(menu['main'],dict(x=450,y=0,width=30,height=40))
+        covered=self.run_js('barLayout(rect(540,0,150,400),screen,[dock])')
+        self.assertTrue(covered['menu'] and covered['detached'])
+        self.assertEqual(covered['main'],dict(x=440,y=0,width=40,height=40))
+
+    def test_every_title_surface_avoids_the_notch_without_lowering_a_row(self):
+        self.js.evaluate('var screen=rect(-1280,50,1280,900), dock={dock:true,frameGeometry:rect(-800.25,50,320.5,44)};')
+        for x in range(-1280,-100,41):
+            for width in (50,100,150,240,600,1000):
+                layout=self.run_js(f'barLayout(rect({x},50,{width},400),screen,[dock])')
+                for area in (layout['main'],layout['side']):
+                    if area:
+                        self.assertEqual(area['y'],50)
+                        self.assertGreater(area['width'],0)
+                        self.assertFalse(self.run_js('overlaps('+json.dumps(area)+',dock.frameGeometry)'))
 
     def test_the_bar_lies_over_the_windows_top_at_every_scale(self):
         screen = "rect(0, 0, 1920, 1080)"
@@ -563,19 +592,75 @@ class Behaviour(unittest.TestCase):
         self.assertEqual((self.bar.x(), self.bar.width()), (0, 1920))
         self.assertFalse(side.isVisible())
 
-    def test_slow_pointer_can_reach_the_controls_below_a_notch(self):
+    def test_controls_share_the_visible_sides_without_moving_the_app(self):
         self.js("scene.topPanel.frameGeometry=Qt.rect(899,0,122,44); scene.topPanel.hidden=false")
         self.js("scene.app.frameGeometry=Qt.rect(840,0,240,370)")
         self.stack("app", "topPanel")
         self.js("Workspace.windowAdded(scene.topPanel)")
         self.point(860, 0, 350)
-        self.assertEqual((self.bar.x(), self.bar.y()), (840, 44))
+        self.assertEqual((self.bar.x(), self.bar.y()), (1021, 0))
         self.point(860, 23, 650)
         self.assertEqual(self.shown_for(), "Files")
-        self.point(860, 55, 450)
+        self.point(1050, 20, 450)
         self.assertEqual(self.shown_for(), "Files")
+        for name in ('titleMinimize','titleMaximize','titleClose'):
+            button=self.bar.findChild(QObject,name)
+            self.assertGreaterEqual(button.width(),24)
+            self.assertEqual(button.window().y(),0)
+        self.assertEqual(self.js('scene.app.frameGeometry'),self.js('Qt.rect(840,0,240,370)'))
+        self.click('titleMaximize')
+        self.assertEqual(self.js('scene.app.log'),['maximize true true'])
+        self.click('titleClose')
+        self.assertEqual(self.js('scene.app.log'),['maximize true true','close'])
         self.point(860, 200, 750)
         self.assertIsNone(self.shown_for())
+
+    def test_covered_right_buttons_move_left(self):
+        self.js('scene.topPanel.frameGeometry=Qt.rect(899,0,122,44);scene.topPanel.hidden=false;scene.app.frameGeometry=Qt.rect(400,0,550,370)')
+        self.stack('app','topPanel');self.js('Workspace.windowAdded(scene.topPanel)')
+        self.point(600,1,350)
+        self.assertEqual((self.bar.x(),self.bar.y(),self.bar.width()),(400,0,499))
+        self.click('titleMinimize')
+        self.assertTrue(self.js('scene.app.minimized'))
+        self.assertEqual(self.js('scene.app.frameGeometry'),self.js('Qt.rect(400,0,550,370)'))
+
+    def test_button_order_survives_split_restore_and_notch_resize(self):
+        self.js('scene.topPanel.frameGeometry=Qt.rect(899,0,122,44);scene.topPanel.hidden=false')
+        self.stack('app','topPanel');self.js('Workspace.windowAdded(scene.topPanel)')
+        cases=[(bounds,'899,0,122,44') for bounds in ('840,0,240,370','100,0,1500,800','864,0,240,370','400,0,550,370','840,0,240,370')]
+        cases += [('840,0,240,370',dock) for dock in ('930,0,60,44','940,0,40,44','899,0,122,44')]
+        for bounds,dock in cases:
+            self.js('scene.topPanel.frameGeometry=Qt.rect('+dock+')')
+            self.js('scene.app.frameGeometry=Qt.rect('+bounds+')')
+            client=self.js('scene.app.clientGeometry')
+            self.point(client.x()+8,1,350)
+            controls=[self.bar.findChild(QObject,name) for name in ('titleMinimize','titleMaximize','titleClose')]
+            positions=[button.mapToGlobal(QPoint(0,0)).x() for button in controls]
+            self.assertTrue(positions[0]<positions[1]<positions[2],(bounds,positions))
+
+    def test_small_visible_piece_exposes_the_native_window_menu(self):
+        self.js('scene.topPanel.frameGeometry=Qt.rect(899,0,122,44);scene.topPanel.hidden=false;scene.app.frameGeometry=Qt.rect(870,0,100,370)')
+        self.stack('app','topPanel');self.js('Workspace.windowAdded(scene.topPanel)')
+        self.point(885,1,350)
+        self.assertEqual((self.bar.x(),self.bar.y(),self.bar.width()),(870,0,29))
+        self.assertTrue(self.bar.findChild(QObject,'titleMenu').isVisible())
+        self.assertFalse(self.bar.findChild(QObject,'titleClose').isVisible())
+        self.click('titleMenu')
+        self.assertEqual(self.js('Workspace.calls'),['menu Files'])
+
+    def test_fully_covered_title_menu_is_reachable_beside_the_notch(self):
+        self.js('scene.topPanel.frameGeometry=Qt.rect(899,0,122,44);scene.topPanel.hidden=false;scene.app.frameGeometry=Qt.rect(910,0,100,370)')
+        self.stack('app','topPanel');self.js('Workspace.windowAdded(scene.topPanel)')
+        self.point(950,45,350)
+        self.assertEqual((self.bar.x(),self.bar.y(),self.bar.width()),(859,0,40))
+        self.point(920,46,600)
+        self.assertEqual(self.shown_for(),'Files')
+        self.point(879,46,600)
+        self.assertEqual(self.shown_for(),'Files')
+        self.point(879,20,350)
+        self.click('titleMenu')
+        self.assertEqual(self.js('Workspace.calls'),['menu Files'])
+        self.assertEqual(self.js('scene.app.frameGeometry'),self.js('Qt.rect(910,0,100,370)'))
 
     def test_a_narrow_title_reserves_space_to_grab_beside_its_buttons(self):
         self.js("scene.app.frameGeometry=Qt.rect(100,100,100,240)")
@@ -661,7 +746,7 @@ class Behaviour(unittest.TestCase):
         item = self.bar.findChild(QObject, name)
         self.assertIsNotNone(item, name)
         centre = item.mapToScene(item.boundingRect().center()).toPoint()
-        QTest.mouseClick(self.bar, Qt.LeftButton, Qt.NoModifier, centre)
+        QTest.mouseClick(item.window(), Qt.LeftButton, Qt.NoModifier, centre)
         QTest.qWait(50)
 
     def test_the_buttons_minimize_fill_and_close(self):
