@@ -29,7 +29,7 @@ def overlap_client(click_log):
     return app.exec()
 
 
-def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False, safe_area=False, x11=False):
+def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False):
     output.mkdir(parents=True, exist_ok=True)
     with private_session() as env:
         env.update(KWIN_COMPOSE='O2', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2',
@@ -62,8 +62,17 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                 return subprocess.check_output(['busctl', '--user', *args], env=env, text=True, timeout=5).strip()
 
             def window_state():
-                script='reply(workspace.stackingOrder.filter(w=>!w.deleted).map(w=>({title:w.caption,dock:w.dock,hidden:w.hidden,rect:rect(w.frameGeometry),client:rect(w.clientGeometry)})))'
+                script='reply(workspace.stackingOrder.filter(w=>!w.deleted).map(w=>({title:w.caption,dock:w.dock,hidden:w.hidden,mode:Number(w.maximizeMode),rect:rect(w.frameGeometry),client:rect(w.clientGeometry),screen:w.output?rect(w.output.geometry):null,area:w.output?rect(workspace.clientArea(KWin.MaximizeArea,w)):null})))'
                 return json.loads(subprocess.check_output([sys.executable,'-c','import json;from tests.test_resume import r;print(json.dumps(r.kwin_script('+repr(script)+')))'],cwd=ROOT,env=env,text=True,timeout=10))
+
+            def no_reserved_strip():
+                window=next(w for w in window_state() if w['title']=='Notch overlap fixture')
+                assert window['mode']==3,window
+                # The app must fill the screen beside AND below the compact
+                # notch. A per-window inset is as wrong as a global strut.
+                for bounds in ('rect','area'):
+                    assert all(abs(window[bounds][k]-window['screen'][k])<1 for k in ('x','y','width','height')),dict(reason='Notch left an empty strip around a maximized app',window=window)
+                return window
 
             try:
                 share = Path('/usr/share') if installed else system_share(Path(env['HOME']) / 'system-share')
@@ -144,44 +153,29 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                 if overlap:
                     config_dir=Path(env['XDG_CONFIG_HOME'])
                     (config_dir/'kwinrc').write_text('[MouseBindings]\nCommandWindow1=Activate, raise and pass click\n'
-                        '[Plugins]\nmonet-titlesEnabled=true\n'
+                        '[Plugins]\nmonet-titlesEnabled=true\nmonet-workEnabled=true\nmonet-snapEnabled=true\n'
                         '[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=__aurorae__svg__MonetBare\n')
                     shutil.copytree(ROOT/'linux/share/aurorae/themes/MonetBare',data/'aurorae/themes/MonetBare')
                     titles=data/'kwin/scripts/monet-titles'
                     shutil.copytree('/usr/share/kwin/scripts/monet-titles' if installed else ROOT/'linux/share/kwin/scripts/monet-titles',titles)
+                    for plugin in ('monet-work','monet-snap'):
+                        folder=Path('/usr/share/kwin/scripts') if installed else ROOT/'linux/share/kwin/scripts'
+                        shutil.copytree(folder/plugin,data/'kwin/scripts'/plugin)
                     if not installed:
                         qml=titles/'contents/ui/TitleBar.qml';qml.write_text(qml.read_text().replace('@DATADIR@',str(ROOT/'linux/share')))
-                if safe_area:
-                    config_dir=Path(env['XDG_CONFIG_HOME'])
-                    (config_dir/'kwinrc').write_text('[Plugins]\nmonet-workEnabled=true\nmonet-snapEnabled=true\n'
-                        '[Windows]\nElectricBorderMaximize=false\nElectricBorderTiling=false\n')
-                    for plugin in ('monet-work','monet-snap'):
-                        shutil.copytree(Path('/usr/share/kwin/scripts' if installed else ROOT/'linux/share/kwin/scripts')/plugin,data/'kwin/scripts'/plugin)
                 services=Path(env['HOME'])/'services';services.mkdir()
                 (services/'org.monet.KeepAwake.service').write_text('[D-BUS Service]\nName=org.monet.KeepAwake\nExec='+str(ROOT/'linux/libexec/monet-keep-awake')+'\n')
                 config=Path(env['HOME']).parent/'bus.conf'
                 config.write_text(config.read_text().replace('</busconfig>','<servicedir>'+str(services)+'</servicedir></busconfig>'))
                 bus('call','org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','ReloadConfig')
                 compositor=Path(env['HOME'])/'kwin_wayland';shutil.copyfile(shutil.which('kwin_wayland'),compositor);compositor.chmod(0o700)
-                x11_args=[]
-                if x11:
-                    # The compositor supplies the private XWayland display to
-                    # its child; never borrow DISPLAY from the user's session.
-                    session=Path(env['HOME'])/'x11-environment'
-                    session.write_text('#!/usr/bin/python3\nimport os,json\nfrom pathlib import Path\nPath('+repr(str(Path(env['HOME'])/'x11.json'))+').write_text(json.dumps({k:os.environ[k] for k in ("DISPLAY","XAUTHORITY") if k in os.environ}))\n')
-                    session.chmod(0o700)
-                    x11_args=['--xwayland',str(session)]
-                launch([str(compositor),'--virtual','--output-count','2' if safe_area else '1','--width',str(round(1280*scale)),'--height',str(round(900*scale)),
-                        '--no-lockscreen','--no-global-shortcuts','--no-kactivities','--socket','monet-compact']+x11_args)
+                launch([str(compositor),'--virtual','--width',str(round(1280*scale)),'--height',str(round(900*scale)),
+                        '--no-lockscreen','--no-global-shortcuts','--no-kactivities','--socket','monet-compact'])
                 until(lambda:Path(env['XDG_RUNTIME_DIR'],'monet-compact').exists(),'KWin did not start')
                 env.update(QT_QPA_PLATFORM='wayland',WAYLAND_DISPLAY='monet-compact')
-                if x11:
-                    until(lambda:Path(env['HOME'],'x11.json').exists(),'Private XWayland did not start')
-                    env.update(json.loads(Path(env['HOME'],'x11.json').read_text()))
                 if scale!=1:
                     outputs=json.loads(subprocess.check_output(['kscreen-doctor','-j'],env=env,text=True))['outputs']
-                    scaled=min(outputs,key=lambda o:o.get('pos',{}).get('x',0)) if safe_area else outputs[0]
-                    subprocess.run(['kscreen-doctor',f'output.{scaled["name"]}.scale.{scale}'],env=env,check=True,stdout=log,stderr=log)
+                    subprocess.run(['kscreen-doctor',f'output.{outputs[0]["name"]}.scale.{scale}'],env=env,check=True,stdout=log,stderr=log)
                 launch([sys.executable,str(ROOT/'tests/fixtures/keep-awake-native.py'),'fake'])
                 launch(['/usr/libexec/kactivitymanagerd'])
                 launch([sys.executable,str(ROOT/'tests/fixtures/media-keys-wayland.py'),'--player','Music'])
@@ -195,13 +189,10 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                     until(lambda:any(w['title']=='Notch overlap fixture' for w in window_state()),'Background window did not map')
                     time.sleep(.5)
                     (output/'windows-before.json').write_text(json.dumps(window_state(),indent=2)+'\n')
+                    no_reserved_strip()
                 events=Path(env['HOME'])/'events'
                 calls=lambda:events.read_text().splitlines() if events.exists() else []
                 pointer=Pointer(Path(env['XDG_RUNTIME_DIR'])/'monet-compact',version=4)
-                if safe_area:
-                    from notch_safe_area import exercise
-                    exercise(output,env,launch,until,pointer,state,logpath,x11)
-                    return
                 if steady:
                     before=state()['controls']['notchCompactNext']
                     pointer.point(before['x'],before['y']);time.sleep(.3)
@@ -286,6 +277,9 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                     (output/'dismissal.json').write_text(json.dumps(dict(closed=checked,pinWorked=True,contentWorked=True),indent=2)+'\n')
                 if overlap:
                     assert not (output/'behind-clicks.jsonl').exists(),'A notch click reached the window behind it'
+                    # Check again after metadata changes, compact controls,
+                    # and the opening animation have changed the panel state.
+                    (output/'edge-to-edge.json').write_text(json.dumps(no_reserved_strip(),indent=2)+'\n')
                 failures=[line for line in logpath.read_text().splitlines() if any(token in line for token in ('TypeError:','ReferenceError:','Binding loop','Cannot assign','is not a type'))]
                 assert not failures,failures
                 report=dict(ok=True,scale=scale,panelHeight=height,hoverOpening=hover,installed=installed,overlap=overlap,quick=quick,screenEdge=edge,steadyMetadata=steady,dismissal=dismiss,calls=calls(),state=state())
@@ -307,6 +301,4 @@ if __name__=='__main__':
     parser.add_argument('--edge',action='store_true')
     parser.add_argument('--steady',action='store_true')
     parser.add_argument('--dismiss',action='store_true')
-    parser.add_argument('--safe-area',action='store_true')
-    parser.add_argument('--x11',action='store_true')
-    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss,args.safe_area,args.x11)
+    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss)

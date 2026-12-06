@@ -39,3 +39,6 @@ class CompactPanel(unittest.TestCase):
 
     def test_hover_title_bars_leave_resized_controls_clickable(self):
         self.exercise(1,44,False,overlap=True)
+
+    def test_user_display_scale_keeps_maximized_apps_edge_to_edge(self):
+        self.exercise(1.9,44,False,overlap=True,quick=True)

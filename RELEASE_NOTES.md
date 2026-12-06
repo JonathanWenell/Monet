@@ -4,7 +4,6 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 
 ### New in 0.9.9-2: Reliability and everyday consistency
 
-- **Keep app controls clear of the notch.** Windows that overlap the compact notch fit below it; windows beside it keep the full screen height. Maximized windows and snap layouts retain their controls and restore behavior. Opening the expanded notch does not move your apps.
 - **A complete update before it is offered.** Signed image candidates wait for both installers and the required installed-desktop walkthrough. Release downloads are assembled and checked in a draft before the update channel advances.
 - **Open the folder you chose.** Downloads repairs a stale built-in bookmark that could open Desktop. New Files profiles use a familiar Details view with folders first and Name, Size, Type and Modified columns.
 - **See what starts and what is running.** Task Manager's Startup page shows application icons, explicit statuses, counts and filters. Applications also lists windows from terminal-launched programs and AppImages, including minimized windows.

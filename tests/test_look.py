@@ -2040,7 +2040,7 @@ class SnapLikeWindows(unittest.TestCase):
         main = self.qml("main.qml")
         for line in (
                 # The bar, the edges, the corners, the top.
-                "return { rect: safePartRect(halves, side, a), layout: halves, zone: side }",
+                "return { rect: partRect(halves, side, a), layout: halves, zone: side }",
                 "return { rect: Qt.rect(a.x, a.y, a.width, a.height), maximize: true }",
                 "w.setMaximize(true, true)",
                 # Dragged away: its own size again.

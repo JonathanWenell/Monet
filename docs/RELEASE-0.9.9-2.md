@@ -570,28 +570,18 @@ preferences and removes adjacent compiled QML before Plasma is reloaded.
 This correction follows the qualified beta.4 draft and must be included in the
 next candidate build before publishing the updated source.
 
-### Keep window controls below the notch — 6 December
+### Preserve the screen around the notch — 6 December
 
-Monet Work now fits overlapping application windows below the standalone top
-notch's actual input area. Windows entirely beside it retain the full screen
-height; unrelated panels retain their chosen behavior. Maximized windows stay
-maximized and restore to their floating bounds. Native tiles and Monet snap
-layouts keep their lower boundaries, so top-row windows do not overlap the row
-below. Fullscreen remains fullscreen. Expanding the notch does not resize apps.
+Maximized applications must continue to fill the screen to the left and right
+of the compact notch, with no wallpaper strip below it. The window-placement
+preview that lowered whole windows has been withdrawn; it did not satisfy that
+requirement. Its account-local scripts were removed and affected maximized
+windows restored to their full height without changing their maximize state or
+the user's notch settings. The dismissal correction above is retained.
 
-The exclusion follows the live panel geometry and display, including fractional
-scaling. Plasma identifies which panels contain only a notch; a similarly shaped
-clock panel is not treated as one. Removing the notch restores bounds adjusted
-by this feature if the user has not subsequently moved or resized the window.
-Panel and window changes drive updates; there is no idle polling loop.
-
-Application windows remain rectangular: a window spanning the notch starts
-below it, while separate windows can occupy either side. Third-party application
-toolbars cannot be made to wrap around a central cutout by window placement.
-
-Native private Plasma/KWin tests cover real clicks on app-drawn controls,
-Wayland and XWayland windows, maximize/restore, native and Monet corner snapping,
-two displays at mixed scaling, a taller transparent panel host, fullscreen,
-popup opening, notch removal, and an unrelated clock panel. Existing compact
-notch, title-control and saved-placement regressions also pass. This change must
-join the dismissal correction in a new qualified candidate; beta.4 lacks both.
+The real-panel tests now enable Monet Work, Monet Snap and Monet Titles together
+and assert both the compositor work area and the maximized app frame fill the
+screen. They check before and after notch metadata and popup changes, including
+the user's 190% display scale. App-drawn controls covered by the compact notch
+remain an open issue; do not describe the withdrawn placement approach as a fix
+or reintroduce a full-width inset to address it.

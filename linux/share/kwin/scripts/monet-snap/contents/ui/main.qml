@@ -22,11 +22,9 @@ import org.kde.kwin
 import org.kde.plasma.workspace.dbus as Bus
 import org.kde.kirigami as Kirigami
 import "dialogs.js" as Dialogs
-import "../../../monet-work/contents/ui" as Placement
 
 Item {
     id: root
-    Placement.NotchSafeArea { id: notch; positionWindows: false }
 
     // The layouts at the top, each part as fractions of the screen: x, y, width, height.
     readonly property var layouts: [
@@ -123,9 +121,6 @@ Item {
         const right = x0 + (z[0] + z[2]) * w0 - (z[0] + z[2] < 0.999 ? gap / 2 : 0)
         const bottom = y0 + (z[1] + z[3]) * h0 - (z[1] + z[3] < 0.999 ? gap / 2 : 0)
         return Qt.rect(Math.round(left), Math.round(top), Math.round(right - left), Math.round(bottom - top))
-    }
-    function safePartRect(layout, zone, a) {
-        return notch.trim(partRect(layout, zone, a))
     }
 
     // Each window's three handlers, to let go of them if this script is stopped.
@@ -333,25 +328,25 @@ Item {
         if (barNear) {
             const hit = overlay.partAt(p)
             if (hit) {
-                return { rect: safePartRect(hit.layout, hit.zone, a), layout: hit.layout, zone: hit.zone }
+                return { rect: partRect(hit.layout, hit.zone, a), layout: hit.layout, zone: hit.zone }
             }
         }
         if (nearLeft || nearRight) {
             const side = nearLeft ? 0 : 1
             if (p.y < a.y + corner) {
-                return { rect: safePartRect(quarters, side, a), layout: quarters, zone: side }
+                return { rect: partRect(quarters, side, a), layout: quarters, zone: side }
             }
             if (p.y > a.y + a.height - corner) {
-                return { rect: safePartRect(quarters, 2 + side, a), layout: quarters, zone: 2 + side }
+                return { rect: partRect(quarters, 2 + side, a), layout: quarters, zone: 2 + side }
             }
-            return { rect: safePartRect(halves, side, a), layout: halves, zone: side }
+            return { rect: partRect(halves, side, a), layout: halves, zone: side }
         }
         if (nearTop && !barNear) {
             if (p.x < a.x + corner) {
-                return { rect: safePartRect(quarters, 0, a), layout: quarters, zone: 0 }
+                return { rect: partRect(quarters, 0, a), layout: quarters, zone: 0 }
             }
             if (p.x > a.x + a.width - corner) {
-                return { rect: safePartRect(quarters, 1, a), layout: quarters, zone: 1 }
+                return { rect: partRect(quarters, 1, a), layout: quarters, zone: 1 }
             }
             return { rect: Qt.rect(a.x, a.y, a.width, a.height), maximize: true }
         }
@@ -479,8 +474,8 @@ Item {
             && Math.abs(r.width - g.width) < 48 && Math.abs(r.height - g.height) < 48
         for (const layout of [halves, quarters]) {
             for (let zone = 0; zone < layouts[layout].length; zone++) {
-                const part = safePartRect(layout, zone, a)
-                if (near(partRect(layout, zone, a))) {
+                const part = partRect(layout, zone, a)
+                if (near(part)) {
                     // Keep KWin's tiles edge to edge, just like a dragged layout.
                     placing = true
                     w.frameGeometry = part
@@ -569,7 +564,7 @@ Item {
             if (w.minimized) w.minimized = false
             Workspace.activeWindow = w
             const a = Workspace.clientArea(KWin.MaximizeArea, w)
-            root.place(w, root.safePartRect(layout, zone, a), w.frameGeometry)
+            root.place(w, root.partRect(layout, zone, a), w.frameGeometry)
             assist.offer(w, layout, zone, a)
         }
     }
@@ -709,7 +704,7 @@ Item {
             root.place(w, rect, w.frameGeometry)
             Workspace.activeWindow = w
         }
-        partRect: (layout, zone, a) => root.safePartRect(layout, zone, a)
+        partRect: (layout, zone, a) => root.partRect(layout, zone, a)
         layouts: root.layouts
     }
 }
