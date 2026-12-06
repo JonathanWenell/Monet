@@ -136,6 +136,8 @@ def notch_plan(system_share=Path('/usr/share')):
     files[DATA/'applications/monet-notch-settings.desktop'] = (desktop.encode(),0o644)
     radial = (ROOT/'linux/share/applications/org.monet.NotchRadial.desktop').read_text().replace('@LIBEXECDIR@/monet-utilities',str(launcher))
     files[DATA/'applications/org.monet.NotchRadial.desktop'] = (radial.encode(),0o644)
+    hide = (ROOT/'linux/share/applications/org.monet.NotchHide.desktop').read_text().replace('@LIBEXECDIR@/monet-utilities',str(launcher))
+    files[DATA/'applications/org.monet.NotchHide.desktop'] = (hide.encode(),0o644)
     files[DATA / 'dbus-1/services/org.monet.Utilities.service'] = (
         ('[D-BUS Service]\nName=org.monet.Utilities\nExec=' + str(launcher) + ' --pad-service\n').encode(), 0o644)
     return files
@@ -178,6 +180,49 @@ def titles_plan():
             # A new URL also replaces QML already cached by the running compositor.
             files[PRIVATE/'titles'/tag/source.relative_to(root)]=contents
     files[PRIVATE/'titles/current']=(tag.encode()+b'\n',0o644)
+    return files
+
+
+def zen_notch_plan(system_extension=Path('/var/lib/flatpak/extension'), architecture=None):
+    """Install the read-only native-header integration without editing profiles."""
+    import platform
+    from gi.repository import GLib
+    arch=architecture or platform.machine()
+    if arch not in ('x86_64','aarch64'): raise ValueError('Unsupported Zen Flatpak architecture')
+    private=PRIVATE/'zen-notch'
+    relative=Path('app.zen_browser.zen.systemconfig')/arch/'stable'
+    extension=DATA/'flatpak/extension'/relative
+    for existing in (extension,system_extension/relative):
+        if not existing.exists() and not existing.is_symlink(): continue
+        if existing.is_symlink() and existing.readlink() in (private/'systemconfig',Path('/usr/share/monet/zen/systemconfig'),Path('/usr/local/share/monet/zen/systemconfig')): continue
+        raise ValueError('Preserving an existing Zen administrator configuration: '+str(existing))
+    files={}
+    for source in (ROOT/'linux/share/monet/zen/systemconfig').rglob('*'):
+        if source.is_file(): files[private/'systemconfig'/source.relative_to(ROOT/'linux/share/monet/zen/systemconfig')]=(source.read_bytes(),0o644)
+    files[extension]=(private/'systemconfig',0o755)
+    for name in ('__init__.py','notch_access.py'):
+        files[private/'monet/monet_runtime'/name]=((ROOT/'linux/share/monet/monet_runtime'/name).read_bytes(),0o644)
+    files[HELPERS/'monet-notch-access']=((ROOT/'linux/libexec/monet-notch-access').read_bytes().replace(b'@DATADIR@',str(private).encode()),0o755)
+    for source,target in ((ROOT/'linux/share/dbus-1/services/org.monet.NotchAccess.service',DATA/'dbus-1/services/org.monet.NotchAccess.service'),
+                          (ROOT/'linux/systemd/user/monet-notch-access.service',CONFIG/'systemd/user/monet-notch-access.service')):
+        files[target]=(source.read_bytes().replace(b'@LIBEXECDIR@',str(HELPERS).encode()),0o644)
+    root=ROOT/'linux/share/kwin/scripts/monet-notch-access'
+    tag=hashlib.sha256(b''.join(p.read_bytes() for p in sorted(root.rglob('*')) if p.is_file())).hexdigest()[:16]
+    for source in root.rglob('*'):
+        if source.is_file():
+            files[DATA/'kwin/scripts/monet-notch-access'/source.relative_to(root)]=(source.read_bytes(),0o644)
+            files[private/'kwin'/tag/source.relative_to(root)]=(source.read_bytes(),0o644)
+    files[private/'kwin/current']=(tag.encode()+b'\n',0o644)
+    override=DATA/'flatpak/overrides/app.zen_browser.zen'
+    entry=GLib.KeyFile()
+    if override.exists():
+        data=override.read_text();entry.load_from_data(data,len(data.encode()),GLib.KeyFileFlags.KEEP_COMMENTS|GLib.KeyFileFlags.KEEP_TRANSLATIONS)
+    try: permissions=list(entry.get_string_list('Context','filesystems'))
+    except GLib.Error: permissions=[]
+    permissions=[value for value in permissions if value not in ('!xdg-run/monet-notch','xdg-run/monet-notch:ro')]
+    if 'xdg-run/monet-notch' not in permissions and 'xdg-run/monet-notch:rw' not in permissions: permissions.append('xdg-run/monet-notch:ro')
+    entry.set_string_list('Context','filesystems',permissions)
+    files[override]=(entry.to_data()[0].encode(),0o644)
     return files
 
 
@@ -910,6 +955,7 @@ if __name__ == '__main__':
     parser.add_argument('--dock-bundle', type=Path)
     parser.add_argument('--native-bundles', type=Path, help='Matching activity, launcher, dock, Files and Archives bundles')
     parser.add_argument('--notch', action='store_true', help='Update only the notch and its pad service, preserving desktop preferences')
+    parser.add_argument('--zen-notch', action='store_true', help='Add Zen native-header notch support for the next browser launch, preserving profiles')
     parser.add_argument('--settings', action='store_true', help='Update only Settings and its user-scoped backend')
     parser.add_argument('--notification-bundle', type=Path, help='Runtime-checked notification applet; requires --settings')
     parser.add_argument('--editor', action='store_true', help='Update the taskbar and notch editor and its Settings entry point')
@@ -924,13 +970,13 @@ if __name__ == '__main__':
     if args.reload_titles and any(value for name, value in vars(args).items() if name != 'reload_titles'):
         parser.error('--reload-titles runs separately from installation')
     if args.notification_bundle and not args.settings: parser.error('--notification-bundle requires --settings')
-    if args.settings and (args.restore or args.retire or args.notch or args.editor or args.titles or args.task_manager or args.window_frames or args.window_placement or args.native_bundles or args.monet_prefix or args.panel_editor_bundle or args.pointer_shortcuts_bundle or args.task_manager_bundle or args.dock_bundle):
+    if args.settings and (args.restore or args.retire or args.zen_notch or args.notch or args.editor or args.titles or args.task_manager or args.window_frames or args.window_placement or args.native_bundles or args.monet_prefix or args.panel_editor_bundle or args.pointer_shortcuts_bundle or args.task_manager_bundle or args.dock_bundle):
         parser.error('--settings cannot be combined with another preview target')
     if args.panel_editor_bundle and not args.editor: parser.error('--panel-editor-bundle requires --editor')
     if args.retire and args.restore: parser.error('--retire cannot be combined with --restore')
     if args.launchers_only and not args.retire: parser.error('--launchers-only requires --retire')
     if args.after_version and not args.retire: parser.error('--after-version requires --retire')
-    if (args.notch or args.window_frames or args.editor or args.titles or args.task_manager or args.pointer_shortcuts_bundle) and (args.retire or args.restore or args.task_manager_bundle or args.dock_bundle or args.native_bundles or args.monet_prefix):
+    if (args.zen_notch or args.notch or args.window_frames or args.editor or args.titles or args.task_manager or args.pointer_shortcuts_bundle) and (args.retire or args.restore or args.task_manager_bundle or args.dock_bundle or args.native_bundles or args.monet_prefix):
         parser.error('Scoped desktop previews cannot be combined with native bundles or restoration')
     if args.reload_titles:
         print(json.dumps(reload_titles(), indent=2))
@@ -938,8 +984,9 @@ if __name__ == '__main__':
         print(json.dumps({'deferred': True, 'version': args.after_version}))
     elif args.retire: retire(args.apply, args.launchers_only)
     elif args.restore: restore(args.restore)
-    elif args.notch or args.window_frames or args.window_placement or args.editor or args.titles or args.task_manager or args.pointer_shortcuts_bundle:
+    elif args.zen_notch or args.notch or args.window_frames or args.window_placement or args.editor or args.titles or args.task_manager or args.pointer_shortcuts_bundle:
         files = notch_plan() if args.notch else {}
+        if args.zen_notch: files.update(zen_notch_plan())
         if args.window_frames: files.update(window_frames_plan())
         if args.window_placement: files.update(window_placement_plan())
         if args.editor:
@@ -954,7 +1001,7 @@ if __name__ == '__main__':
         if args.task_manager: files.update(task_manager_plan())
         if args.pointer_shortcuts_bundle: files.update(pointer_preview_plan(args.pointer_shortcuts_bundle))
         if args.apply: apply(files)
-        else: print(json.dumps({'files': len(files), 'data': str(DATA), 'targets': [name for name, active in [('notch', args.notch), ('editor', args.editor), ('window-frames', args.window_frames), ('window-placement', args.window_placement), ('titles',args.titles), ('task-manager',args.task_manager), ('mouse-shortcuts',bool(args.pointer_shortcuts_bundle))] if active]}, indent=2))
+        else: print(json.dumps({'files': len(files), 'data': str(DATA), 'targets': [name for name, active in [('notch', args.notch), ('zen-notch', args.zen_notch), ('editor', args.editor), ('window-frames', args.window_frames), ('window-placement', args.window_placement), ('titles',args.titles), ('task-manager',args.task_manager), ('mouse-shortcuts',bool(args.pointer_shortcuts_bundle))] if active]}, indent=2))
     elif args.settings:
         files = settings_plan()
         if args.notification_bundle:

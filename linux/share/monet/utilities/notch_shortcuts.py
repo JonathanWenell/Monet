@@ -13,7 +13,8 @@ from wheel_shortcuts import registry, validate_sequence
 
 LAUNCHER = None
 SHORTCUTS = {'radial': ('org.monet.NotchRadial.desktop', 'Radial menu'),
-             'toggle': ('org.monet.NotchToggle.desktop', 'Open or close the notch')}
+             'toggle': ('org.monet.NotchToggle.desktop', 'Open or close the notch'),
+             'hide': ('org.monet.NotchHide.desktop', 'Temporarily hide or restore the notch')}
 
 
 def details(key):
@@ -113,6 +114,7 @@ class ShortcutCard(QFrame):
         self.reader = reader or (lambda: current(key))
         self.writer = writer or (lambda value: assign(key,owner.helpers,value))
         self.recorder = None; self.mouse_recorder = None
+        self.allow_mouse = key != 'hide'
         self.setObjectName('settingsCard')
         box = QVBoxLayout(self); box.setContentsMargins(18,16,18,16); box.setSpacing(10)
         top = QHBoxLayout(); box.addLayout(top)
@@ -138,7 +140,7 @@ class ShortcutCard(QFrame):
             keyboard = self.sequence.toString(QKeySequence.NativeText).replace('Meta','Super').replace('+',' + ')
             self.summary.setText('  ·  '.join(v for v in (keyboard, pointer.label(self.pointer) if self.pointer else '') if v)
                                  or tr('No shortcut assigned'))
-            self.message.setText(tr('Global shortcut. Mouse bindings pause when a game captures the pointer or an app inhibits shortcuts.'))
+            self.message.setText(tr('Hide the notch for 15 seconds to reach an app underneath. Press again to restore it.') if self.key == 'hide' else tr('Global shortcut. Mouse bindings pause when a game captures the pointer or an app inhibits shortcuts.'))
         except dbus.DBusException:
             self.loaded = False; self.message.setText(tr('Shortcut service unavailable. Click Change to retry.'))
 
@@ -149,8 +151,11 @@ class ShortcutCard(QFrame):
             if not self.loaded: return
         from shortcut_capture import ShortcutCapture
         self.recorder = ShortcutCapture(parent=self.editor); self.recorder.setBinding(self.sequence)
-        self.mouse_recorder = ShortcutCapture(mouse=True,parent=self.editor); self.mouse_recorder.setBinding(self.pointer)
-        for title, recorder in ((tr('Keyboard'),self.recorder),(tr('Mouse'),self.mouse_recorder)):
+        rows=[(tr('Keyboard'),self.recorder)]
+        if self.allow_mouse:
+            self.mouse_recorder = ShortcutCapture(mouse=True,parent=self.editor); self.mouse_recorder.setBinding(self.pointer)
+            rows.append((tr('Mouse'),self.mouse_recorder))
+        for title, recorder in rows:
             row = QHBoxLayout(); row.setSpacing(10); self.editor_box.addLayout(row)
             label = QLabel(title); label.setFixedWidth(max(64,self.fontMetrics().horizontalAdvance(tr('Keyboard'))+8)); row.addWidget(label)
             recorder.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed); row.addWidget(recorder,1)
@@ -158,7 +163,7 @@ class ShortcutCard(QFrame):
             clear.setAccessibleName(tr('Clear')+' '+title); clear.clicked.connect(recorder.clear); row.addWidget(clear)
         buttons = QHBoxLayout(); self.editor_box.addLayout(buttons)
         reset = QPushButton(tr('Reset')); reset.setProperty('quiet',True)
-        reset.clicked.connect(lambda: (self.recorder.setBinding(QKeySequence('Ctrl+Shift+Space') if self.key=='radial' else QKeySequence()),self.mouse_recorder.setBinding(None)))
+        reset.clicked.connect(lambda: (self.recorder.setBinding(QKeySequence({'radial':'Ctrl+Shift+Space','hide':'Meta+Shift+N'}.get(self.key,''))),self.mouse_recorder.setBinding(None) if self.mouse_recorder else None))
         buttons.addWidget(reset); buttons.addStretch()
         for label, callback in ((tr('Cancel'),self.cancel),(tr('Save'),self.save)):
             button=QPushButton(label);button.clicked.connect(callback);buttons.addWidget(button)
@@ -186,7 +191,7 @@ class ShortcutCard(QFrame):
         import pointer_shortcuts as pointer
         try:
             # Validate both before touching the existing keyboard shortcut.
-            wanted=pointer.validate(self.mouse_recorder.binding)
+            wanted=pointer.validate(self.mouse_recorder.binding) if self.mouse_recorder else None
             previous=pointer.current(self.key)
             if wanted != previous: pointer.assign(self.key,wanted)
             try: self.writer(self.recorder.binding)

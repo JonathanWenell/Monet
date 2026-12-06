@@ -613,3 +613,49 @@ their own headers still own that layout: clipping their pixels would conceal
 controls, not rearrange them. The existing exclusion for Bambu Studio's main
 window is preserved. These changes and the dismissal correction still require
 a replacement candidate build and release qualification before publication.
+
+### Zen header layout and temporary notch hiding — 6 December
+
+Zen's original header controls now fit into the visible portions of the top row.
+The address field can become narrower and window buttons move beside the notch;
+web content, window frames, and the compositor work area retain their full height.
+The layout follows each actual Wayland window, including two windows belonging to
+one browser process. It restores Zen's normal styles when the window moves away,
+enters fullscreen, or loses the geometry service. The helper reconnects after a
+restart. Layout updates settle when idle rather than running continuously.
+
+The notch's context menu also offers **Hide notch for 15 seconds**. The default
+keyboard shortcut is **Super+Shift+N**; pressing it again restores the notch early.
+The binding is editable in Notch & Tools and shortcut settings. Hiding collapses
+an open notch and unmaps its native input surface, so applications underneath
+receive clicks. It restores automatically, does not reserve a strip, and is
+available for a standalone top-edge notch rather than a shared panel.
+
+The Zen integration is a fixed local browser-chrome AutoConfig installed through
+Zen Flatpak's `systemconfig` extension. Only AutoConfig's chrome sandbox is disabled
+for this trusted local module; web-content isolation and add-on verification are
+unchanged. No profile scripts or remote code are evaluated. A same-user Unix socket
+exposes geometry through the narrowly scoped `xdg-run/monet-notch:ro` permission.
+The helper authenticates the compositor publishing geometry and resolves the
+browser's Wayland surface with kernel peer credentials. It does not publish window
+titles, pages, or other applications' geometry. Existing administrator extension
+installations and Flatpak overrides are preserved; an incompatible administrator
+configuration keeps the temporary-hide fallback available.
+
+Qualification used the actual installed Zen 1.25b Flatpak in disposable profiles
+with real KWin, Plasma, and pointer input at 100% and 190% scaling. Both runs pass
+15 checks, including original address-field input, minimize/maximize/restore/close,
+left/right overlap, independent windows, toolbar modes, fullscreen, service loss
+and reconnection, and unchanged full-height geometry. The real-panel fixture also
+passes Super+Shift+N registration and physical-key dispatch, clicks through the
+hidden panel, early restoration, and the full 15-second timeout. The 46 component,
+protocol, permission-preservation, installer-preview, and shortcut checks pass
+without skips. Screenshots were inspected at both scales.
+
+This qualification covers the supported Zen Flatpak on Wayland, with its normal
+single- and separate-toolbar layouts. XWayland, custom browser chrome, unusually
+narrow windows with insufficient exposed room, and other apps use temporary hide;
+there is no claim of general third-party UI reflow. The account preview is
+reversible and does not edit browser profiles. Zen loads its integration on the
+next normal browser restart. These source changes still need a replacement image
+build and release qualification before beta publication.

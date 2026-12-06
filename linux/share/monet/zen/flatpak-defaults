@@ -1,2 +1,5 @@
 [Environment]
 MOZ_DEFAULT_PREFS=pref("zen.glance.open-essential-external-links", false);
+
+[Context]
+filesystems=xdg-run/monet-notch:ro;

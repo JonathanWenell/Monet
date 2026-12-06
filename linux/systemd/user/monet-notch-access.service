@@ -1,0 +1,11 @@
+[Unit]
+Description=Monet notch geometry for Zen
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.monet.NotchAccess
+ExecStart=@LIBEXECDIR@/monet-notch-access
+Slice=background.slice
+Restart=on-failure
+RestartSec=2

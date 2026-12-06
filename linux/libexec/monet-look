@@ -676,6 +676,7 @@ busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement 
 # Title bars that appear when you point at the top (Monet Titles, share/kwin): monet-light gives
 # windows the bare frame while that's on, as Settings → Light & Wallpaper has it (on unless turned off).
 look --file kwinrc --group Plugins --key monet-titlesEnabled true
+look --file kwinrc --group Plugins --key monet-notch-accessEnabled true
 look --file kwinrc --group Plugins --key maximizeEnabled false
 look --file kwinrc --group Windows --key ElectricBorderMaximize false
 look --file kwinrc --group Windows --key ElectricBorderTiling false

@@ -38,7 +38,7 @@ if [ "$(id -u)" -ne 0 ]; then
         sed -i -e '/^\[KDE Control Module Restrictions\]$/,/^\[/{/^\[KDE Control Module Restrictions\]$/d;/^\[/!d}' \
             -e '/^\[KDE Action Restrictions\]$/,/^\[/{/^\[KDE Action Restrictions\]$/d;/^\[/!d}' "$kdeglobals"
     fi
-    systemctl --user stop monet-keep-awake.service monet-brightness.service monet-priority.service >/dev/null 2>&1 || true
+    systemctl --user stop monet-notch-access.service monet-keep-awake.service monet-brightness.service monet-priority.service >/dev/null 2>&1 || true
     systemctl --user disable --now monet-keep-awake.service monet-bluetooth-sleep.service monet-clean-links.service monet-clipboard-expiry.service monet-monitor-alerts.service monet-output-order.service monet-screenshot-ready.timer monet-brightness.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-this-pc.service monet-files-place.path monet-onedrive.service >/dev/null 2>&1 || true
     computer="${XDG_DATA_HOME:-$HOME/.local/share}/monet/This PC"
     "$PREFIX/libexec/monet-quick" remove-this-pc-place >/dev/null 2>&1 || true
@@ -107,6 +107,13 @@ zen_override=/var/lib/flatpak/overrides/app.zen_browser.zen
 if [ "$(readlink "$zen_override" || :)" = "$PREFIX/share/monet/zen/flatpak-defaults" ]; then
     rm -f "$zen_override"
 fi
+for arch in x86_64 aarch64; do
+    extension=/var/lib/flatpak/extension/app.zen_browser.zen.systemconfig/$arch/stable
+    if [ "$(readlink "$extension" || :)" = "$PREFIX/share/monet/zen/systemconfig" ]; then
+        rm -f "$extension"
+    fi
+done
+rm -f /etc/systemd/user/monet-notch-access.service
 # Games no longer first, and Steam's shader processing at Steam's own priority (from the next sign-in).
 systemctl --global disable monet-priority.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/user/monet-priority.service

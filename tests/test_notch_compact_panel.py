@@ -15,7 +15,7 @@ NATIVE=(shutil.which('kwin_wayland') and shutil.which('plasmashell')
 
 @unittest.skipUnless(NATIVE, 'requires the native Qt/Plasma test runtime')
 class CompactPanel(unittest.TestCase):
-    def exercise(self, scale, height, hover, overlap=False, quick=False, dismiss=False, side_controls=False):
+    def exercise(self, scale, height, hover, overlap=False, quick=False, dismiss=False, side_controls=False, temporary_hide=False):
         with tempfile.TemporaryDirectory(prefix='monet-compact-panel-') as folder:
             args=[sys.executable,str(ROOT/'tests/fixtures/notch-compact-wayland.py'),folder,
                   '--scale',str(scale),'--height',str(height)]
@@ -24,7 +24,8 @@ class CompactPanel(unittest.TestCase):
             if quick:args.append('--quick')
             if dismiss:args.append('--dismiss')
             if side_controls:args.append('--side-controls')
-            result=subprocess.run(args,cwd=ROOT,capture_output=True,text=True,timeout=100 if side_controls else 70)
+            if temporary_hide:args.append('--temporary-hide')
+            result=subprocess.run(args,cwd=ROOT,capture_output=True,text=True,timeout=100 if side_controls or temporary_hide else 70)
             if os.environ.get('MONET_NOTCH_PANEL_EVIDENCE'):
                 shutil.copytree(folder,Path(os.environ['MONET_NOTCH_PANEL_EVIDENCE'])/self._testMethodName,dirs_exist_ok=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
@@ -49,3 +50,6 @@ class CompactPanel(unittest.TestCase):
 
     def test_title_controls_at_user_display_scale(self):
         self.exercise(1.9,44,False,overlap=True,quick=True,side_controls=True)
+
+    def test_temporary_hide_unmaps_restores_and_keeps_apps_full_height(self):
+        self.exercise(1,44,False,overlap=True,dismiss=True,temporary_hide=True)

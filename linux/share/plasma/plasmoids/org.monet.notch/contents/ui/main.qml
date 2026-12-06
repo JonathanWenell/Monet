@@ -24,6 +24,12 @@ PlasmoidItem {
     onExpandedChanged: if (expanded) { expanded = false; scene.openPill() }
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
+            text: i18n("Hide notch for 15 seconds"); icon.name: "view-hidden"
+            visible: scene.ownEdge
+            enabled: !scene.editing && !scene.editPreview
+            onTriggered: scene.hideTemporarily()
+        },
+        PlasmaCore.Action {
             text: i18n("Notch & Tools settings…"); icon.name: "configure"
             onTriggered: scene.openNotchSettings()
         },

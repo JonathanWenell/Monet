@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.monet.NotchAccess
+Exec=@LIBEXECDIR@/monet-notch-access
+SystemdService=monet-notch-access.service

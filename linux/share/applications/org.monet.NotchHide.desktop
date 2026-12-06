@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Temporarily hide or restore the notch
+Icon=view-hidden
+Exec=@LIBEXECDIR@/monet-utilities notch-shortcut hide
+NoDisplay=true
+StartupNotify=false
+X-KDE-Shortcuts=Meta+Shift+N

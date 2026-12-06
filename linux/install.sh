@@ -121,7 +121,7 @@ put 644 "$SRC/systemd/user/app-org.kde.spectacle.service.d/monet.conf" "$USERUNI
 put 644 "$SRC/libexec/monet-quick" "$LIBEXECDIR/monet_quick.py"
 python3 -I -m compileall -q -f --invalidation-mode checked-hash "$LIBEXECDIR/monet_quick.py"
 put 755 "$SRC/launchers/monet-quick" "$LIBEXECDIR/monet-quick"
-for tool in monet-editor-window monet-utilities monet-session monet-look monet-profile monet-light monet-daylight monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-paint monet-games monet-settings monet-passwords monet-passwords-browser monet-store monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
+for tool in monet-notch-access monet-editor-window monet-utilities monet-session monet-look monet-profile monet-light monet-daylight monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-paint monet-games monet-settings monet-passwords monet-passwords-browser monet-store monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
     put 755 "$SRC/libexec/$tool" "$LIBEXECDIR/$tool"
 done
 if [ "$IMAGE" = 0 ] && [ -d "$SRC/libexec/pulsectl" ]; then
@@ -201,6 +201,7 @@ put 644 "$SRC/share/applications/monet-notch-settings.desktop" "$DATADIR/applica
 put 644 "$SRC/share/applications/org.monet.QuickPanel.desktop" "$DATADIR/applications/org.monet.QuickPanel.desktop"
 put 644 "$SRC/share/applications/org.monet.FavoritesWheel.desktop" "$DATADIR/applications/org.monet.FavoritesWheel.desktop"
 put 644 "$SRC/share/applications/org.monet.NotchRadial.desktop" "$DATADIR/applications/org.monet.NotchRadial.desktop"
+put 644 "$SRC/share/applications/org.monet.NotchHide.desktop" "$DATADIR/applications/org.monet.NotchHide.desktop"
 wheel_defaults=/etc/xdg
 if [ "$IMAGE" = 1 ] && [ -d /usr/share/kde-settings/kde-profile/default/xdg ]; then
     wheel_defaults=/usr/share/kde-settings/kde-profile/default/xdg
@@ -333,6 +334,7 @@ done
 # And the bare one, its shadow alone, while title bars appear when you point at the top: Monet
 # Titles (a KWin script) slides one down over a window's top, with the frames' buttons.
 tree "$SRC/share/aurorae/themes/MonetBare" "$DATADIR/aurorae/themes/MonetBare"
+tree "$SRC/share/kwin/scripts/monet-notch-access" "$DATADIR/kwin/scripts/monet-notch-access"
 tree "$SRC/share/kwin/scripts/monet-titles" "$DATADIR/kwin/scripts/monet-titles"
 fill "$DATADIR"/kwin/scripts/monet-titles/contents/ui/*.qml
 # Snap layouts, edges and corners, full height, Snap Assist (a KWin script), and windows
@@ -401,6 +403,8 @@ put 644 "$SRC/systemd/monet-login-brightness.service" "$UNITDIR/monet-login-brig
 put 644 "$SRC/share/krunner/dbusplugins/monet-utilities.desktop" "$DATADIR/krunner/dbusplugins/monet-utilities.desktop"
 put 644 "$SRC/share/dbus-1/services/org.monet.ToolSearch.service" "$DATADIR/dbus-1/services/org.monet.ToolSearch.service"
 put 644 "$SRC/share/dbus-1/services/org.monet.QuitOnClose.service" "$DATADIR/dbus-1/services/org.monet.QuitOnClose.service"
+put 644 "$SRC/systemd/user/monet-notch-access.service" "$USERUNITDIR/monet-notch-access.service"
+put 644 "$SRC/share/dbus-1/services/org.monet.NotchAccess.service" "$DATADIR/dbus-1/services/org.monet.NotchAccess.service"
 put 644 "$SRC/share/dbus-1/services/org.monet.Utilities.service" "$DATADIR/dbus-1/services/org.monet.Utilities.service"
 put 644 "$SRC/share/dbus-1/services/org.monet.KeepAwake.service" "$DATADIR/dbus-1/services/org.monet.KeepAwake.service"
 put 644 "$SRC/systemd/user/monet-keys.service" "$USERUNITDIR/monet-keys.service"

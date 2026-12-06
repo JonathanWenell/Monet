@@ -29,7 +29,7 @@ def overlap_client(click_log):
     return app.exec()
 
 
-def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False, side_controls=False):
+def run(output, scale, installed=False, height=25, hover=False, overlap=False, quick=False, edge=False, steady=False, dismiss=False, side_controls=False, temporary_hide=False):
     output.mkdir(parents=True, exist_ok=True)
     with private_session() as env:
         env.update(KWIN_COMPOSE='O2', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2',
@@ -43,6 +43,7 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
         logpath = output / 'session.log'
         with logpath.open('w') as log:
             def launch(args):
+                if temporary_hide: args=[arg for arg in args if arg!='--no-global-shortcuts']
                 p = subprocess.Popen(args, env=env, stdout=log, stderr=log, start_new_session=True)
                 processes.append(p)
                 return p
@@ -115,7 +116,7 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
         }
         return {controls:controls,openControls:openControls,pinned:scene.pinned,timerMinutes:scene.configuration.timerMinutes,
                 surface:{x:origin.x,y:origin.y,w:pages.visualWidth,h:pages.contentHeight,progress:pages.revealProgress},
-                playing:scene.playing,opened:scene.islandOpen,route:scene.currentRoute,pageReady:scene.previewReady,
+                temporarilyHidden:scene.temporarilyHidden,playing:scene.playing,opened:scene.islandOpen,route:scene.currentRoute,pageReady:scene.previewReady,
                 editing:scene.editing,preview:scene.editPreview,ownEdge:scene.ownEdge,awake:!!controls.notchCompactAwake?.checked,title:scene.media?.track}
     }
     property string lastOpeningGeometry: ""
@@ -283,13 +284,40 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                     # Check again after metadata changes, compact controls,
                     # and the opening animation have changed the panel state.
                     (output/'edge-to-edge.json').write_text(json.dumps(no_reserved_strip(),indent=2)+'\n')
+                if temporary_hide:
+                    assert overlap, 'Temporary-hide coverage needs the overlapping client'
+                    launcher=Path(env['HOME'])/'.local/libexec/monet-desktop-preview/monet-notch-utilities'
+                    registration='from pathlib import Path;import sys;sys.path.insert(0,'+repr(str(data/'monet-desktop-preview/notch/utilities'))+');from PySide6.QtWidgets import QApplication;from PySide6.QtGui import QKeySequence;app=QApplication([]);import notch_shortcuts as s;s.assign("hide",Path('+repr(str(launcher.parent))+'),QKeySequence("Meta+Shift+N"))'
+                    subprocess.run([sys.executable,'-c',registration],env=env,stdout=log,stderr=log,check=True,timeout=10)
+                    def toggle_hide():
+                        # Linux KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_N.
+                        for code in (125,42,49):pointer.key(code,True)
+                        time.sleep(.04)
+                        for code in (49,42,125):pointer.key(code,False)
+                    toggle_hide()
+                    until(lambda:state().get('temporarilyHidden') and not state()['opened'],'Hide did not collapse and unmap the notch',8)
+                    until(lambda:not any(w['dock'] and not w['hidden'] for w in window_state()),'Hidden notch still owns a native input surface')
+                    no_reserved_strip()
+                    point=state()['controls']['notchCompactPlay']
+                    pointer.point(point['x'],point['y']);pointer.click()
+                    until(lambda:(output/'behind-clicks.jsonl').exists(),'Hidden notch intercepted a click')
+                    toggle_hide()
+                    until(lambda:not state()['temporarilyHidden'],'Hide shortcut did not restore the notch',5)
+                    until(lambda:any(w['dock'] and not w['hidden'] for w in window_state()),'Notch surface did not remap')
+                    assert not state()['opened'],'Restoring the notch reopened a popup'
+                    no_reserved_strip()
+                    toggle_hide()
+                    until(lambda:state()['temporarilyHidden'],'Second hide did not start')
+                    until(lambda:not state()['temporarilyHidden'],'Automatic restoration failed',17)
+                    no_reserved_strip()
+                    (output/'temporary-hide.json').write_text(json.dumps(dict(unmapped=True,clickReachedApp=True,explicitRestore=True,timedRestore=True,fullHeight=True,keyboardShortcut=True)))
                 if side_controls:
                     from notch_title_sides import exercise
                     exercise(output,env,logpath,state,window_state,until,pointer,
                              lambda:launch([sys.executable,__file__,'--client',str(output/'behind-clicks.jsonl')]))
                 failures=[line for line in logpath.read_text().splitlines() if any(token in line for token in ('TypeError:','ReferenceError:','Binding loop','Cannot assign','is not a type'))]
                 assert not failures,failures
-                report=dict(ok=True,scale=scale,panelHeight=height,hoverOpening=hover,installed=installed,overlap=overlap,quick=quick,screenEdge=edge,steadyMetadata=steady,dismissal=dismiss,sideControls=side_controls,calls=calls(),state=state())
+                report=dict(ok=True,scale=scale,panelHeight=height,hoverOpening=hover,installed=installed,overlap=overlap,quick=quick,screenEdge=edge,steadyMetadata=steady,dismissal=dismiss,sideControls=side_controls,temporaryHide=temporary_hide,calls=calls(),state=state())
                 (output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
                 print(json.dumps({k:v for k,v in report.items() if k!='state'}))
             finally:
@@ -309,4 +337,5 @@ if __name__=='__main__':
     parser.add_argument('--steady',action='store_true')
     parser.add_argument('--dismiss',action='store_true')
     parser.add_argument('--side-controls',action='store_true')
-    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss,args.side_controls)
+    parser.add_argument('--temporary-hide',action='store_true')
+    args=parser.parse_args();run(args.output.resolve(),args.scale,args.installed,args.height,args.hover,args.overlap,args.quick,args.edge,args.steady,args.dismiss,args.side_controls,args.temporary_hide)

@@ -48,7 +48,7 @@ class Overview(QWidget):
             cards=[RouteCard(title,detail,lambda key=key:navigate(key)) for title,detail,key in routes]
             self.cards.extend(cards);self.grids.append((grid,cards))
         title=label('Your shortcuts');title.setProperty('sectionTitle',True);box.addWidget(title)
-        self.shortcuts=[ShortcutCard(owner,key) for key in ('radial','toggle')]
+        self.shortcuts=[ShortcutCard(owner,key) for key in ('radial','toggle','hide')]
         for shortcut in self.shortcuts:box.addWidget(shortcut)
         self.columns=0;self.reflow();box.addStretch()
 

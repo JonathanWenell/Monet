@@ -122,7 +122,7 @@ class Shortcuts(unittest.TestCase):
             scene.write_text('import QtQuick\nimport "'+ui.as_uri()+'" as Monet\nItem { id:root; property string chosen:""; Monet.NotchShortcut { ownerId:"85"; onRequested:command=>root.chosen=command } }')
             view=QQuickView();view.setSource(QUrl.fromLocalFile(str(scene)))
             self.assertEqual(view.status(),QQuickView.Ready,[e.toString() for e in view.errors()]);QTest.qWait(30)
-            for widget,command,expected in [('86','toggle',''),('85','unknown',''),('85','radial',''),('85','toggle','toggle')]:
+            for widget,command,expected in [('86','toggle',''),('85','unknown',''),('85','radial',''),('85','toggle','toggle'),('85','hide','hide'),('86','hide','hide')]:
                 message=QDBusMessage.createSignal('/NotchShortcuts','org.monet.Utilities','NotchShortcut')
                 message.setArguments([widget,command]);self.assertTrue(bus.send(message));QTest.qWait(40)
                 self.assertEqual(view.rootObject().property('chosen'),expected)
@@ -140,7 +140,7 @@ class Shortcuts(unittest.TestCase):
         owner.worker=lambda args,done,failed=None,**kw:done(json.dumps([{'id':8,'screen':0}] if args[1]=='notch-screens' else {'ok':True,'mode':'wide','layout':{},'tabs':['tools']}))
         dialog=NotchSettingsWindow(owner);dialog.open_page();QTest.qWait(100)
         self.assertEqual(dialog.navigation.currentItem().data(Qt.UserRole),'overview')
-        page=dialog.pages['overview'];self.assertEqual(len(page.shortcuts),2)
+        page=dialog.pages['overview'];self.assertEqual(len(page.shortcuts),3)
         card=page.shortcuts[0];card.edit();QTest.qWait(50)
         self.assertIsNotNone(card.recorder)
         self.assertIsNotNone(card.mouse_recorder)

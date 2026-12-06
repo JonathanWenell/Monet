@@ -11,7 +11,7 @@ QtObject {
         function dbusNotchShortcut(widgetId, action) {
             // The desktop watcher delivers boxed QVariant strings.
             const command = String(action)
-            if (String(widgetId) === shortcut.ownerId && command === "toggle")
+            if (String(widgetId) === shortcut.ownerId && (command === "toggle" || command === "hide"))
                 shortcut.requested(command)
         }
     }

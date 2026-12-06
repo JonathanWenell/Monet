@@ -34,11 +34,17 @@ class BuildRevision(unittest.TestCase):
             self.assertEqual(override.name, 'app.zen_browser.zen')
             self.assertEqual(override.readlink(), factory)
             self.assertEqual(installed.read_text().splitlines(), [
-                '[Environment]', 'MOZ_DEFAULT_PREFS=pref("zen.glance.open-essential-external-links", false);'])
+                '[Environment]', 'MOZ_DEFAULT_PREFS=pref("zen.glance.open-essential-external-links", false);',
+                '', '[Context]', 'filesystems=xdg-run/monet-notch:ro;'])
+            extensions=root/'var/lib/flatpak/extension/app.zen_browser.zen.systemconfig'
+            for arch in ('x86_64','aarch64'):
+                self.assertEqual((extensions/arch/'stable').readlink(),Path('/usr/share/monet/zen/systemconfig'))
+            own=extensions/'x86_64/stable';own.unlink();own.mkdir();(own/'admin.cfg').write_text('personal configuration')
             override.unlink()
             override.write_text('[Environment]\nLOCAL_DEFAULT=1\n')
             subprocess.run(cmd, check=True, timeout=5)
             self.assertEqual(override.read_text(), '[Environment]\nLOCAL_DEFAULT=1\n')
+            self.assertEqual((own/'admin.cfg').read_text(),'personal configuration')
 
     def test_same_version_helper_or_browser_asset_changes_refresh_session_without_clearing_qml(self):
         source = (ROOT / 'linux/install.sh').read_text()

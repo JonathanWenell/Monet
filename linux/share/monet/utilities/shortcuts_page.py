@@ -91,7 +91,7 @@ class ShortcutsPage(QWidget):
         from wheel_profiles import profiles
         from wheel_shortcuts import current
         rows=[]
-        for key,title in [('radial',tr('Radial menu')),('toggle',tr('Open or close the notch'))]:
+        for key,title in [('radial',tr('Radial menu')),('toggle',tr('Open or close the notch')),('hide',tr('Temporarily hide or restore the notch'))]:
             sequence=notch_current(key)
             rows.append({'id':key,'title':title,'app':tr('Notch & Tools'),'kind':'menu','keys':[sequence.toString()], 'name':title})
         for key,profile in profiles(self.owner.settings).items():

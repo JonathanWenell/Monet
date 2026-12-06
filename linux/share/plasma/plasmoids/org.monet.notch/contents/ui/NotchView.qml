@@ -43,6 +43,7 @@ Item {
         ownerId: root.shortcutOwner
         onRequested: command => {
             if (command === "toggle") root.openPill()
+            else if (command === "hide") root.hideTemporarily()
         }
     }
     NotchLivePreview {
@@ -104,6 +105,28 @@ Item {
     readonly property bool motion: Kirigami.Units.longDuration > 1
     readonly property bool editing: !root.embedded && !!root.containment?.corona?.editMode
     readonly property bool ownEdge: !root.embedded && root.location === PlasmaCore.Types.TopEdge && root.containment?.applets.length === 1
+    property bool hideAfterCollapse: false
+    readonly property bool temporarilyHidden: temporary.hidden
+    NotchTemporaryHide {
+        id: temporary
+        panel: root.Window.window
+        // SessionActivity deliberately becomes inactive when this panel unmaps.
+        // Do not feed that visibility change back into the hide controller.
+        allowed: root.ownEdge && !root.editing && !root.editPreview
+        onAllowedChanged: if (!allowed) root.hideAfterCollapse = false
+        onHiddenChanged: if (!hidden) hoverPreview.cancel()
+    }
+    function hideTemporarily() {
+        if (!temporary.allowed) return
+        if (temporary.hidden || hideAfterCollapse) {
+            hideAfterCollapse = false
+            temporary.restore()
+            return
+        }
+        hoverPreview.cancel()
+        if (islandOpen) { hideAfterCollapse = true; collapse() }
+        else temporary.hide()
+    }
     NotchPanelPolicy {
         panel: root.Window.window
         standalone: root.ownEdge
@@ -136,7 +159,7 @@ Item {
     }
     NotchHoverPreview {
         id: hoverPreview
-        allowed: !root.embedded && !root.editPreview && root.configuration.hoverControls && !root.editing && power.active
+        allowed: !root.embedded && !root.editPreview && !root.temporarilyHidden && !root.hideAfterCollapse && root.configuration.hoverControls && !root.editing && power.active
         opened: root.islandOpen
         closing: root.folding
         overPill: root.compactRepresentationItem?.hoveredForPreview ?? false
@@ -413,6 +436,8 @@ Item {
             row.key === "awake" ? Object.assign({},row,{checked:!!awakeModel.item?.active,enabled:!!awakeModel.item && !awakeModel.item.busy}) : row)
     }
     function openPill() {
+        hideAfterCollapse = false
+        temporary.restore()
         if (hoverPreview.previewing) { hoverPreview.adopt(); return }
         if (folding) { folding = false; pages.animateTo(1); return }
         if (islandOpen) { collapse(); return }
@@ -681,6 +706,7 @@ Item {
             if (rememberRoute) lastRoute = currentRoute
             folding = false; pinned = false; navigation.dismiss(); pages.resetReveal(); overview = true; utilityPage = ""
             viewingAwake = false; searching = false; requestedNotice = 0; viewingDownloads = false; viewingShelf = false
+            if (hideAfterCollapse) { hideAfterCollapse = false; temporary.hide() }
             return
         }
         if (overview) prepareSections = true
