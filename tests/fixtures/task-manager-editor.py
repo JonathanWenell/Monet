@@ -105,7 +105,14 @@ def toolbar_ready():
     global last_toolbar,toolbar_since
     buttons = [(name,node) for name,role in [('Edit Page','button'),('More Actions','push button menu')]
                if (node := find(name,role))]
-    state = [(name,tuple(node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS))) for name,node in buttons]
+    try:
+        state = [(name,tuple(node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS))) for name,node in buttons]
+    except NotImplementedError:
+        # Kirigami can retire an accessibility object between discovery and
+        # reading its bounds while moving the action into overflow. Start the
+        # same bounded stability check again with freshly discovered objects.
+        last_toolbar,toolbar_since = None,time.monotonic()
+        return None
     if state != last_toolbar:
         last_toolbar,toolbar_since = state,time.monotonic()
     return buttons if buttons and time.monotonic()-toolbar_since >= .3 else None

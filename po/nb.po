@@ -115,7 +115,7 @@ msgid "Yours, outside your apps"
 msgstr "Dine, utenfor appene dine"
 
 #: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:130 linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/DeviceDetails.qml:64 linux/share/ksysguard/sensorfaces/org.monet.system/contents/ui/SystemDetails.qml:69
-#: linux/share/monet/games/Apps.qml:194 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:245 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:269
+#: linux/share/monet/games/Apps.qml:194 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:269 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293
 #: linux/share/plasma/plasmoids/org.monet.system/contents/ui/ReadingStrip.qml:25 linux/share/plasma/plasmoids/org.monet.system/contents/ui/main.qml:51 linux/share/monet/utilities/actions.py:130
 #: linux/share/monet/utilities/actions.py:244 linux/share/monet/utilities/actions.py:262
 msgid "System"
@@ -125,24 +125,24 @@ msgstr ""
 msgid "Services and the kernel"
 msgstr "Tjenester og kjernen"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:58
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:78
 msgid "Other open apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:88 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1026 linux/libexec/monet-quick:9911
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:108 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1026 linux/libexec/monet-quick:9911
 #: linux/libexec/monet-files-tools:861
 msgid "Application"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:93
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:113
 msgid "Minimized"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:100
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120
 msgid "Switch to"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:108
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:128
 msgid "Close window"
 msgstr ""
 
@@ -529,7 +529,7 @@ msgid "Resume"
 msgstr ""
 
 #: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/Performance.qml:193 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:281 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:127
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchCompactMedia.qml:21 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1483 linux/share/plasma/plasmoids/org.monet.timer/contents/ui/main.qml:276
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchCompactMedia.qml:21 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1538 linux/share/plasma/plasmoids/org.monet.timer/contents/ui/main.qml:276
 #: linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:405 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:444 linux/share/monet/utilities/recordings.py:539
 msgid "Pause"
 msgstr "Pause"
@@ -853,25 +853,29 @@ msgid ""
 "Hardware identity is read on demand. Refresh after changing devices. Select text to copy it."
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:197 linux/share/monet/games/MonetWindow.qml:150 linux/share/monet/panel/WindowControls.qml:11
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:206 linux/share/monet/games/MonetWindow.qml:150 linux/share/monet/panel/WindowControls.qml:11
 msgid "Minimize"
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:213 linux/share/monet/games/MonetWindow.qml:160
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:225 linux/share/monet/games/MonetWindow.qml:160
 msgid "Restore"
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:213 linux/share/monet/games/MonetWindow.qml:160
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:225 linux/share/monet/games/MonetWindow.qml:160
 msgid "Maximize"
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:225 linux/share/monet/games/Games.qml:1138 linux/share/monet/games/Games.qml:1188
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:239 linux/share/monet/games/Games.qml:1138 linux/share/monet/games/Games.qml:1188
 #: linux/share/monet/games/Games.qml:1831 linux/share/monet/games/MonetWindow.qml:170 linux/share/monet/panel/WindowControls.qml:13
 #: linux/share/monet/store-app/Store.qml:1187 linux/share/monet/widgets/DayNotes.qml:188 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:135
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1311 linux/libexec/monet-leave:282
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1366 linux/libexec/monet-leave:282
 #: linux/share/monet/utilities/ports.py:75 linux/share/monet/passwords/app_support_ui.py:42 crates/monet-usb/src/gui.rs:157
 msgid "Close"
 msgstr "Lukk"
+
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:260
+msgid "Window controls"
+msgstr ""
 
 #: linux/share/kwin/tabbox/monet-switcher/contents/ui/WindowSwitcher.qml:185
 msgid "Search: %1"
@@ -1445,7 +1449,7 @@ msgstr ""
 
 #: linux/share/monet/games/GamePage.qml:244 linux/share/monet/panel/MonetPanelConfiguration.qml:1280 linux/share/monet/store-app/AppPage.qml:114
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/CameraFeed.qml:149 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:128 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSearch.qml:29 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1409 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:158
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSearch.qml:29 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1464 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:158
 #: setup/qml/Main.qml:223 linux/share/monet/utilities/favorites_wheel.py:202 linux/share/monet/utilities/favorites_wheel.py:259
 msgid "Back"
 msgstr "Tilbake"
@@ -1757,7 +1761,7 @@ msgid "Install"
 msgstr "Installer"
 
 #: linux/share/monet/games/Games.qml:1532 linux/share/monet/store-app/Store.qml:174 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:281
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:127 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchCompactMedia.qml:21 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1483
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:127 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchCompactMedia.qml:21 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1538
 msgid "Play"
 msgstr "Spill"
 
@@ -2708,7 +2712,7 @@ msgstr ""
 
 #: linux/share/monet/panel/PanelItemsEditor.qml:26 linux/share/monet/settings-app/SettingsPower.qml:290 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:819
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:819
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:33 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:544 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1451
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:33 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:570 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1506
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:180 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:57 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:32
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:819
 #: linux/libexec/monet-quick:9770 linux/share/monet/utilities/actions.py:81 linux/share/monet/utilities/actions.py:242
@@ -2930,13 +2934,13 @@ msgid "Documents"
 msgstr "Dokumenter"
 
 #: linux/share/monet/settings-app/AppPermissions.qml:26 linux/share/monet/settings-app/SettingsStorage.qml:546 linux/share/monet/store-app/Downloads.qml:74
-#: linux/share/monet/store-app/Store.qml:191 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:241 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:270
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1726 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:35 linux/share/monet/utilities/actions.py:240
+#: linux/share/monet/store-app/Store.qml:191 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:265 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:294
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1781 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:35 linux/share/monet/utilities/actions.py:240
 msgid "Downloads"
 msgstr "Nedlastinger"
 
-#: linux/share/monet/settings-app/AppPermissions.qml:26 linux/share/monet/settings-app/SettingsApps.qml:20 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1475 linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:33 setup/monet_setup/app.py:62
+#: linux/share/monet/settings-app/AppPermissions.qml:26 linux/share/monet/settings-app/SettingsApps.qml:20 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1530 linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:33 setup/monet_setup/app.py:62
 #: linux/share/monet/utilities/actions.py:226
 msgid "Music"
 msgstr "Musikk"
@@ -3450,7 +3454,7 @@ msgid ""
 "security safe safety protection protected secure boot encryption encrypted firewall updates firmware backups selinux"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:289 linux/share/monet/settings-app/SettingsNotifications.qml:26 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282
+#: linux/share/monet/settings-app/MonetSettings.qml:289 linux/share/monet/settings-app/SettingsNotifications.qml:26 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:176 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:52 linux/share/monet/utilities/actions.py:235
 msgid "Notifications"
 msgstr "Varsler"
@@ -6019,7 +6023,7 @@ msgstr "Emoji"
 msgid "Next keyboard layout"
 msgstr "Neste tastaturoppsett"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:233 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1453 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:41
+#: linux/share/monet/settings-app/SettingsInput.qml:233 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1508 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:41
 #: linux/libexec/monet-quick:9829
 msgid "Screenshot"
 msgstr "Skjermbilde"
@@ -7597,7 +7601,7 @@ msgstr "Spill av test"
 msgid "Couldn't play the test sound."
 msgstr "Kunne ikke spille av testlyden."
 
-#: linux/share/monet/settings-app/SettingsSound.qml:202 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:240 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:270
+#: linux/share/monet/settings-app/SettingsSound.qml:202 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:264 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:294
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:58 linux/libexec/monet-quick:9785 linux/share/monet/utilities/actions.py:90
 #: linux/share/monet/utilities/actions.py:224
 msgid "Volume mixer"
@@ -9419,8 +9423,8 @@ msgstr "Læring"
 msgid "Developer tools"
 msgstr "Utviklerverktøy"
 
-#: linux/share/monet/store-app/Store.qml:189 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:268 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1308 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:144 linux/share/monet/utilities/actions.py:233
+#: linux/share/monet/store-app/Store.qml:189 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:292 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1363 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:144 linux/share/monet/utilities/actions.py:233
 msgid "Tools"
 msgstr "Verktøy"
 
@@ -9855,7 +9859,7 @@ msgstr ""
 msgid "Open another window"
 msgstr ""
 
-#: linux/share/monet/widgets/Month.qml:42 linux/share/plasma/plasmoids/org.monet.clock/contents/ui/main.qml:71 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282
+#: linux/share/monet/widgets/Month.qml:42 linux/share/plasma/plasmoids/org.monet.clock/contents/ui/main.qml:71 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306
 #: linux/share/monet/utilities/actions.py:229
 msgid "Calendar"
 msgstr ""
@@ -9884,7 +9888,7 @@ msgstr "I går"
 msgid "Put the notes away"
 msgstr "Legg bort notatene"
 
-#: linux/share/monet/widgets/Month.qml:138 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:12
+#: linux/share/monet/widgets/Month.qml:138 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:12
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:57 linux/share/monet/utilities/actions.py:230 linux/share/monet/passwords/app.py:240
 msgid "Notes"
 msgstr "Notater"
@@ -10312,7 +10316,7 @@ msgstr ""
 msgid "Event title"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:116 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1498
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:116 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1553
 #: linux/share/plasma/plasmoids/org.monet.system/contents/ui/ReadingCell.qml:43 linux/share/monet/utilities/actions.py:228 linux/share/monet/utilities/media_names.py:88
 msgid "Time"
 msgstr ""
@@ -10325,7 +10329,7 @@ msgstr ""
 msgid "Month"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:141 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:230 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:268
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:141 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:230 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:292
 msgid "Link a calendar…"
 msgstr ""
 
@@ -10417,7 +10421,7 @@ msgstr ""
 msgid "Estimated API savings · USD"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentActivity.qml:74 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282 linux/share/monet/utilities/actions.py:227
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentActivity.qml:74 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306 linux/share/monet/utilities/actions.py:227
 msgid "Activity"
 msgstr ""
 
@@ -10490,7 +10494,7 @@ msgstr ""
 msgid "Choose the Claude Code executable"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:70 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:267 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/SessionButton.qml:14
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:70 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:291 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/SessionButton.qml:14
 #: linux/share/monet/utilities/agent_page.py:65
 msgid "Session file"
 msgstr ""
@@ -10647,7 +10651,7 @@ msgstr ""
 msgid "No video arrived. Check the camera and try again."
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/CameraFeed.qml:137 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:43
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/CameraFeed.qml:137 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:43
 #: linux/share/monet/utilities/actions.py:231
 msgid "Camera"
 msgstr ""
@@ -10841,7 +10845,7 @@ msgstr "Klart"
 msgid "Copy to clipboard"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:104 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1307
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:104 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1362
 msgid "Unpin"
 msgstr ""
 
@@ -10950,7 +10954,7 @@ msgstr "Flytt til venstre"
 msgid "Move right"
 msgstr "Flytt til høyre"
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:270
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:294
 msgid "Sections"
 msgstr ""
 
@@ -11008,7 +11012,7 @@ msgid "Nothing playing"
 msgstr "Ingenting spilles"
 
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:242 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:291 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:69
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1476 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1479
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1531 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1534
 msgid "Now playing"
 msgstr ""
 
@@ -11021,13 +11025,13 @@ msgstr ""
 msgid "Playback source"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:292 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:199 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:270
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:292 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:199 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:294
 #: linux/share/monet/utilities/actions.py:238
 msgid "Lyrics"
 msgstr ""
 
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:293 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:200 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQueue.qml:45
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:270 linux/share/monet/utilities/actions.py:239
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:294 linux/share/monet/utilities/actions.py:239
 msgid "Up next"
 msgstr ""
 
@@ -11083,7 +11087,7 @@ msgstr ""
 msgid "Previous track"
 msgstr "Forrige spor"
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:133 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchCompactMedia.qml:29 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1486
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:133 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchCompactMedia.qml:29 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1541
 #: linux/share/plasma/plasmoids/org.monet.nowplaying/contents/ui/main.qml:363
 msgid "Next track"
 msgstr "Neste spor"
@@ -11164,8 +11168,8 @@ msgstr ""
 msgid "Search apps, files and commands"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSearch.qml:39 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSearch.qml:98 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1015
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1306 linux/share/monet/utilities/actions.py:42 linux/share/monet/utilities/command_search.py:338
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSearch.qml:39 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSearch.qml:98 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1042
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1361 linux/share/monet/utilities/actions.py:42 linux/share/monet/utilities/command_search.py:338
 msgid "Command Bar"
 msgstr ""
 
@@ -11190,7 +11194,7 @@ msgstr ""
 msgid "Focus session finished"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchTimer.qml:20 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:984
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchTimer.qml:20 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1011
 msgid "Timer finished"
 msgstr ""
 
@@ -11202,153 +11206,153 @@ msgstr ""
 msgid "Could not open tool. Retry"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:234 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:266 linux/share/monet/utilities/actions.py:223
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:258 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:290 linux/share/monet/utilities/actions.py:223
 msgid "Controls"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:235 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:269 linux/share/monet/utilities/actions.py:245
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:259 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293 linux/share/monet/utilities/actions.py:245
 msgid "Music and timer"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:243 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:269 linux/share/monet/utilities/actions.py:237
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:267 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293 linux/share/monet/utilities/actions.py:237
 msgid "Recent captures"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:244 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:269 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:57
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:268 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:57
 #: linux/share/monet/utilities/actions.py:45 linux/share/monet/utilities/actions.py:225
 msgid "File shelf"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:266 linux/libexec/monet-quick:10059
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:290 linux/libexec/monet-quick:10059
 msgid "Home"
 msgstr "Hjemmemappe"
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:268 linux/share/monet/utilities/actions.py:46
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:292 linux/share/monet/utilities/actions.py:46
 msgid "Watch downloads"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:269 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1730 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:43
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1785 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:43
 msgid "Watch"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:270
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:294
 msgid "Now Playing"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:36 linux/share/monet/utilities/actions.py:232
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:36 linux/share/monet/utilities/actions.py:232
 msgid "Clipboard"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:282 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:53 linux/share/monet/utilities/actions.py:234
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:306 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:53 linux/share/monet/utilities/actions.py:234
 msgid "AI agents"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:543
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:569
 msgid "Watching a window"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:544
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:570
 msgid "Music, activity and tools"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:589
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:615
 msgid "Break ready"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:589
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:615
 msgid "Focus ready"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:647 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:877
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:673 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:904
 msgid "Monet Notch"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:724
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:751
 msgid "Quiet mode was unavailable. Your timer is running."
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:725
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:752
 msgid "Could not restore the previous notification setting."
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:878 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1112
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:905 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1139
 msgid "Notch companion"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:943
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:970
 msgid "Shelf"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:944
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:971
 msgid "Watching"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:954 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1303
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:981 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1354
 msgid "Time: %1"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:984 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1506 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:102
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1011 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1561 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:102
 msgid "Resume timer"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:984 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1506 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:102
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1011 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1561 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:102
 msgid "Pause timer"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1111
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1138
 msgid "Say hello"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1210
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1237
 msgid "Resize notch"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1285
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1336
 msgid "Finish editing"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1293
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1344
 msgid "Editing · %1"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1307
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1362
 msgid "Keep open"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1409
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1464
 msgid "Open Command Bar"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1454 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:42
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1509 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:42
 msgid "Record screen"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1497 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:29 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:51
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1552 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:29 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:51
 #: linux/share/plasma/plasmoids/org.monet.timer/contents/ui/main.qml:39
 msgid "Timer"
 msgstr "Tidtaker"
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1506 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:102
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1561 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:102
 msgid "Start break"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1506 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:102
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1561 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:102
 msgid "Start next session"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1562
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1617
 msgid "Clipboard history is unavailable."
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1722
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1777
 msgid "Latest download · %1"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1727
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1782
 msgid "Agent usage"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1815
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1870
 msgid "Upcoming events"
 msgstr ""
 
@@ -11788,10 +11792,14 @@ msgid "Edit region and alerts"
 msgstr ""
 
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/main.qml:27
+msgid "Hide notch for 15 seconds"
+msgstr ""
+
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/main.qml:33
 msgid "Notch & Tools settings…"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/main.qml:31
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/main.qml:37
 msgid "Edit notch…"
 msgstr ""
 
@@ -20925,6 +20933,11 @@ msgctxt "an app's description in the menu"
 msgid "Manage apps and inspect CPU, memory, graphics, network and storage"
 msgstr ""
 
+#: linux/share/applications/org.monet.NotchHide.desktop:3
+msgctxt "an app's name in the menu"
+msgid "Temporarily hide or restore the notch"
+msgstr ""
+
 #: linux/share/applications/org.monet.NotchRadial.desktop:3
 msgctxt "an app's name in the menu"
 msgid "Radial menu"
@@ -21076,6 +21089,18 @@ msgid ""
 "Windows glide to where they're put: maximized, restored, snapped or stretched to full height"
 msgstr ""
 "Vinduer glir dit de settes: maksimert, gjenopprettet, festet eller strukket til full høyde"
+
+#: linux/share/kwin/scripts/monet-notch-access/metadata.json
+msgctxt ""
+"the name of a part of Monet (a widget, a style, a painting) in KDE's lists"
+msgid "Monet Notch Access"
+msgstr ""
+
+#: linux/share/kwin/scripts/monet-notch-access/metadata.json
+msgctxt "what a part of Monet is, in KDE's lists"
+msgid ""
+"Reports Zen window and notch geometry without changing the desktop work area"
+msgstr ""
 
 #: linux/share/kwin/scripts/monet-quit-on-close/metadata.json
 msgctxt ""

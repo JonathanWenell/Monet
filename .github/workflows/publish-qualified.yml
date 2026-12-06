@@ -5,9 +5,20 @@ name: Publish qualified images
 on:
   push:
     tags: ['publish-v*', 'preview-v*', 'promote-v*']
+  workflow_dispatch:
+    inputs:
+      prepared_run:
+        description: "Successful Build run that retained this source's beta as a draft"
+        required: true
+        type: string
+      qualification_sha256:
+        description: "SHA-256 of the completed qualification.json attached to that draft"
+        required: true
+        type: string
 
 permissions:
   contents: write
+  actions: read
   packages: write
 
 concurrency:
@@ -16,6 +27,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,3 +67,24 @@ jobs:
               ;;
           esac
           python3 tools/publish-qualified.py "image/releases/$version.json" "$RUNNER_TEMP/monet-qualified" "${options[@]}"
+
+  publish-prepared-beta:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Registry verification tools
+        run: |
+          tools/configure-ci-apt.sh
+          sudo apt-get update -q
+          sudo apt-get install -y -q skopeo
+      - name: Publish the qualified beta without rebuilding it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARED_RUN: ${{ inputs.prepared_run }}
+          QUALIFICATION_SHA256: ${{ inputs.qualification_sha256 }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/monet-registry-auth.json
+        run: |
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$REGISTRY_AUTH_FILE" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
+          python3 tools/publish-prepared-beta.py "$PREPARED_RUN" "$QUALIFICATION_SHA256"

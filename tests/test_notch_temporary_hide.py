@@ -1,10 +1,13 @@
 """Temporary hiding removes the native surface and restores it without a strut."""
 from pathlib import Path
 import unittest
-from PySide6.QtCore import QObject, QUrl
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtQml import QQmlComponent, QQmlEngine
-from PySide6.QtTest import QTest
+try:
+    from PySide6.QtCore import QObject, QUrl
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    from PySide6.QtTest import QTest
+except ImportError as error:
+    raise unittest.SkipTest('requires the native Qt desktop runtime') from error
 
 UI=Path(__file__).resolve().parents[1]/'linux/share/plasma/plasmoids/org.monet.notch/contents/ui'
 

@@ -20,7 +20,7 @@ from tests.notch_fixture import system_share
 from wayland_pointer import Pointer
 
 
-def run(output,scale):
+def run(output,scale,compact=False):
     output.mkdir(parents=True,exist_ok=True)
     (output/'result.json').unlink(missing_ok=True)
     with private_session() as env:
@@ -44,6 +44,13 @@ def run(output,scale):
                'datareporting.policy.dataSubmissionPolicyBypassNotification':True,
                'marionette.port':port,'zen.view.use-single-toolbar':False,'zen.view.hide-window-controls':False,
                'browser.dom.window.dump.enabled':True,'ui.GtkCSDMinimizeButton':1,'ui.GtkCSDMaximizeButton':1,'ui.GtkCSDCloseButton':1,'browser.tabs.warnOnClose':False,'browser.warnOnQuit':False}
+        if compact:
+            prefs.update({'zen.view.use-single-toolbar':True,'zen.view.hide-window-controls':True,
+                          'zen.view.compact.enable-at-startup':True,'zen.theme.content-element-separation':0,
+                          'toolkit.legacyUserProfileCustomizations.stylesheets':True})
+            chrome=profile/'chrome';chrome.mkdir()
+            shutil.copytree(ROOT/'linux/share/monet/zen',chrome/'monet')
+            (chrome/'userChrome.css').write_text('@import url("monet/zen.css");\n')
         (profile/'user.js').write_text('\n'.join('user_pref('+json.dumps(k)+','+json.dumps(v)+');' for k,v in prefs.items()))
         gtk=home/'.var/app/app.zen_browser.zen/config/gtk-3.0';gtk.mkdir(parents=True)
         (gtk/'settings.ini').write_text('[Settings]\ngtk-decoration-layout=:minimize,maximize,close\n')
@@ -75,7 +82,8 @@ def run(output,scale):
             def windows():return kwin('reply(workspace.stackingOrder.filter(w=>!w.deleted).map(w=>({id:String(w.internalId),pid:w.pid,name:w.resourceClass,dock:w.dock,hidden:w.hidden,minimized:w.minimized,fullscreen:w.fullScreen,mode:Number(w.maximizeMode),frame:rect(w.frameGeometry),client:rect(w.clientGeometry),area:rect(workspace.clientArea(KWin.MaximizeArea,w)),screen:rect(w.output.geometry)})))')
             def shot(name):subprocess.run(['spectacle','--new-instance','-b','-n','-f','-o',str(output/(name+'.png'))],env=env,stdout=log,stderr=log,timeout=12,check=True)
             try:
-                launch([str(binary),'--virtual','--width',str(round(1280*scale)),'--height',str(round(900*scale)),'--no-lockscreen','--no-global-shortcuts','--no-kactivities','--socket',env['WAYLAND_DISPLAY']])
+                screen_width,screen_height=(2021,1263) if compact else (1280,900)
+                launch([str(binary),'--virtual','--width',str(round(screen_width*scale)),'--height',str(round(screen_height*scale)),'--no-lockscreen','--no-global-shortcuts','--no-kactivities','--socket',env['WAYLAND_DISPLAY']])
                 until(lambda:Path(env['XDG_RUNTIME_DIR'],env['WAYLAND_DISPLAY']).exists(),'No private KWin')
                 until(lambda:bus('call','org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','NameHasOwner','s','org.kde.KWin')=='b true','KWin did not register its session API')
                 if scale!=1:
@@ -86,6 +94,8 @@ def run(output,scale):
                 launch([sys.executable,str(ROOT/'tests/fixtures/media-keys-wayland.py'),'--player','Music'])
                 launch([private_plasmashell(env),'--no-respawn'])
                 until(lambda:any(w['dock'] for w in windows()),'No real notch',30)
+                if compact:
+                    bus('call','org.mpris.MediaPlayer2.Music','/org/mpris/MediaPlayer2','org.monet.TestPlayer','SetTitle','s','A longer song title')
                 rejected=subprocess.run(['busctl','--user','call','org.monet.NotchAccess','/NotchAccess','org.monet.NotchAccess','Geometry','s','{"windows":[],"notches":[]}'],env=env,capture_output=True,text=True)
                 assert rejected.returncode and ('Only the compositor' in rejected.stderr or 'Access denied' in rejected.stderr),rejected.stderr
                 checks.append('untrusted geometry publisher rejected')
@@ -104,6 +114,98 @@ def run(output,scale):
                 time.sleep(.5)
                 def header():return js("return {width:w.innerWidth,height:w.innerHeight,dpr:w.devicePixelRatio,content:w.gBrowser.selectedBrowser.getBoundingClientRect().toJSON(),items:[...doc.querySelectorAll('.titlebar-buttonbox, #nav-bar-customization-target > *, #zen-sidebar-top-buttons-customization-target > *, #zen-sidebar-top-buttons > toolbarbutton, #PanelUI-button, #unified-extensions-button, #nav-bar-overflow-button')].filter(e=>!['toolbarspring','toolbarseparator','toolbarspacer'].includes(e.localName)&&e.getBoundingClientRect().width>1&&e.getBoundingClientRect().height>1&&w.getComputedStyle(e).visibility==='visible').map(e=>({id:e.id,tag:e.localName,cls:typeof e.className==='string'?e.className:'',rect:e.getBoundingClientRect().toJSON(),translate:e.style.translate})),buttons:[...doc.querySelectorAll('.titlebar-button')].filter(e=>e.getBoundingClientRect().height>1&&e.getBoundingClientRect().width>1).map(e=>({cls:e.className,rect:e.getBoundingClientRect().toJSON()}))};")
                 def adapted():return any(e['translate'] for e in header()['items'])
+                if compact:
+                    pointer=Pointer(Path(env['XDG_RUNTIME_DIR'],env['WAYLAND_DISPLAY']),version=4)
+                    zen=lambda:next(w for w in windows() if w['name']=='app.zen_browser.zen')
+                    ident=zen()['id']
+                    def control(script):return kwin('const w=workspace.stackingOrder.find(w=>String(w.internalId)==='+json.dumps(ident)+');'+script+';reply(true)')
+                    def notch():return next(w['frame'] for w in windows() if w['dock'] and not w['hidden'])
+                    def place(x=0,y=0):
+                        control('w.setMaximize(false,false)')
+                        until(lambda:zen()['mode']==0,'Compact browser did not unmaximize');time.sleep(.3)
+                        rect=dict(x=x,y=y,width=1013,height=1263 if y==0 else 900)
+                        control('w.frameGeometry='+json.dumps(rect))
+                        until(lambda:all(abs(zen()['frame'][k]-v)<1 for k,v in rect.items()),'Compact browser geometry did not settle')
+                    def buttons():
+                        # Independent of the integration's candidate selectors:
+                        # require the actual command targets to receive pointer hits.
+                        return js("return [...doc.querySelectorAll('.titlebar-button')].filter(e=>e.getBoundingClientRect().width>1).map(e=>{const r=e.getBoundingClientRect(),hit=doc.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {cls:e.className,rect:r.toJSON(),hit:!!hit&&(hit===e||e.contains(hit))};});")
+                    def reachable():
+                        h=header();frame=zen()['client'];n=notch();ratio=frame['width']/h['width'];items=buttons()
+                        if len(items)!=3 or not all(b['hit'] for b in items):return False
+                        for item in items:
+                            r=item['rect'];x=frame['x']+r['x']*ratio;y=frame['y']+r['y']*ratio
+                            if x<n['x']+n['width'] and x+r['width']*ratio>n['x'] and y<n['y']+n['height'] and y+r['height']*ratio>n['y']:return False
+                        return True
+                    def reveal():
+                        frame=zen()['client'];pointer.point(frame['x']+500,frame['y'])
+                        until(reachable,'Compact-mode window controls remain covered or cannot receive pointer input')
+                        time.sleep(.3)
+                    def hide():
+                        frame=zen()['client'];pointer.point(frame['x']+500,frame['y']+400)
+                        until(lambda:js("return w.getComputedStyle(doc.getElementById('zen-appcontent-navbar-wrapper')).opacity==='0';"),'Compact toolbar did not hide')
+                        until(lambda:not adapted(),'Hidden toolbar retained notch layout styles')
+                    def click(suffix):
+                        reveal();h=header();frame=zen()['client'];ratio=frame['width']/h['width']
+                        r=next(b['rect'] for b in buttons() if 'titlebar-'+suffix in b['cls'])
+                        pointer.point(frame['x']+(r['x']+r['width']/2)*ratio,frame['y']+(r['y']+r['height']/2)*ratio)
+                        time.sleep(.1);pointer.click()
+                    def settled():
+                        time.sleep(.5);before=js('return w.__monetLayoutPasses;');time.sleep(1)
+                        after=js('return w.__monetLayoutPasses;');assert after-before<=2,dict(before=before,after=after)
+                    def evidence(name):
+                        (output/(name+'.json')).write_text(json.dumps(dict(window=zen(),header=header(),buttons=buttons(),notch=notch()),indent=2))
+                        shot(name)
+                    def same_rect(a,b):return all(abs(a[k]-b[k])<1 for k in ('x','y','width','height'))
+                    place();hide()
+                    original=header()['content'];assert original['y']<1 and original['x']<1,original
+                    assert same_rect(zen()['area'],zen()['screen']) and zen()['frame']['y']==0,zen()
+                    for cycle in range(3):
+                        reveal();assert header()['content']==original,'Hover reveal moved page content'
+                        assert reachable();settled()
+                        if cycle==0:evidence('compact-left-revealed')
+                        hide();assert header()['content']==original,'Hidden header reserved a strip'
+                    settled()
+                    checks.append('three compact hover cycles keep all native controls reachable and page full height')
+                    checks.append('revealed and hidden compact layout settles without polling')
+                    reveal();before=notch()['width']
+                    bus('call','org.mpris.MediaPlayer2.Music','/org/mpris/MediaPlayer2','org.monet.TestPlayer','SetTitle','s','Short')
+                    until(lambda:notch()['width']<before-5,'Shorter media title did not change notch width')
+                    until(reachable,'Compact controls did not follow smaller notch')
+                    bus('call','org.mpris.MediaPlayer2.Music','/org/mpris/MediaPlayer2','org.monet.TestPlayer','SetTitle','s','A much longer title changes the notch while the controls are showing')
+                    until(lambda:notch()['width']>before,'Longer media title did not expand notch')
+                    until(reachable,'Compact controls did not follow wider notch');evidence('compact-expanded-notch')
+                    checks.append('visible compact controls follow shrinking and growing media notch')
+                    click('min');until(lambda:zen()['minimized'],'Real compact minimize click missed')
+                    control('w.minimized=false;workspace.activeWindow=w')
+                    until(lambda:not zen()['minimized'],'Compact browser did not restore')
+                    click('max');until(lambda:zen()['mode']==3,'Real compact maximize click missed')
+                    assert same_rect(zen()['frame'],zen()['screen']) and same_rect(zen()['area'],zen()['screen']),zen()
+                    click('restore');until(lambda:zen()['mode']==0,'Real compact restore click missed')
+                    checks.append('real pointer minimizes maximizes and restores compact Zen without a screen gap')
+                    place(x=screen_width-1013);hide();reveal();evidence('compact-right-revealed')
+                    checks.append('compact controls remain reachable on the right half of the screen')
+                    place(y=150);hide();reveal();assert not adapted(),'Moving away retained compact header adjustments'
+                    checks.append('moving compact browser away restores native layout')
+                    place();hide()
+                    # Revealing the translated sidebar changes no box size. Its
+                    # completed CSS transition must still trigger a fresh layout.
+                    js("Services.prefs.setBoolPref('zen.tabs.vertical.right-side',true);return true;")
+                    pointer.point(zen()['client']['width']-1,200);time.sleep(1)
+                    until(lambda:js("return doc.getElementById('navigator-toolbox').hasAttribute('zen-has-hover');"),'Right compact sidebar did not reveal')
+                    settled();evidence('compact-right-sidebar')
+                    # Check all visible chrome command targets against native
+                    # hit testing, including controls outside the sidebar's box.
+                    assert js("return [...doc.querySelectorAll('#zen-sidebar-top-buttons toolbarbutton')].filter(e=>{const r=e.getBoundingClientRect();return r.width>1&&r.height>1&&w.getComputedStyle(e).visibility==='visible';}).every(e=>{const r=e.getBoundingClientRect(),hit=doc.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===e||e.contains(hit);});"),'Sidebar chrome cannot receive clicks'
+                    checks.append('right compact sidebar finishes revealing with usable native controls')
+                    js("Services.prefs.setBoolPref('zen.tabs.vertical.right-side',false);return true;")
+                    hide();reveal();evidence('compact-final')
+                    click('close');until(lambda:not any(w['name']=='app.zen_browser.zen' for w in windows()),'Real compact close click missed')
+                    checks.append('real pointer closes compact Zen using its relocated native control')
+                    (output/'result.json').write_text(json.dumps(dict(ok=True,scale=scale,compact=True,checks=checks),indent=2))
+                    print(json.dumps(dict(ok=True,scale=scale,compact=True,checks=checks)))
+                    browser.close();pointer.sock.close()
+                    return
                 until(adapted,'Header did not receive notch geometry')
                 pointer=Pointer(Path(env['XDG_RUNTIME_DIR'],env['WAYLAND_DISPLAY']),version=4)
                 zen=lambda:next(w for w in windows() if w['name']=='app.zen_browser.zen')
@@ -130,8 +232,23 @@ def run(output,scale):
                 until(lambda:js("return w.gURLBar.focused || w.gURLBar.hasAttribute('focused');"),'Relocated address field did not receive focus')
                 input_rect=js('return w.gURLBar.inputField.getBoundingClientRect().toJSON();')
                 notch=next(v['frame'] for v in windows() if v['dock'] and not v['hidden'])
-                assert not (input_rect['y']<notch['height'] and input_rect['x']<notch['x']+notch['width'] and input_rect['right']>notch['x']),input_rect
-                checks.append('real pointer focuses relocated address field')
+                def input_clear():
+                    r=js('return w.gURLBar.inputField.getBoundingClientRect().toJSON();')
+                    return not (r['y']<notch['height'] and r['x']<notch['x']+notch['width'] and r['right']>notch['x'])
+                until(input_clear,'Focused address input did not finish opening clear of the notch',3)
+                # The expanded popup may be in Firefox's top layer. Click and
+                # type into the actual input, not just its former container.
+                r=js('return w.gURLBar.inputField.getBoundingClientRect().toJSON();')
+                current=zen()['client'];ratio=current['width']/header()['width']
+                pointer.point(current['x']+(r['x']+r['width']/2)*ratio,current['y']+(r['y']+r['height']/2)*ratio);pointer.click()
+                pointer.key(29,True);pointer.key(30,True);pointer.key(30,False);pointer.key(29,False)
+                pointer.key(30,True);pointer.key(30,False)
+                until(lambda:js("return w.gURLBar.value==='a';"),'Expanded address input did not accept real keyboard input')
+                until(input_clear,'Typing moved the address input behind the notch',3)
+                shot('focused-address')
+                time.sleep(.5);before=js('return w.__monetLayoutPasses;');time.sleep(1)
+                assert js('return w.__monetLayoutPasses;')-before<=2,'Expanded address popup kept relaying out'
+                checks.append('real pointer and keyboard operate the relocated expanded address field')
                 pointer.key(1,True);pointer.key(1,False)
                 js("w.gURLBar.view.close();w.gURLBar.inputField.blur();w.gBrowser.selectedBrowser.focus();return true;")
                 until(lambda:not js('return w.gURLBar.view.isOpen;'),'Address suggestions did not close')
@@ -196,9 +313,15 @@ def run(output,scale):
                 if 'browser' in locals():
                     try:(output/'browser-windows.json').write_text(json.dumps(browser.js("return [...Services.wm.getEnumerator('navigator:browser')].map(w=>({outerWidth:w.outerWidth,innerWidth:w.innerWidth,windowState:w.windowState,screenX:w.screenX,screenY:w.screenY,handle:w.docShell.treeOwner.QueryInterface(Ci.nsIBaseWindow).nativeHandle}));"),indent=2));(output/'last-header.json').write_text(json.dumps(header(),indent=2))
                     except Exception:pass
+                    if not (output/'result.json').exists():
+                        try:
+                            (output/'last-urlbar.json').write_text(json.dumps(js("return ['urlbar-container','urlbar','urlbar-input'].map(id=>{const e=doc.getElementById(id),s=w.getComputedStyle(e);return {id,attributes:[...e.attributes].map(a=>[a.name,a.value]),rect:e.getBoundingClientRect().toJSON(),position:s.position,width:s.width,translate:s.translate};});"),indent=2))
+                            shot('failure')
+                        except Exception:pass
                 for process in reversed(processes):stop(process)
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('output',type=Path);parser.add_argument('--scale',type=float,default=1)
-    args=parser.parse_args();run(args.output.resolve(),args.scale)
+    parser.add_argument('--compact',action='store_true')
+    args=parser.parse_args();run(args.output.resolve(),args.scale,args.compact)

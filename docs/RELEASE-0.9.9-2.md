@@ -659,3 +659,46 @@ there is no claim of general third-party UI reflow. The account preview is
 reversible and does not edit browser profiles. Zen loads its integration on the
 next normal browser restart. These source changes still need a replacement image
 build and release qualification before beta publication.
+
+#### Compact-mode correction
+
+The first qualification missed Zen's default auto-hidden window controls. With
+compact mode, a left-half window and 190% scaling, the hover bar appeared but its
+minimize, maximize and close controls stayed behind the notch. The original
+integration watched other toolbar containers; it did not observe the hover
+attributes or the wrapper that expands from almost zero height.
+
+The integration now follows those reveal and hide transitions, measures the
+expanded wrapper, and reruns layout when sidebar translations finish. It ignores
+controls in fully transparent ancestors and restores the original styles when
+the bar hides. No browser preference, page margin, window frame or work area is
+changed. There is still no periodic layout loop while idle.
+
+`tests/fixtures/zen-notch-wayland.py --compact` reproduces the reported geometry
+with the installed Zen Flatpak, Monet's browser stylesheet, a private desktop and
+real pointer input. At 100% and 190%, it checks repeated reveal/hide cycles,
+native hit testing and minimize/maximize/restore/close clicks, growing and shrinking
+media titles, both screen halves, moving away, and a right-side compact sidebar.
+It also verifies that page content stays at its original full-height position.
+The standard toolbar fixture continues to cover address input, fullscreen,
+independent browser windows and helper reconnection. These browser fixtures use
+disposable profiles; the personal browser session is never attached to a debugger.
+
+The expanded address field is checked separately: Firefox's top-layer popup does
+not inherit its toolbar container's translation. When it intersects the notch,
+the original input and suggestions use the container's exposed slot. Actual
+pointer and keyboard input, both scales, and idle layout settling are verified.
+
+#### Publishing the qualified draft
+
+The existing **Publish qualified images** workflow can publish a prepared beta
+without rebuilding its images. Dispatch it at the candidate commit with the
+successful Build run ID and the SHA-256 of `qualification.json` attached to the
+draft. The receipt must report completed qualification for that exact commit,
+run, beta tag and both image digests, with no pending checks.
+
+The publisher checks the completed preparation run, all download hashes, the
+reserved tag, the pinned receipt, and both image signatures before opening the
+prerelease. It checks again after signature verification, then advances only the
+beta channels. A retry can finish channel publication without replacing public
+downloads. Stable updates are unaffected.

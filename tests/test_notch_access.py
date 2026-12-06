@@ -7,10 +7,13 @@ import tempfile
 import unittest
 from unittest.mock import patch,MagicMock
 
-from PySide6.QtCore import QCoreApplication
-from PySide6.QtDBus import QDBusConnection
-from PySide6.QtNetwork import QLocalSocket
-from PySide6.QtTest import QTest
+try:
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtDBus import QDBusConnection
+    from PySide6.QtNetwork import QLocalSocket
+    from PySide6.QtTest import QTest
+except ImportError as error:
+    raise unittest.SkipTest('requires the native Qt desktop runtime') from error
 from tests.test_native_preview import load
 
 ROOT=Path(__file__).resolve().parents[1]
