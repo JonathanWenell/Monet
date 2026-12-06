@@ -30,7 +30,12 @@ def group_layout(layout, sections):
         if index in starts:
             frame,box=card(starts[index]);layout.addWidget(frame)
         if item.spacerItem():layout.addItem(item)
-        elif item.widget():box.addWidget(item.widget(),0,item.alignment())
+        elif item.widget():
+            # Transfer the original item and its alignment, rather than leaving
+            # an orphan QWidgetItem while Qt creates a second one for the same
+            # control. Reparent explicitly because addItem does not do that.
+            item.widget().setParent(box.parentWidget())
+            box.addItem(item)
         elif item.layout():box.addLayout(item.layout())
     layout.setSpacing(16)
 

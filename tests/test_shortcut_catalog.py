@@ -70,7 +70,7 @@ class Page(unittest.TestCase):
 
     def test_search_keeps_in_progress_binding_and_named_wheels_are_listed(self):
         from PySide6.QtGui import QKeySequence
-        from PySide6.QtCore import QSettings
+        from PySide6.QtCore import QSettings,Qt
         from PySide6.QtTest import QTest
         from types import SimpleNamespace
         import json
@@ -86,7 +86,8 @@ class Page(unittest.TestCase):
              patch.object(notch_shortcuts,'current',return_value=QKeySequence('Ctrl+Shift+Space')), \
              patch('wheel_shortcuts.current',return_value=QKeySequence()),patch('pointer_shortcuts.current',return_value=None):
             widget=page.ShortcutsPage(owner);widget.resize(500,700);widget.show();QTest.qWait(30)
-            self.assertEqual(widget.list.count(),4)
+            self.assertCountEqual([widget.list.item(i).data(Qt.UserRole)['id'] for i in range(widget.list.count())],
+                                  ['radial','toggle','hide',ident,'kwin\x1fclose'])
             card=widget.card;card.edit();card.recorder.setBinding(QKeySequence('Meta+F10'))
             widget.search.setText('Radial');QTest.qWait(10)
             self.assertIs(widget.card,card)

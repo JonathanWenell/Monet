@@ -702,3 +702,16 @@ reserved tag, the pinned receipt, and both image signatures before opening the
 prerelease. It checks again after signature verification, then advances only the
 beta channels. A retry can finish channel publication without replacing public
 downloads. Stable updates are unaffected.
+
+#### Native settings qualification follow-up
+
+The native desktop gate caught an obsolete shortcut-list expectation after the
+temporary-hide action was added, and an intermittent invalid Qt popup wrapper
+while opening Cleaning settings. The shortcut check now verifies the complete
+action identities, including temporary hide. Settings grouping transfers each
+existing widget layout item into its card, with explicit widget reparenting,
+instead of creating another item for the same control and abandoning the old one.
+The grouped-page, shortcut and settings-navigation suites pass 42 checks without
+skips. A separate 500-cycle Cleaning-page creation/disposal stress check retains
+valid native popup views. The replacement candidate still goes through the full
+native gate before image creation.
