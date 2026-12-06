@@ -114,6 +114,7 @@ for arch in x86_64 aarch64; do
     fi
 done
 rm -f /etc/systemd/user/monet-notch-access.service
+rm -f "$PREFIX/share/user-tmpfiles.d/monet-notch.conf"
 # Games no longer first, and Steam's shader processing at Steam's own priority (from the next sign-in).
 systemctl --global disable monet-priority.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/user/monet-priority.service

@@ -689,6 +689,13 @@ not inherit its toolbar container's translation. When it intersects the notch,
 the original input and suggestions use the container's exposed slot. Actual
 pointer and keyboard input, both scales, and idle layout settling are verified.
 
+Installed-image qualification also exposed a first-launch race: Flatpak omits
+the notch directory from Zen's sandbox if the geometry service has not created
+it yet. A user tmpfiles rule now creates that private directory before apps
+start. The service remains on demand, and its restarts preserve the directory
+already mounted by the browser. The real-browser fixtures deliberately start
+Zen before the service, in addition to checking reconnects and native controls.
+
 #### Publishing the qualified draft
 
 The existing **Publish qualified images** workflow can publish a prepared beta

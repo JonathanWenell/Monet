@@ -25,6 +25,11 @@ def run(output,scale,compact=False):
     (output/'result.json').unlink(missing_ok=True)
     with private_session() as env:
         data=Path(env['XDG_DATA_HOME']);config=Path(env['XDG_CONFIG_HOME']);home=Path(env['HOME'])
+        # Match login-time preparation, but deliberately start the geometry
+        # service only after Flatpak has created the browser sandbox. Otherwise
+        # this fixture masks the first-launch missing-directory mount race.
+        subprocess.run(['systemd-tmpfiles','--user','--create',str(ROOT/'linux/share/user-tmpfiles.d/monet-notch.conf')],env=env,check=True)
+        assert Path(env['XDG_RUNTIME_DIR'],'monet-notch').is_dir()
         extension=data/'flatpak/extension/app.zen_browser.zen.systemconfig/x86_64/stable'
         payload=data/'monet-test/zen-systemconfig'
         shutil.copytree(ROOT/'linux/share/monet/zen/systemconfig',payload)
@@ -89,20 +94,25 @@ def run(output,scale,compact=False):
                 if scale!=1:
                     outputs=json.loads(subprocess.check_output(['kscreen-doctor','-j'],env=env,text=True))['outputs']
                     subprocess.run(['kscreen-doctor',f'output.{outputs[0]["name"]}.scale.{scale}'],env=env,stdout=log,stderr=log,check=True)
-                helper=launch([sys.executable,str(ROOT/'linux/libexec/monet-notch-access')])
                 launch(['/usr/libexec/kactivitymanagerd'])
                 launch([sys.executable,str(ROOT/'tests/fixtures/media-keys-wayland.py'),'--player','Music'])
                 launch([private_plasmashell(env),'--no-respawn'])
                 until(lambda:any(w['dock'] for w in windows()),'No real notch',30)
                 if compact:
                     bus('call','org.mpris.MediaPlayer2.Music','/org/mpris/MediaPlayer2','org.monet.TestPlayer','SetTitle','s','A longer song title')
-                rejected=subprocess.run(['busctl','--user','call','org.monet.NotchAccess','/NotchAccess','org.monet.NotchAccess','Geometry','s','{"windows":[],"notches":[]}'],env=env,capture_output=True,text=True)
-                assert rejected.returncode and ('Only the compositor' in rejected.stderr or 'Access denied' in rejected.stderr),rejected.stderr
-                checks.append('untrusted geometry publisher rejected')
-                command=['flatpak','run','--command=env','--nosocket=fallback-x11','--filesystem='+str(home.parent)+':ro','--filesystem='+str(profile),'--filesystem='+str(output),'--filesystem=xdg-run/monet-notch:ro','--env=MOZ_ENABLE_WAYLAND=1','--env=MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1','app.zen_browser.zen','XDG_RUNTIME_DIR='+env['XDG_RUNTIME_DIR'],'WAYLAND_DISPLAY='+str(Path(env['XDG_RUNTIME_DIR'])/env['WAYLAND_DISPLAY']),'/app/bin/launch-script.sh','--new-instance','--profile',str(profile),'--marionette','about:blank']
+                assert not Path(env['XDG_RUNTIME_DIR'],'monet-notch/geometry.sock').exists()
+                # Bind only the socket and notch directory, not their parent:
+                # a parent bind would hide Flatpak's missing-directory race.
+                runtime=Path(env['XDG_RUNTIME_DIR'])
+                command=['flatpak','run','--command=env','--nosocket=fallback-x11','--filesystem='+str(home)+':ro','--filesystem='+str(runtime/env['WAYLAND_DISPLAY'])+':ro','--filesystem='+str(runtime/'monet-notch')+':ro','--filesystem='+str(profile),'--filesystem='+str(output),'--env=MOZ_ENABLE_WAYLAND=1','--env=MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1','app.zen_browser.zen','XDG_RUNTIME_DIR='+env['XDG_RUNTIME_DIR'],'WAYLAND_DISPLAY='+str(runtime/env['WAYLAND_DISPLAY']),'/app/bin/launch-script.sh','--new-instance','--profile',str(profile),'--marionette','about:blank']
                 browser_process=launch(command)
                 until(lambda:f'Listening on port {port}' in logpath.read_text(),'No private Marionette',30)
                 until(lambda:any(w['name']=='app.zen_browser.zen' for w in windows()),'Initial Zen window did not map')
+                helper=launch([sys.executable,str(ROOT/'linux/libexec/monet-notch-access')])
+                until(lambda:Path(env['XDG_RUNTIME_DIR'],'monet-notch/geometry.sock').exists(),'No geometry socket')
+                rejected=subprocess.run(['busctl','--user','call','org.monet.NotchAccess','/NotchAccess','org.monet.NotchAccess','Geometry','s','{"windows":[],"notches":[]}'],env=env,capture_output=True,text=True)
+                assert rejected.returncode and ('Only the compositor' in rejected.stderr or 'Access denied' in rejected.stderr),rejected.stderr
+                checks.append('untrusted geometry publisher rejected')
                 time.sleep(1)
                 Browser=runpy.run_path(str(ROOT/'prototypes/passwords/test_zen.py'),run_name='fixture')['Browser']
                 browser=Browser.__new__(Browser);browser.sock=socket.create_connection(('127.0.0.1',port),timeout=10);browser.ident=0;browser.read()

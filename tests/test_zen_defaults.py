@@ -2,6 +2,8 @@
 from pathlib import Path
 import os
 import shutil
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux installation revisions')
 class BuildRevision(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('systemd-tmpfiles'), 'requires systemd-tmpfiles')
+    def test_notch_directory_precedes_browser_and_survives_service_restart(self):
+        # A missing bind source is silently omitted from a Flatpak sandbox.
+        # Login must create the directory, while the socket can appear later.
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder)
+            rule = ROOT/'linux/share/user-tmpfiles.d/monet-notch.conf'
+            env = dict(os.environ, XDG_RUNTIME_DIR=folder)
+            command = ['systemd-tmpfiles','--user','--create','--remove','--boot',str(rule)]
+            subprocess.run(command, env=env, check=True, timeout=5)
+            directory = runtime/'monet-notch'
+            first = directory.stat()
+            self.assertEqual(stat.S_IMODE(first.st_mode), 0o700)
+            self.assertEqual(first.st_uid, os.getuid())
+            address = directory/'geometry.sock'
+            self.assertFalse(address.exists())
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(str(address))
+                subprocess.run(command, env=env, check=True, timeout=5)
+                self.assertEqual(directory.stat().st_ino, first.st_ino)
+                self.assertTrue(address.is_socket())
+            address.unlink()
+            subprocess.run(command, env=env, check=True, timeout=5)
+            self.assertEqual(directory.stat().st_ino, first.st_ino)
+
     @unittest.skipUnless(shutil.which('systemd-tmpfiles'), 'requires systemd-tmpfiles')
     def test_flatpak_default_is_scoped_to_zen_and_keeps_local_overrides(self):
         with tempfile.TemporaryDirectory() as folder:

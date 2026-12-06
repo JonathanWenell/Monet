@@ -43,6 +43,7 @@ if [ "$(id -u)" -ne 0 ]; then
     fi
     echo "Installing Monet. You may be asked for your password."
     sudo "$0" "${ARGS[@]}"
+    systemd-tmpfiles --user --create "$DATADIR/user-tmpfiles.d/monet-notch.conf"
     "$LIBEXECDIR/monet-session" >/dev/null 2>&1 &
     disown || true
     cat <<EOF
@@ -404,6 +405,7 @@ put 644 "$SRC/share/krunner/dbusplugins/monet-utilities.desktop" "$DATADIR/krunn
 put 644 "$SRC/share/dbus-1/services/org.monet.ToolSearch.service" "$DATADIR/dbus-1/services/org.monet.ToolSearch.service"
 put 644 "$SRC/share/dbus-1/services/org.monet.QuitOnClose.service" "$DATADIR/dbus-1/services/org.monet.QuitOnClose.service"
 put 644 "$SRC/systemd/user/monet-notch-access.service" "$USERUNITDIR/monet-notch-access.service"
+put 644 "$SRC/share/user-tmpfiles.d/monet-notch.conf" "$DATADIR/user-tmpfiles.d/monet-notch.conf"
 put 644 "$SRC/share/dbus-1/services/org.monet.NotchAccess.service" "$DATADIR/dbus-1/services/org.monet.NotchAccess.service"
 put 644 "$SRC/share/dbus-1/services/org.monet.Utilities.service" "$DATADIR/dbus-1/services/org.monet.Utilities.service"
 put 644 "$SRC/share/dbus-1/services/org.monet.KeepAwake.service" "$DATADIR/dbus-1/services/org.monet.KeepAwake.service"

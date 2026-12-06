@@ -200,6 +200,7 @@ def zen_notch_plan(system_extension=Path('/var/lib/flatpak/extension'), architec
     for source in (ROOT/'linux/share/monet/zen/systemconfig').rglob('*'):
         if source.is_file(): files[private/'systemconfig'/source.relative_to(ROOT/'linux/share/monet/zen/systemconfig')]=(source.read_bytes(),0o644)
     files[extension]=(private/'systemconfig',0o755)
+    files[DATA/'user-tmpfiles.d/monet-notch.conf']=((ROOT/'linux/share/user-tmpfiles.d/monet-notch.conf').read_bytes(),0o644)
     for name in ('__init__.py','notch_access.py'):
         files[private/'monet/monet_runtime'/name]=((ROOT/'linux/share/monet/monet_runtime'/name).read_bytes(),0o644)
     files[HELPERS/'monet-notch-access']=((ROOT/'linux/libexec/monet-notch-access').read_bytes().replace(b'@DATADIR@',str(private).encode()),0o755)
@@ -1000,7 +1001,10 @@ if __name__ == '__main__':
         if args.titles: files.update(titles_plan())
         if args.task_manager: files.update(task_manager_plan())
         if args.pointer_shortcuts_bundle: files.update(pointer_preview_plan(args.pointer_shortcuts_bundle))
-        if args.apply: apply(files)
+        if args.apply:
+            apply(files)
+            if args.zen_notch:
+                subprocess.run(['systemd-tmpfiles','--user','--create',str(DATA/'user-tmpfiles.d/monet-notch.conf')],check=True)
         else: print(json.dumps({'files': len(files), 'data': str(DATA), 'targets': [name for name, active in [('notch', args.notch), ('zen-notch', args.zen_notch), ('editor', args.editor), ('window-frames', args.window_frames), ('window-placement', args.window_placement), ('titles',args.titles), ('task-manager',args.task_manager), ('mouse-shortcuts',bool(args.pointer_shortcuts_bundle))] if active]}, indent=2))
     elif args.settings:
         files = settings_plan()

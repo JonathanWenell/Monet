@@ -89,6 +89,8 @@ class Preview(unittest.TestCase):
             self.assertFalse(any('.zen' in path.parts or path.name in ('prefs.js','user.js') for path in files))
             extension=p.DATA/'flatpak/extension/app.zen_browser.zen.systemconfig/x86_64/stable'
             self.assertEqual(files[extension][0],p.PRIVATE/'zen-notch/systemconfig')
+            self.assertEqual(files[p.DATA/'user-tmpfiles.d/monet-notch.conf'][0],
+                             (ROOT/'linux/share/user-tmpfiles.d/monet-notch.conf').read_bytes())
             extension.mkdir(parents=True);(extension/'admin.cfg').write_text('administrator owns this')
             with self.assertRaisesRegex(ValueError,'Preserving'):p.zen_notch_plan(root/'system',architecture='x86_64')
             self.assertEqual((extension/'admin.cfg').read_text(),'administrator owns this')
