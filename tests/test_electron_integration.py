@@ -3,7 +3,9 @@ import importlib.util
 import os
 from pathlib import Path
 import select
+import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -31,11 +33,20 @@ class ElectronIntegration(unittest.TestCase):
             if old is None:os.environ.pop('APP_LOGIN_FIXTURE_FILL_DELAY',None)
             else:os.environ['APP_LOGIN_FIXTURE_FILL_DELAY']=old
         reader,writer=os.pipe()
-        display=self.launch(['Xvfb','-displayfd',str(writer),'-screen','0','1280x800x24','-nolisten','tcp'],pass_fds=(writer,))
+        # Flatpak shares the standard filesystem X11 socket, not an abstract
+        # socket. Keep it alive between clients instead of resetting the server.
+        display=self.launch(['Xvfb','-displayfd',str(writer),'-screen','0','1280x800x24','-nolisten','tcp','-noreset'],
+                            pass_fds=(writer,),env=dict(os.environ,TMPDIR='/tmp'))
         os.close(writer)
         self.assertTrue(select.select([reader],[],[],5)[0]);number=os.read(reader,100).decode().strip();os.close(reader)
-        sdk=ROOT/'linux/share/monet/app-integration/electron'
-        env=dict(os.environ,DISPLAY=':'+number,MONET_ELECTRON_CLIENT=str(sdk),ACCESSIBILITY_ENABLED='0')
+        self.assertTrue(Path('/tmp/.X11-unix/X' + number).is_socket())
+        dependencies = next(p for p in Path(os.environ['MONET_TEST_ELECTRON_DBUS']).parents if p.name == 'node_modules')
+        installation = tempfile.TemporaryDirectory(prefix='monet-electron-sdk-')
+        self.addCleanup(installation.cleanup)
+        sdk = Path(installation.name) / 'sdk'
+        shutil.copytree(ROOT/'linux/share/monet/app-integration/electron', sdk, ignore=shutil.ignore_patterns('node_modules'))
+        (sdk / 'node_modules').symlink_to(dependencies, target_is_directory=True)
+        env=dict(os.environ,DISPLAY=':'+number,MONET_ELECTRON_CLIENT=str(sdk),ACCESSIBILITY_ENABLED='0',TMPDIR='/tmp')
         modes=('fill','readonly','typed','changed-page','changed-action','changed-field','changed-name','changed-type','typed-during','changed-user','changed-service')
         for mode in modes:
             with self.subTest(mode=mode,sandboxed=sandboxed):
@@ -45,8 +56,10 @@ class ElectronIntegration(unittest.TestCase):
                     spec=importlib.util.spec_from_file_location('sandbox_fixture',ROOT/'tests/fixtures/flatpak-fixture.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
                     # Flatpak needs the fixture's private display while constructing its sandbox.
                     with patch.dict(os.environ,env):
-                        fixture,args=mod.command(args[0],args[1:],(Path(args[0]).parent,sdk,ROOT/'tests/fixtures/electron-login',Path(env['MONET_TEST_ELECTRON_DBUS']).parent),talk=('org.monet.PasswordOffers1',))
+                        fixture,args=mod.command(args[0],args[1:],(Path(args[0]).parent,sdk,ROOT/'tests/fixtures/electron-login',dependencies),talk=('org.monet.PasswordOffers1',))
                 try:
+                    self.assertIsNone(display.poll(), 'Private X server exited')
+                    self.assertTrue(Path('/tmp/.X11-unix/X' + number).is_socket(), 'Private display socket disappeared')
                     result=subprocess.run(args,env=env,capture_output=True,text=True,timeout=25)
                     self.assertEqual(result.returncode,0,result.stderr[-1500:])
                     self.assertNotIn('synthetic-app-only',result.stdout+result.stderr)

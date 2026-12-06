@@ -2052,7 +2052,7 @@ On an SELinux host, add `--security-opt=label=disable` to the build and run
 commands for the private test services and explicitly mounted directories. To use the host's installed runtimes,
 put Node on PATH and set `MONET_TEST_BROWSER_UPSTREAM` to the downloaded archive.
 Also provide `MONET_ELECTRON_BINARY` from `tests/install-electron-runtime.py`
-and `MONET_TEST_ELECTRON_DBUS` pointing to `node_modules/dbus-next` installed
+and `MONET_TEST_ELECTRON_DBUS` pointing to `node_modules/@deltachat/dbus-next` installed
 from `linux/share/monet/app-integration/electron/package-lock.json`. The test
 image installs both pinned Electron and these locked dependencies during build.
 `python3 tools/test-browser.py ARCHIVE` independently rebuilds and tests the
