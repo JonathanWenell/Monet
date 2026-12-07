@@ -1,11 +1,30 @@
 # 0.9.9-2 stable readiness
 
-Updated 7 December 2026. **The final candidate passed the software and VM checks;
+## Regular release preparation
+
+A complete public 0.9.9-2 release is being prepared with all accumulated updates.
+Its new image must repeat the automated release gates and installed update and
+rollback checks. The regular release retains Monet's preview compatibility scope;
+physical-hardware coverage and a successful current Windows roundtrip remain
+unqualified and are disclosed in its download notes. Publishing a regular release
+does not turn these outstanding compatibility checks into passing results.
+
+## Beta.11 readiness record
+
+Updated 7 December 2026. **The final candidate passed the documented software and VM checks;
 stable is not signed off yet.** Accessibility testing found and fixed Settings
 switch states, Startup focus and app-menu Escape handling. All three fixes passed
 on the installed beta.11 image, with actual keyboard input and Orca. Physical
-hardware qualification remains open. Beta.11 is now published for that testing;
+hardware qualification and a current successful Windows roundtrip remain open.
+Beta.11 is now published for that testing;
 both stable channels and the latest stable release remain unchanged at 0.9.9-1.
+
+The later [artwork and memory-explanation fixes](RELEASE-0.9.9-2.md#unpublished-follow-up-artwork-and-memory-explanations)
+and [Spotify Home rendering changes](RELEASE-0.9.9-2.md#unpublished-follow-up-spotify-home-rendering)
+have local preview coverage only. Home still has measurable frame-time spikes.
+If included in stable, these changes also need a new
+candidate build and installed-image verification; beta.11's evidence does not
+qualify those newer source changes.
 
 ## Final candidate
 
@@ -193,6 +212,7 @@ by the fixture.
 | Gate | State |
 | --- | --- |
 | Image containing all three accessibility fixes | Passed on installed beta.11; published for hardware testing |
+| Actual Windows roundtrip on beta.11 | Missing-loader recovery and cancellation passed in KVM; a successful Windows boot, Bridge launch and return remain unverified on this candidate |
 | Physical AMD/Intel and NVIDIA systems | Not qualified by the KVM guest |
 | Sleep/wake and Wi-Fi/Bluetooth reconnection | Requires actual laptop/radio hardware |
 | External displays, docks and mixed scaling | Requires the physical display combinations |
@@ -205,6 +225,43 @@ The automatic beta-to-stable path compares the complete Git tree. Documentation
 commits can therefore prevent reuse of an earlier candidate. Do not silently
 substitute a rebuild: either qualify that build or use the verified-digest
 publication path with a matching release manifest.
+
+## Local Windows-switching checks — 7 December 2026
+
+A fresh rootless KVM overlay on the development PC booted the exact published
+beta.11 AMD/Intel digest above. Secure Boot remained enabled, SELinux enforcing,
+and there were no failed system units. Only file-backed guest storage and a copy
+of OVMF variables were writable; the qualified backing disk was mounted read-only.
+The host was not rebooted and its boot-variable hashes were checked before/after.
+
+The installed helper rejected eight cases without changing guest firmware or
+creating a pending trip: an unguarded request, invalid checkpoint, invalid game,
+invalid task, absent Windows, absent desktop-account identity, EOF while waiting
+for apps to save, and explicit refusal at that handshake.
+
+A deliberately missing Windows loader then exercised real UEFI `BootNext`
+failure. The installed switch helper armed the request in a private fixture state
+directory; only the guest restarted. Firmware returned to Monet. Invoking the
+installed recovery helper against that same private state cleared the request and
+pending trip, recorded the correct departure/return checkpoint, and rejected the
+failed entry on retry. A sentinel file survived, the fixture entry was removed,
+and the tested guest boot variables matched their original bytes. This checks
+firmware fallback and recovery logic; it does not execute Windows or Monet Bridge,
+or establish automatic session restoration from a real Windows trip.
+
+The focused trip-lifetime, app-resume, Windows partition/retry and WinPE-handoff
+suite passed 82 checks; one PowerShell check was skipped because that runtime was
+unavailable. The initial direct sandbox run failed on socket/private-session
+restrictions and an unisolated state path; the rerun used the project's disposable
+home and private D-Bus runner and had zero failed modules. Both logs are retained.
+
+No reusable Windows guest or installation media was found. The host had about
+9 GiB free, insufficient for a fresh Windows guest plus installation media and a
+safe reserve. Removing six reproducible old OCI exports did not reclaim physical
+free space; their retained image IDs and recreation commands were recorded. No
+snapshots, qualified backing disks or local container images were removed. The
+historical successful 0.9.7 Windows trip is not a beta.11 result. A successful
+Monet → Windows → Monet trip with the current Bridge remains a release gate.
 
 ## Evidence and publication state
 
@@ -221,6 +278,9 @@ Local evidence is retained in separate directories:
 - `target/beta0992-beta11/`: publication preflight, draft-metadata correction,
   public download hashes, before/after channels, installed stable updater offer
   check and the separate beta-only `qualification.json`.
+- `target/beta0992-beta11-switching/`: local guest cancellation and missing-loader
+  firmware recovery, focused tests and skips, storage limitation, and host
+  preservation evidence. No successful Windows boot is claimed.
 
 The final `target/stable0992-final/readiness.json` records completed software
 checks while explicitly leaving stable sign-off false. Its SHA-256 is

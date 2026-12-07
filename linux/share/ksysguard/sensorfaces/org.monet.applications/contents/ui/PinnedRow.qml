@@ -15,6 +15,7 @@ Rectangle {
     property Item table
     property string title
     property string subtitle
+    property string description
     property string icon
     // {attribute: value in its column's units}, and [{name, usage}] of the busiest in it.
     property var values: ({})
@@ -31,6 +32,7 @@ Rectangle {
     color: Kirigami.Theme.backgroundColor
     Accessible.role: Accessible.Row
     Accessible.name: title + ", " + subtitle
+    Accessible.description: description
 
     readonly property QtObject source: table ? table.sourceModel : null
     readonly property Item view: table ? table.view : null
@@ -152,10 +154,24 @@ Rectangle {
             TapHandler { onTapped: pinned.expanded = !pinned.expanded }
             Accessible.role: Accessible.Button
             Accessible.name: pinned.expanded ? i18nd("monet", "Hide what's in %1", pinned.title) : i18nd("monet", "Show what's in %1", pinned.title)
+            Accessible.description: pinned.description
             Accessible.onPressAction: pinned.expanded = !pinned.expanded
             Keys.onSpacePressed: pinned.expanded = !pinned.expanded
             Keys.onReturnPressed: pinned.expanded = !pinned.expanded
             Keys.onEnterPressed: pinned.expanded = !pinned.expanded
+        }
+
+        Label {
+            objectName: "pinnedDescription"
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.rightMargin: Kirigami.Units.largeSpacing
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            Layout.bottomMargin: Kirigami.Units.smallSpacing
+            visible: pinned.expanded && pinned.description.length > 0
+            text: pinned.description
+            wrapMode: Text.WordWrap
+            color: Kirigami.Theme.disabledTextColor
         }
 
         // Opened: its busiest processes, with their CPU under the CPU column.

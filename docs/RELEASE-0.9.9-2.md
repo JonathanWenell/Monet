@@ -1,4 +1,15 @@
-# Monet 0.9.9-2 beta qualification and development
+# Monet 0.9.9-2 release qualification
+
+## Regular release preparation
+
+The next regular 0.9.9-2 release includes the Spotify artwork, scrolling and
+adaptive-monitor changes, Task Manager memory explanations and all earlier beta
+updates described below. It requires a new exact-source build, installer tests
+and installed upgrade/rollback checks. The release notes disclose the remaining
+physical-hardware and successful Windows-roundtrip gaps; those are not recorded
+as passed. Earlier beta evidence remains historical evidence for its own images.
+
+## Published beta baseline
 
 Updated 7 December 2026. The current published testing release is
 [0.9.9-2 beta.11](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.11),
@@ -13,6 +24,69 @@ and its downloads remained unchanged at 0.9.9-1. The actual installed 0.9.9-1 up
 then offered beta.11 in a disposable guest, with no system update or installation.
 The release's immutable `qualification.json` has SHA-256
 `2856ef81f8307f784fabf71bfc8136bb41c1f0658f8dec20789582411f50420c`.
+
+## Unpublished follow-up: artwork and memory explanations
+
+The working tree fixes mismatched Spotify artwork corners that exposed grey or
+coloured placeholders around album covers, playlists and library pictures. Images
+now retain Spotify's matching image/container geometry, including circular artist
+photos. The installed Spotify client passed visual checks on Home, an album, a
+playlist and an artist page; these checks used an account-local theme preview.
+
+Task Manager's System row now explains that its memory total includes memory
+outside the listed apps: services, other users, kernel memory and temporary files
+stored in RAM. The explanation is available to assistive technology and expands
+with the row. Keyboard expansion and wrapping passed at two window widths, and
+the actual Task Manager exposed the description through its accessibility tree.
+The focused Spotify and Task Manager suites passed 60 checks with no skips.
+
+The reported 16.3 GiB System total on the development PC was largely caused by an
+obsolete test VM disk left in RAM-backed `/tmp`. After verifying that no running
+VM or retained disk depended on it, removing that disposable disk recovered
+12.1 GiB of available RAM; the observed System row fell to about 4.4 GiB. This was
+test-artifact cleanup, not a change to memory accounting or a normal OS baseline.
+
+These source changes and local previews are **not included in published beta.11**.
+They need inclusion and verification in the next image before release sign-off.
+
+## Unpublished follow-up: Spotify Home rendering
+
+Home scrolling exposed two avoidable sources of style work. Compact headers now
+use a distinct attribute on the header itself: reusing the root scroll attribute
+still merged Chromium's invalidation sets, even with narrower CSS selectors.
+Offscreen shelves retain their measured height when revealed, only rewrite it
+after a real size change, and no longer inherit that value through every card.
+Native scrolling, carousel controls, adaptive effects and feed loading remain.
+
+A trace of the installed Spotify 1.2.95.453 client, crossing the scroll threshold
+in both directions, reduced header-state invalidations from 9,230 to 2 and
+style-attribute invalidations from 2,294 to 20. These are rendering-work counts,
+not an FPS result. Repeated real Home scrolls still exhibit frame-time spikes;
+this follow-up does **not** close the smoothness qualification requirement.
+The local evidence is retained in `target/spotify-home-smooth-20261207/`.
+
+The adaptive effects monitor also now combines nearby short scroll/keyboard
+bursts. Previously, it discarded each burst below its observation window and
+could miss repeated short stutters. Idle gaps are excluded, and incomplete
+samples expire after five seconds without input. Regression tests distinguish
+stuttering bursts from healthy interactions separated by pauses. This corrects
+quality adaptation; the remaining Home layout spikes still require work.
+
+A subsequent measured fix keeps Home shelves' real geometry while suppressing
+offscreen painting. Both visible and offscreen shelves use the same intrinsic
+sizing rule, including the large recommendation grid. This removes repeated
+whole-feed layouts during scrolling without freezing heights or removing cards.
+Fresh-load checks ensure that all recommendation rows fit inside their shelf,
+while carousel arrows remain reachable. On the local Iris Xe PC, three alternating
+comparisons reduced p95 renderer frame intervals from 49.0–66.8 ms to 17.8–32.1 ms.
+A separate compositor trace reduced median scroll-update latency from 38.8 to
+10.5 ms and trace-reported smoothness-affecting dropped frames from 106 to 35.
+Normal hardware settings also recovered full effects during continued scrolling.
+These are local improvements,
+not a zero-stutter guarantee; see [test scope and results](TESTING.md#local-spotify-home-scroll-geometry--7-december-2026).
+
+This source change and account-local preview are not in published beta.11 and
+require a rebuilt candidate and installed-image checks before release sign-off.
 
 ## Beta.11: accessibility fixes and stable-readiness checks
 

@@ -148,9 +148,35 @@ html[data-monet-spotify] .main-view-container { contain: strict; }
 html[data-monet-spotify] :is([data-testid='component-shelf'],[data-carousel-gridlist-item]) {
     contain: layout style;
 }
+/* A shelf's cached size belongs to that shelf. Inheriting it through every
+   card invalidates their styles whenever the placeholder measurement changes. */
+@property --monet-measured-height {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
 html[data-monet-spotify] [data-monet-deferred] {
     content-visibility: hidden !important;
     contain-intrinsic-height: var(--monet-measured-height) !important;
+}
+/* Home's native scroll handlers measure the feed during every gesture. Swapping
+   its shelves between real layout and cached placeholders forces whole-feed
+   layout at each boundary. Keep geometry live and skip only offscreen painting.
+   Clear intrinsic sizing in BOTH states: native recommendation grids otherwise
+   restore their auto/260px estimate when revealed and force another full layout. */
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='component-shelf'] {
+    content-visibility: visible !important;
+    contain-intrinsic-height: none !important;
+}
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='component-shelf']:has(> [data-testid='grid-container']) {
+    /* Let the native grid determine its shelf's full height when more rows
+       arrive. The column-flex wrapper can retain a one-row flex basis on a
+       fresh load. Carousels keep their native layout and horizontal shrinking. */
+    display: block !important;
+    flex-shrink: 0 !important;
+}
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='component-shelf'][data-monet-deferred] {
+    visibility: hidden !important;
 }
 /* Play buttons fade in place, without sliding and scaling at the same time. */
 html[data-monet-spotify] [data-monet-card-play] {
@@ -272,32 +298,35 @@ html[data-monet-spotify] [data-testid='topbar'] > div[style*='--background-base'
 html[data-monet-spotify] [data-testid='topbar-content'] [data-encore-id='text'] {
     color: var(--monet-ink) !important;
 }
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar'] {
+/* Local state keeps a header transition from invalidating every div and span
+   in the feed, including the contents of deferred shelves. Use a distinct
+   attribute: sharing the root scroll flag merges their invalidation sets. */
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] {
     height: 52px !important; min-height: 0 !important; max-height: 52px !important;
     box-sizing: border-box; overflow: hidden; border-bottom: 1px solid var(--monet-line);
 }
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar'] > div {
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] > div {
     height: 100% !important; min-height: 0 !important; max-height: 100% !important;
 }
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar'] > .contentSpacing {
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] > .contentSpacing {
     padding-block: 4px !important; padding-inline: 20px !important; box-sizing: border-box;
 }
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar-content'] {
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] [data-testid='topbar-content'] {
     align-items: center; gap: 12px; min-width: 0;
 }
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar-content'] [data-testid='play-button'],
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar-content'] [data-testid='play-button'] > span {
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] [data-testid='topbar-content'] [data-testid='play-button'],
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] [data-testid='topbar-content'] [data-testid='play-button'] > span {
     width: 40px !important; height: 40px !important; min-width: 40px !important;
     padding: 0 !important; box-sizing: border-box;
 }
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar-content'] [data-testid='play-button'] > span {
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] [data-testid='topbar-content'] [data-testid='play-button'] > span {
     box-shadow: 0 1px 4px #f2552c26 !important;
 }
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar-content'] [data-encore-id='text'] {
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] [data-testid='topbar-content'] [data-encore-id='text'] {
     font-size: 20px !important; line-height: 1.2 !important;
     min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-html[data-monet-spotify][data-monet-scrolled='true'] [data-testid='topbar'][data-monet-empty='true'] {
+html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'][data-monet-empty='true'] {
     height: 0 !important; border: 0; pointer-events: none;
 }
 html[data-monet-spotify] :is([data-testid='topbar-background'], [data-testid='playlist-page'], [data-testid='album-page']) {
@@ -383,14 +412,11 @@ html[data-monet-spotify] [data-testid='tracklist-row'] [aria-colindex='1'] butto
 html[data-monet-spotify] :is([data-testid='tracklist-row'], [data-testid='library-item']):hover a {
     color: var(--monet-ink);
 }
+/* Spotify gives artwork, its placeholder and its clipping wrapper matching
+   corners (including circular artist photos). Rounding only the image exposes
+   the placeholder as a grey rim, so retain that native geometry. */
 html[data-monet-spotify] :is([data-testid='card-image'], [data-testid='cover-art-image'], [data-testid='now-playing-widget'] img) {
-    border-radius: 13px !important;
     box-shadow: 0 5px 18px var(--monet-shadow);
-}
-html[data-monet-spotify] div[aria-hidden='true']:has(> img[data-testid='cover-art-image']) {
-    background: transparent !important;
-    border-radius: 13px;
-    overflow: hidden;
 }
 html[data-monet-spotify] :is([data-testid='control-button-playpause'],[data-testid='play-button'])[data-encore-id='buttonPrimary'] > span {
     background: var(--monet-sun) !important;
@@ -619,7 +645,6 @@ html[data-monet-spotify] .YourLibraryX [data-encore-id='chip'][aria-checked='tru
 html[data-monet-spotify] .YourLibraryX [role='row'] { border-radius: 12px; }
 html[data-monet-spotify] .YourLibraryX [role='row']:hover,
 html[data-monet-spotify] .YourLibraryX [role='row'][aria-selected='true'] { background: var(--monet-wash); }
-html[data-monet-spotify] .YourLibraryX [data-testid='entity-image'] { border-radius: 9px; }
 
 /* One continuous player, like the reference: transport and timeline on the
    left, artwork and song in the middle, native tools at the right. The compact
@@ -649,7 +674,6 @@ html[data-monet-spotify] [data-monet-track] {
 html[data-monet-spotify] [data-monet-player] [data-testid='now-playing-widget'] { min-width: 0; }
 html[data-monet-spotify] [data-monet-player] [data-testid='context-item-info-title'] { font-size: 14px; font-weight: 600; }
 html[data-monet-spotify] [data-monet-player] [data-testid='context-item-info-subtitles'] { font-size: 12px; }
-html[data-monet-spotify] [data-monet-player] [data-testid='cover-art-image'] { border-radius: 8px !important; }
 html[data-monet-spotify] [data-monet-transport],
 html[data-monet-spotify] [data-monet-player] [data-testid='player-controls'] { display: contents; }
 html[data-monet-spotify] [data-monet-player] [data-testid='general-controls'] {

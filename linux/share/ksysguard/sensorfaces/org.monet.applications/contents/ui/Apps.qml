@@ -131,7 +131,8 @@ Item {
         PinnedRow {
             objectName: "monetSystemRow"
             title: i18nd("monet", "System")
-            subtitle: i18nd("monet", "Services and the kernel")
+            subtitle: i18nd("monet", "Memory and activity outside your apps")
+            description: i18nd("monet", "Memory includes system services, other users and memory not assigned to app processes, such as kernel memory and temporary files stored in RAM.")
             icon: "computer"
             values: accounting.system
             busiest: accounting.systemBusiest

@@ -15,7 +15,7 @@ msgstr ""
 msgid "Apps"
 msgstr "Εφαρμογές"
 
-#: image/dock/MonetTaskOverflow.qml:95 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:137 linux/share/monet/settings-app/AppPermissions.qml:111
+#: image/dock/MonetTaskOverflow.qml:95 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:159 linux/share/monet/settings-app/AppPermissions.qml:111
 msgid "Find an app…"
 msgstr ""
 
@@ -62,7 +62,7 @@ msgstr "Ως %1"
 msgid "Someone else…"
 msgstr "Κάποιος άλλος…"
 
-#: image/password/QuickAuthDialog.qml:271 linux/share/monet/settings-app/SettingsUsers.qml:139 linux/share/monet/settings-app/SettingsWifi.qml:229
+#: image/password/QuickAuthDialog.qml:271 linux/share/monet/settings-app/SettingsUsers.qml:139 linux/share/monet/settings-app/SettingsWifi.qml:231
 #: setup/qml/Main.qml:506 setup/qml/Main.qml:558 linux/share/monet/passwords/app_prompt.py:94
 #: linux/share/monet/passwords/app_prompt.py:94
 msgid "Password"
@@ -82,7 +82,7 @@ msgstr "Λεπτομέρειες"
 #: linux/share/monet/settings-app/OutputOrder.qml:166 linux/share/monet/settings-app/SettingsRecovery.qml:156 linux/share/monet/settings-app/SettingsSecurity.qml:120
 #: linux/share/monet/settings-app/SettingsSecurity.qml:298 linux/share/monet/settings-app/SettingsSound.qml:109 linux/share/monet/settings-app/SettingsStorage.qml:495
 #: linux/share/monet/settings-app/SettingsStorage.qml:618 linux/share/monet/settings-app/SettingsUsers.qml:113 linux/share/monet/settings-app/SettingsUsers.qml:200
-#: linux/share/monet/settings-app/SettingsWifi.qml:237 linux/share/monet/settings-app/SettingsWindows.qml:131 linux/share/monet/settings-app/StorageDetails.qml:86
+#: linux/share/monet/settings-app/SettingsWifi.qml:239 linux/share/monet/settings-app/SettingsWindows.qml:131 linux/share/monet/settings-app/StorageDetails.qml:86
 #: linux/share/monet/store-app/AppPage.qml:334 linux/share/monet/store-app/Downloads.qml:209 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:125
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/DayNoteDialog.qml:32 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:39 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:194
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:181 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:112 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:290
@@ -122,14 +122,19 @@ msgid "System"
 msgstr ""
 
 #: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:134
-msgid "Services and the kernel"
-msgstr "Υπηρεσίες και πυρήνας"
+msgid "Memory and activity outside your apps"
+msgstr ""
+
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/Apps.qml:135
+msgid ""
+"Memory includes system services, other users and memory not assigned to app processes, such as kernel memory and temporary files stored in RAM."
+msgstr ""
 
 #: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:78
 msgid "Other open apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1026 linux/libexec/monet-quick:9911
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1029 linux/libexec/monet-quick:9911
 #: linux/libexec/monet-files-tools:861
 msgid "Application"
 msgstr ""
@@ -150,15 +155,15 @@ msgstr ""
 msgid "Close window"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:154
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:156
 msgid "Hide what's in %1"
 msgstr "Απόκρυψη περιεχομένου του %1"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:154
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:156
 msgid "Show what's in %1"
 msgstr "Εμφάνιση περιεχομένου του %1"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:191
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/PinnedRow.qml:207
 msgid "Nothing busy right now."
 msgstr "Τίποτα απασχολημένο αυτή τη στιγμή."
 
@@ -178,7 +183,7 @@ msgstr ""
 
 #: linux/share/ksysguard/sensorfaces/org.monet.graphics/contents/ui/FullRepresentation.qml:23 linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/FullRepresentation.qml:32 linux/share/monet/games/LibraryStatus.qml:39
 #: linux/share/monet/panel/PanelItemsEditor.qml:249 linux/share/monet/settings-app/MonetSettings.qml:2512 linux/share/monet/settings-app/MonetSettings.qml:2788
-#: linux/share/monet/settings-app/SettingsLight.qml:381 linux/share/monet/settings-app/SettingsPhone.qml:38 linux/share/monet/settings-app/SettingsSecurity.qml:444
+#: linux/share/monet/settings-app/SettingsLight.qml:383 linux/share/monet/settings-app/SettingsPhone.qml:38 linux/share/monet/settings-app/SettingsSecurity.qml:444
 #: linux/share/monet/settings-app/SettingsSound.qml:135 linux/share/monet/settings-app/SettingsSound.qml:173 linux/share/monet/settings-app/SettingsSound.qml:291
 #: linux/share/monet/settings-app/SettingsUpdates.qml:102 linux/share/monet/settings-app/SettingsUpdates.qml:129 linux/share/monet/settings-app/SettingsUpdates.qml:257
 #: linux/share/monet/settings-app/SettingsUpdates.qml:274 linux/share/monet/settings-app/SettingsUpdates.qml:604 linux/share/monet/store-app/Downloads.qml:97
@@ -366,7 +371,7 @@ msgstr "Παράθυρα παλαιότερων εφαρμογών"
 msgid "Apps using graphics"
 msgstr "Εφαρμογές που χρησιμοποιούν γραφικά"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/GraphicsApps.qml:70 linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/GraphicsApps.qml:93 linux/share/monet/settings-app/SettingsPower.qml:229
+#: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/GraphicsApps.qml:70 linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/GraphicsApps.qml:93 linux/share/monet/settings-app/SettingsPower.qml:231
 #: linux/share/monet/settings-app/VolumeMixer.qml:64 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandFader.qml:120 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:248
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:301 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:452 linux/share/plasma/plasmoids/org.monet.system/contents/ui/ReadingCell.qml:34
 msgid "%1%"
@@ -559,41 +564,41 @@ msgstr ""
 msgid "Live · updates every second"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:70
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:86
 msgid ""
 "Saved. This takes effect next time you sign in. Running apps stay open."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:74
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:90
 msgid "Some startup entries could not be read. They have been left unchanged."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:76
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:92
 msgid ""
 "Startup apps could not be read or saved. An app may have changed its entry. Refresh and try again."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:100
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:122
 msgid "Startup apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:107
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:129
 msgid "%1 enabled · %2 disabled · %3 unavailable"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:117
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:139
 msgid "All startup apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:117 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:233
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:139 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:255
 msgid "Enabled"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:117 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:232
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:139 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:254
 msgid "Disabled"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:118 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:233 linux/share/monet/settings-app/SettingsWifi.qml:70
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:140 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:255 linux/share/monet/settings-app/SettingsWifi.qml:70
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:735 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:757 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:735
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:757 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:735 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:757
 #: linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:735 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:757 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:165
@@ -603,21 +608,21 @@ msgstr ""
 msgid "Unavailable"
 msgstr "Μη διαθέσιμο"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:118
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:140
 msgid "Desktop components"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:119
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:141
 msgid "Show startup entries"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:124
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:146
 msgid ""
 "Choose which apps open when you sign in. Disabling an entry leaves running apps open. Session restore is managed separately."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:128 linux/share/monet/settings-app/AppPermissions.qml:115 linux/share/monet/settings-app/MonetSettings.qml:2957
-#: linux/share/monet/settings-app/OutputOrder.qml:162 linux/share/monet/settings-app/PrinterControls.qml:177 linux/share/monet/settings-app/SettingsPasswords.qml:141
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:150 linux/share/monet/settings-app/AppPermissions.qml:115 linux/share/monet/settings-app/MonetSettings.qml:2957
+#: linux/share/monet/settings-app/OutputOrder.qml:162 linux/share/monet/settings-app/PrinterControls.qml:177 linux/share/monet/settings-app/SettingsPasswords.qml:143
 #: linux/share/monet/settings-app/SettingsRecovery.qml:93 linux/share/monet/settings-app/SettingsStorage.qml:83 linux/share/monet/settings-app/SettingsUpdates.qml:166
 #: linux/share/monet/settings-app/SettingsUpdates.qml:206 linux/share/monet/settings-app/SettingsUpdates.qml:310 linux/share/monet/settings-app/SettingsUpdates.qml:433
 #: linux/share/monet/settings-app/StorageDetails.qml:40 linux/share/monet/settings-app/VpnControls.qml:99 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:75
@@ -629,15 +634,15 @@ msgstr ""
 msgid "Refresh"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:130
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:152
 msgid "Back to startup apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:130
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:152
 msgid "Add an app"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:153 linux/share/monet/games/LibraryStatus.qml:28 linux/share/monet/settings-app/MonetSettings.qml:1307
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:175 linux/share/monet/games/LibraryStatus.qml:28 linux/share/monet/settings-app/MonetSettings.qml:1307
 #: linux/share/monet/settings-app/SettingsRecovery.qml:93 linux/share/monet/settings-app/SettingsUpdates.qml:166 linux/share/monet/settings-app/SettingsUpdates.qml:310
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:86 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/FileShelf.qml:114 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandCaptures.qml:90
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQueue.qml:105 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:141 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:248
@@ -645,71 +650,71 @@ msgstr ""
 msgid "Loading…"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:154
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:176
 msgid "Adding an app schedules it for your next sign-in."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:155
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:177
 msgid "Desktop components are managed by Monet."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:156
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:178
 msgid "No matching apps."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:156
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:178
 msgid "No startup apps here yet."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:210
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:232
 msgid "Managed desktop component"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:211
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:233
 msgid "Open automatically at sign-in"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:212
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:234
 msgid "Does not open at sign-in"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:213 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:246
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:235 linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:268
 msgid "App missing or unavailable on this desktop"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:214
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:236
 msgid "Also follows the app's own startup preference"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:215
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:237
 msgid "Opens at sign-in"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:221
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:243
 msgid "Your startup settings"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:221
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:243
 msgid "System startup entry"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:231
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:253
 msgid "Managed"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:242
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:264
 msgid "Add to startup"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:242
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:264
 msgid "Disable"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:242
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:264
 msgid "Enable"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:247
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:269
 msgid "Changes take effect next time you sign in."
 msgstr ""
 
@@ -940,7 +945,7 @@ msgstr "Προστέθηκε"
 msgid "Could not read or change the notch on this screen."
 msgstr ""
 
-#: linux/share/monet/explorer/MonetWidgetExplorer.qml:241 linux/share/monet/panel/WidgetEditorWindow.qml:11 linux/share/monet/settings-app/SettingsLight.qml:350
+#: linux/share/monet/explorer/MonetWidgetExplorer.qml:241 linux/share/monet/panel/WidgetEditorWindow.qml:11 linux/share/monet/settings-app/SettingsLight.qml:352
 msgid "Widgets"
 msgstr "Γραφικά στοιχεία"
 
@@ -1002,7 +1007,7 @@ msgid "Remove all"
 msgstr "Αφαίρεση όλων"
 
 #: linux/share/monet/explorer/MonetWidgetExplorer.qml:647 linux/share/monet/panel/PanelItemsEditor.qml:196 linux/share/monet/settings-app/OutputOrder.qml:134
-#: linux/share/monet/settings-app/SettingsInput.qml:150 linux/share/monet/settings-app/SettingsSecurity.qml:356 linux/share/monet/store-app/AppPage.qml:241
+#: linux/share/monet/settings-app/SettingsInput.qml:152 linux/share/monet/settings-app/SettingsSecurity.qml:356 linux/share/monet/store-app/AppPage.qml:241
 #: linux/share/monet/utilities/calendars.py:32 linux/share/monet/utilities/compress_page.py:64 linux/share/monet/utilities/picture_options.py:50
 #: linux/share/monet/utilities/pages.py:316
 msgid "Remove"
@@ -1077,7 +1082,7 @@ msgid "Sound and video"
 msgstr "Ήχος και βίντεο"
 
 #: linux/share/monet/games/Apps.qml:193 linux/share/monet/games/Games.qml:28 linux/share/monet/games/Games.qml:245
-#: linux/share/monet/games/Games.qml:641 linux/share/monet/games/Games.qml:1226 linux/share/monet/settings-app/SettingsInput.qml:222
+#: linux/share/monet/games/Games.qml:641 linux/share/monet/games/Games.qml:1226 linux/share/monet/settings-app/SettingsInput.qml:224
 #: linux/share/monet/settings-app/SettingsStorage.qml:34 linux/share/monet/store-app/Store.qml:182 linux/share/plasma/plasmoids/org.monet.games/contents/ui/main.qml:18
 #: linux/share/plasma/plasmoids/org.monet.games/contents/ui/main.qml:56
 msgid "Games"
@@ -1105,7 +1110,7 @@ msgstr "Δεν έχει ανοίξει ακόμα"
 msgid "Today"
 msgstr "Σήμερα"
 
-#: linux/share/monet/games/Apps.qml:204 linux/share/monet/games/Games.qml:400 linux/share/monet/settings-app/SettingsBackups.qml:130
+#: linux/share/monet/games/Apps.qml:204 linux/share/monet/games/Games.qml:400 linux/share/monet/settings-app/SettingsBackups.qml:132
 #: linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:34
 msgid "Yesterday"
 msgstr "Χθες"
@@ -1116,8 +1121,8 @@ msgid_plural "%1 days ago"
 msgstr[0] "πριν από %1 ημέρα"
 msgstr[1] "πριν από %1 ημέρες"
 
-#: linux/share/monet/games/Apps.qml:222 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:644 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:718
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:733
+#: linux/share/monet/games/Apps.qml:222 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:647 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:721
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:736
 msgid "All apps"
 msgstr "Όλες οι εφαρμογές"
 
@@ -1170,7 +1175,7 @@ msgstr "Οι εφαρμογές που ανοίγετε θα εμφανίζον�
 msgid "No apps here."
 msgstr "Καμία εφαρμογή εδώ."
 
-#: linux/share/monet/games/Apps.qml:848 linux/share/monet/settings-app/SettingsBackups.qml:174 linux/share/monet/settings-app/SettingsWifi.qml:193
+#: linux/share/monet/games/Apps.qml:848 linux/share/monet/settings-app/SettingsBackups.qml:176 linux/share/monet/settings-app/SettingsWifi.qml:195
 #: linux/share/monet/store-app/AppPage.qml:232 linux/share/monet/store-app/Downloads.qml:196 linux/share/monet/store-app/Home.qml:224
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:96
 msgid "Open"
@@ -1567,7 +1572,7 @@ msgstr "Windows"
 msgid "Local games"
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:394 linux/share/monet/settings-app/MonetSettings.qml:2253 linux/share/monet/settings-app/SettingsPower.qml:337
+#: linux/share/monet/games/Games.qml:394 linux/share/monet/settings-app/MonetSettings.qml:2253 linux/share/monet/settings-app/SettingsPower.qml:339
 #: linux/share/monet/utilities/clipboard_expiry_page.py:28
 msgid "Never"
 msgstr "Ποτέ"
@@ -1690,7 +1695,7 @@ msgstr ""
 msgid "Sort by"
 msgstr "Ταξινόμηση κατά"
 
-#: linux/share/monet/games/Games.qml:956 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:828 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:176
+#: linux/share/monet/games/Games.qml:956 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:831 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:176
 msgid "Recent"
 msgstr "Πρόσφατα"
 
@@ -1698,8 +1703,8 @@ msgstr "Πρόσφατα"
 msgid "Size"
 msgstr "Μέγεθος"
 
-#: linux/share/monet/games/Games.qml:1034 linux/share/monet/settings-app/SettingsBackups.qml:67 linux/share/monet/settings-app/SettingsGames.qml:177
-#: linux/share/monet/settings-app/SettingsGames.qml:284 linux/share/monet/settings-app/SettingsGames.qml:307 linux/share/monet/settings-app/SettingsStorage.qml:551
+#: linux/share/monet/games/Games.qml:1034 linux/share/monet/settings-app/SettingsBackups.qml:67 linux/share/monet/settings-app/SettingsGames.qml:183
+#: linux/share/monet/settings-app/SettingsGames.qml:290 linux/share/monet/settings-app/SettingsGames.qml:313 linux/share/monet/settings-app/SettingsStorage.qml:551
 #: linux/share/monet/settings-app/SettingsStorage.qml:591 setup/qml/Main.qml:1341 linux/libexec/monet-quick:5204
 #: linux/libexec/monet-quick:9681 linux/libexec/monet-quick:10842 linux/share/monet/utilities/window_switcher.py:34
 #: linux/share/monet/passwords/app.py:183 linux/share/monet/passwords/app.py:211
@@ -1750,11 +1755,11 @@ msgid ""
 msgstr ""
 "Εγκαταστήστε κάθε παιχνίδι μία φορά: προσθέστε τα «Παιχνίδια Windows» στο Steam εδώ, και ένα παιχνίδι που εγκαθιστάτε εκεί παίζει στο Monet και στα Windows."
 
-#: linux/share/monet/games/Games.qml:1180 linux/share/monet/settings-app/SettingsGames.qml:164
+#: linux/share/monet/games/Games.qml:1180 linux/share/monet/settings-app/SettingsGames.qml:170
 msgid "Adding…"
 msgstr "Προσθήκη…"
 
-#: linux/share/monet/games/Games.qml:1180 linux/share/monet/settings-app/SettingsGames.qml:164
+#: linux/share/monet/games/Games.qml:1180 linux/share/monet/settings-app/SettingsGames.qml:170
 msgid "Add to Steam"
 msgstr "Προσθήκη στο Steam"
 
@@ -1794,7 +1799,7 @@ msgstr "Όλα εγκατεστημένα"
 msgid "Nothing installed here yet"
 msgstr "Τίποτα εγκατεστημένο εδώ ακόμα"
 
-#: linux/share/monet/games/Games.qml:1580 linux/share/monet/settings-app/SettingsGames.qml:316
+#: linux/share/monet/games/Games.qml:1580 linux/share/monet/settings-app/SettingsGames.qml:322
 msgid "No games yet"
 msgstr "Κανένα παιχνίδι ακόμα"
 
@@ -2153,8 +2158,8 @@ msgctxt "%1 is what the PC starts next"
 msgid "When it restarts, the PC starts %1."
 msgstr "Με την επανεκκίνηση, ο υπολογιστής ξεκινά με %1."
 
-#: linux/share/monet/logout/Logout.qml:328 linux/share/monet/settings-app/SettingsPower.qml:272 linux/share/monet/settings-app/SettingsPower.qml:380
-#: linux/share/monet/settings-app/SettingsPower.qml:392
+#: linux/share/monet/logout/Logout.qml:328 linux/share/monet/settings-app/SettingsPower.qml:274 linux/share/monet/settings-app/SettingsPower.qml:382
+#: linux/share/monet/settings-app/SettingsPower.qml:394
 msgid "Sleep"
 msgstr "Ύπνος"
 
@@ -2171,7 +2176,7 @@ msgid "Update and shut down"
 msgstr "Ενημέρωση και απενεργοποίηση"
 
 #: linux/share/monet/logout/Logout.qml:364 linux/share/monet/logout/Logout.qml:374 linux/share/monet/logout/Logout.qml:401
-#: linux/share/monet/logout/Logout.qml:409 linux/share/monet/settings-app/SettingsPower.qml:380
+#: linux/share/monet/logout/Logout.qml:409 linux/share/monet/settings-app/SettingsPower.qml:382
 msgid "Shut down"
 msgstr "Απενεργοποίηση"
 
@@ -2696,7 +2701,7 @@ msgid "Customize this item…"
 msgstr ""
 
 #: linux/share/monet/panel/PanelItemsEditor.qml:22 linux/share/monet/settings-app/MonetSettings.qml:250 linux/share/monet/settings-app/SettingsBluetooth.qml:39
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:50 linux/share/monet/settings-app/SettingsSound.qml:59 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:26
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:52 linux/share/monet/settings-app/SettingsSound.qml:59 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:26
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:753 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:753
 #: linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:753 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:26
 #: linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:753 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:55 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:31
@@ -2705,7 +2710,7 @@ msgstr ""
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-#: linux/share/monet/panel/PanelItemsEditor.qml:23 linux/share/monet/settings-app/SettingsDisplay.qml:80 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:26
+#: linux/share/monet/panel/PanelItemsEditor.qml:23 linux/share/monet/settings-app/SettingsDisplay.qml:82 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:26
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:770 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:770
 #: linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:770 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:26
 #: linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:770 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:32 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:26
@@ -2729,7 +2734,7 @@ msgstr "Μην ενοχλείτε"
 msgid "Power mode"
 msgstr ""
 
-#: linux/share/monet/panel/PanelItemsEditor.qml:26 linux/share/monet/settings-app/SettingsPower.qml:290 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:819
+#: linux/share/monet/panel/PanelItemsEditor.qml:26 linux/share/monet/settings-app/SettingsPower.qml:292 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:819
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:819
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:33 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:570 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1506
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:180 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:57 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:32
@@ -3132,7 +3137,7 @@ msgstr ""
 msgid "Share folder…"
 msgstr ""
 
-#: linux/share/monet/settings-app/DisplayTest.qml:9 linux/share/monet/settings-app/SettingsDisplay.qml:166
+#: linux/share/monet/settings-app/DisplayTest.qml:9 linux/share/monet/settings-app/SettingsDisplay.qml:168
 msgid "Test display colors"
 msgstr "Δοκιμή χρωμάτων οθόνης"
 
@@ -3401,8 +3406,8 @@ msgctxt "Settings search words, space-separated"
 msgid "date time clock time zone 24-hour format automatic"
 msgstr "ημερομηνία ώρα ρολόι ζώνη ώρας 24ωρη μορφή αυτόματα"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:268 linux/share/monet/settings-app/SettingsPasswords.qml:211 linux/share/monet/settings-app/SettingsSecurity.qml:371
-#: linux/share/monet/settings-app/SettingsUsers.qml:37 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1160
+#: linux/share/monet/settings-app/MonetSettings.qml:268 linux/share/monet/settings-app/SettingsPasswords.qml:213 linux/share/monet/settings-app/SettingsSecurity.qml:371
+#: linux/share/monet/settings-app/SettingsUsers.qml:37 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1163
 msgid "Accounts"
 msgstr "Λογαριασμοί"
 
@@ -3673,7 +3678,7 @@ msgid ""
 "That action couldn't finish. Try again; your saved recovery list is still here."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:755 linux/share/monet/settings-app/MonetSettings.qml:2309 linux/share/monet/settings-app/SettingsInput.qml:221
+#: linux/share/monet/settings-app/MonetSettings.qml:755 linux/share/monet/settings-app/MonetSettings.qml:2309 linux/share/monet/settings-app/SettingsInput.qml:223
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSettingsButton.qml:24 linux/libexec/monet-quick:9818
 msgid "Settings"
 msgstr "Ρυθμίσεις"
@@ -4163,7 +4168,7 @@ msgstr "Αυτός ο κωδικός είναι πολύ μεγάλος."
 msgid "Keep awake couldn't be changed. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1898 linux/share/monet/settings-app/MonetSettings.qml:2778 linux/share/monet/settings-app/SettingsDisplay.qml:125
+#: linux/share/monet/settings-app/MonetSettings.qml:1898 linux/share/monet/settings-app/MonetSettings.qml:2778 linux/share/monet/settings-app/SettingsDisplay.qml:127
 #: linux/share/monet/settings-app/SettingsSound.qml:72 linux/share/monet/settings-app/SettingsSound.qml:273 linux/share/monet/settings-app/SettingsUsers.qml:207
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:359 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:1005 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:359
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:1005 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:359 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:1005
@@ -4329,7 +4334,7 @@ msgstr "Σήμερα, %1"
 msgid "Yesterday, %1"
 msgstr "Χθες, %1"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2243 linux/share/monet/settings-app/SettingsDisplay.qml:127
+#: linux/share/monet/settings-app/MonetSettings.qml:2243 linux/share/monet/settings-app/SettingsDisplay.qml:129
 msgid "%1, %2"
 msgstr "%1, %2"
 
@@ -4341,7 +4346,7 @@ msgstr "%1 λεπ."
 msgid "Search settings"
 msgstr "Αναζήτηση ρυθμίσεων"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2371 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:565 linux/share/plasma/plasmoids/org.monet.weather/contents/ui/ConfigPlace.qml:148
+#: linux/share/monet/settings-app/MonetSettings.qml:2371 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:568 linux/share/plasma/plasmoids/org.monet.weather/contents/ui/ConfigPlace.qml:148
 #: linux/share/monet/utilities/wheel_editor.py:21 linux/share/monet/utilities/brew_page.py:92
 msgid "Search"
 msgstr "Αναζήτηση"
@@ -4888,33 +4893,33 @@ msgstr "Κανονικό"
 msgid "Larger"
 msgstr "Μεγαλύτερο"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:48 linux/libexec/monet-quick:9781
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:50 linux/libexec/monet-quick:9781
 msgid "Reduce motion"
 msgstr "Μείωση κίνησης"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:50
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:52
 msgid "Things appear without sliding, fading or bouncing"
 msgstr "Όλα εμφανίζονται χωρίς να γλιστρούν, να ξεθωριάζουν ή να αναπηδούν"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:61
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:65
 msgid "Screen reader"
 msgstr "Αναγνώστης οθόνης"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:62
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:66
 msgid "Reads aloud what's on the screen and what you type"
 msgstr "Διαβάζει δυνατά ό,τι υπάρχει στην οθόνη και ό,τι πληκτρολογείτε"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:73
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:79
 msgid "Magnifier"
 msgstr "Μεγεθυντικός φακός"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:74
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:80
 msgid ""
 "The Windows key and + zooms in where the pointer is, the Windows key and − zooms out"
 msgstr ""
 "Το πλήκτρο Windows και το + μεγεθύνουν εκεί που βρίσκεται ο δείκτης, το πλήκτρο Windows και το − σμικρύνουν"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:84
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:90
 msgid "More accessibility settings…"
 msgstr "Περισσότερες ρυθμίσεις προσβασιμότητας…"
 
@@ -5231,93 +5236,93 @@ msgstr ""
 msgid "Earlier versions"
 msgstr "Προηγούμενες εκδόσεις"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:109
+#: linux/share/monet/settings-app/SettingsBackups.qml:111
 msgid "Keep earlier versions"
 msgstr "Διατήρηση προηγούμενων εκδόσεων"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:110
+#: linux/share/monet/settings-app/SettingsBackups.qml:112
 msgid "Every hour, for two months. Only what changed takes room."
 msgstr "Κάθε ώρα, για δύο μήνες. Χώρο πιάνει μόνο ό,τι άλλαξε."
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:124
+#: linux/share/monet/settings-app/SettingsBackups.qml:126
 msgid "Your files as they were"
 msgstr "Τα αρχεία σας όπως ήταν"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:125
+#: linux/share/monet/settings-app/SettingsBackups.qml:127
 msgid "Opens in Files: copy back what you need."
 msgstr "Ανοίγει στα Αρχεία: αντιγράψτε πίσω ό,τι χρειάζεστε."
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:126
+#: linux/share/monet/settings-app/SettingsBackups.qml:128
 msgid "The first one is kept within the hour."
 msgstr "Το πρώτο κρατιέται μέσα στην ώρα."
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:130
+#: linux/share/monet/settings-app/SettingsBackups.qml:132
 msgid "An hour ago"
 msgstr "Πριν από μία ώρα"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:130
+#: linux/share/monet/settings-app/SettingsBackups.qml:132
 msgid "Last week"
 msgstr "Την περασμένη εβδομάδα"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:146
+#: linux/share/monet/settings-app/SettingsBackups.qml:148
 msgid "A copy on a drive"
 msgstr "Αντίγραφο σε δίσκο"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:155
+#: linux/share/monet/settings-app/SettingsBackups.qml:157
 msgid "Your backup drive"
 msgstr "Ο δίσκος αντιγράφων σας"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:156
+#: linux/share/monet/settings-app/SettingsBackups.qml:158
 msgid "Copying… %1%"
 msgstr "Αντιγραφή… %1%"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:158
+#: linux/share/monet/settings-app/SettingsBackups.qml:160
 msgid "Last copy: %1"
 msgstr "Τελευταίο αντίγραφο: %1"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:159
+#: linux/share/monet/settings-app/SettingsBackups.qml:161
 msgid "Not copied yet"
 msgstr "Δεν έχει αντιγραφεί ακόμη"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:159
+#: linux/share/monet/settings-app/SettingsBackups.qml:161
 msgid "Plug it in to copy your files"
 msgstr "Συνδέστε τον για να αντιγραφούν τα αρχεία σας"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:165
+#: linux/share/monet/settings-app/SettingsBackups.qml:167
 msgid "Copy now"
 msgstr "Αντιγραφή τώρα"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:182
+#: linux/share/monet/settings-app/SettingsBackups.qml:184
 msgid "Stop copying to this drive"
 msgstr "Διακοπή αντιγραφής σε αυτόν τον δίσκο"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:183
+#: linux/share/monet/settings-app/SettingsBackups.qml:185
 msgid "What's on it stays there"
 msgstr "Ό,τι έχει μένει εκεί"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:186
+#: linux/share/monet/settings-app/SettingsBackups.qml:188
 msgid "Stop"
 msgstr "Διακοπή"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:198
+#: linux/share/monet/settings-app/SettingsBackups.qml:200
 msgid "USB drive"
 msgstr "Δίσκος USB"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:202
+#: linux/share/monet/settings-app/SettingsBackups.qml:204
 msgid "Copy to this drive"
 msgstr "Αντιγραφή σε αυτόν τον δίσκο"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:211
+#: linux/share/monet/settings-app/SettingsBackups.qml:213
 msgid "Plug in a USB drive"
 msgstr "Συνδέστε έναν δίσκο USB"
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:212
+#: linux/share/monet/settings-app/SettingsBackups.qml:214
 msgid ""
 "Monet copies your files to it whenever it's plugged in, at most once a day."
 msgstr ""
 "Το Monet αντιγράφει τα αρχεία σας σε αυτόν κάθε φορά που συνδέεται, το πολύ μία φορά τη μέρα."
 
-#: linux/share/monet/settings-app/SettingsBackups.qml:218
+#: linux/share/monet/settings-app/SettingsBackups.qml:220
 msgid ""
 "Games aren't copied: Steam and the other stores download them again. Neither is the Trash."
 msgstr ""
@@ -5345,7 +5350,7 @@ msgstr[1] "%1 συνδεδεμένες συσκευές"
 msgid "On"
 msgstr "Ενεργό"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:42 linux/share/monet/settings-app/SettingsPower.qml:296 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:29
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:42 linux/share/monet/settings-app/SettingsPower.qml:298 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:29
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:32 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:360 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:736
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:757 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:773 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:29
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:32 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:360 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:736
@@ -5365,21 +5370,21 @@ msgstr "Ενεργό"
 msgid "Off"
 msgstr "Ανενεργό"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:51
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:53
 msgid "This PC has no Bluetooth"
 msgstr "Αυτός ο υπολογιστής δεν έχει Bluetooth"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:68
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:70
 msgid "No devices yet"
 msgstr "Καμία συσκευή ακόμα"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:69
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:71
 msgid "Pair headphones, a controller or a mouse to see them here."
 msgstr ""
 "Κάντε σύζευξη ακουστικών, χειριστηρίου ή ποντικιού για να εμφανιστούν εδώ."
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:77 linux/share/monet/settings-app/SettingsGames.qml:68 linux/share/monet/settings-app/SettingsPhone.qml:68
-#: linux/share/monet/settings-app/SettingsWifi.qml:28 linux/share/monet/settings-app/SettingsWifi.qml:121 linux/share/monet/settings-app/VpnControls.qml:81
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:79 linux/share/monet/settings-app/SettingsGames.qml:70 linux/share/monet/settings-app/SettingsPhone.qml:68
+#: linux/share/monet/settings-app/SettingsWifi.qml:28 linux/share/monet/settings-app/SettingsWifi.qml:123 linux/share/monet/settings-app/VpnControls.qml:81
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:733 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:733 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:733
 #: linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:733 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:201 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:233
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:733 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:733 linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:733
@@ -5387,53 +5392,53 @@ msgstr ""
 msgid "Connected"
 msgstr "Συνδέθηκε"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:77 linux/share/monet/settings-app/SettingsWifi.qml:32 linux/share/monet/settings-app/SettingsWifi.qml:43
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:79 linux/share/monet/settings-app/SettingsWifi.qml:32 linux/share/monet/settings-app/SettingsWifi.qml:43
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:736 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:736 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:736
 #: linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:736 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:233 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:736
 #: linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:736 linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:736
 msgid "Not connected"
 msgstr "Χωρίς σύνδεση"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:95 linux/share/monet/settings-app/SettingsStorage.qml:599
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:97 linux/share/monet/settings-app/SettingsStorage.qml:599
 msgid "Disconnecting…"
 msgstr "Αποσύνδεση…"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:95 linux/share/monet/settings-app/SettingsWifi.qml:29 setup/qml/Main.qml:428
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:97 linux/share/monet/settings-app/SettingsWifi.qml:29 setup/qml/Main.qml:428
 msgid "Connecting…"
 msgstr "Σύνδεση…"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:96 linux/share/monet/settings-app/SettingsStorage.qml:600 linux/share/monet/settings-app/VpnControls.qml:84
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:98 linux/share/monet/settings-app/SettingsStorage.qml:600 linux/share/monet/settings-app/VpnControls.qml:84
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:73 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:203 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:235
 msgid "Disconnect"
 msgstr "Αποσύνδεση"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:96 linux/share/monet/settings-app/SettingsStorage.qml:600 linux/share/monet/settings-app/VpnControls.qml:84
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:98 linux/share/monet/settings-app/SettingsStorage.qml:600 linux/share/monet/settings-app/VpnControls.qml:84
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:73 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:203 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:220
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:235 linux/share/monet/passwords/browser_prompt.py:48
 msgid "Connect"
 msgstr "Σύνδεση"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:106 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:239
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:108 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:239
 msgid "Pair a new device…"
 msgstr "Σύζευξη νέας συσκευής…"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:118
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:120
 msgid "Turn Bluetooth off during sleep"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:119
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:121
 msgid "Could not apply the Bluetooth sleep setting. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:120
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:122
 msgid "Wake this PC with its power button or built-in keyboard."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:136
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:138
 msgid "Restore Bluetooth on wake"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:137
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:139
 msgid ""
 "Turn previously active adapters back on and reconnect paired mice and keyboards that were connected before sleep."
 msgstr ""
@@ -5464,11 +5469,11 @@ msgid ""
 "No display information available. Open the display settings to try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsControls.qml:848
+#: linux/share/monet/settings-app/SettingsControls.qml:849
 msgid "Plays here too"
 msgstr "Παίζει και εδώ"
 
-#: linux/share/monet/settings-app/SettingsControls.qml:861 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQueue.qml:63
+#: linux/share/monet/settings-app/SettingsControls.qml:862 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQueue.qml:63
 msgid "Play %1"
 msgstr "Παίξτε %1"
 
@@ -5476,51 +5481,51 @@ msgstr "Παίξτε %1"
 msgid "Your clock, and where in the world it keeps time."
 msgstr "Το ρολόι σας και με ποιο μέρος του κόσμου συμβαδίζει."
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:68
+#: linux/share/monet/settings-app/SettingsDatetime.qml:70
 msgid "Set automatically"
 msgstr "Αυτόματη ρύθμιση"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:69
+#: linux/share/monet/settings-app/SettingsDatetime.qml:71
 msgid "From the internet, to the second"
 msgstr "Από το διαδίκτυο, με ακρίβεια δευτερολέπτου"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:69
+#: linux/share/monet/settings-app/SettingsDatetime.qml:71
 msgid "This PC can't set its own time"
 msgstr "Αυτός ο υπολογιστής δεν μπορεί να ρυθμίσει μόνος του την ώρα"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:82
+#: linux/share/monet/settings-app/SettingsDatetime.qml:86
 msgid "24-hour time"
 msgstr "24ωρη μορφή"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:83
+#: linux/share/monet/settings-app/SettingsDatetime.qml:87
 msgid "As your region keeps it"
 msgstr "Όπως συνηθίζεται στην περιοχή σας"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:84
+#: linux/share/monet/settings-app/SettingsDatetime.qml:88
 msgid "13:00, not 1:00 PM"
 msgstr "13:00, όχι 1:00 μ.μ."
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:84
+#: linux/share/monet/settings-app/SettingsDatetime.qml:88
 msgid "1:00 PM, not 13:00"
 msgstr "1:00 μ.μ., όχι 13:00"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:95 setup/qml/Main.qml:376 linux/share/monet/utilities/snippet_format.py:22
+#: linux/share/monet/settings-app/SettingsDatetime.qml:99 setup/qml/Main.qml:376 linux/share/monet/utilities/snippet_format.py:22
 msgid "Time zone"
 msgstr "Ζώνη ώρας"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:103
+#: linux/share/monet/settings-app/SettingsDatetime.qml:107
 msgid "Search for a city"
 msgstr "Αναζήτηση πόλης"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:134
+#: linux/share/monet/settings-app/SettingsDatetime.qml:138
 msgid "No time zone by that name"
 msgstr "Δεν υπάρχει ζώνη ώρας με αυτό το όνομα"
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:135
+#: linux/share/monet/settings-app/SettingsDatetime.qml:139
 msgid "Try a big city near you."
 msgstr "Δοκιμάστε μια μεγάλη πόλη κοντά σας."
 
-#: linux/share/monet/settings-app/SettingsDatetime.qml:140
+#: linux/share/monet/settings-app/SettingsDatetime.qml:144
 msgid "More date & time settings…"
 msgstr "Περισσότερες ρυθμίσεις ημερομηνίας & ώρας…"
 
@@ -5528,70 +5533,70 @@ msgstr "Περισσότερες ρυθμίσεις ημερομηνίας & ώ�
 msgid "Screen size, brightness and warmer colors at night."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:81
+#: linux/share/monet/settings-app/SettingsDisplay.qml:83
 msgid "Warmer colors from sunset to sunrise, easier on the eyes"
 msgstr ""
 "Πιο ζεστά χρώματα από τη δύση ως την ανατολή, πιο ξεκούραστα για τα μάτια"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:92
+#: linux/share/monet/settings-app/SettingsDisplay.qml:94
 msgid "Display power"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:121
+#: linux/share/monet/settings-app/SettingsDisplay.qml:123
 msgid "The display did not confirm the change."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:126
+#: linux/share/monet/settings-app/SettingsDisplay.qml:128
 msgid "Sleep display"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:126
+#: linux/share/monet/settings-app/SettingsDisplay.qml:128
 msgid "Wake display"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:140 linux/share/monet/settings-app/SettingsDisplay.qml:146 linux/libexec/monet-quick:9776
+#: linux/share/monet/settings-app/SettingsDisplay.qml:142 linux/share/monet/settings-app/SettingsDisplay.qml:148 linux/libexec/monet-quick:9776
 msgid "Display colors"
 msgstr "Χρώματα οθόνης"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:152
+#: linux/share/monet/settings-app/SettingsDisplay.qml:154
 msgid "Color profiles…"
 msgstr "Προφίλ χρωμάτων…"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:153
+#: linux/share/monet/settings-app/SettingsDisplay.qml:155
 msgid "Choose your display to apply an ICC profile."
 msgstr "Επιλέξτε την οθόνη σας για να εφαρμόσετε ένα προφίλ ICC."
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:167
+#: linux/share/monet/settings-app/SettingsDisplay.qml:169
 msgid "Check shadow detail, highlights and neutral grays on this display."
 msgstr ""
 "Ελέγξτε τη λεπτομέρεια σκιών, τα φωτεινά σημεία και τα ουδέτερα γκρι σε αυτή την οθόνη."
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:190
+#: linux/share/monet/settings-app/SettingsDisplay.qml:192
 msgid "Games and films"
 msgstr "Παιχνίδια και ταινίες"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:203
+#: linux/share/monet/settings-app/SettingsDisplay.qml:207
 msgid "HDR on %1"
 msgstr "HDR σε %1"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:203
+#: linux/share/monet/settings-app/SettingsDisplay.qml:207
 msgid "HDR"
 msgstr "HDR"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:204
+#: linux/share/monet/settings-app/SettingsDisplay.qml:208
 msgid "Brighter highlights and deeper colors, in games and films made for it"
 msgstr ""
 "Φωτεινότερα σημεία και βαθύτερα χρώματα, σε παιχνίδια και ταινίες φτιαγμένα γι' αυτό"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:216
+#: linux/share/monet/settings-app/SettingsDisplay.qml:222
 msgid "Smoother games on %1"
 msgstr "Πιο ομαλά παιχνίδια σε %1"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:217
+#: linux/share/monet/settings-app/SettingsDisplay.qml:223
 msgid "Smoother games"
 msgstr "Πιο ομαλά παιχνίδια"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:218
+#: linux/share/monet/settings-app/SettingsDisplay.qml:224
 msgid ""
 "The screen keeps pace with the game, without tearing (FreeSync, G-Sync)"
 msgstr "Η οθόνη συμβαδίζει με το παιχνίδι, χωρίς σκισίματα (FreeSync, G-Sync)"
@@ -5606,279 +5611,279 @@ msgstr[1] "%1 συνδεδεμένα χειριστήρια"
 msgid "Your controllers, and where your games are kept."
 msgstr "Τα χειριστήριά σας και πού βρίσκονται τα παιχνίδια σας."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:32 linux/share/monet/settings-app/SettingsInput.qml:130 setup/qml/Main.qml:364
+#: linux/share/monet/settings-app/SettingsGames.qml:32 linux/share/monet/settings-app/SettingsInput.qml:132 setup/qml/Main.qml:364
 #: linux/share/monet/utilities/wheel_editor.py:299
 msgid "Keyboard"
 msgstr "Πληκτρολόγιο"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:41
+#: linux/share/monet/settings-app/SettingsGames.qml:43
 msgid "F1–F12 while playing"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsGames.qml:43
+#: linux/share/monet/settings-app/SettingsGames.qml:45
 msgid ""
 "Use the function keys in games. Hold Fn for volume, brightness and the other top-row controls. Switching to another app restores your usual keys. Keep Fn Lock off."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsGames.qml:44
+#: linux/share/monet/settings-app/SettingsGames.qml:46
 msgid ""
 "The laptop keyboard helper needs to be installed before this can be used."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsGames.qml:56
+#: linux/share/monet/settings-app/SettingsGames.qml:58
 msgid "Controllers"
 msgstr "Χειριστήρια"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:68
+#: linux/share/monet/settings-app/SettingsGames.qml:70
 msgctxt "a controller, connected by its cable"
 msgid "Plugged in"
 msgstr "Με καλώδιο"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:69
+#: linux/share/monet/settings-app/SettingsGames.qml:71
 msgid "%1% · charging"
 msgstr "%1% · φορτίζει"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:70
+#: linux/share/monet/settings-app/SettingsGames.qml:72
 msgid "%1% battery"
 msgstr "Μπαταρία %1%"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:76
+#: linux/share/monet/settings-app/SettingsGames.qml:78
 msgid "Another controller"
 msgstr "Άλλο χειριστήριο"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:76
+#: linux/share/monet/settings-app/SettingsGames.qml:78
 msgid "No controller connected"
 msgstr "Κανένα συνδεδεμένο χειριστήριο"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:77
+#: linux/share/monet/settings-app/SettingsGames.qml:79
 msgid "Plug one in, or pair one over Bluetooth"
 msgstr "Συνδέστε ένα με καλώδιο ή κάντε σύζευξη μέσω Bluetooth"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:83
+#: linux/share/monet/settings-app/SettingsGames.qml:85
 msgid "Pair…"
 msgstr "Σύζευξη…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:88
+#: linux/share/monet/settings-app/SettingsGames.qml:90
 msgid "Test buttons…"
 msgstr "Δοκιμή κουμπιών…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:97
+#: linux/share/monet/settings-app/SettingsGames.qml:99
 msgid "While you play"
 msgstr "Όσο παίζετε"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:107
+#: linux/share/monet/settings-app/SettingsGames.qml:111
 msgid "Performance overlay"
 msgstr "Ένδειξη επιδόσεων"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:108
+#: linux/share/monet/settings-app/SettingsGames.qml:112
 msgid ""
 "Frames per second and what the PC is doing, over every game, from your next sign-in. Right Shift+F12 hides it while you play."
 msgstr ""
 "Καρέ ανά δευτερόλεπτο και τι κάνει ο υπολογιστής, πάνω από κάθε παιχνίδι, από την επόμενη σύνδεσή σας. Το δεξί Shift+F12 την κρύβει όσο παίζετε."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:121 linux/share/monet/settings-app/SettingsInput.qml:234
+#: linux/share/monet/settings-app/SettingsGames.qml:127 linux/share/monet/settings-app/SettingsInput.qml:236
 msgid "Save the last 30 seconds"
 msgstr "Αποθήκευση των τελευταίων 30 δευτερολέπτων"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:122
+#: linux/share/monet/settings-app/SettingsGames.qml:128
 msgid "Getting it ready…"
 msgstr "Προετοιμασία…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:123
+#: linux/share/monet/settings-app/SettingsGames.qml:129
 msgid ""
 "It couldn't be installed. Check the internet connection, then try again."
 msgstr ""
 "Δεν ήταν δυνατή η εγκατάσταση. Ελέγξτε τη σύνδεση στο διαδίκτυο και δοκιμάστε ξανά."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:124
+#: linux/share/monet/settings-app/SettingsGames.qml:130
 msgid ""
 "Windows key + Alt + G keeps the last 30 seconds on screen in Videos. The first time, choose the screen to record."
 msgstr ""
 "Το πλήκτρο Windows + Alt + G κρατά τα τελευταία 30 δευτερόλεπτα της οθόνης στα Βίντεο. Την πρώτη φορά, επιλέξτε την οθόνη που θα καταγράφεται."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:137 linux/share/monet/settings-app/SettingsGames.qml:280 linux/libexec/monet-quick:7697
+#: linux/share/monet/settings-app/SettingsGames.qml:143 linux/share/monet/settings-app/SettingsGames.qml:286 linux/libexec/monet-quick:7697
 msgid "Shared with Windows"
 msgstr "Κοινόχρηστο με τα Windows"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:149 linux/libexec/monet-quick:5116
+#: linux/share/monet/settings-app/SettingsGames.qml:155 linux/libexec/monet-quick:5116
 msgid "Windows games"
 msgstr "Παιχνίδια Windows"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:150
+#: linux/share/monet/settings-app/SettingsGames.qml:156
 msgid "Install each game once"
 msgstr "Εγκαταστήστε κάθε παιχνίδι μία φορά"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:151
+#: linux/share/monet/settings-app/SettingsGames.qml:157
 msgid ""
 "Windows didn't shut down fully, so its drive isn't open to Monet this time. It is again after your next trip to Windows."
 msgstr ""
 "Τα Windows δεν τερματίστηκαν πλήρως, οπότε ο δίσκος τους δεν είναι ανοιχτός για το Monet αυτή τη φορά. Θα είναι ξανά μετά την επόμενη επίσκεψή σας στα Windows."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:152
+#: linux/share/monet/settings-app/SettingsGames.qml:158
 msgid ""
 "Windows wants to check its drive first. It does that by itself the next time it starts."
 msgstr ""
 "Τα Windows θέλουν πρώτα να ελέγξουν τον δίσκο τους. Το κάνουν μόνα τους στην επόμενη εκκίνηση."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:154
+#: linux/share/monet/settings-app/SettingsGames.qml:160
 msgid ""
 "Windows' drive is encrypted with BitLocker. Start Windows once, and Monet Bridge hands its recovery key over: Monet opens it by itself from then on. Or type the key here."
 msgstr ""
 "Ο δίσκος των Windows είναι κρυπτογραφημένος με BitLocker. Ξεκινήστε τα Windows μία φορά και το Monet Bridge παραδίδει το κλειδί ανάκτησης: από εκεί και πέρα το Monet τον ανοίγει μόνο του. Ή πληκτρολογήστε το κλειδί εδώ."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:155
+#: linux/share/monet/settings-app/SettingsGames.qml:161
 msgid ""
 "Windows' drive is encrypted with BitLocker. Type its recovery key once, and Monet opens it at every start, for games, files and Wi-Fi in both."
 msgstr ""
 "Ο δίσκος των Windows είναι κρυπτογραφημένος με BitLocker. Πληκτρολογήστε μία φορά το κλειδί αποκατάστασής του και το Monet τον ανοίγει σε κάθε εκκίνηση, για παιχνίδια, αρχεία και Wi-Fi και στα δύο."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:156
+#: linux/share/monet/settings-app/SettingsGames.qml:162
 msgid ""
 "Windows' drive is open. Monet Bridge installs itself the next time Windows starts, and from then on games, files and Wi-Fi work in both."
 msgstr ""
 "Ο δίσκος των Windows είναι ανοιχτός. Το Monet Bridge εγκαθίσταται μόνο του την επόμενη φορά που θα ξεκινήσουν τα Windows, και από εκεί και πέρα παιχνίδια, αρχεία και Wi-Fi λειτουργούν και στα δύο."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:157
+#: linux/share/monet/settings-app/SettingsGames.qml:163
 msgid "Windows' drive couldn't be opened this time."
 msgstr "Ο δίσκος των Windows δεν άνοιξε αυτή τη φορά."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:158
+#: linux/share/monet/settings-app/SettingsGames.qml:164
 msgid ""
 "Steam here and Steam in Windows both play from it. When you install a game, choose Windows games, and it's ready on both."
 msgstr ""
 "Το Steam εδώ και το Steam στα Windows παίζουν και τα δύο από εκεί. Όταν εγκαθιστάτε ένα παιχνίδι, επιλέξτε «Windows games» και είναι έτοιμο και στα δύο."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:159
+#: linux/share/monet/settings-app/SettingsGames.qml:165
 msgid ""
 "Steam here can keep games in Windows' Games folder, where Windows plays them too. Steam closes for a moment to add it."
 msgstr ""
 "Το Steam εδώ μπορεί να κρατά παιχνίδια στον φάκελο Games των Windows, όπου τα παίζουν και τα Windows. Το Steam κλείνει για λίγο για να τον προσθέσει."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:160
+#: linux/share/monet/settings-app/SettingsGames.qml:166
 msgid ""
 "Steam keeps games for both in Windows' Games folder for the person who set up this PC."
 msgstr ""
 "Το Steam κρατά παιχνίδια και για τα δύο στον φάκελο Games των Windows, για το άτομο που ρύθμισε αυτόν τον υπολογιστή."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:196
+#: linux/share/monet/settings-app/SettingsGames.qml:202
 msgid "Recovery key, 48 digits"
 msgstr "Κλειδί αποκατάστασης, 48 ψηφία"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:202
+#: linux/share/monet/settings-app/SettingsGames.qml:208
 msgid "Unlocking…"
 msgstr "Ξεκλείδωμα…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:202
+#: linux/share/monet/settings-app/SettingsGames.qml:208
 msgid "Unlock"
 msgstr "Ξεκλείδωμα"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:210
+#: linux/share/monet/settings-app/SettingsGames.qml:216
 msgid ""
 "It's in your Microsoft account, or in Windows: search for Manage BitLocker, then Back up your recovery key."
 msgstr ""
 "Υπάρχει στον λογαριασμό σας Microsoft ή στα Windows: αναζητήστε Διαχείριση BitLocker και μετά Δημιουργία αντιγράφου ασφαλείας του κλειδιού αποκατάστασης."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:217
+#: linux/share/monet/settings-app/SettingsGames.qml:223
 msgid "Find my key"
 msgstr "Εύρεση του κλειδιού μου"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:225 linux/share/monet/settings-app/SettingsGames.qml:232 setup/monet_setup/app.py:50
+#: linux/share/monet/settings-app/SettingsGames.qml:231 linux/share/monet/settings-app/SettingsGames.qml:238 setup/monet_setup/app.py:50
 msgid "Epic and GOG games"
 msgstr "Παιχνίδια Epic και GOG"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:226
+#: linux/share/monet/settings-app/SettingsGames.qml:232
 msgid ""
 "In Heroic, choose Windows games as the folder when you install one, and Windows plays it too: Epic's launcher there takes it over, and GOG's games start by themselves."
 msgstr ""
 "Στο Heroic, επιλέξτε τον φάκελο «Windows games» όταν εγκαθιστάτε ένα παιχνίδι, και θα το παίζουν και τα Windows: εκεί το αναλαμβάνει το πρόγραμμα της Epic και τα παιχνίδια του GOG ξεκινούν μόνα τους."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:233
+#: linux/share/monet/settings-app/SettingsGames.qml:239
 msgid ""
 "Get Heroic for your Epic and GOG games. One you install in Windows games plays in Windows too."
 msgstr ""
 "Αποκτήστε το Heroic για τα παιχνίδια σας από Epic και GOG. Όποιο εγκαταστήσετε στο «Windows games» παίζει και στα Windows."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:236
+#: linux/share/monet/settings-app/SettingsGames.qml:242
 msgid "Getting Heroic…"
 msgstr "Λήψη του Heroic…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:236
+#: linux/share/monet/settings-app/SettingsGames.qml:242
 msgid "Get Heroic"
 msgstr "Λήψη Heroic"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:251
+#: linux/share/monet/settings-app/SettingsGames.qml:257
 msgid "Battle.net, Ubisoft and EA games"
 msgstr "Παιχνίδια Battle.net, Ubisoft και EA"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:252
+#: linux/share/monet/settings-app/SettingsGames.qml:258
 msgid ""
 "In Battle.net, Ubisoft Connect or the EA app here, install to drive W: (Windows games), and Windows plays it too. The first time, its launcher there may ask where it is: Play says what to pick."
 msgstr ""
 "Στο Battle.net, στο Ubisoft Connect ή στην εφαρμογή EA εδώ, εγκαταστήστε στη μονάδα W: (παιχνίδια Windows) και θα παίζει και στα Windows. Την πρώτη φορά ο εκκινητής εκεί ίσως ρωτήσει πού είναι: το «Παίξτε» λέει τι να διαλέξετε."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:261
+#: linux/share/monet/settings-app/SettingsGames.qml:267
 msgid "Getting %1…"
 msgstr "Λήψη %1…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:262 linux/share/monet/store-app/Downloads.qml:199 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQueue.qml:110
+#: linux/share/monet/settings-app/SettingsGames.qml:268 linux/share/monet/store-app/Downloads.qml:199 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQueue.qml:110
 msgid "Open %1"
 msgstr "Άνοιγμα %1"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:263
+#: linux/share/monet/settings-app/SettingsGames.qml:269
 msgid "Get %1"
 msgstr "Λήψη %1"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:281
+#: linux/share/monet/settings-app/SettingsGames.qml:287
 msgid ""
 "A folder Windows has too, as Shared with Monet: save a download, a mod or an installer there once, and it's in both. Files lists it with your places."
 msgstr ""
 "Ένας φάκελος που έχουν και τα Windows, ως «Shared with Monet»: αποθηκεύστε εκεί μία φορά μια λήψη, ένα mod ή ένα πρόγραμμα εγκατάστασης και θα είναι και στα δύο. Τα Αρχεία τον δείχνουν στις τοποθεσίες σας."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:291
+#: linux/share/monet/settings-app/SettingsGames.qml:297
 msgid "Where your games are"
 msgstr "Πού βρίσκονται τα παιχνίδια σας"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:317
+#: linux/share/monet/settings-app/SettingsGames.qml:323
 msgid "Steam, Heroic and Lutris keep theirs here once you install one"
 msgstr ""
 "Το Steam, το Heroic και το Lutris βάζουν εδώ τα παιχνίδια τους, μόλις εγκαταστήσετε κάποιο από αυτά"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:324
+#: linux/share/monet/settings-app/SettingsGames.qml:330
 msgid "Needs Windows"
 msgstr "Χρειάζεται Windows"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:338
+#: linux/share/monet/settings-app/SettingsGames.qml:344
 msgid ""
 "Its anti-cheat only allows Windows. It's in Windows games, ready there."
 msgstr ""
 "Το anti-cheat του επιτρέπει μόνο τα Windows. Είναι στο «Windows games», έτοιμο εκεί."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:339
+#: linux/share/monet/settings-app/SettingsGames.qml:345
 msgid "Its anti-cheat only allows Windows. It's there too."
 msgstr "Το anti-cheat του επιτρέπει μόνο Windows. Υπάρχει και εκεί."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:340
+#: linux/share/monet/settings-app/SettingsGames.qml:346
 msgid ""
 "Its anti-cheat only allows Windows. In Steam, move it to Windows games (Properties, Installed Files, Move install folder), and it's ready there."
 msgstr ""
 "Το anti-cheat του επιτρέπει μόνο τα Windows. Στο Steam, μετακινήστε το στο «Windows games» (Ιδιότητες, Εγκατεστημένα αρχεία, Μετακίνηση φακέλου εγκατάστασης) και θα είναι έτοιμο εκεί."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:341
+#: linux/share/monet/settings-app/SettingsGames.qml:347
 msgid ""
 "Its anti-cheat only allows Windows. Install it in Windows' Steam to play."
 msgstr ""
 "Το anti-cheat του επιτρέπει μόνο Windows. Εγκαταστήστε το στο Steam των Windows για να παίξετε."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:345
+#: linux/share/monet/settings-app/SettingsGames.qml:351
 msgid "Play on Windows…"
 msgstr "Παιχνίδι στα Windows…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:358
+#: linux/share/monet/settings-app/SettingsGames.qml:364
 msgid "Which games need Windows comes from AreWeAntiCheatYet and ProtonDB."
 msgstr ""
 "Ποια παιχνίδια χρειάζονται Windows προκύπτει από το AreWeAntiCheatYet και το ProtonDB."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:365
+#: linux/share/monet/settings-app/SettingsGames.qml:371
 msgid "More controller settings…"
 msgstr "Περισσότερες ρυθμίσεις χειριστηρίων…"
 
@@ -5930,64 +5935,64 @@ msgstr "Ανενεργή όσο πληκτρολογείτε"
 msgid "A palm on it won't move the pointer"
 msgstr "Η παλάμη σας πάνω της δεν μετακινεί τον δείκτη"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:87 linux/libexec/monet-quick:9761 linux/share/monet/utilities/actions.py:85
+#: linux/share/monet/settings-app/SettingsInput.qml:89 linux/libexec/monet-quick:9761 linux/share/monet/utilities/actions.py:85
 msgid "Window switcher"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsInput.qml:88
+#: linux/share/monet/settings-app/SettingsInput.qml:90
 msgid "Choose Alt+Tab previews, apps and displays."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsInput.qml:102 linux/share/monet/utilities/actions.py:52
+#: linux/share/monet/settings-app/SettingsInput.qml:104 linux/share/monet/utilities/actions.py:52
 msgid "Mouse wheel scrolling"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsInput.qml:103
+#: linux/share/monet/settings-app/SettingsInput.qml:105
 msgid "Adjust wheel distance, smoothing and sideways scrolling."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsInput.qml:117 linux/share/monet/utilities/actions.py:51
+#: linux/share/monet/settings-app/SettingsInput.qml:119 linux/share/monet/utilities/actions.py:51
 msgid "Extra click filter"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsInput.qml:118
+#: linux/share/monet/settings-app/SettingsInput.qml:120
 msgid "Filter rapid extra clicks from a worn mouse button."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsInput.qml:145
+#: linux/share/monet/settings-app/SettingsInput.qml:147
 msgid "Typing starts in this one"
 msgstr "Η πληκτρολόγηση ξεκινά με αυτή"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:145
+#: linux/share/monet/settings-app/SettingsInput.qml:147
 msgid "Click to make this the main one"
 msgstr "Κάντε κλικ για να γίνει η κύρια"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:159
+#: linux/share/monet/settings-app/SettingsInput.qml:161
 msgid "Add a language or layout"
 msgstr "Προσθήκη γλώσσας ή διάταξης"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:192
+#: linux/share/monet/settings-app/SettingsInput.qml:194
 msgid "No layout by that name"
 msgstr "Δεν υπάρχει διάταξη με αυτό το όνομα"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:193
+#: linux/share/monet/settings-app/SettingsInput.qml:195
 msgid "Try your language's name, like Swedish or Japanese."
 msgstr "Δοκιμάστε το όνομα της γλώσσας σας, όπως Σουηδικά ή Ιαπωνικά."
 
-#: linux/share/monet/settings-app/SettingsInput.qml:201
+#: linux/share/monet/settings-app/SettingsInput.qml:203
 msgid "The bar shows which one you're typing in. Click it to switch."
 msgstr ""
 "Η γραμμή δείχνει σε ποια γλώσσα γράφετε. Κάντε κλικ εκεί για να την αλλάξετε."
 
-#: linux/share/monet/settings-app/SettingsInput.qml:209 linux/share/monet/utilities/actions.py:88
+#: linux/share/monet/settings-app/SettingsInput.qml:211 linux/share/monet/utilities/actions.py:88
 msgid "Keyboard shortcuts"
 msgstr "Συντομεύσεις πληκτρολογίου"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:221
+#: linux/share/monet/settings-app/SettingsInput.qml:223
 msgid "Open the menu"
 msgstr "Άνοιγμα του μενού"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:222 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:688
+#: linux/share/monet/settings-app/SettingsInput.qml:224 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:688
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:688 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:26
 #: linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:688 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:688
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:26 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:688 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:26
@@ -5995,86 +6000,86 @@ msgstr "Άνοιγμα του μενού"
 msgid "Quick Settings"
 msgstr "Γρήγορες ρυθμίσεις"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:223 linux/share/monet/settings-app/SettingsPhone.qml:104 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:44
+#: linux/share/monet/settings-app/SettingsInput.qml:225 linux/share/monet/settings-app/SettingsPhone.qml:104 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:44
 #: linux/libexec/monet-quick:9823 linux/libexec/monet-files-tools:999 linux/share/monet/utilities/actions.py:124
 #: linux/share/monet/utilities/actions.py:262
 msgid "Files"
 msgstr "Αρχεία"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:223
+#: linux/share/monet/settings-app/SettingsInput.qml:225
 msgid "Run or find"
 msgstr "Εκτέλεση ή εύρεση"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:224 linux/share/monet/settings-app/SettingsPower.qml:330
+#: linux/share/monet/settings-app/SettingsInput.qml:226 linux/share/monet/settings-app/SettingsPower.qml:332
 msgid "Lock the screen"
 msgstr "Κλείδωμα της οθόνης"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:224
+#: linux/share/monet/settings-app/SettingsInput.qml:226
 msgid "The desktop"
 msgstr "Η επιφάνεια εργασίας"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:225
+#: linux/share/monet/settings-app/SettingsInput.qml:227
 msgid "All your windows"
 msgstr "Όλα τα παράθυρά σας"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:225
+#: linux/share/monet/settings-app/SettingsInput.qml:227
 msgid "Switch windows"
 msgstr "Εναλλαγή παραθύρων"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:226
+#: linux/share/monet/settings-app/SettingsInput.qml:228
 msgid "A window on one half"
 msgstr "Παράθυρο στο μισό της οθόνης"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:227 linux/share/monet/settings-app/SettingsLight.qml:244 image/dock/patch.py:337
+#: linux/share/monet/settings-app/SettingsInput.qml:229 linux/share/monet/settings-app/SettingsLight.qml:244 image/dock/patch.py:337
 msgid "Snap layouts"
 msgstr "Διατάξεις προσάρτησης"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:228
+#: linux/share/monet/settings-app/SettingsInput.qml:230
 msgid "A window on the whole screen"
 msgstr "Παράθυρο σε όλη την οθόνη"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:229
+#: linux/share/monet/settings-app/SettingsInput.qml:231
 msgid "Minimize a window"
 msgstr "Ελαχιστοποίηση παραθύρου"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:230
+#: linux/share/monet/settings-app/SettingsInput.qml:232
 msgid "What's running"
 msgstr "Τι εκτελείται"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:231
+#: linux/share/monet/settings-app/SettingsInput.qml:233
 msgid "What you copied"
 msgstr "Ό,τι αντιγράψατε"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:231 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:35 linux/share/monet/utilities/command_search.py:255
+#: linux/share/monet/settings-app/SettingsInput.qml:233 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:35 linux/share/monet/utilities/command_search.py:255
 msgid "Emoji"
 msgstr "Emoji"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:232
+#: linux/share/monet/settings-app/SettingsInput.qml:234
 msgid "Next keyboard layout"
 msgstr "Επόμενη διάταξη πληκτρολογίου"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:233 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1508 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:41
+#: linux/share/monet/settings-app/SettingsInput.qml:235 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1508 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:41
 #: linux/libexec/monet-quick:9829
 msgid "Screenshot"
 msgstr "Στιγμιότυπο οθόνης"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:233
+#: linux/share/monet/settings-app/SettingsInput.qml:235
 msgid "Part of the screen"
 msgstr "Τμήμα της οθόνης"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:235
+#: linux/share/monet/settings-app/SettingsInput.qml:237
 msgid "Record the screen"
 msgstr "Εγγραφή της οθόνης"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:236
+#: linux/share/monet/settings-app/SettingsInput.qml:238
 msgid "Restart or shut down"
 msgstr "Επανεκκίνηση ή απενεργοποίηση"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:270
+#: linux/share/monet/settings-app/SettingsInput.qml:272
 msgid "More mouse & keyboard settings…"
 msgstr "Περισσότερες ρυθμίσεις ποντικιού & πληκτρολογίου…"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:275
+#: linux/share/monet/settings-app/SettingsInput.qml:277
 msgid "Change shortcuts…"
 msgstr "Αλλαγή συντομεύσεων…"
 
@@ -6238,86 +6243,86 @@ msgid ""
 msgstr ""
 "Τα παράθυρα δεν έχουν γραμμή τίτλου μέχρι να μετακινήσετε τον δείκτη στο πάνω μέρος ενός από αυτά. Τότε αυτή γλιστρά προς τα κάτω, μαζί με τα κουμπιά. Όταν είναι ανενεργό, κάθε παράθυρο κρατά τη γυάλινη γραμμή τίτλου του"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:264
+#: linux/share/monet/settings-app/SettingsLight.qml:266
 msgctxt "how see-through Monet's glass is"
 msgid "Solid"
 msgstr "Συμπαγές"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:264
+#: linux/share/monet/settings-app/SettingsLight.qml:266
 msgctxt "how see-through Monet's glass is"
 msgid "Matte"
 msgstr "Ματ"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:264
+#: linux/share/monet/settings-app/SettingsLight.qml:266
 msgctxt "how see-through Monet's glass is"
 msgid "Frosted"
 msgstr "Θαμπό"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:264
+#: linux/share/monet/settings-app/SettingsLight.qml:266
 msgctxt "how see-through Monet's glass is"
 msgid "Clear"
 msgstr "Διάφανο"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:288 linux/share/monet/settings-app/SettingsLight.qml:314
+#: linux/share/monet/settings-app/SettingsLight.qml:290 linux/share/monet/settings-app/SettingsLight.qml:316
 msgid "Glass"
 msgstr "Γυαλί"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:296
+#: linux/share/monet/settings-app/SettingsLight.qml:298
 msgid "No glass: panels, windows and widgets on paper. Lighter on older PCs."
 msgstr ""
 "Χωρίς γυαλί: πάνελ, παράθυρα και widget σε χαρτί. Πιο ελαφρύ για παλαιότερους υπολογιστές."
 
-#: linux/share/monet/settings-app/SettingsLight.qml:297
+#: linux/share/monet/settings-app/SettingsLight.qml:299
 msgid ""
 "Matte glass: the painting's color comes through, its strokes don't. Calm, and easy to read."
 msgstr ""
 "Ματ γυαλί: το χρώμα του πίνακα περνά, οι πινελιές του όχι. Ήρεμο και ευανάγνωστο."
 
-#: linux/share/monet/settings-app/SettingsLight.qml:298
+#: linux/share/monet/settings-app/SettingsLight.qml:300
 msgid "Frosted glass: the painting's light and color, softened."
 msgstr "Θαμπό γυαλί: το φως και το χρώμα του πίνακα, απαλά."
 
-#: linux/share/monet/settings-app/SettingsLight.qml:299
+#: linux/share/monet/settings-app/SettingsLight.qml:301
 msgid "Clear glass: the painting shows through panels, windows and widgets."
 msgstr "Διάφανο γυαλί: ο πίνακας φαίνεται μέσα από πάνελ, παράθυρα και widget."
 
-#: linux/share/monet/settings-app/SettingsLight.qml:351
+#: linux/share/monet/settings-app/SettingsLight.qml:353
 msgid "Add, move or take away the cards on your desktop"
 msgstr ""
 "Προσθέστε, μετακινήστε ή αφαιρέστε τις κάρτες στην επιφάνεια εργασίας σας"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:356 linux/share/monet/settings-app/SettingsWelcome.qml:48
+#: linux/share/monet/settings-app/SettingsLight.qml:358 linux/share/monet/settings-app/SettingsWelcome.qml:48
 msgid "Edit widgets"
 msgstr "Επεξεργασία γραφικών στοιχείων"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:370
+#: linux/share/monet/settings-app/SettingsLight.qml:372
 msgid "Monet's look"
 msgstr "Η εμφάνιση του Monet"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:371 linux/share/monet/settings-app/SettingsLight.qml:379
+#: linux/share/monet/settings-app/SettingsLight.qml:373 linux/share/monet/settings-app/SettingsLight.qml:381
 msgid "Putting it back…"
 msgstr "Γίνεται επαναφορά…"
 
-#: linux/share/monet/settings-app/SettingsLight.qml:372
+#: linux/share/monet/settings-app/SettingsLight.qml:374
 msgid ""
 "Monet's look has been put back. Your files, apps and bar are unchanged."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsLight.qml:373
+#: linux/share/monet/settings-app/SettingsLight.qml:375
 msgid "Monet's look couldn't be fully put back. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsLight.qml:374
+#: linux/share/monet/settings-app/SettingsLight.qml:376
 msgid ""
 "Something in More settings changed how Monet looks? Its colors, styles, window frames and painting come back. Your files, apps and bar stay."
 msgstr ""
 "Άλλαξε κάτι στις Περισσότερες ρυθμίσεις την εμφάνιση του Monet; Επιστρέφουν τα χρώματα, τα στυλ, τα πλαίσια των παραθύρων και ο πίνακας. Τα αρχεία, οι εφαρμογές και η γραμμή σου μένουν."
 
-#: linux/share/monet/settings-app/SettingsLight.qml:380
+#: linux/share/monet/settings-app/SettingsLight.qml:382
 msgid "Put back again"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsLight.qml:381
+#: linux/share/monet/settings-app/SettingsLight.qml:383
 msgctxt "Monet's look, as it was"
 msgid "Put back"
 msgstr "Επαναφορά"
@@ -6422,204 +6427,204 @@ msgstr "Περισσότερες ρυθμίσεις ειδοποιήσεων…"
 msgid "Saved logins, app access and vault unlocking"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:30
+#: linux/share/monet/settings-app/SettingsPasswords.qml:32
 msgid "Save and fill app logins"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:31
+#: linux/share/monet/settings-app/SettingsPasswords.qml:33
 msgid ""
 "Ask before saving or filling logins in supported apps. Choose an account from Monet’s notification to fill it. Some apps keep their fields private and need you to enter the password once when saving."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:41
+#: linux/share/monet/settings-app/SettingsPasswords.qml:43
 msgid "Ready for supported apps"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:41
+#: linux/share/monet/settings-app/SettingsPasswords.qml:43
 msgid "App login offers need attention"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:41
+#: linux/share/monet/settings-app/SettingsPasswords.qml:43
 msgid "App login offers are off"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:43
+#: linux/share/monet/settings-app/SettingsPasswords.qml:45
 msgid "Turn the switch off and on to try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:44
+#: linux/share/monet/settings-app/SettingsPasswords.qml:46
 msgid ""
 "Browser passwords stay in your browser. Apps with custom sign-in screens may need a login added manually in Monet Passwords."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:49
+#: linux/share/monet/settings-app/SettingsPasswords.qml:51
 msgid "Skipped apps"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:50
+#: linux/share/monet/settings-app/SettingsPasswords.qml:52
 msgid "Allow prompts again for apps where you chose Never for this app."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:53
+#: linux/share/monet/settings-app/SettingsPasswords.qml:55
 msgid "Reset skipped apps"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:61 linux/share/monet/passwords/app_support_ui.py:29
+#: linux/share/monet/settings-app/SettingsPasswords.qml:63 linux/share/monet/passwords/app_support_ui.py:29
 msgid "App login support"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:62
+#: linux/share/monet/settings-app/SettingsPasswords.qml:64
 msgid ""
 "Help sandboxed apps expose their sign-in fields, or restore their earlier support settings. Reopen the app after a change."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:66
+#: linux/share/monet/settings-app/SettingsPasswords.qml:68
 msgid "Review app support"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:77 linux/share/monet/passwords/app.py:339 linux/share/monet/passwords/app.py:351
+#: linux/share/monet/settings-app/SettingsPasswords.qml:79 linux/share/monet/passwords/app.py:339 linux/share/monet/passwords/app.py:351
 msgid "Saved logins"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:78
+#: linux/share/monet/settings-app/SettingsPasswords.qml:80
 msgid ""
 "Open Monet Passwords to search, show, copy and manage saved logins and app credentials."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:82
+#: linux/share/monet/settings-app/SettingsPasswords.qml:84
 msgid "Open Monet Passwords"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:89
+#: linux/share/monet/settings-app/SettingsPasswords.qml:91
 msgid "App access and prompts"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:90
+#: linux/share/monet/settings-app/SettingsPasswords.qml:92
 msgid ""
 "Review browser pairings and desktop apps that can access your vault. Revoke a browser connection without deleting your logins."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:94
+#: linux/share/monet/settings-app/SettingsPasswords.qml:96
 msgid "Manage access"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:101 linux/share/monet/passwords/app.py:410
+#: linux/share/monet/settings-app/SettingsPasswords.qml:103 linux/share/monet/passwords/app.py:410
 msgid "Optional Zen connection"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:102
+#: linux/share/monet/settings-app/SettingsPasswords.qml:104
 msgid ""
 "Connect Zen to Monet Passwords. Monet asks before saving or updating a login; the connector needs no separate password."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:106
+#: linux/share/monet/settings-app/SettingsPasswords.qml:108
 msgid "Set up Zen autofill"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:113
+#: linux/share/monet/settings-app/SettingsPasswords.qml:115
 msgid "Website passwords"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:114
+#: linux/share/monet/settings-app/SettingsPasswords.qml:116
 msgid ""
 "Passwords previously saved only in your browser remain there. Open the browser’s own list to manage those entries."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:118
+#: linux/share/monet/settings-app/SettingsPasswords.qml:120
 msgid "Browser passwords"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:126
+#: linux/share/monet/settings-app/SettingsPasswords.qml:128
 msgid "Unlocking"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:134
+#: linux/share/monet/settings-app/SettingsPasswords.qml:136
 msgid "Encrypted password vault"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:135
+#: linux/share/monet/settings-app/SettingsPasswords.qml:137
 msgid "The desktop password vault is disabled."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:136
+#: linux/share/monet/settings-app/SettingsPasswords.qml:138
 msgid "Unlocked. Apps can use your saved passwords."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:137
+#: linux/share/monet/settings-app/SettingsPasswords.qml:139
 msgid "Locked. Unlock it when an app first needs a saved password."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:138
+#: linux/share/monet/settings-app/SettingsPasswords.qml:140
 msgid "Refresh to check whether the vault is unlocked."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:148
+#: linux/share/monet/settings-app/SettingsPasswords.qml:150
 msgid "Keep passwords unlocked"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:149
+#: linux/share/monet/settings-app/SettingsPasswords.qml:151
 msgid ""
 "After the first unlock, apps can fill saved passwords without asking again. New apps may still ask for access."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:154 linux/share/monet/passwords/app.py:402
+#: linux/share/monet/settings-app/SettingsPasswords.qml:156 linux/share/monet/passwords/app.py:402
 msgid "Until sign-out"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:154
+#: linux/share/monet/settings-app/SettingsPasswords.qml:156
 msgid "10 min idle"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:154
+#: linux/share/monet/settings-app/SettingsPasswords.qml:156
 msgid "30 min idle"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:163
+#: linux/share/monet/settings-app/SettingsPasswords.qml:165
 msgid "Let restored apps ask to unlock saved passwords"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:164
+#: linux/share/monet/settings-app/SettingsPasswords.qml:166
 msgid ""
 "When off, apps that Monet reopens at sign-in can start with the vault locked. Apps you launch yourself can still ask to unlock it."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:177
+#: linux/share/monet/settings-app/SettingsPasswords.qml:179
 msgid "Your login and vault passwords"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:179
+#: linux/share/monet/settings-app/SettingsPasswords.qml:181
 msgid ""
 "Automatic sign-in leaves the vault locked until an app needs a saved password. Signing in with a password can unlock the vault when the two passwords match."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:180
+#: linux/share/monet/settings-app/SettingsPasswords.qml:182
 msgid ""
 "Separate passwords are supported: unlock the vault once when first needed. To unlock automatically at password sign-in, give kdewallet the same password as your login. Fingerprint sign-in may still need a vault unlock."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:184
+#: linux/share/monet/settings-app/SettingsPasswords.qml:186
 msgid "Lock saved passwords now"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:185
+#: linux/share/monet/settings-app/SettingsPasswords.qml:187
 msgid "Apps will need to unlock the vault before using saved passwords again."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:188 linux/share/monet/settings-app/SettingsPower.qml:362 linux/share/monet/settings-app/SettingsPower.qml:392
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1245
+#: linux/share/monet/settings-app/SettingsPasswords.qml:190 linux/share/monet/settings-app/SettingsPower.qml:364 linux/share/monet/settings-app/SettingsPower.qml:394
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1248
 msgid "Lock"
 msgstr "Κλείδωμα"
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:197
+#: linux/share/monet/settings-app/SettingsPasswords.qml:199
 msgid ""
 "Saved. The unlock policy takes full effect at your next sign-in. Lock now works immediately."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:207
+#: linux/share/monet/settings-app/SettingsPasswords.qml:209
 msgid "Sign-in options"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:208
+#: linux/share/monet/settings-app/SettingsPasswords.qml:210
 msgid ""
 "Until sign-out does not carry over a restart. Password sign-in can unlock kdewallet automatically when both passwords match. Separate passwords still work with one vault unlock each session."
 msgstr ""
@@ -6658,7 +6663,7 @@ msgstr "Κουδούνισμα"
 msgid "Send a file…"
 msgstr "Αποστολή αρχείου…"
 
-#: linux/share/monet/settings-app/SettingsPhone.qml:109 linux/share/monet/settings-app/SettingsPrivacy.qml:105 linux/share/monet/utilities/agent_page.py:73
+#: linux/share/monet/settings-app/SettingsPhone.qml:109 linux/share/monet/settings-app/SettingsPrivacy.qml:107 linux/share/monet/utilities/agent_page.py:73
 msgid "Forget"
 msgstr "Εκκαθάριση"
 
@@ -6765,217 +6770,217 @@ msgid ""
 "Usable capacity compared with when the battery was new. The time estimate uses its current capacity."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:93
+#: linux/share/monet/settings-app/SettingsPower.qml:95
 msgid "Protect the battery"
 msgstr "Προστασία μπαταρίας"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:95
+#: linux/share/monet/settings-app/SettingsPower.qml:97
 msgid ""
 "Stops charging at 80%, so the battery lasts more years. Best for a laptop that's mostly plugged in."
 msgstr ""
 "Σταματά τη φόρτιση στο 80%, ώστε η μπαταρία να αντέξει περισσότερα χρόνια. Ιδανικό για φορητό που είναι συνήθως στην πρίζα."
 
-#: linux/share/monet/settings-app/SettingsPower.qml:96
+#: linux/share/monet/settings-app/SettingsPower.qml:98
 msgid "This PC doesn't report support for a charging limit."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:97
+#: linux/share/monet/settings-app/SettingsPower.qml:99
 msgid "Checking charging-limit support…"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:117 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:268 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:274
+#: linux/share/monet/settings-app/SettingsPower.qml:119 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:268 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:274
 #: linux/share/monet/utilities/fan_control.py:66 linux/share/monet/utilities/compress_page.py:102 linux/share/monet/utilities/compress_page.py:115
 #: linux/share/monet/utilities/media_presets.py:19 linux/share/monet/utilities/picture_options.py:63
 msgid "Automatic"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:117
+#: linux/share/monet/settings-app/SettingsPower.qml:119
 msgid "Uses more power when needed and saves energy during lighter work"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:119 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:274
+#: linux/share/monet/settings-app/SettingsPower.qml:121 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:274
 msgid "Power saver"
 msgstr "Εξοικονόμηση ενέργειας"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:120
+#: linux/share/monet/settings-app/SettingsPower.qml:122
 msgid "Uses less power to extend battery life"
 msgstr "Χρησιμοποιεί λιγότερη ενέργεια για να διαρκεί περισσότερο η μπαταρία"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:120
+#: linux/share/monet/settings-app/SettingsPower.qml:122
 msgid "Favors lower power use and less heat"
 msgstr "Προτιμά χαμηλότερη κατανάλωση και λιγότερη θερμότητα"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:122 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:275 linux/share/monet/utilities/compress_page.py:110
+#: linux/share/monet/settings-app/SettingsPower.qml:124 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:275 linux/share/monet/utilities/compress_page.py:110
 msgid "Balanced"
 msgstr "Ισορροπημένη"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:122
+#: linux/share/monet/settings-app/SettingsPower.qml:124
 msgid "Quick when it counts"
 msgstr "Γρήγορος όταν χρειάζεται"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:124 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:275
+#: linux/share/monet/settings-app/SettingsPower.qml:126 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:275
 msgid "Performance"
 msgstr "Επιδόσεις"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:124
+#: linux/share/monet/settings-app/SettingsPower.qml:126
 msgid "Favors faster response, with potentially more heat and fan noise"
 msgstr ""
 "Προτιμά ταχύτερη απόκριση, με πιθανώς περισσότερη θερμότητα και θόρυβο ανεμιστήρα"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:197
+#: linux/share/monet/settings-app/SettingsPower.qml:199
 msgid "Changing power settings…"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:207 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:290
+#: linux/share/monet/settings-app/SettingsPower.qml:209 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:290
 msgid "Automatic battery saver"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:211
+#: linux/share/monet/settings-app/SettingsPower.qml:213
 msgid ""
 "Turns on at %1% on battery. Plug in to return to your normal power mode."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:212
+#: linux/share/monet/settings-app/SettingsPower.qml:214
 msgid "Choose when to use Power saver yourself."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:221 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:300
+#: linux/share/monet/settings-app/SettingsPower.qml:223 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:300
 msgid "Turn on battery saver at"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:238 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:307
+#: linux/share/monet/settings-app/SettingsPower.qml:240 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:307
 msgid "Power saver is active"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:239
+#: linux/share/monet/settings-app/SettingsPower.qml:241
 msgid "Background updates already wait while Power saver is on."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:244 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:265
+#: linux/share/monet/settings-app/SettingsPower.qml:246 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:265
 msgid "Plugged in"
 msgstr "Με καλώδιο"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:244 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:266
+#: linux/share/monet/settings-app/SettingsPower.qml:246 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:266
 msgid "On battery"
 msgstr "Με μπαταρία"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:261
+#: linux/share/monet/settings-app/SettingsPower.qml:263
 msgid "Turn off the screen"
 msgstr "Σβήσιμο οθόνης"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:262
+#: linux/share/monet/settings-app/SettingsPower.qml:264
 msgid "After this long untouched"
 msgstr "Μετά από τόση ώρα αδράνειας"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:273
+#: linux/share/monet/settings-app/SettingsPower.qml:275
 msgid "It wakes where you left off"
 msgstr "Ξυπνά από εκεί που σταματήσατε"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:296 linux/share/monet/settings-app/SettingsPower.qml:336 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:52
+#: linux/share/monet/settings-app/SettingsPower.qml:298 linux/share/monet/settings-app/SettingsPower.qml:338 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:52
 msgid "30 min"
 msgstr "30 λεπ."
 
-#: linux/share/monet/settings-app/SettingsPower.qml:296 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:52 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:317
+#: linux/share/monet/settings-app/SettingsPower.qml:298 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:52 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:317
 #: linux/share/monet/utilities/awake_page.py:31 linux/share/monet/utilities/clipboard_expiry_page.py:29
 msgid "1 hour"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:296 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:53
+#: linux/share/monet/settings-app/SettingsPower.qml:298 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:53
 msgid "Until off"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:304 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:127
+#: linux/share/monet/settings-app/SettingsPower.qml:306 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:127
 msgid ""
 "A manual timer keeps the screen on and delays automatic locking and sleep until it ends."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:313
+#: linux/share/monet/settings-app/SettingsPower.qml:315
 msgid "Automatic Keep awake rules"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:314
+#: linux/share/monet/settings-app/SettingsPower.qml:316
 msgid "While plugged in, using an external display or running selected apps"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:323
+#: linux/share/monet/settings-app/SettingsPower.qml:325
 msgid "Locking"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:332
+#: linux/share/monet/settings-app/SettingsPower.qml:334
 msgid "Locks after this long untouched, even when sleep is off"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsPower.qml:336
+#: linux/share/monet/settings-app/SettingsPower.qml:338
 msgid "1 min"
 msgstr "1 λεπ."
 
-#: linux/share/monet/settings-app/SettingsPower.qml:336
+#: linux/share/monet/settings-app/SettingsPower.qml:338
 msgid "5 min"
 msgstr "5 λεπ."
 
-#: linux/share/monet/settings-app/SettingsPower.qml:336
+#: linux/share/monet/settings-app/SettingsPower.qml:338
 msgid "15 min"
 msgstr "15 λεπ."
 
-#: linux/share/monet/settings-app/SettingsPower.qml:345
+#: linux/share/monet/settings-app/SettingsPower.qml:347
 msgid "Ask for the password after sleep"
 msgstr "Ζήτηση κωδικού μετά τον ύπνο"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:349
+#: linux/share/monet/settings-app/SettingsPower.qml:351
 msgid "Waking the PC shows the lock screen"
 msgstr "Όταν ξυπνά ο υπολογιστής, εμφανίζεται η οθόνη κλειδώματος"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:358
+#: linux/share/monet/settings-app/SettingsPower.qml:360
 msgid "Lock now"
 msgstr "Κλείδωμα τώρα"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:359
+#: linux/share/monet/settings-app/SettingsPower.qml:361
 msgid "Or press the Windows key and L"
 msgstr "Ή πατήστε το πλήκτρο Windows και το L"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:369 linux/share/monet/utilities/extra_clicks.py:100
+#: linux/share/monet/settings-app/SettingsPower.qml:371 linux/share/monet/utilities/extra_clicks.py:100
 msgid "Buttons"
 msgstr "Κουμπιά"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:376
+#: linux/share/monet/settings-app/SettingsPower.qml:378
 msgid "Power button"
 msgstr "Κουμπί λειτουργίας"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:377
+#: linux/share/monet/settings-app/SettingsPower.qml:379
 msgid "What a press does"
 msgstr "Τι κάνει όταν το πατάτε"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:380
+#: linux/share/monet/settings-app/SettingsPower.qml:382
 msgid "Ask"
 msgstr "Ερώτηση"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:380 linux/share/monet/settings-app/SettingsPower.qml:392
+#: linux/share/monet/settings-app/SettingsPower.qml:382 linux/share/monet/settings-app/SettingsPower.qml:394
 msgid "Nothing"
 msgstr "Τίποτα"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:388
+#: linux/share/monet/settings-app/SettingsPower.qml:390
 msgid "Closing the lid"
 msgstr "Κλείσιμο του καπακιού"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:392
+#: linux/share/monet/settings-app/SettingsPower.qml:394
 msgid "Screen off"
 msgstr "Σβήσιμο οθόνης"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:400
+#: linux/share/monet/settings-app/SettingsPower.qml:402
 msgid "When you restart"
 msgstr "Όταν κάνετε επανεκκίνηση"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:413 linux/share/monet/settings-app/SettingsWindows.qml:351 linux/libexec/monet-quick:9813
+#: linux/share/monet/settings-app/SettingsPower.qml:415 linux/share/monet/settings-app/SettingsWindows.qml:353 linux/libexec/monet-quick:9813
 msgid "Reopen your work"
 msgstr "Ξανάνοιγμα της δουλειάς σας"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:414
+#: linux/share/monet/settings-app/SettingsPower.qml:416
 msgid ""
 "After a restart, a sign-out or a trip to Windows, your apps come back on the same screens and desktops, where they were, with saved documents and Files tabs. Unsaved changes and private tabs aren't kept."
 msgstr ""
 "Μετά από επανεκκίνηση, αποσύνδεση ή ένα ταξίδι στα Windows, οι εφαρμογές σας επιστρέφουν στις ίδιες οθόνες και επιφάνειες εργασίας, εκεί που ήταν, με τα αποθηκευμένα έγγραφα και τις καρτέλες των Αρχείων. Οι μη αποθηκευμένες αλλαγές και οι ιδιωτικές καρτέλες δεν διατηρούνται."
 
-#: linux/share/monet/settings-app/SettingsPower.qml:433
+#: linux/share/monet/settings-app/SettingsPower.qml:435
 msgid "More power settings…"
 msgstr "Περισσότερες ρυθμίσεις ενέργειας…"
 
@@ -7023,43 +7028,43 @@ msgstr ""
 msgid "What Monet remembers"
 msgstr "Τι θυμάται το Monet"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:81
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:83
 msgid "Remember recent files"
 msgstr "Να θυμάται τα πρόσφατα αρχεία"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:82
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:84
 msgid "Files and the menu show what you opened lately"
 msgstr "Τα Αρχεία και το μενού δείχνουν τι ανοίξατε πρόσφατα"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:91
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:93
 msgid "Forget recent files"
 msgstr "Εκκαθάριση πρόσφατων αρχείων"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:92
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:94
 msgid "The list of what you opened is cleared. Your files stay. Sure?"
 msgstr "Η λίστα με ό,τι ανοίξατε θα διαγραφεί. Τα αρχεία σας μένουν. Σίγουρα;"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:93
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:95
 msgid "Cleared. Your files are still there."
 msgstr "Διαγράφηκε. Τα αρχεία σας είναι ακόμα εκεί."
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:94
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:96
 msgid "Clears the list, not the files"
 msgstr "Διαγράφει τη λίστα, όχι τα αρχεία"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:100 linux/share/monet/settings-app/SettingsStorage.qml:524
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:102 linux/share/monet/settings-app/SettingsStorage.qml:524
 msgid "Keep it"
 msgstr "Διατήρηση"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:105
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:107
 msgid "Forget…"
 msgstr "Εκκαθάριση…"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:123
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:125
 msgid "More lock screen settings…"
 msgstr "Περισσότερες ρυθμίσεις οθόνης κλειδώματος…"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:128
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:130
 msgid "More recent files settings…"
 msgstr "Περισσότερες ρυθμίσεις πρόσφατων αρχείων…"
 
@@ -8364,21 +8369,21 @@ msgstr "Διαχειριστής"
 msgid "Standard account"
 msgstr "Τυπικός λογαριασμός"
 
-#: linux/share/monet/settings-app/SettingsUsers.qml:252 linux/libexec/monet-quick:11616
+#: linux/share/monet/settings-app/SettingsUsers.qml:254 linux/libexec/monet-quick:11616
 msgid "Guest"
 msgstr "Επισκέπτης"
 
-#: linux/share/monet/settings-app/SettingsUsers.qml:253
+#: linux/share/monet/settings-app/SettingsUsers.qml:255
 msgid "Asking for an administrator's password…"
 msgstr "Ζητείται ο κωδικός ενός διαχειριστή…"
 
-#: linux/share/monet/settings-app/SettingsUsers.qml:254
+#: linux/share/monet/settings-app/SettingsUsers.qml:256
 msgid ""
 "Someone can sign in as Guest, with no password, without seeing your files, games or Windows. Everything they do is gone when they sign out."
 msgstr ""
 "Κάποιος μπορεί να συνδεθεί ως Επισκέπτης, χωρίς κωδικό, χωρίς να βλέπει τα αρχεία, τα παιχνίδια ή τα Windows σας. Ό,τι κάνει χάνεται όταν αποσυνδεθεί."
 
-#: linux/share/monet/settings-app/SettingsUsers.qml:271
+#: linux/share/monet/settings-app/SettingsUsers.qml:273
 msgid "More account settings…"
 msgstr "Περισσότερες ρυθμίσεις λογαριασμού…"
 
@@ -8500,79 +8505,79 @@ msgid ""
 msgstr ""
 "Επεξεργαστείτε προφίλ Ethernet, διευθύνσεις IP και DNS στις ρυθμίσεις δικτύου του συστήματος."
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:104 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:726 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:726
+#: linux/share/monet/settings-app/SettingsWifi.qml:106 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:726 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:726
 #: linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:726 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:726 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:31
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:726 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:726 linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:726
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:105
+#: linux/share/monet/settings-app/SettingsWifi.qml:107
 msgid "This PC has no Wi-Fi"
 msgstr "Αυτός ο υπολογιστής δεν έχει Wi-Fi"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:131
+#: linux/share/monet/settings-app/SettingsWifi.qml:133
 msgid "Other networks"
 msgstr "Άλλα δίκτυα"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:131
+#: linux/share/monet/settings-app/SettingsWifi.qml:133
 msgid "Networks"
 msgstr "Δίκτυα"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:141
+#: linux/share/monet/settings-app/SettingsWifi.qml:143
 msgid "No other networks nearby"
 msgstr "Κανένα άλλο δίκτυο κοντά"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:141 setup/qml/Main.qml:501
+#: linux/share/monet/settings-app/SettingsWifi.qml:143 setup/qml/Main.qml:501
 msgid "Looking for networks…"
 msgstr "Αναζήτηση δικτύων…"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:156
+#: linux/share/monet/settings-app/SettingsWifi.qml:158
 msgid "Couldn't join"
 msgstr "Η σύνδεση δεν ήταν δυνατή"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:180 linux/share/monet/settings-app/SettingsWifi.qml:243
+#: linux/share/monet/settings-app/SettingsWifi.qml:182 linux/share/monet/settings-app/SettingsWifi.qml:245
 msgid "Joining…"
 msgstr "Σύνδεση…"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:193 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:201 setup/qml/Main.qml:491
+#: linux/share/monet/settings-app/SettingsWifi.qml:195 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:201 setup/qml/Main.qml:491
 msgid "Secured"
 msgstr "Ασφαλές"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:221
+#: linux/share/monet/settings-app/SettingsWifi.qml:223
 msgid "Password for %1"
 msgstr "Κωδικός πρόσβασης για το %1"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:229
+#: linux/share/monet/settings-app/SettingsWifi.qml:231
 msgid "That didn't work. Check the password."
 msgstr "Δεν πέτυχε. Ελέγξτε τον κωδικό πρόσβασης."
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:243
+#: linux/share/monet/settings-app/SettingsWifi.qml:245
 msgid "Join"
 msgstr "Σύνδεση"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:259
+#: linux/share/monet/settings-app/SettingsWifi.qml:263
 msgid "Hotspot"
 msgstr "Σημείο πρόσβασης"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:260 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/AppRow.qml:28 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/AppRow.qml:70
+#: linux/share/monet/settings-app/SettingsWifi.qml:264 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/AppRow.qml:28 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/AppRow.qml:70
 msgid "Starting…"
 msgstr "Εκκίνηση…"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:261
+#: linux/share/monet/settings-app/SettingsWifi.qml:265
 msgid "This Wi-Fi can't share. Wired internet shares best."
 msgstr ""
 "Αυτό το Wi-Fi δεν μπορεί να μοιραστεί τη σύνδεση. Το ενσύρματο διαδίκτυο μοιράζεται καλύτερα."
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:262
+#: linux/share/monet/settings-app/SettingsWifi.qml:266
 msgid "Join %1 with the password %2"
 msgstr "Συνδεθείτε στο δίκτυο %1 με τον κωδικό %2"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:263
+#: linux/share/monet/settings-app/SettingsWifi.qml:267
 msgid "Lets a phone or tablet use this PC's internet"
 msgstr ""
 "Ένα τηλέφωνο ή tablet μπορεί να χρησιμοποιεί το διαδίκτυο αυτού του υπολογιστή"
 
-#: linux/share/monet/settings-app/SettingsWifi.qml:281
+#: linux/share/monet/settings-app/SettingsWifi.qml:285
 msgid "More Wi-Fi settings…"
 msgstr "Περισσότερες ρυθμίσεις Wi-Fi…"
 
@@ -8851,17 +8856,17 @@ msgstr ""
 msgid "Check"
 msgstr "Έλεγχος"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:332
+#: linux/share/monet/settings-app/SettingsWindows.qml:334
 msgid "Ready when you come back"
 msgstr "Έτοιμο όταν επιστρέφετε"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:333
+#: linux/share/monet/settings-app/SettingsWindows.qml:335
 msgid ""
 "After Windows, Monet starts your desktop behind the lock screen, so it's there as soon as you type your password."
 msgstr ""
 "Μετά τα Windows, το Monet ξεκινά την επιφάνεια εργασίας σας πίσω από την οθόνη κλειδώματος, ώστε να είναι έτοιμη μόλις πληκτρολογήσετε τον κωδικό σας."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:352
+#: linux/share/monet/settings-app/SettingsWindows.qml:354
 msgid ""
 "After Windows or a restart, your apps come back where they were, with saved documents and Files tabs. Zen follows its tab-restore preference. Unsaved changes and private tabs aren't kept."
 msgstr ""
@@ -8904,7 +8909,7 @@ msgstr ""
 msgid "Analyze the whole disk"
 msgstr ""
 
-#: linux/share/monet/settings-app/StorageDetails.qml:60 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:676 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:685
+#: linux/share/monet/settings-app/StorageDetails.qml:60 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:679 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:688
 msgid "Manage apps"
 msgstr "Διαχείριση εφαρμογών"
 
@@ -9073,8 +9078,8 @@ msgstr ""
 msgid "Mute %1"
 msgstr ""
 
-#: linux/share/monet/settings-app/VolumeMixer.qml:139 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:644 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:718
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:733 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:60 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandFader.qml:58
+#: linux/share/monet/settings-app/VolumeMixer.qml:139 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:647 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:721
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:736 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:60 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandFader.qml:58
 #: linux/share/monet/utilities/brew_page.py:268
 msgid "Pinned"
 msgstr "Καρφιτσωμένες"
@@ -10281,40 +10286,40 @@ msgstr "Ξεκαρφίτσωμα από το Μενού"
 msgid "Pin to Menu"
 msgstr "Καρφίτσωμα στο Μενού"
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:559
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:562
 msgid "Search apps, files and settings"
 msgstr "Αναζήτηση εφαρμογών, αρχείων και ρυθμίσεων"
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:807
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:810
 msgid "Nothing pinned yet. Right-click an app in All apps to pin it here."
 msgstr ""
 "Δεν έχετε καρφιτσώσει τίποτα ακόμα. Κάντε δεξί κλικ σε μια εφαρμογή στη λίστα «Όλες οι εφαρμογές» για να την καρφιτσώσετε εδώ."
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:828
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:831
 msgid "Recent downloads"
 msgstr "Πρόσφατες λήψεις"
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:888
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:891
 msgid "Files you open show up here."
 msgstr "Τα αρχεία που ανοίγετε εμφανίζονται εδώ."
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1011 linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:33 linux/share/monet/utilities/quit_protection.py:105
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1014 linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:33 linux/share/monet/utilities/quit_protection.py:105
 msgid "Applications"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1054
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1057
 msgid "Apps, downloads and shortcuts"
 msgstr "Εφαρμογές, λήψεις και συντομεύσεις"
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1092
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1095
 msgid "Files, settings and more"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1134
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1137
 msgid "Nothing here by that name."
 msgstr "Δεν βρέθηκε τίποτα με αυτό το όνομα."
 
-#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1258
+#: linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1261
 msgid "Sleep, restart or shut down"
 msgstr "Ύπνος, επανεκκίνηση ή απενεργοποίηση"
 

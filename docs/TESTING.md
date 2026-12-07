@@ -1,5 +1,154 @@
 # Testing Monet on real hardware
 
+## Local Spotify Home scroll geometry — 7 December 2026
+
+The newer unpublished Home fix keeps real shelf layout and hides only offscreen
+painting. Its intrinsic height rule stays constant on both sides of the visibility
+boundary; the native recommendation grid previously restored `auto 260px` on
+reveal, causing another expensive layout. Other routes retain their existing
+deferral. Native feed loading, controls and focused shelves remain intact.
+
+Fresh-load checks also caught a regression in the initial candidate: a 3,314 px
+recommendation grid could overflow a 552 px shelf, truncating the scroll range.
+The final rule lets only native grid shelves use block layout and prevents their
+flex shrinking. Ordinary carousels retain their native horizontal shrinking;
+disabling it globally pushed their arrow controls outside the viewport. The final
+fresh-page reload includes all six recommendation rows without a fixed-height override.
+
+The actual Spotify 1.2.95.453 client used Intel Iris Xe hardware acceleration,
+dark appearance, a 1599 × 1056 CSS viewport and 1.90625 scale. Raw local CEF
+DevTools drove two alternating 3,000-pixel mouse scroll gestures at 1,000 px/s per
+pass. Each pass independently verified native desktop foreground identity and
+renderer focus, actual scroll distance, visible grid bounds and policy state.
+The same 11-shelf feed was loaded before comparison, including the complete
+recommendation grid. A temporary four-core browser hint fixed reduced effects
+in both variants; actual CPU resources were not throttled. The compiled
+stylesheets ran in baseline/candidate/candidate/baseline/baseline/candidate order.
+
+| Metric per pass | Previous stylesheet (3 passes) | Final candidate (3 passes) |
+| --- | --- | --- |
+| Renderer frame interval p95 | 49.0 / 66.8 / 66.7 ms | 31.5 / 32.1 / 17.8 ms |
+| Renderer intervals over 50 ms | 5 / 31 / 26 | 2 / 2 / 1 |
+| Long tasks | 16 / 32 / 29 | 2 / 2 / 1 |
+| Layout time | 1.25 / 1.91 / 1.75 s | below 1 ms each |
+| Style time | 0.35 / 0.31 / 0.31 s | 0.61 / 0.59 / 0.57 s |
+
+The tradeoff is more style work and live offscreen geometry, with far less layout
+blocking. A separate before/after compositor trace recorded 716/718 completed
+scroll-update events: median latency fell from 38.758 to 10.527 ms, p95 from
+99.452 to 65.837 ms, and p99 from 127.289 to 98.539 ms. Trace-reported
+smoothness-affecting dropped frames fell from 106 to 35; neither trace reported
+missing content. These trace counts are not an FPS estimate or physical
+input-to-photon measurement. Occasional stalls remain.
+
+With the override removed and the PC's real 20-core hint restored, three more
+passes recorded p95 16.8–33.3 ms. Warm-up scrolling had selected reduced effects;
+the adaptive policy recovered full quality during the third pass. These are
+ordinary adaptive-mode results, not three passes held at full effects. Three
+further loaded-feed passes started and ended at full quality with the real
+20-core hint: p95 was 33.4 ms in all three; maxima were 83.4/100.0/101.0 ms.
+
+Two separate fresh-page recordings used the real hardware hints and retained
+full effects. Home initially had five/three shelves and continued loading during
+1,600-pixel down/up gestures at 800 px/s. Their p95 intervals were 49.9/50.0 ms,
+with maxima of 157.4/133.8 ms. Network/artwork caches were warm; these are not
+first-install or empty-cache tests. Loading hitches remain, and the steady-feed
+comparison above must not be presented as a cold-start guarantee.
+
+The real-renderer fixture verifies late content growth, resizing while offscreen,
+stale measurement rejection, unchanged geometry on reveal, keyboard focus,
+carousel width and observer cleanup. Native Home checks also inspect grid bounds,
+so reaching the scrollbar's end alone cannot pass with hidden recommendation rows.
+The final source passes 20 preparation/launcher checks, 68 renderer layout checks,
+17 actual Home/filter checks (including two native grid bounds checks), and the
+400-shelf observation/cleanup fixture. An earlier globally nonshrinking candidate
+fails the carousel-width regression as expected. Actual carousel forward/back,
+PageDown, the complete bottom grid and repeat fresh-load geometry checks pass.
+Reviewed screenshots show loaded artwork and all final recommendation rows, with
+no JavaScript page errors during those interactions.
+Diagnostics remain local in `/tmp/monet-scroll-real/`. Browser plugin was
+unavailable; visual checks use bundled Playwright against the same native client.
+
+The applied CSS has SHA-256
+`8056b1fc71e309d51c63eddcfc287bcb11bcedb3ca1d65c5080d21f7b66ea5f7`;
+its account-local manifest records the override separately from the launcher's
+base revision. A final normal launch preserved the tested CSS and JavaScript
+hashes, the same track and paused playback state; debugging port 9226 was closed.
+Published beta.11 and stable are unchanged. This source still needs a rebuilt
+image and qualification on other hardware before release sign-off.
+
+## Local Spotify Home follow-up — 7 December 2026
+
+Evidence for the unpublished rendering changes is in
+`target/spotify-home-smooth-20261207/`. The actual Spotify 1.2.95.453 renderer used
+Intel Iris Xe hardware acceleration at a 1342 × 1132 CSS viewport and 1.90625
+device scale. Separate invalidation traces verify that compact-header changes
+no longer restyle the feed and unchanged shelf measurements are retained.
+
+The final alternating baseline/candidate comparison used the same loaded Home
+feed (11 shelves), a warm-up pass before each recording, four alternating
+3,000-pixel gestures at 1,000 pixels/second, and fixed reduced effects in both
+variants. A temporary four-core browser hint fixed the policy for this comparison;
+the actual CPU, GPU and process budget were unchanged. In the two measured passes
+per variant, p95 renderer frame intervals were 83.4/100.0 ms before and 72.9/83.4 ms
+after. Style time fell from 1.75/1.71 s to 1.45/1.43 s and layout time from
+3.82/4.13 s to 3.59/3.71 s. Candidate long-task time did not improve, and these
+animation-frame intervals do not measure compositor presentation or wheel-input
+latency. That earlier harness checked renderer focus but did not independently
+verify the active desktop window for every pass. Treat its timing comparison as
+exploratory; the separate invalidation counts establish reduced style work,
+**not a confirmed end-to-end speedup or smoothness sign-off**.
+
+Spotify was restarted after the comparison to remove the temporary hardware hint
+and diagnostic instrumentation. The final candidate passed 20 preparation/launcher
+checks, 11 adaptive-policy checks, 68 renderer layout checks, 15 actual Home/feed
+checks and the 400-shelf observation/cleanup fixture. Repeated visibility changes
+produced zero writes to unchanged shelf measurements; genuine size changes still
+updated their placeholders. Actual carousel forward/back controls, PageDown,
+album/playlist navigation and a fully loaded artist page passed without JavaScript
+errors; Home screenshots were reviewed. An earlier Home run timed out during
+Music loading; the retry and final clean-renderer run passed. Debugging was then
+disabled and normal playback state preserved. These local checks do not qualify published
+beta.11 or replace testing the next installed image across hardware and scaling.
+
+A further local pass found that the adaptive monitor discarded every interaction
+shorter than its 900 ms observation window. Nearby short bursts now accumulate
+active frame time; gaps between bursts do not count as stalls or healthy frames.
+An idle gap over five seconds discards the incomplete sample. The 14 policy and
+renderer-monitor tests pass, including repeated short stutters, healthy bursts
+with pauses and stale samples. Running the new tests against the previous source
+fails exactly the short-stutter case. The 20 preparation/launcher checks pass.
+
+This pass uses the actual active X11 window identity as well as renderer focus,
+with focus emulation disabled. Spotify 1.2.95.453 runs at 1754 × 1260 CSS pixels,
+1.90625 scale and its real 20-core hint; these timings cannot be compared directly
+with the smaller viewport above. Short native scrolls on both monitors retain
+full quality under ordinary load. Experiments with bounded full-mode feed
+preparation, automatic content visibility and shelf paint containment did not
+show consistent gains and were removed. The retained change repairs adaptive
+sampling; it is not evidence that native scrolling is stutter-free. Diagnostic
+scripts and captures for this pass are local in `/tmp/monet-home-next/`.
+
+A controlled real-client check used 16 short 240-pixel scroll bursts with 650 ms
+pauses and temporary 4× renderer CPU throttling. The previous monitor stayed in
+full mode; the candidate selected reduced effects after 3.75 seconds. This is
+behavioral reproduction of the sampling defect, not a speed benchmark: candidate
+frame intervals and long-task time did not improve in that run, and the recording
+includes idle gaps. Throttling was reset after each variant. Testing used bundled
+Playwright over local CEF DevTools because the Browser plugin was not available.
+
+The final local preview passed 68 renderer layout checks, 15 actual Home/filter
+checks and the 400-shelf observation/cleanup fixture. Carousel next/previous
+returned to the original position, PageDown scrolled the native viewport, artwork
+loaded and the reviewed top/scrolled screenshots showed populated Home content.
+No JavaScript page errors were captured during those visual interactions. The
+monitor source and both prepared copies have SHA-256
+`e456895a2fa6c4a6b4fa30d86495909e01636f58026fe816bf02e0e613bf2515`.
+The account-local override preserves the launcher's base revision and records
+the new source hash separately; the next OS theme rebuild supersedes it.
+After the final normal restart, both asset hashes still matched, port 9226 was
+closed and the same paused track remained paused. Beta.11 and stable are unchanged.
+
 ## 0.9.9-2 beta.11 hardware testing — 7 December 2026
 
 [Install beta.11](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.11)
@@ -14,6 +163,16 @@ window-control checks passed. The public downloads were fully hashed and the
 actual installed 0.9.9-1 updater offered beta.11 without staging an update.
 See [stable readiness](STABLE-0.9.9-2.md) for exact evidence and scope.
 
+Additional local KVM testing on 7 December passed eight installed-helper
+rejection/cancellation cases and recovery after a deliberately missing Windows
+loader. The actual firmware returned to beta.11; the installed recovery helper
+cleared the request, preserved its checkpoint and test data, and rejected the
+failed entry on retry. The focused switching/recovery suite passed 82 checks with
+one PowerShell skip. These are failure-path tests: Windows and Bridge were not
+booted. A successful beta.11 Monet → Windows → Monet roundtrip is still required;
+the available host storage (about 9 GiB free) cannot safely hold a new Windows
+guest and its media. See the readiness report for the fixture's precise scope.
+
 Before stable sign-off, record these results on the actual hardware:
 
 | Area | Record |
@@ -24,6 +183,7 @@ Before stable sign-off, record these results on the actual hardware:
 | Responsiveness and power | AC/battery state, workload, frame/input-delay traces and measured battery drain |
 | Scanning | Scanner model, multipage PDF, feeder/duplex modes, cancellation and existing-file protection |
 | Accessibility | Keyboard-only navigation, Orca announcements/focus, large text and contrast in everyday apps |
+| Windows switching | Exact Windows/Bridge versions, repeated Monet → Windows → Monet trips, game launch/exit, cancelled switches, saved files and return to the desktop |
 
 Report reproducible steps and failures as well as successful results. VM tests do
 not replace these hardware results; beta publication does not mark them complete.

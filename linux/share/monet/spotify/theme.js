@@ -1677,7 +1677,10 @@
             || content.querySelector('button,a,input,[role="button"]')));
         setData(root, 'monetScrolled', scrolled ? 'true' : 'false');
         setData(root, 'monetTopbarEmpty', empty ? 'true' : 'false');
-        if (bar) setData(bar, 'monetEmpty', empty ? 'true' : 'false');
+        if (bar) {
+            setData(bar, 'monetCompact', scrolled ? 'true' : 'false');
+            setData(bar, 'monetEmpty', empty ? 'true' : 'false');
+        }
         const offset = empty ? 0 : 52;
         if (viewport !== headingViewport || offset !== headingOffset) {
             headingObserver?.disconnect();
@@ -1800,11 +1803,15 @@
         const deferCard = (node, state) => {
             const defer = !state.near && state.height > 0 && !node.contains(document.activeElement);
             if (defer && !node.hasAttribute('data-monet-deferred')) {
-                node.style.setProperty('--monet-measured-height', state.height + 'px');
+                const height = state.height + 'px';
+                if (node.style.getPropertyValue('--monet-measured-height') !== height)
+                    node.style.setProperty('--monet-measured-height', height);
                 node.setAttribute('data-monet-deferred', '');
             } else if (!defer) {
                 node.removeAttribute('data-monet-deferred');
-                node.style.removeProperty('--monet-measured-height');
+                // This value only sizes deferred shelves. Keep it when visible:
+                // rewriting style makes native scrollbars measure the entire
+                // feed even though the shelf's dimensions did not change.
             }
         };
         const intersection = new IntersectionObserver(entries => {

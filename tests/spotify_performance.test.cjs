@@ -133,3 +133,34 @@ test('renderer publishes adaptive changes, subscriptions can be removed', () => 
     for (let i = 0; i < 240; i++) {r.input(); r.advance(16);}
     assert.equal(policy.mode, 'full'); assert.deepEqual(changes, ['reduced']);
 });
+test('repeated short stuttering scrolls lower quality without counting idle gaps', () => {
+    const r = renderer(), policy = r.context.window.MonetPerformance;
+    // Each gesture ends well before the minimum 900 ms observation window.
+    for (let burst = 0; burst < 8; burst++) {
+        r.input();
+        for (let i = 0; i < 5; i++) r.advance(60);
+        assert.equal(r.callbacks.size, 0);
+        r.advance(700);
+    }
+    assert.equal(policy.mode, 'reduced');
+    assert.equal(policy.reason, 'responsiveness');
+});
+test('healthy short scrolls with idle gaps retain full quality', () => {
+    const r = renderer(), policy = r.context.window.MonetPerformance;
+    for (let burst = 0; burst < 12; burst++) {
+        r.input();
+        for (let i = 0; i < 16; i++) r.advance(16);
+        assert.equal(r.callbacks.size, 0);
+        r.advance(1500);
+    }
+    assert.equal(policy.mode, 'full');
+});
+test('a long idle gap discards incomplete interaction samples', () => {
+    const r = renderer(), policy = r.context.window.MonetPerformance;
+    for (let burst = 0; burst < 12; burst++) {
+        r.input();
+        for (let i = 0; i < 5; i++) r.advance(60);
+        r.advance(6000);
+    }
+    assert.equal(policy.mode, 'full');
+});

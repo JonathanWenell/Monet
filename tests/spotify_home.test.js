@@ -9,6 +9,16 @@
     const filter = name => [...document.querySelectorAll('.main-view-container [role="checkbox"]')]
         .find(button => button.getAttribute('aria-label') === name);
     const shelves = () => page()?.querySelector('.contentSpacing')?.children.length || 0;
+    let checkedGrids = 0;
+    const checkGridBounds = label => {
+        const grids = [...page().querySelectorAll('[data-testid="component-shelf"] > [data-testid="grid-container"]')];
+        if (!grids.length) return; // Not all native feeds use recommendation grids.
+        checkedGrids += grids.length;
+        check(label, grids.every(grid => {
+            const content = grid.getBoundingClientRect(), shelf = grid.parentElement.getBoundingClientRect();
+            return content.top >= shelf.top - 2 && content.bottom <= shelf.bottom + 2;
+        }));
+    };
     check('Home is loaded', !!page());
     const previous = ['All', 'Music', 'Podcasts', 'Audiobooks'].find(name => filter(name)?.getAttribute('aria-checked') === 'true') || 'All';
     try {
@@ -40,11 +50,13 @@
             check('Home prepares the complete feed before scrolling', !page().querySelector('.monet-home-more') && shelves() >= before);
         }
         check('background preparation preserves scroll position', viewport().scrollTop < 1);
+        checkGridBounds('loaded Home shelves include every recommendation row');
         filter('Music').click(); await wait(500);
         for (let attempt = 0; attempt < 50 && page().querySelector('.monet-home-more'); attempt++) {
             viewport().scrollTop = viewport().scrollHeight; await wait(250);
         }
         check('fast scrolling still reaches the complete feed', !page().querySelector('.monet-home-more'));
+        checkGridBounds('scrolled Music shelves include every recommendation row');
         viewport().scrollTop = 0; filter('Podcasts').click(); await wait(100);
         filter('All').click(); await wait(1000);
         check('old background work cannot restore a previous filter', filter('All').getAttribute('aria-checked') === 'true' && shelves() > 0);
@@ -52,5 +64,5 @@
         if (viewport()) viewport().scrollTop = 0;
         if (filter(previous)?.getAttribute('aria-checked') !== 'true') filter(previous)?.click();
     }
-    return {passed: passed.length, checks: passed};
+    return {passed: passed.length, checks: passed, checkedGrids};
 })();

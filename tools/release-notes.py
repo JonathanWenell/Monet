@@ -9,7 +9,7 @@ release made GitHub's Releases page tens of thousands of words long, and slow.
 import re
 import sys
 
-HISTORY = "https://github.com/HappyHamster135/Monet/blob/main/RELEASE_NOTES.md"
+HISTORY = "https://github.com/JonathanWenell/Monet/blob/main/RELEASE_NOTES.md"
 
 
 def this_release(text):

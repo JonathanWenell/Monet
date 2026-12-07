@@ -2,6 +2,24 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 
 **Start here: [Install Monet](https://github.com/JonathanWenell/Monet/blob/HEAD/docs/INSTALL.md)**
 
+### New in 0.9.9-2: A more reliable everyday desktop
+
+- **Smoother Spotify Home scrolling.** Offscreen rows keep their real layout, avoiding repeated whole-page recalculations. Local before/after tests show fewer long frames and dropped frames. Full visual effects remain available on capable hardware. Initial content loading can still hitch.
+- **Clean artwork corners.** Album covers, playlists and library pictures keep Spotify's matching image and container corners, removing the grey rim. Artist pictures retain their circular shape.
+- **A clearer Task Manager.** Startup shows app icons, statuses, counts and filters. Applications includes terminal-launched apps, AppImages and minimized windows. Keyboard navigation keeps focused actions visible, and the System row explains memory outside app processes, including kernel memory and temporary files in RAM.
+- **More accessible controls.** Settings switches announce their name and on/off state. Startup keeps focus on the app after saving, and Escape leaves the app menu correctly.
+- **More useful Files and import dialogs.** Downloads opens the correct folder and starts with newest items first. Details columns make room for sizes and dates, and supported file pickers show image previews.
+- **Window controls around the notch.** Monet's controls and Zen's header use the exposed sides while windows keep their full height. Apps with their own controls avoid a duplicate bar. For other covered content, hide the notch for 15 seconds from its menu or with **Super+Shift+N**. Its clock and empty frame areas close the expanded notch.
+- **A quieter first boot.** Steam waits until you open it instead of interrupting setup with its updater; existing personal startup choices are retained.
+- **More control over app access.** Flatpak Privacy controls add read-only and writable folder grants, removal of grants, and supported audio-access controls.
+- **More complete recovery.** Restore selected Flatpak applications from a backup inventory with progress, cancellation and retry. Recovery tests cover interrupted workers, full destinations and offline sources while preserving existing files.
+- **Multipage scanning.** Save multipage PDFs and use feeder/duplex options reported by the scanner. Cancelled or failed scans leave existing files intact.
+- **Complete, verified releases.** Signed images, both installers and the required desktop walkthrough finish before downloads and update channels advance. Interrupted publication can be retried. The vulnerable optional Electron dependency chain has been removed.
+
+Download **Make-USB-Stick.exe** on Windows, or write **Setup.iso** from Linux or macOS. **Installer.iso**, the Linux package and Windows Bridge package are also included, with SHA-256 checksums. Existing installations receive the release through Settings → Updates.
+
+**Compatibility and test scope:** Monet remains a preview. Physical GPU variants, laptop sleep/wake, Wi-Fi/Bluetooth reconnection, docks/mixed scaling, battery drain and scanner feeder/duplex compatibility are not comprehensively qualified. The current successful Monet → Windows → Monet roundtrip is still unverified; cancellation and missing-loader recovery have VM coverage. See the [release qualification record](https://github.com/JonathanWenell/Monet/blob/main/docs/RELEASE-0.9.9-2.md) and [hardware testing scope](https://github.com/JonathanWenell/Monet/blob/main/docs/STABLE-0.9.9-2.md).
+
 ### New in 0.9.9-2 beta.11 — published 7 December 2026
 
 - **Hear Settings switch states.** Settings exposes each switch as one named checkbox, including its current on/off state, instead of a button and an unnamed visual checkbox.

@@ -39,32 +39,37 @@
     }
     const policy = createPolicy({cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory});
     const listeners = new Set();
-    let lastInput = -Infinity, frame = 0, previous = 0, start = 0, frames = 0, slow = 0, stalled = 0;
+    let lastInput = -Infinity, frame = 0, previous = 0, duration = 0, frames = 0, slow = 0, stalled = 0;
     const publish = () => {
         document.documentElement.dataset.monetPerformance = policy.mode;
         for (const listener of listeners) listener(policy.mode);
     };
-    const reset = now => { start = previous = now; frames = slow = stalled = 0; };
+    const reset = now => { previous = now; duration = frames = slow = stalled = 0; };
     const report = now => {
-        if (policy.observe({frames, slow, stalled, duration: now - start}, now)) publish();
+        if (policy.observe({frames, slow, stalled, duration}, now)) publish();
         reset(now);
     };
     const tick = now => {
         frame = 0;
         if (document.hidden || !document.hasFocus()) return;
         const elapsed = now - previous;
-        previous = now; frames++;
+        previous = now; frames++; duration += elapsed;
         if (elapsed > 40) slow++;
         stalled += Math.max(0, elapsed - 25);
-        if (now - start >= 1200) report(now);
+        if (duration >= 1200) report(now);
         if (now - lastInput < 250) frame = requestAnimationFrame(tick);
-        else if (now - start >= 900) report(now);
+        else if (duration >= 900) report(now);
     };
     const activity = event => {
         if (document.hidden || !event.target.closest?.('.main-view-container')) return;
-        lastInput = performance.now();
+        const now = performance.now(), idle = now - lastInput;
+        lastInput = now;
         if (!frame && document.hasFocus()) {
-            reset(lastInput);
+            // Normal browsing uses short wheel/keyboard bursts. Keep nearby
+            // samples instead of discarding each burst below 900 ms, but never
+            // count the idle gap as a stalled frame or evidence of recovery.
+            if (idle > 5000) reset(now);
+            else previous = now;
             frame = requestAnimationFrame(tick);
         }
     };

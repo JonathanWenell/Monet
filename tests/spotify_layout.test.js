@@ -91,6 +91,9 @@
         const mainScroll = doc.querySelector('[data-overlayscrollbars-viewport]'), bar = doc.querySelector('[data-testid="topbar"]');
         mainScroll.scrollTop = 500; win.checkTopbar(); await new Promise(resolve => setTimeout(resolve, 50));
         check('scrolling shrinks the native header to 52 pixels', bar.offsetHeight === 52);
+        doc.documentElement.dataset.monetScrolled = 'false';
+        check('compact header styling is local to the header', bar.dataset.monetCompact === 'true' && bar.offsetHeight === 52);
+        win.checkTopbar();
         const controls = doc.querySelector('[data-testid="topbar-content"]');
         const play = controls.querySelector('button').getBoundingClientRect();
         check('compact playback control fits the header', play.height <= 44);
