@@ -27,10 +27,21 @@ application limits. NVIDIA has signed-image build coverage; its physical GPU
 behavior and the laptop matrix below remain unqualified.
 
 The subsequent [stable-readiness checks](STABLE-0.9.9-2.md) passed a direct signed
-0.9.9-1 → beta.9 upgrade, second boot and protected rollback to 0.9.9-1. Real Orca
-testing found two accessibility defects: Settings switch states and Startup focus
-after a save. Their source fixes passed native and disposable-desktop checks;
-they require a newly qualified image and are not in the published beta.9.
+0.9.9-1 → beta.9 upgrade through the installed updater, a second boot and protected
+rollback to 0.9.9-1. Real keyboard and Orca testing found three defects: Settings
+switch states, Startup focus after a save, and Escape entering app-menu search.
+All three fixes passed on installed **draft beta.11**, source
+`d2979aeb85db0d4be1e33693fdf62352395b180b`.
+[Build 47736338337](https://github.com/JonathanWenell/Monet/actions/runs/47736338337)
+completed 3,353 desktop checks (19 expected environment/opt-in skips), nine
+device-service checks, both signed images/installers and the fresh Setup tour.
+The final draft passed signed installation from 0.9.9-1, two boots, rollback,
+six installed UI checks, twelve recovery checks, five native retry checks,
+actual Orca/large-font flows, Files/picker checks and actual Bambu window controls.
+Draft installation used signature-enforced bootc because the installed updater
+correctly refused an unpublished offer. Beta.11 supersedes draft beta.10.
+These fixes are not in public beta.9. Neither public channel has changed; physical
+hardware and broader accessibility qualification remain open before stable sign-off.
 
 The Task Manager, accessibility, recovery and dependency changes below are in
 beta.9. Later sections preserve the development record begun on 5 December from

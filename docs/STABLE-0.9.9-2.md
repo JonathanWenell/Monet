@@ -1,11 +1,51 @@
 # 0.9.9-2 stable readiness
 
-Updated 7 December 2026. **Stable is not signed off yet.** The direct upgrade and
-rollback checks passed. Accessibility testing found defects in switch states,
-Startup focus and app-menu Escape handling. The first two fixes passed installed
-checks in draft beta.10; the additional menu fix requires a final candidate.
-Physical hardware qualification remains open. Stable channels have not been
-advanced by this work.
+Updated 7 December 2026. **The final candidate passed the software and VM checks;
+stable is not signed off yet.** Accessibility testing found and fixed Settings
+switch states, Startup focus and app-menu Escape handling. All three fixes passed
+on the installed draft beta.11, with actual keyboard input and Orca. Physical
+hardware qualification remains open. Public stable remains 0.9.9-1 and public
+beta remains beta.9; neither channel was advanced by this work.
+
+## Final candidate
+
+[Build 47736338337](https://github.com/JonathanWenell/Monet/actions/runs/47736338337)
+completed successfully for source `d2979aeb85db0d4be1e33693fdf62352395b180b`.
+Its prepared manifest records **beta.11, unpublished**, with these independently
+verified signed images:
+
+| Variant | Image digest |
+| --- | --- |
+| AMD/Intel | `sha256:b4faa6056c716e5a62ea1c80a36fe98a9abbd3460221a9a7a31d4d43237d1a9c` |
+| NVIDIA | `sha256:0e7e71c01e960a882e896df50bdda57222830d846fe8d93b24ec6b8db9b2400a` |
+
+The desktop suite completed 3,353 checks with 19 expected environment/opt-in skips
+and no failed modules. Nine isolated device-service checks, Linux and Windows
+builds, both image builds, both installer builds and the fresh Setup walkthrough
+passed.
+The full Electron dependency audit reported zero vulnerabilities. The walkthrough
+verified Terminal, the app menu, Files, Settings and lock/unlock; the completion,
+Files, Settings, lock and unlocked-desktop screenshots were reviewed. Five real
+registry-transfer publication tests also passed. Skipped desktop cases are not
+counted as executed checks; installed and separate integration coverage is
+described below and in the beta.9 report.
+
+The installed final AMD/Intel image verified 77 source files and native source/ABI
+seals, without account-local preview overrides. Six UI regressions, twelve recovery
+checks and five native update-retry checks passed with zero skips. The recovery
+checks include a real terminated worker and a full private destination filesystem;
+existing and completed files survived, staging files were cleaned up and retry
+did not duplicate completed work.
+
+The retry checks used the installed service template and helper with real isolated
+user-systemd services. They covered recovery after a temporary failure, stopping
+after three failures, cancelling retries on metered networks or when automatic
+updates are disabled, and correct success/failure/skip events. They did not invoke
+the privileged updater. The service comparison accounts for the documented
+install-time path substitutions; the initial observer failure is retained.
+
+Both graphics variants have build and signature coverage. Installed desktop and
+rollback results here cover the AMD/Intel image in KVM, not physical GPU behavior.
 
 ## Direct upgrade from the published stable release
 
@@ -19,8 +59,9 @@ to the candidate; it does not claim that an unpublished stable update was offere
 The exact candidate was source `d52fb5c18591361f29e798ea7df12e130cae0b14`, digest
 `sha256:13024978fb55d9ab515f1ece708be65b7ded361bd880b8f205a67c075faa1fa5`.
 Both candidate boots passed with Secure Boot enabled, SELinux enforcing and no
-failed system units. Sixty-one installed source files and native source/ABI seals
-matched the qualified image, without account-local preview overrides.
+failed system units. Sixty-one installed source files matched the qualified image,
+without account-local preview overrides. Native source/ABI seals were checked in
+the separate beta.9 image qualification and again on the final candidate.
 
 Checks preserved personal files and ownership, selected preferences, saved
 layouts, restored files, user and system Flatpak restrictions, unrelated
@@ -39,6 +80,19 @@ booted the exact 0.9.9-1 digest with Secure Boot, SELinux and preservation check
 still passing. Test previews and test preference changes were removed before the
 second candidate boot and rollback. The user's host installation was untouched.
 
+The final beta.11 was then qualified separately from the same published 0.9.9-1
+image. The old updater correctly refused the unpublished beta.11 offer, without
+staging a deployment. The test guest installed the draft using `bootc switch
+--enforce-container-sigpolicy`; the production trust policy was retained. This
+proves signed draft migration, not delivery through the public stable updater.
+The earlier published-beta.9 roundtrip is the native updater evidence.
+
+Beta.11 passed two boots and the same protected, authenticated Settings rollback
+to the exact 0.9.9-1 digest. Pending-deployment cleanup, repeated rollback and
+queued-update protection passed. Per-boot preservation and migration assertions
+passed with Secure Boot enabled, SELinux enforcing and no failed system units.
+The disposable guest was shut down after the final checks.
+
 ## Accessibility findings and source fixes
 
 Actual Orca and physical keyboard input exposed two issues in beta.9:
@@ -51,19 +105,22 @@ Actual Orca and physical keyboard input exposed two issues in beta.9:
   Focus now follows the saved app's identity. A delayed save respects focus that
   the user has moved to search.
 
-The source fixes were tested using installed helpers and executables with isolated
-QML previews. Orca announced checked/unchecked transitions and the updated Startup
-action after repeated enable/disable reordering. The real screen-reader setting
-started and stopped Orca. Files announced Downloads, filenames and metadata;
-keyboard location entry and inline rename/cancel passed. The desktop app menu
-announced its search field and a pinned application reached with an arrow key.
+The source fixes first passed isolated QML previews, then passed again on the
+installed beta.11 without source previews. Orca announced checked/unchecked
+transitions and the updated Startup action after repeated enable/disable
+reordering. The real screen-reader setting started and stopped Orca. Files
+announced Downloads, filenames and metadata; keyboard location entry and inline
+rename/cancel passed. The desktop app menu announced its search field and an
+application reached with an arrow key.
 
 Settings was visually checked at its minimum 760-logical-pixel width with the
 actual system font changed from 12 to 24 points, in Mist and Smoke. Focused controls
 remained visible and descriptions wrapped. Some sidebar labels elide visually at
-this size; Orca exposes their complete names. These are focused accessibility
-checks, not a whole-desktop or third-party-app certification. Braille and additional
-assistive-technology/device combinations remain unqualified.
+this size; Orca exposes their complete names. Physical Tab navigation reached all
+three accessibility controls, including those below the initial viewport. These
+are focused accessibility checks, not a whole-desktop, comprehensive contrast or
+third-party-app certification. Braille and additional assistive-technology/device
+combinations remain unqualified. Test preferences were restored before reboot.
 
 The final relevant native module results cover 148 checks with no skips or
 failures, including Settings navigation, feedback, accessible actions, Startup
@@ -79,8 +136,38 @@ previews. The same keyboard walkthrough exposed an additional app-menu defect:
 Escape from an app list was treated as the U+001B search character. Control
 characters now remain available to navigation. A native regression reproduced
 the failure in pinned apps, recent files and All apps; all 48 menu-navigation and
-search checks pass with the fix. Final installed qualification of this additional
-change remains required.
+search checks pass with the fix. On the final installed beta.11, one Escape closed
+the pinned list, Escape from All apps returned to the pinned view and a second
+Escape closed it, and ordinary typing still searched with Escape clearing the
+query first. Compositor window disappearance confirmed dismissal; cached
+accessibility-tree visibility was not used as the close oracle. Beta.10 is
+superseded by beta.11 and is not the final candidate.
+
+The upgraded test profile retained an explicit personal Steam autostart entry.
+That login window and Task Manager's restored Applications page interrupted an
+initial Startup observation. The test closed the observed Steam window and opened
+Startup before repeating the same checks successfully. The personal startup entry
+remained byte-for-byte unchanged; the separate fresh-install walkthrough passed.
+
+## Actual applications and file dialogs
+
+The final image's native Files and import-picker tests passed Downloads date
+sorting without changing other folders, painted size/date metadata and image
+thumbnails. Keyboard navigation and rename cancellation also passed with Orca.
+
+Actual Bambu Studio 2.9.2.62, using the official Ubuntu 24 AppImage, passed its own
+maximize, minimize and close controls. The maximized window remained full height
+without an empty top band or duplicate Monet header. Task Manager displayed the
+minimized window with its icon, restored the same window on three successive
+Switch to actions, and removed it after close. The AppImage SHA-256 was
+`01a9d25179df6495ecb3d402628232b31a10cff1f8991f052988383adf680eea`.
+
+This final smoke test covers window controls and Task Manager. The earlier beta.9
+qualification separately covered model import and slicing, Zen, Discord, Flatpak
+permissions/app-restore integration and the Electron SDK. Bambu's own Restore
+issue, reproduced with stock Breeze, remains an application limitation. Its
+network plugin, account/printer connections and Flatpak packaging were not
+qualified here.
 
 ## Publication interruption and retry
 
@@ -97,7 +184,7 @@ by the fixture.
 
 | Gate | State |
 | --- | --- |
-| New image containing the accessibility fixes | Must be built and qualified; beta.9's image does not contain them |
+| Image containing all three accessibility fixes | Passed on installed beta.11; remains an unpublished draft |
 | Physical AMD/Intel and NVIDIA systems | Not qualified by the KVM guest |
 | Sleep/wake and Wi-Fi/Bluetooth reconnection | Requires actual laptop/radio hardware |
 | External displays, docks and mixed scaling | Requires the physical display combinations |
@@ -111,8 +198,26 @@ commits can therefore prevent reuse of an earlier candidate. Do not silently
 substitute a rebuild: either qualify that build or use the verified-digest
 publication path with a matching release manifest.
 
-Local evidence is under `target/stable0992/`: `upgrade/vm/roundtrip.json`, per-boot
-migration/preservation receipts, `accessibility-result.json`, screenshots and Orca
-logs, native test receipts, and `publication-registry.json`. Published beta
-qualification receipts remain byte-for-byte unchanged. The earlier fresh-install,
-Zen, Discord and Bambu scopes remain documented in [the release report](RELEASE-0.9.9-2.md).
+## Evidence and publication state
+
+Local evidence is retained in three separate directories:
+
+- `target/stable0992/`: direct installed-updater 0.9.9-1 → published beta.9 →
+  0.9.9-1, per-boot preservation/migration receipts, initial accessibility findings,
+  screenshots, Orca logs and publication-fixture results.
+- `target/stable0992-candidate/`: superseded beta.10 build and installed results,
+  including the actual Escape failure that required the final fix.
+- `target/stable0992-final/`: exact-source CI artifacts and download receipts,
+  signed image verification, installed beta.11 checks and roundtrip, screenshots,
+  Orca logs, installer visual review and public-channel/security checks.
+
+The final `target/stable0992-final/readiness.json` records completed software
+checks while explicitly leaving stable sign-off false. Its SHA-256 is
+`2db3024e9c351903a3a35bfc13807bd1abe1b47b75db700b678fb05b6da138b0`.
+It binds the source, image digests, build and individual evidence hashes.
+
+The final public-state check found zero open dependency alerts. Published stable
+and beta digests were unchanged on both graphics channels, and GitHub's latest
+stable release remained 0.9.9-1. Published beta qualification receipts remain
+byte-for-byte unchanged. The earlier actual-app and integration scopes remain
+documented in [the release report](RELEASE-0.9.9-2.md).

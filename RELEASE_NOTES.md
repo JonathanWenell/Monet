@@ -2,14 +2,14 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 
 **Start here: [Install Monet](https://github.com/JonathanWenell/Monet/blob/HEAD/docs/INSTALL.md)**
 
-### In development after beta.9
+### Qualified in unpublished beta.11
 
 - **Hear Settings switch states.** Settings exposes each switch as one named checkbox, including its current on/off state, instead of a button and an unnamed visual checkbox.
 - **Keep your place in Startup.** Enabling or disabling an app keeps keyboard focus on that same app as the list reorders. A save does not take focus back after you move to search.
 - **Leave the app menu with Escape.** Escape from pinned apps, recent files or All apps follows the menu's navigation instead of inserting an invisible search character. Ordinary typing still starts a search.
 - **Exercise interrupted publication.** CI now tests real image-manifest transfers against a private registry, including a failure between the two update channels and a retry that leaves completed work intact.
 
-These changes require a newly qualified image. They are not included in the published beta.9.
+The accessibility fixes passed on the installed beta.11 candidate with actual keyboard and Orca checks; the publication fixture passed in CI. Fresh installation, two candidate boots, recovery tests and rollback to 0.9.9-1 also passed. Beta.11 remains unpublished; public beta.9 and stable channels are unchanged. Physical hardware and broader accessibility checks remain before stable sign-off. See the [stable-readiness record](docs/STABLE-0.9.9-2.md).
 
 ### New in 0.9.9-2 beta.9 — published 6 December 2026
 
