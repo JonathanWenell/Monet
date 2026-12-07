@@ -477,6 +477,9 @@ PlasmoidItem {
         // Typing anywhere goes to the search.
         function typeIntoSearch(event) {
             if (event.text !== "" && /\S/.test(event.text)
+                    // Qt includes control characters in some key events (for
+                    // example Escape's U+001B). Let navigation handle them.
+                    && !/[\u0000-\u001f\u007f]/.test(event.text)
                     && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
                 search.text += event.text
                 search.forceActiveFocus()

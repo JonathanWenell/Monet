@@ -114,6 +114,37 @@ class MenuNavigation(unittest.TestCase):
         self.assertFalse(self.page.property("everything")); self.assertTrue(self.root.property("expanded"))
         QTest.keyClick(self.window, Qt.Key_Escape); self.assertFalse(self.root.property("expanded"))
 
+    def test_escape_from_app_lists_never_becomes_search_text(self):
+        for name, all_apps in (("menuPinned", False), ("menuRecentFiles", False),
+                               ("menuAllApps", True)):
+            with self.subTest(view=name):
+                self.reset()
+                self.page.setProperty("everything", all_apps)
+                view = self.item(name)
+                view.setProperty("currentIndex", 0)
+                view.forceActiveFocus(Qt.TabFocusReason)
+                QTest.keyClick(self.window, Qt.Key_Escape); QTest.qWait(30)
+                self.assertEqual(self.search.property("text"), "")
+                self.assertFalse(self.page.property("everything"))
+                self.assertEqual(self.root.property("expanded"), all_apps)
+                if all_apps:
+                    self.assertTrue(self.search.hasActiveFocus())
+                    QTest.keyClick(self.window, Qt.Key_Escape)
+                    self.assertFalse(self.root.property("expanded"))
+
+    def test_control_keys_do_not_start_search_but_typing_still_does(self):
+        self.reset()
+        pinned = self.item("menuPinned")
+        pinned.setProperty("currentIndex", 0)
+        pinned.forceActiveFocus(Qt.TabFocusReason)
+        for key in (Qt.Key_Backspace, Qt.Key_Delete):
+            QTest.keyClick(self.window, key); QTest.qWait(30)
+            self.assertEqual(self.search.property("text"), "")
+            self.assertTrue(self.root.property("expanded"))
+        QTest.keyClick(self.window, Qt.Key_Z); QTest.qWait(30)
+        self.assertEqual(self.search.property("text"), "z")
+        self.assertTrue(self.search.hasActiveFocus())
+
     def test_keyboard_context_menu_is_available_for_selected_apps(self):
         self.page.setProperty("everything", True)
         view = self.item("menuAllApps"); view.forceActiveFocus(); view.setProperty("currentIndex", 2)

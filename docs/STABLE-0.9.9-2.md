@@ -1,8 +1,9 @@
 # 0.9.9-2 stable readiness
 
 Updated 7 December 2026. **Stable is not signed off yet.** The direct upgrade and
-rollback checks passed. Accessibility testing found two defects that are fixed
-in source and verified in a separate desktop preview, requiring a new candidate.
+rollback checks passed. Accessibility testing found defects in switch states,
+Startup focus and app-menu Escape handling. The first two fixes passed installed
+checks in draft beta.10; the additional menu fix requires a final candidate.
 Physical hardware qualification remains open. Stable channels have not been
 advanced by this work.
 
@@ -66,9 +67,20 @@ assistive-technology/device combinations remain unqualified.
 
 The final relevant native module results cover 148 checks with no skips or
 failures, including Settings navigation, feedback, accessible actions, Startup
-reordering and delayed replies, doubled-font lists, and rendered contrast checks.
+reordering and delayed replies, doubled-font lists, and rendered notch-settings
+contrast checks.
 Earlier test-harness and intermediate implementation failures are retained beside
 their passing reruns. The fixes are not retroactively attributed to beta.9.
+
+The subsequent installed draft beta.10 checks verified 76 changed files, native
+library seals and picker rendering, six UI regressions and twelve recovery checks.
+Real Orca start/stop, switch announcements and Startup focus passed without source
+previews. The same keyboard walkthrough exposed an additional app-menu defect:
+Escape from an app list was treated as the U+001B search character. Control
+characters now remain available to navigation. A native regression reproduced
+the failure in pinned apps, recent files and All apps; all 48 menu-navigation and
+search checks pass with the fix. Final installed qualification of this additional
+change remains required.
 
 ## Publication interruption and retry
 
