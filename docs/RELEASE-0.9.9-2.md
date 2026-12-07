@@ -1,52 +1,66 @@
 # Monet 0.9.9-2 beta qualification and development
 
-Updated 7 December 2026. The current published release is
-[0.9.9-2 beta.9](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.9),
-from `d52fb5c18591361f29e798ea7df12e130cae0b14`.
-[Build 47691215007](https://github.com/JonathanWenell/Monet/actions/runs/47691215007)
-prepared both signed graphics variants and installers;
-[publication 47709124294](https://github.com/JonathanWenell/Monet/actions/runs/47709124294)
-published the checked downloads and advanced only the beta channels.
-All seven public release assets answered without authentication, their recorded
-SHA-256 values matched, and both stable image channels remained unchanged.
-The release's immutable `qualification.json` has SHA-256
-`6e877c1b9736096c29916eee648570b5167835367c5dcd05fe9ca522c3a14c2c`.
-
-Beta.9 completed 3,350 desktop checks (19 expected environment/opt-in skips),
-nine isolated device-service checks, 151 Rust tests, 85 JavaScript checks and
-11 browser form checks. The complete Electron dependency audit reported zero
-vulnerabilities. Fresh Setup installation, Terminal, the app menu, Files,
-Settings and lock/unlock passed; installer and desktop screenshots were reviewed.
-
-The exact signed AMD/Intel image completed a beta.8 → beta.9 update, a second
-boot and rollback to beta.8 with data preservation, Secure Boot enabled and
-SELinux enforcing. Actual Zen, Discord, Settings, Task Manager and Bambu Studio
-checks passed within the scopes below. Bambu's own Restore behavior and duplicate
-Ctrl+P Preferences windows also reproduced with stock Breeze and remain documented
-application limits. NVIDIA has signed-image build coverage; its physical GPU
-behavior and the laptop matrix below remain unqualified.
-
-The subsequent [stable-readiness checks](STABLE-0.9.9-2.md) passed a direct signed
-0.9.9-1 → beta.9 upgrade through the installed updater, a second boot and protected
-rollback to 0.9.9-1. Real keyboard and Orca testing found three defects: Settings
-switch states, Startup focus after a save, and Escape entering app-menu search.
-All three fixes passed on installed **draft beta.11**, source
-`d2979aeb85db0d4be1e33693fdf62352395b180b`.
+Updated 7 December 2026. The current published testing release is
+[0.9.9-2 beta.11](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.11),
+from `d2979aeb85db0d4be1e33693fdf62352395b180b`.
 [Build 47736338337](https://github.com/JonathanWenell/Monet/actions/runs/47736338337)
-completed 3,353 desktop checks (19 expected environment/opt-in skips), nine
-device-service checks, both signed images/installers and the fresh Setup tour.
-The final draft passed signed installation from 0.9.9-1, two boots, rollback,
-six installed UI checks, twelve recovery checks, five native retry checks,
-actual Orca/large-font flows, Files/picker checks and actual Bambu window controls.
-Draft installation used signature-enforced bootc because the installed updater
-correctly refused an unpublished offer. Beta.11 supersedes draft beta.10.
-These fixes are not in public beta.9. Neither public channel has changed; physical
-hardware and broader accessibility qualification remain open before stable sign-off.
+prepared both signed graphics variants and installers;
+[publication 47770723932](https://github.com/JonathanWenell/Monet/actions/runs/47770723932)
+published those exact images and advanced only the beta channels.
+All seven public assets were downloaded without authentication and fully hashed;
+their SHA-256 values matched. Both stable image channels, the latest stable release
+and its downloads remained unchanged at 0.9.9-1. The actual installed 0.9.9-1 updater
+then offered beta.11 in a disposable guest, with no system update or installation.
+The release's immutable `qualification.json` has SHA-256
+`2856ef81f8307f784fabf71bfc8136bb41c1f0658f8dec20789582411f50420c`.
 
-The Task Manager, accessibility, recovery and dependency changes below are in
-beta.9. Later sections preserve the development record begun on 5 December from
-`536c9b2d`, on branch `codex/0.9.9-2-beta`; historical local-preview results and
-their then-outstanding work are distinct from this published image qualification.
+## Beta.11: accessibility fixes and stable-readiness checks
+
+Real keyboard and Orca testing found and fixed three defects: Settings switch
+states, Startup focus after a save, and Escape entering app-menu search. All three
+passed on the installed beta.11 image without source previews. Beta.10 was an
+unpublished intermediate candidate; beta.11 supersedes it and public beta.9.
+
+The desktop suite completed 3,353 checks with 19 expected environment/opt-in skips
+and no failed modules. Nine device-service checks, both image/installer builds and
+the fresh Setup tour passed. The full Electron dependency audit reported zero
+vulnerabilities. The tour verified Terminal, the app menu, Files, Settings and
+lock/unlock; installer and desktop screenshots were reviewed.
+
+The [stable-readiness checks](STABLE-0.9.9-2.md) passed a direct signed 0.9.9-1 →
+published beta.9 update through the installed updater, a second boot and protected
+rollback. The final beta.11 separately passed signature-enforced installation from
+0.9.9-1, two boots and rollback to the exact stable digest, with saved data intact,
+Secure Boot enabled and SELinux enforcing. That draft installation used bootc
+because the old updater correctly refused an unpublished offer; the later public
+offer check installed nothing.
+
+The final installed image also passed six UI checks, twelve recovery cases, five
+native update-retry cases, actual Orca and doubled-font flows, Files/import-picker
+rendering and actual Bambu Studio controls. Bambu remained full height, its own
+maximize/minimize/close worked, and Task Manager restored the same window three
+times and removed it after close. Both signatures were reverified before
+publication. Physical GPU/laptop, scanner and broader accessibility checks remain
+open; beta publication is not stable sign-off.
+
+The first publication attempt stopped before any channel change because a draft
+notes update left GitHub reporting a temporary tag. The explicit beta.11 identity
+was restored with every asset unchanged; retrying the same workflow succeeded.
+Publication evidence is under `target/beta0992-beta11/`; the earlier exact-image
+qualification is under `target/stable0992-final/`. Original receipts are unchanged.
+
+The earlier beta.9 qualification covered actual Zen, Discord and Settings,
+Bambu model import/slicing, Flatpak permissions and app restore/retry, and 22
+native/Flatpak Electron scenarios. Its build completed 3,350 desktop checks
+(19 expected skips), nine device-service checks, 151 Rust tests, 85 JavaScript
+checks and 11 browser form checks. Its signed beta.8 → beta.9 → beta.8 roundtrip
+also passed. These historical scopes are retained below rather than attributed
+to a new run. Bambu's own Restore behavior and duplicate Ctrl+P Preferences also
+reproduced with stock Breeze and remain application limitations.
+
+Later sections preserve the development record begun on 5 December from
+`536c9b2d`, on branch `codex/0.9.9-2-beta`. Historical local-preview results and
+their then-outstanding work remain distinct from the final image qualification.
 
 ## Beta.9: Task Manager, accessibility and recovery
 

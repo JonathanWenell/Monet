@@ -3,15 +3,15 @@
 Updated 7 December 2026. **The final candidate passed the software and VM checks;
 stable is not signed off yet.** Accessibility testing found and fixed Settings
 switch states, Startup focus and app-menu Escape handling. All three fixes passed
-on the installed draft beta.11, with actual keyboard input and Orca. Physical
-hardware qualification remains open. Public stable remains 0.9.9-1 and public
-beta remains beta.9; neither channel was advanced by this work.
+on the installed beta.11 image, with actual keyboard input and Orca. Physical
+hardware qualification remains open. Beta.11 is now published for that testing;
+both stable channels and the latest stable release remain unchanged at 0.9.9-1.
 
 ## Final candidate
 
 [Build 47736338337](https://github.com/JonathanWenell/Monet/actions/runs/47736338337)
 completed successfully for source `d2979aeb85db0d4be1e33693fdf62352395b180b`.
-Its prepared manifest records **beta.11, unpublished**, with these independently
+Its preparation manifest originally recorded **beta.11, unpublished**, with these independently
 verified signed images:
 
 | Variant | Image digest |
@@ -46,6 +46,14 @@ install-time path substitutions; the initial observer failure is retained.
 
 Both graphics variants have build and signature coverage. Installed desktop and
 rollback results here cover the AMD/Intel image in KVM, not physical GPU behavior.
+
+[Publication 47770723932](https://github.com/JonathanWenell/Monet/actions/runs/47770723932)
+subsequently published these exact images as beta.11 for hardware testing. All
+seven release assets were downloaded anonymously and fully hashed, both beta
+channels matched the qualified digests, and both stable channels and the stable
+release/downloads were unchanged. A new disposable overlay of 0.9.9-1 confirmed
+that the actual installed updater offers beta.11; its check-only command staged
+nothing and left the deployments unchanged.
 
 ## Direct upgrade from the published stable release
 
@@ -184,7 +192,7 @@ by the fixture.
 
 | Gate | State |
 | --- | --- |
-| Image containing all three accessibility fixes | Passed on installed beta.11; remains an unpublished draft |
+| Image containing all three accessibility fixes | Passed on installed beta.11; published for hardware testing |
 | Physical AMD/Intel and NVIDIA systems | Not qualified by the KVM guest |
 | Sleep/wake and Wi-Fi/Bluetooth reconnection | Requires actual laptop/radio hardware |
 | External displays, docks and mixed scaling | Requires the physical display combinations |
@@ -200,7 +208,7 @@ publication path with a matching release manifest.
 
 ## Evidence and publication state
 
-Local evidence is retained in three separate directories:
+Local evidence is retained in separate directories:
 
 - `target/stable0992/`: direct installed-updater 0.9.9-1 → published beta.9 →
   0.9.9-1, per-boot preservation/migration receipts, initial accessibility findings,
@@ -209,15 +217,21 @@ Local evidence is retained in three separate directories:
   including the actual Escape failure that required the final fix.
 - `target/stable0992-final/`: exact-source CI artifacts and download receipts,
   signed image verification, installed beta.11 checks and roundtrip, screenshots,
-  Orca logs, installer visual review and public-channel/security checks.
+  Orca logs, installer visual review and prepublication channel/security checks.
+- `target/beta0992-beta11/`: publication preflight, draft-metadata correction,
+  public download hashes, before/after channels, installed stable updater offer
+  check and the separate beta-only `qualification.json`.
 
 The final `target/stable0992-final/readiness.json` records completed software
 checks while explicitly leaving stable sign-off false. Its SHA-256 is
 `2db3024e9c351903a3a35bfc13807bd1abe1b47b75db700b678fb05b6da138b0`.
 It binds the source, image digests, build and individual evidence hashes.
 
-The final public-state check found zero open dependency alerts. Published stable
-and beta digests were unchanged on both graphics channels, and GitHub's latest
-stable release remained 0.9.9-1. Published beta qualification receipts remain
-byte-for-byte unchanged. The earlier actual-app and integration scopes remain
-documented in [the release report](RELEASE-0.9.9-2.md).
+The prepublication public-state check found zero open dependency alerts and
+unchanged channels. The later beta-only publication uses a separate
+`qualification.json`, SHA-256
+`2856ef81f8307f784fabf71bfc8136bb41c1f0658f8dec20789582411f50420c`.
+Its readiness applies to beta testing; stable sign-off remains false and the
+hardware gaps are retained. Earlier qualification receipts remain byte-for-byte
+unchanged. The publication and historical actual-app scopes are documented in
+[the release report](RELEASE-0.9.9-2.md).

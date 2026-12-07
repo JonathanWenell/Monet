@@ -1,9 +1,38 @@
 # Testing Monet on real hardware
 
+## 0.9.9-2 beta.11 hardware testing — 7 December 2026
+
+[Install beta.11](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.11)
+from Settings → Updates with **Show beta versions** enabled, or use its Setup ISO
+for a fresh installation. Stable remains 0.9.9-1. This is the exact qualified
+source `d2979aeb85db0d4be1e33693fdf62352395b180b`; beta.10 was never published.
+
+Both signed images and installers passed CI. The AMD/Intel image passed the fresh
+Setup walkthrough, installation from 0.9.9-1, two boots and protected rollback with
+data preserved. Actual keyboard/Orca, doubled-font, Files/import-picker and Bambu
+window-control checks passed. The public downloads were fully hashed and the
+actual installed 0.9.9-1 updater offered beta.11 without staging an update.
+See [stable readiness](STABLE-0.9.9-2.md) for exact evidence and scope.
+
+Before stable sign-off, record these results on the actual hardware:
+
+| Area | Record |
+| --- | --- |
+| System/GPU | Laptop or desktop model, CPU/GPU, firmware, beta number and display scaling |
+| Sleep and radios | Repeated suspend/resume, Wi-Fi and Bluetooth reconnection, failures and relevant logs |
+| Displays | Dock/monitor models, connect/disconnect, mixed scaling, notch and window-control reachability |
+| Responsiveness and power | AC/battery state, workload, frame/input-delay traces and measured battery drain |
+| Scanning | Scanner model, multipage PDF, feeder/duplex modes, cancellation and existing-file protection |
+| Accessibility | Keyboard-only navigation, Orca announcements/focus, large text and contrast in everyday apps |
+
+Report reproducible steps and failures as well as successful results. VM tests do
+not replace these hardware results; beta publication does not mark them complete.
+The historical entries below retain their original scope.
+
 ## 0.9.9-2 beta.9 qualification — 6 December 2026
 
-[Beta.9](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.9)
-is published from `d52fb5c18591361f29e798ea7df12e130cae0b14`. Both signed image
+[Beta.9 source](https://github.com/JonathanWenell/Monet/tree/v0.9.9-2-beta.9)
+was published from `d52fb5c18591361f29e798ea7df12e130cae0b14`. Both signed image
 builds, installers and the fresh Setup desktop walkthrough passed. The AMD/Intel
 image completed beta.8 → beta.9, a second boot and rollback to beta.8 in a
 disposable KVM guest with Secure Boot enabled, SELinux enforcing and saved data

@@ -2,14 +2,14 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 
 **Start here: [Install Monet](https://github.com/JonathanWenell/Monet/blob/HEAD/docs/INSTALL.md)**
 
-### Qualified in unpublished beta.11
+### New in 0.9.9-2 beta.11 — published 7 December 2026
 
 - **Hear Settings switch states.** Settings exposes each switch as one named checkbox, including its current on/off state, instead of a button and an unnamed visual checkbox.
 - **Keep your place in Startup.** Enabling or disabling an app keeps keyboard focus on that same app as the list reorders. A save does not take focus back after you move to search.
 - **Leave the app menu with Escape.** Escape from pinned apps, recent files or All apps follows the menu's navigation instead of inserting an invisible search character. Ordinary typing still starts a search.
 - **Exercise interrupted publication.** CI now tests real image-manifest transfers against a private registry, including a failure between the two update channels and a retry that leaves completed work intact.
 
-The accessibility fixes passed on the installed beta.11 candidate with actual keyboard and Orca checks; the publication fixture passed in CI. Fresh installation, two candidate boots, recovery tests and rollback to 0.9.9-1 also passed. Beta.11 remains unpublished; public beta.9 and stable channels are unchanged. Physical hardware and broader accessibility checks remain before stable sign-off. See the [stable-readiness record](docs/STABLE-0.9.9-2.md).
+[Beta.11 is available for hardware testing](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.11). The accessibility fixes passed with actual keyboard and Orca checks; fresh installation, two candidate boots, recovery and rollback to 0.9.9-1 also passed. Both beta channels offer the qualified images, and the installed 0.9.9-1 updater confirms the offer. Stable remains unchanged at 0.9.9-1. Physical hardware and broader accessibility checks remain before stable sign-off. See the [stable-readiness record](docs/STABLE-0.9.9-2.md).
 
 ### New in 0.9.9-2 beta.9 — published 6 December 2026
 
@@ -18,7 +18,7 @@ The accessibility fixes passed on the installed beta.11 candidate with actual ke
 - **Test recovery when things go wrong.** New checks exercise a killed restore worker, a full destination, offline app sources, cancelled downloads and retry without replacing current files or duplicating completed work.
 - **Remove vulnerable SDK dependencies.** The Electron integration drops its obsolete optional native dependency chain. CI now audits the complete dependency graph, including optional packages.
 
-[Beta.9 is available for testing](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.9). Fresh installation, the signed beta.8 → beta.9 update, a second boot and rollback passed with saved data intact. Both beta channels now offer the tested images; stable channels are unchanged. See the [qualification record](docs/RELEASE-0.9.9-2.md) for actual-app coverage and remaining hardware checks.
+Beta.9 has been superseded by beta.11. Its fresh installation, signed beta.8 → beta.9 update, second boot and rollback passed with saved data intact. The [qualification record](docs/RELEASE-0.9.9-2.md) retains its actual-app coverage and the remaining hardware checks.
 
 ### New in 0.9.9-2: Reliability and everyday consistency
 
