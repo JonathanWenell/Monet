@@ -1,5 +1,22 @@
 # Testing Monet on real hardware
 
+## Task Manager input corrections — 7 December 2026
+
+The installed regular-release candidate exposed the System memory explanation
+to AT-SPI but did not expand it on a physical mouse click. Its window-drag layer
+mistook the custom TapHandler row for empty background. Standard buttons now
+receive that press and retain keyboard focus. A regression includes the actual
+drag-layer code and exercises press/release, Space and Return; the existing
+accessible press and keypad Enter checks also remain.
+
+Real Tab navigation also stayed in the native read-only Applications table.
+Applications and Processes now forward Tab and Shift+Tab through the normal
+focus chain before native cell navigation handles them. Arrow-key row selection
+remains covered. The disposable VM preview reaches Other open apps and System
+from Search using only Tab, and the System explanation expands by mouse and
+keyboard and wraps at two window widths. This preview is not installed-image
+qualification; the final build must pass the same checks without local overrides.
+
 ## Local Spotify Home scroll geometry — 7 December 2026
 
 The newer unpublished Home fix keeps real shelf layout and hides only offscreen

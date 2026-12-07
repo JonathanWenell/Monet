@@ -9,6 +9,13 @@ and installed upgrade/rollback checks. The release notes disclose the remaining
 physical-hardware and successful Windows-roundtrip gaps; those are not recorded
 as passed. Earlier beta evidence remains historical evidence for its own images.
 
+Installed testing of the first regular-release candidate caught two Task Manager
+input defects. The background-drag layer intercepted clicks on the System and
+Other process groups, and Tab remained inside the native read-only table. The
+groups now use standard buttons, and Tab/Shift+Tab leave the Applications and
+Processes tables while arrow keys continue selecting rows. These corrections
+require a replacement exact-source build and fresh installed checks.
+
 ## Published beta baseline
 
 Updated 7 December 2026. The current published testing release is

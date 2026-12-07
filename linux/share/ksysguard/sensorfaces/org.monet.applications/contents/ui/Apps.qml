@@ -26,6 +26,7 @@ Item {
 
     // The table in KDE's face: what has its app model, view and selection.
     Component { id: headingDelegate; Performance.TableHeading {} }
+    Component { id: tableFocus; Performance.TableFocus {} }
 
     function find(item, depth) {
         if (!item || depth > 6) return null
@@ -49,6 +50,7 @@ Item {
         found.delegate = chooser
         pinned = [windowsComponent.createObject(found.parent, {table: found}),
             otherComponent.createObject(found.parent, {table: found}), systemComponent.createObject(found.parent, {table: found})]
+        tableFocus.createObject(found.view, {view: found.view})
         return true
     }
 

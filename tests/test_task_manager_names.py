@@ -1,6 +1,7 @@
 """Task Manager says what is what (0.9.8-7): each Steam game by its own name and icon, every app
 by its own name where KDE missed it, what a browser's window shows under its name, which app a
 process belongs to, and System, so the Applications rows add up to the cards above them."""
+import ast
 import json
 import math
 import os
@@ -703,6 +704,7 @@ QtObject {
 SCENE = """import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQml.Models
 import Qt.labs.qmlmodels
 import org.kde.ksysguard.process as Process
 import org.kde.ksysguard.sensors as Sensors
@@ -727,7 +729,7 @@ Window {
         id: content
         anchors.fill: parent
         spacing: 0
-        Item { Layout.fillWidth: true; implicitHeight: 8 }
+        TextField { objectName: "beforeApplications"; Layout.fillWidth: true }
         Item {
             id: table
             Layout.fillWidth: true
@@ -741,8 +743,11 @@ Window {
             property alias delegate: tree.delegate
             TreeView {
                 id: tree
+                objectName: "applicationsView"
                 anchors.fill: parent
                 model: proxyModel
+                activeFocusOnTab: true
+                selectionModel: ItemSelectionModel { model: proxyModel }
                 columnWidthProvider: column => column === 0 ? 400 : 150
                 delegate: DelegateChooser {
                     role: "displayStyle"
@@ -883,7 +888,20 @@ class Tables(unittest.TestCase):
         for qml in faces.rglob("*.qml"):
             qml.write_text(qml.read_text(encoding="utf-8").replace("@LIBEXECDIR@", str(ROOT / "linux/libexec")), encoding="utf-8")
         scene = root / "scene.qml"
-        scene.write_text(SCENE.replace("APPS", (faces / "org.monet.applications/contents/ui").as_uri()), encoding="utf-8")
+        # Include the shipped window-drag layer: a standalone face cannot catch
+        # it intercepting presses on custom controls beneath it.
+        patch_tree = ast.parse((ROOT / 'image/task-manager/patch.py').read_text())
+        drag = next(n.args[1].value for n in ast.walk(patch_tree) if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name) and n.func.id == 'replace'
+                    and isinstance(n.args[0], ast.Constant) and n.args[0].value == '    id: app\n')
+        drag = drag.replace('id: app', 'id: scene').replace('app.', 'scene.')
+        drag += '''
+    property QtObject pageStack: QtObject { property QtObject currentItem: QtObject { property bool edit: false } }
+    Item { id: globalDrawer; property Item contentItem: Item { parent: globalDrawer } }
+'''
+        scene.write_text(SCENE.replace('import QtQuick.Controls\n', 'import QtQuick.Controls\nimport QtQuick.Templates as T\n')
+                         .replace('    id: scene\n', drag)
+                         .replace("APPS", (faces / "org.monet.applications/contents/ui").as_uri()), encoding="utf-8")
         # Steam's game and Flatpak's Chromium, where monet-quick looks.
         home = root / "home"
         manifest(home / ".local/share/Steam", "3241660", "R.E.P.O.")
@@ -1096,6 +1114,42 @@ class Tables(unittest.TestCase):
         before = group.property('expanded')
         accessible.actionInterface().doAction('Press')
         self.assertEqual(group.property('expanded'), not before)
+
+    def test_tab_leaves_native_table_in_both_directions_and_arrows_still_select_rows(self):
+        table = next(i for i in self.items() if i.objectName() == 'applicationsView')
+        before = self.scene.findChild(QObject, 'beforeApplications')
+        group = next(i for i in self.items() if i.objectName() == 'monetSystemRow')
+        button = next(i for i in group.childItems()[0].childItems() if i.property('activeFocusOnTab'))
+        before.forceActiveFocus()
+        QTest.keyClick(self.scene, Qt.Key_Tab)
+        self.assertTrue(table.hasActiveFocus())
+        QTest.keyClick(self.scene, Qt.Key_Down)
+        first = table.property('currentRow')
+        QTest.keyClick(self.scene, Qt.Key_Down)
+        self.assertGreater(table.property('currentRow'), first)
+        QTest.keyClick(self.scene, Qt.Key_Tab)
+        self.assertTrue(button.hasActiveFocus())
+        QTest.keyClick(self.scene, Qt.Key_Backtab)
+        self.assertTrue(table.hasActiveFocus())
+        QTest.keyClick(self.scene, Qt.Key_Backtab)
+        self.assertTrue(before.hasActiveFocus())
+
+    def test_process_group_click_passes_window_drag_layer_and_keeps_keyboard_focus(self):
+        group = next(i for i in self.items() if i.objectName() == 'monetSystemRow')
+        control = next(i for i in group.childItems()[0].childItems() if i.property('activeFocusOnTab'))
+        position = control.mapToScene(control.boundingRect().center()).toPoint()
+        QTest.mousePress(self.scene, Qt.LeftButton, Qt.NoModifier, position)
+        surfaces = self.scene.findChildren(QObject, 'monetWindowBackgroundDrag')
+        self.assertTrue(surfaces)
+        self.assertFalse(any(s.property('pressed') for s in surfaces))
+        QTest.qWait(100)
+        QTest.mouseRelease(self.scene, Qt.LeftButton, Qt.NoModifier, position)
+        self.assertTrue(group.property('expanded'))
+        self.assertTrue(control.hasActiveFocus())
+        QTest.keyClick(self.scene, Qt.Key_Space)
+        self.assertFalse(group.property('expanded'))
+        QTest.keyClick(self.scene, Qt.Key_Return)
+        self.assertTrue(group.property('expanded'))
 
     def test_the_first_cell_is_monets_and_the_rest_kdes(self):
         cells = self.cells()

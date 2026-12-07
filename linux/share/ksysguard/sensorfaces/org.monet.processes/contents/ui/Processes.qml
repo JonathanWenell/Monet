@@ -19,6 +19,7 @@ Item {
     property var apps: ({})
 
     Component { id: headingDelegate; Performance.TableHeading {} }
+    Component { id: tableFocus; Performance.TableFocus {} }
 
     function find(item, depth) {
         if (!item || depth > 6) return null
@@ -40,6 +41,7 @@ Item {
         if (header) header.delegate = headingDelegate
         chooser = chooserComponent.createObject(processes, {kde: found.delegate})
         found.delegate = chooser
+        tableFocus.createObject(found.view, {view: found.view})
         return true
     }
     // Names for the apps KDE couldn't name (a Steam game started before Monet made its entry).

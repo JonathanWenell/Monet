@@ -88,75 +88,76 @@ Rectangle {
         Kirigami.Separator { Layout.fillWidth: true }
 
         // The row itself.
-        Item {
+        Button {
             id: row
             Layout.fillWidth: true
             implicitHeight: Math.max(Kirigami.Units.iconSizes.smallMedium, label.implicitHeight) + Kirigami.Units.smallSpacing * 2
-            activeFocusOnTab: true
+            padding: 0
+            focusPolicy: Qt.StrongFocus
+            // A real control keeps the window's background-drag surface from
+            // intercepting this row and gives mouse presses keyboard focus.
+            onClicked: pinned.expanded = !pinned.expanded
 
-            Repeater {
-                model: pinned.cells
-                Label {
-                    required property var modelData
-                    visible: !pinned.nameCell || modelData.attribute !== pinned.nameCell.attribute
-                    x: modelData.x + Kirigami.Units.smallSpacing
-                    width: Math.max(0, modelData.width - Kirigami.Units.smallSpacing * 2)
+            contentItem: Item {
+                Repeater {
+                    model: pinned.cells
+                    Label {
+                        required property var modelData
+                        visible: !pinned.nameCell || modelData.attribute !== pinned.nameCell.attribute
+                        x: modelData.x + Kirigami.Units.smallSpacing
+                        width: Math.max(0, modelData.width - Kirigami.Units.smallSpacing * 2)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: pinned.text(modelData.attribute, pinned.values[modelData.attribute])
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
+                }
+                RowLayout {
+                    id: label
+                    x: (pinned.nameCell ? pinned.nameCell.x : 0) + Kirigami.Units.largeSpacing
+                    width: Math.max(0, (pinned.nameCell ? pinned.nameCell.width : pinned.width) - Kirigami.Units.largeSpacing)
                     anchors.verticalCenter: parent.verticalCenter
-                    text: pinned.text(modelData.attribute, pinned.values[modelData.attribute])
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                }
-            }
-            RowLayout {
-                id: label
-                x: (pinned.nameCell ? pinned.nameCell.x : 0) + Kirigami.Units.largeSpacing
-                width: Math.max(0, (pinned.nameCell ? pinned.nameCell.width : pinned.width) - Kirigami.Units.largeSpacing)
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Kirigami.Units.smallSpacing
-                Kirigami.Icon {
-                    Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
-                    Layout.preferredHeight: Layout.preferredWidth
-                    source: pinned.icon
-                    animated: false
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-                    Label {
-                        objectName: "pinnedTitle"
-                        Layout.fillWidth: true
-                        text: pinned.title
-                        elide: Text.ElideRight
+                    spacing: Kirigami.Units.smallSpacing
+                    Kirigami.Icon {
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                        Layout.preferredHeight: Layout.preferredWidth
+                        source: pinned.icon
+                        animated: false
                     }
-                    Label {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        text: pinned.subtitle
-                        elide: Text.ElideRight
-                        font: Kirigami.Theme.smallFont
-                        color: Kirigami.Theme.disabledTextColor
+                        spacing: 0
+                        Label {
+                            objectName: "pinnedTitle"
+                            Layout.fillWidth: true
+                            text: pinned.title
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: pinned.subtitle
+                            elide: Text.ElideRight
+                            font: Kirigami.Theme.smallFont
+                            color: Kirigami.Theme.disabledTextColor
+                        }
+                    }
+                    Kirigami.Icon {
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                        Layout.preferredHeight: Layout.preferredWidth
+                        source: pinned.expanded ? "arrow-up" : "arrow-down"
+                        animated: false
                     }
                 }
-                Kirigami.Icon {
-                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                    Layout.preferredHeight: Layout.preferredWidth
-                    source: pinned.expanded ? "arrow-up" : "arrow-down"
-                    animated: false
-                }
             }
-            HoverHandler { id: hover }
-            Rectangle {
-                anchors.fill: parent
-                z: -1
-                color: hover.hovered || row.activeFocus ? Qt.alpha(Kirigami.Theme.highlightColor, 0.12) : "transparent"
+            background: Rectangle {
+                color: row.hovered || row.activeFocus ? Qt.alpha(Kirigami.Theme.highlightColor, 0.12) : "transparent"
                 border.color: row.activeFocus ? Kirigami.Theme.highlightColor : "transparent"
                 border.width: row.activeFocus ? 2 : 0
             }
-            TapHandler { onTapped: pinned.expanded = !pinned.expanded }
             Accessible.role: Accessible.Button
             Accessible.name: pinned.expanded ? i18nd("monet", "Hide what's in %1", pinned.title) : i18nd("monet", "Show what's in %1", pinned.title)
             Accessible.description: pinned.description
             Accessible.onPressAction: pinned.expanded = !pinned.expanded
-            Keys.onSpacePressed: pinned.expanded = !pinned.expanded
             Keys.onReturnPressed: pinned.expanded = !pinned.expanded
             Keys.onEnterPressed: pinned.expanded = !pinned.expanded
         }
