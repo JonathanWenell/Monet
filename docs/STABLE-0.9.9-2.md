@@ -1,32 +1,66 @@
 # 0.9.9-2 stable readiness
 
-## Regular release preparation
+## Published regular release — 8 December 2026
 
-A complete public 0.9.9-2 release is being prepared with all accumulated updates.
-Its new image must repeat the automated release gates and installed update and
-rollback checks. The regular release retains Monet's preview compatibility scope;
+[Monet 0.9.9-2](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2) is available as the regular full release, including
+all accumulated beta changes and the newer Spotify scrolling/artwork and Task
+Manager memory explanations. Both normal update channels now identify the exact
+qualified images. This release retains Monet's **preview compatibility scope**;
 physical-hardware coverage and a successful current Windows roundtrip remain
-unqualified and are disclosed in its download notes. Publishing a regular release
-does not turn these outstanding compatibility checks into passing results.
+unqualified, as disclosed on the download page.
 
-## Beta.11 readiness record
+Source: `1609ad57c00f84cde010d70aebfdc1ac08eadc85`.
+[Candidate qualification](https://github.com/JonathanWenell/Monet/actions/runs/47923564892)
+and [regular release build](https://github.com/JonathanWenell/Monet/actions/runs/47951240844) passed. Each desktop suite ran
+3,355 checks with 19 expected environment/opt-in skips and no failed
+modules. Nine isolated recovery/device-service checks and the complete dependency
+audit passed. Both installers and the fresh Setup desktop walkthrough completed.
 
-Updated 7 December 2026. **The final candidate passed the documented software and VM checks;
-stable is not signed off yet.** Accessibility testing found and fixed Settings
+The local Secure Boot VM upgraded from the signed public 0.9.9-1 image, verified
+110 installed files, completed two boots, and rolled back to the exact baseline
+with files and migration fixtures preserved. Installed checks covered native
+Files/import dialogs, UI regressions, recovery failures, update retries, keyboard
+and Orca flows, doubled-font Settings, Task Manager's memory explanation and
+mouse/Tab navigation fixes, and the
+actual Bambu Studio AppImage's window controls and repeated Task Manager restores.
+Draft qualification used signature-enforced bootc after confirming that the
+normal updater refused an unpublished offer. After publication, the actual
+installed 0.9.9-1 updater offered and installed the regular release through its
+normal channel; the rebooted desktop passed source and preservation checks while
+retaining 0.9.9-1 for rollback. Secure Boot remained enabled and SELinux enforcing.
+
+All five public downloads were fetched anonymously and fully hashed against
+SHA256SUMS.txt. Both versioned and normal-channel image digests match the qualified
+images, and both signatures were verified again:
+
+| Graphics variant | Qualified and published digest |
+| --- | --- |
+| NVIDIA | `sha256:f7cbbf083cfdb1cf58a7867f50bc3fce144586b8c430ddf88dc7b71d15dce137` |
+| AMD / Intel | `sha256:8d390fb75d6e014a5c2798cf52a7495da0e951d0a8ca048fea5109802996bc16` |
+
+Local receipts and screenshots: `target/release0992-20261207/`.
+Public [qualification receipt](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/qualification.json)
+and [download, installer and update verification](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/release-verification.json)
+are attached to the full release.
+The earlier beta records below describe their own historical images.
+
+## Earlier beta.11 readiness record
+
+Updated 7 December 2026. **Beta.11 passed the documented software and VM checks;
+hardware compatibility sign-off remained open.** Accessibility testing found and fixed Settings
 switch states, Startup focus and app-menu Escape handling. All three fixes passed
 on the installed beta.11 image, with actual keyboard input and Orca. Physical
 hardware qualification and a current successful Windows roundtrip remain open.
-Beta.11 is now published for that testing;
-both stable channels and the latest stable release remain unchanged at 0.9.9-1.
+At that point beta.11 was published for that testing, while both stable channels
+and the latest stable release remained unchanged at 0.9.9-1.
 
-The later [artwork and memory-explanation fixes](RELEASE-0.9.9-2.md#unpublished-follow-up-artwork-and-memory-explanations)
-and [Spotify Home rendering changes](RELEASE-0.9.9-2.md#unpublished-follow-up-spotify-home-rendering)
-have local preview coverage only. Home still has measurable frame-time spikes.
-If included in stable, these changes also need a new
-candidate build and installed-image verification; beta.11's evidence does not
-qualify those newer source changes.
+The later [artwork and memory-explanation fixes](RELEASE-0.9.9-2.md#artwork-and-memory-explanations)
+and [Spotify Home rendering changes](RELEASE-0.9.9-2.md#spotify-home-rendering)
+initially had local preview coverage only. They are now included in the new
+qualification and published images recorded above. Home still has measurable
+frame-time spikes; the newer evidence does not imply zero stutter.
 
-## Final candidate
+## Earlier beta.11 candidate
 
 [Build 47736338337](https://github.com/JonathanWenell/Monet/actions/runs/47736338337)
 completed successfully for source `d2979aeb85db0d4be1e33693fdf62352395b180b`.
@@ -207,19 +241,19 @@ its receipt. Its tiny unsigned fixtures test transport and retry behavior;
 production signatures are qualified separately. No public image tags are changed
 by the fixture.
 
-## Remaining release gates
+## Open compatibility checks and publication status
 
 | Gate | State |
 | --- | --- |
-| Image containing all three accessibility fixes | Passed on installed beta.11; published for hardware testing |
-| Actual Windows roundtrip on beta.11 | Missing-loader recovery and cancellation passed in KVM; a successful Windows boot, Bridge launch and return remain unverified on this candidate |
+| Image containing all three accessibility fixes | Passed on the current installed release; earlier beta.11 results remain recorded above |
+| Actual Windows roundtrip | Missing-loader recovery and cancellation passed on beta.11 in KVM; a successful Windows boot, Bridge launch and return remain unverified on the current release |
 | Physical AMD/Intel and NVIDIA systems | Not qualified by the KVM guest |
 | Sleep/wake and Wi-Fi/Bluetooth reconnection | Requires actual laptop/radio hardware |
 | External displays, docks and mixed scaling | Requires the physical display combinations |
 | Battery drain and performance traces | Requires measured hardware workloads, on AC and battery |
 | Scanner feeders and duplex | Software/device-service tests exist; physical scanner compatibility remains open |
 | Broader assistive technology and third-party apps | Focused Orca flows passed; coverage is not comprehensive |
-| Stable promotion | Promote the exact newly qualified images, verify complete public downloads and both stable channels, then check the stable update offer |
+| Regular release publication | Passed for the exact newly qualified images, all public downloads and both normal channels; the actual stable updater offered and installed 0.9.9-2. Hardware compatibility gaps remain open. |
 
 The automatic beta-to-stable path compares the complete Git tree. Documentation
 commits can therefore prevent reuse of an earlier candidate. Do not silently
@@ -261,9 +295,10 @@ safe reserve. Removing six reproducible old OCI exports did not reclaim physical
 free space; their retained image IDs and recreation commands were recorded. No
 snapshots, qualified backing disks or local container images were removed. The
 historical successful 0.9.7 Windows trip is not a beta.11 result. A successful
-Monet → Windows → Monet trip with the current Bridge remains a release gate.
+Monet → Windows → Monet trip with the current Bridge remains an open compatibility
+qualification item, disclosed in the regular preview release.
 
-## Evidence and publication state
+## Earlier beta.11 evidence and publication state
 
 Local evidence is retained in separate directories:
 
@@ -282,7 +317,7 @@ Local evidence is retained in separate directories:
   firmware recovery, focused tests and skips, storage limitation, and host
   preservation evidence. No successful Windows boot is claimed.
 
-The final `target/stable0992-final/readiness.json` records completed software
+The beta.11 `target/stable0992-final/readiness.json` records completed software
 checks while explicitly leaving stable sign-off false. Its SHA-256 is
 `2db3024e9c351903a3a35bfc13807bd1abe1b47b75db700b678fb05b6da138b0`.
 It binds the source, image digests, build and individual evidence hashes.

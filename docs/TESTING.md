@@ -1,5 +1,13 @@
 # Testing Monet on real hardware
 
+## Full 0.9.9-2 release qualification
+
+The new exact-source images passed automated and installed-VM qualification,
+including the normal published 0.9.9-1 update path and protected rollback.
+All public download bytes and signed image channels were verified. See the
+[release record](RELEASE-0.9.9-2.md) for builds, digests and evidence scope.
+Physical-hardware and current Windows-roundtrip gaps remain explicitly open.
+
 ## Task Manager input corrections — 7 December 2026
 
 The installed regular-release candidate exposed the System memory explanation
@@ -14,14 +22,15 @@ Applications and Processes now forward Tab and Shift+Tab through the normal
 focus chain before native cell navigation handles them. Arrow-key row selection
 remains covered. The disposable VM preview reaches Other open apps and System
 from Search using only Tab, and the System explanation expands by mouse and
-keyboard and wraps at two window widths. This preview is not installed-image
-qualification; the final build must pass the same checks without local overrides.
+keyboard and wraps at two window widths. The initial preview was followed by
+the same checks on the final installed image without local overrides, as recorded
+in the release qualification.
 
 ## Local Spotify Home scroll geometry — 7 December 2026
 
-The newer unpublished Home fix keeps real shelf layout and hides only offscreen
-painting. Its intrinsic height rule stays constant on both sides of the visibility
-boundary; the native recommendation grid previously restored `auto 260px` on
+The Home fix included in the regular 0.9.9-2 release keeps real shelf layout and
+hides only offscreen painting. Its intrinsic height rule stays constant on both
+sides of the visibility boundary; the native recommendation grid previously restored `auto 260px` on
 reveal, causing another expensive layout. Other routes retain their existing
 deferral. Native feed loading, controls and focused shelves remain intact.
 
@@ -91,12 +100,13 @@ The applied CSS has SHA-256
 its account-local manifest records the override separately from the launcher's
 base revision. A final normal launch preserved the tested CSS and JavaScript
 hashes, the same track and paused playback state; debugging port 9226 was closed.
-Published beta.11 and stable are unchanged. This source still needs a rebuilt
-image and qualification on other hardware before release sign-off.
+At the time of those local checks, published beta.11 and stable were unchanged.
+The changes are now included in the qualified regular images described above;
+qualification on other hardware remains open.
 
 ## Local Spotify Home follow-up — 7 December 2026
 
-Evidence for the unpublished rendering changes is in
+Evidence for the earlier local rendering checks is in
 `target/spotify-home-smooth-20261207/`. The actual Spotify 1.2.95.453 renderer used
 Intel Iris Xe hardware acceleration at a 1342 × 1132 CSS viewport and 1.90625
 device scale. Separate invalidation traces verify that compact-header changes
@@ -125,8 +135,9 @@ updated their placeholders. Actual carousel forward/back controls, PageDown,
 album/playlist navigation and a fully loaded artist page passed without JavaScript
 errors; Home screenshots were reviewed. An earlier Home run timed out during
 Music loading; the retry and final clean-renderer run passed. Debugging was then
-disabled and normal playback state preserved. These local checks do not qualify published
-beta.11 or replace testing the next installed image across hardware and scaling.
+disabled and normal playback state preserved. These local checks did not qualify
+beta.11. The later exact-source image qualification is recorded above; broader
+hardware and scaling checks remain open.
 
 A further local pass found that the adaptive monitor discarded every interaction
 shorter than its 900 ms observation window. Nearby short bursts now accumulate
@@ -164,14 +175,15 @@ monitor source and both prepared copies have SHA-256
 The account-local override preserves the launcher's base revision and records
 the new source hash separately; the next OS theme rebuild supersedes it.
 After the final normal restart, both asset hashes still matched, port 9226 was
-closed and the same paused track remained paused. Beta.11 and stable are unchanged.
+closed and the same paused track remained paused. Beta.11 and stable were
+unchanged at the time of this earlier local pass.
 
-## 0.9.9-2 beta.11 hardware testing — 7 December 2026
+## Earlier beta.11 hardware testing — 7 December 2026
 
-[Install beta.11](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.11)
-from Settings → Updates with **Show beta versions** enabled, or use its Setup ISO
-for a fresh installation. Stable remains 0.9.9-1. This is the exact qualified
-source `d2979aeb85db0d4be1e33693fdf62352395b180b`; beta.10 was never published.
+Beta.11 was offered through Settings → Updates and a Setup ISO while stable
+remained at 0.9.9-1. For current downloads, [install the regular release](INSTALL.md).
+This historical beta used the qualified source
+`d2979aeb85db0d4be1e33693fdf62352395b180b`; beta.10 was never published.
 
 Both signed images and installers passed CI. The AMD/Intel image passed the fresh
 Setup walkthrough, installation from 0.9.9-1, two boots and protected rollback with
@@ -186,11 +198,12 @@ loader. The actual firmware returned to beta.11; the installed recovery helper
 cleared the request, preserved its checkpoint and test data, and rejected the
 failed entry on retry. The focused switching/recovery suite passed 82 checks with
 one PowerShell skip. These are failure-path tests: Windows and Bridge were not
-booted. A successful beta.11 Monet → Windows → Monet roundtrip is still required;
-the available host storage (about 9 GiB free) cannot safely hold a new Windows
-guest and its media. See the readiness report for the fixture's precise scope.
+booted. A successful current Monet → Windows → Monet roundtrip remains
+unqualified. At the time of that beta.11 test, the available host storage
+(about 9 GiB free) could not safely hold a new Windows guest and its media.
+See the readiness report for the fixture's precise scope.
 
-Before stable sign-off, record these results on the actual hardware:
+To extend hardware compatibility coverage, record these results on the actual hardware:
 
 | Area | Record |
 | --- | --- |

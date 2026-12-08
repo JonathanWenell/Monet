@@ -27,7 +27,7 @@ Download **Make-USB-Stick.exe** on Windows, or write **Setup.iso** from Linux or
 - **Leave the app menu with Escape.** Escape from pinned apps, recent files or All apps follows the menu's navigation instead of inserting an invisible search character. Ordinary typing still starts a search.
 - **Exercise interrupted publication.** CI now tests real image-manifest transfers against a private registry, including a failure between the two update channels and a retry that leaves completed work intact.
 
-[Beta.11 is available for hardware testing](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.11). The accessibility fixes passed with actual keyboard and Orca checks; fresh installation, two candidate boots, recovery and rollback to 0.9.9-1 also passed. Both beta channels offer the qualified images, and the installed 0.9.9-1 updater confirms the offer. Stable remains unchanged at 0.9.9-1. Physical hardware and broader accessibility checks remain before stable sign-off. See the [stable-readiness record](docs/STABLE-0.9.9-2.md).
+[Beta.11 was published for hardware testing](https://github.com/JonathanWenell/Monet/tree/v0.9.9-2-beta.11). The accessibility fixes passed with actual keyboard and Orca checks; fresh installation, two candidate boots, recovery and rollback to 0.9.9-1 also passed. Both beta channels then offered those qualified images, and the installed 0.9.9-1 updater confirmed the offer. At beta.11 publication, stable remained at 0.9.9-1. The regular 0.9.9-2 release is now available with the preview compatibility scope stated above; physical hardware and broader accessibility checks remain open. See the [stable-readiness record](docs/STABLE-0.9.9-2.md).
 
 ### New in 0.9.9-2 beta.9 — published 6 December 2026
 
@@ -248,7 +248,7 @@ Scope: app permissions other than network access are review-only. Scanning is si
 See [the 0.9.9 qualification record](docs/RELEASE-0.9.9.md) for validation
 results and the remaining hardware-specific limitations.
 
-### Current release downloads (0.9.9)
+### Earlier release downloads (0.9.9)
 
 | File                               | What                                                                                                                                                   |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |

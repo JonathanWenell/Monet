@@ -1,25 +1,53 @@
 # Monet 0.9.9-2 release qualification
 
-## Regular release preparation
+## Published regular release — 8 December 2026
 
-The next regular 0.9.9-2 release includes the Spotify artwork, scrolling and
-adaptive-monitor changes, Task Manager memory explanations and all earlier beta
-updates described below. It requires a new exact-source build, installer tests
-and installed upgrade/rollback checks. The release notes disclose the remaining
-physical-hardware and successful Windows-roundtrip gaps; those are not recorded
-as passed. Earlier beta evidence remains historical evidence for its own images.
+[Monet 0.9.9-2](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2) is available as the regular full release, including
+all accumulated beta changes and the newer Spotify scrolling/artwork and Task
+Manager memory explanations. Both normal update channels now identify the exact
+qualified images. This release retains Monet's **preview compatibility scope**;
+physical-hardware coverage and a successful current Windows roundtrip remain
+unqualified, as disclosed on the download page.
 
-Installed testing of the first regular-release candidate caught two Task Manager
-input defects. The background-drag layer intercepted clicks on the System and
-Other process groups, and Tab remained inside the native read-only table. The
-groups now use standard buttons, and Tab/Shift+Tab leave the Applications and
-Processes tables while arrow keys continue selecting rows. These corrections
-require a replacement exact-source build and fresh installed checks.
+Source: `1609ad57c00f84cde010d70aebfdc1ac08eadc85`.
+[Candidate qualification](https://github.com/JonathanWenell/Monet/actions/runs/47923564892)
+and [regular release build](https://github.com/JonathanWenell/Monet/actions/runs/47951240844) passed. Each desktop suite ran
+3,355 checks with 19 expected environment/opt-in skips and no failed
+modules. Nine isolated recovery/device-service checks and the complete dependency
+audit passed. Both installers and the fresh Setup desktop walkthrough completed.
 
-## Published beta baseline
+The local Secure Boot VM upgraded from the signed public 0.9.9-1 image, verified
+110 installed files, completed two boots, and rolled back to the exact baseline
+with files and migration fixtures preserved. Installed checks covered native
+Files/import dialogs, UI regressions, recovery failures, update retries, keyboard
+and Orca flows, doubled-font Settings, Task Manager's memory explanation and
+mouse/Tab navigation fixes, and the
+actual Bambu Studio AppImage's window controls and repeated Task Manager restores.
+Draft qualification used signature-enforced bootc after confirming that the
+normal updater refused an unpublished offer. After publication, the actual
+installed 0.9.9-1 updater offered and installed the regular release through its
+normal channel; the rebooted desktop passed source and preservation checks while
+retaining 0.9.9-1 for rollback. Secure Boot remained enabled and SELinux enforcing.
 
-Updated 7 December 2026. The current published testing release is
-[0.9.9-2 beta.11](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2-beta.11),
+All five public downloads were fetched anonymously and fully hashed against
+SHA256SUMS.txt. Both versioned and normal-channel image digests match the qualified
+images, and both signatures were verified again:
+
+| Graphics variant | Qualified and published digest |
+| --- | --- |
+| NVIDIA | `sha256:f7cbbf083cfdb1cf58a7867f50bc3fce144586b8c430ddf88dc7b71d15dce137` |
+| AMD / Intel | `sha256:8d390fb75d6e014a5c2798cf52a7495da0e951d0a8ca048fea5109802996bc16` |
+
+Local receipts and screenshots: `target/release0992-20261207/`.
+Public [qualification receipt](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/qualification.json)
+and [download, installer and update verification](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/release-verification.json)
+are attached to the full release.
+The earlier beta records below describe their own historical images.
+
+## Earlier beta.11 baseline
+
+Updated 7 December 2026. The earlier published testing release was
+[0.9.9-2 beta.11](https://github.com/JonathanWenell/Monet/tree/v0.9.9-2-beta.11),
 from `d2979aeb85db0d4be1e33693fdf62352395b180b`.
 [Build 47736338337](https://github.com/JonathanWenell/Monet/actions/runs/47736338337)
 prepared both signed graphics variants and installers;
@@ -32,9 +60,9 @@ then offered beta.11 in a disposable guest, with no system update or installatio
 The release's immutable `qualification.json` has SHA-256
 `2856ef81f8307f784fabf71bfc8136bb41c1f0658f8dec20789582411f50420c`.
 
-## Unpublished follow-up: artwork and memory explanations
+## Artwork and memory explanations
 
-The working tree fixes mismatched Spotify artwork corners that exposed grey or
+The release fixes mismatched Spotify artwork corners that exposed grey or
 coloured placeholders around album covers, playlists and library pictures. Images
 now retain Spotify's matching image/container geometry, including circular artist
 photos. The installed Spotify client passed visual checks on Home, an album, a
@@ -53,10 +81,10 @@ VM or retained disk depended on it, removing that disposable disk recovered
 12.1 GiB of available RAM; the observed System row fell to about 4.4 GiB. This was
 test-artifact cleanup, not a change to memory accounting or a normal OS baseline.
 
-These source changes and local previews are **not included in published beta.11**.
-They need inclusion and verification in the next image before release sign-off.
+These changes were absent from beta.11. They are included and verified in the
+regular release described above.
 
-## Unpublished follow-up: Spotify Home rendering
+## Spotify Home rendering
 
 Home scrolling exposed two avoidable sources of style work. Compact headers now
 use a distinct attribute on the header itself: reusing the root scroll attribute
@@ -92,8 +120,9 @@ Normal hardware settings also recovered full effects during continued scrolling.
 These are local improvements,
 not a zero-stutter guarantee; see [test scope and results](TESTING.md#local-spotify-home-scroll-geometry--7-december-2026).
 
-This source change and account-local preview are not in published beta.11 and
-require a rebuilt candidate and installed-image checks before release sign-off.
+This change was absent from beta.11. Its exact source is included in the newly
+qualified regular images; the performance measurements above were made on the
+local PC before image publication.
 
 ## Beta.11: accessibility fixes and stable-readiness checks
 
