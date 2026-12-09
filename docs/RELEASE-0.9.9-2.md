@@ -1,11 +1,74 @@
 # Monet 0.9.9-2 release qualification
 
-## Published regular release — 8 December 2026
+## Refreshed full release — 9 December 2026
+
+The existing [Monet 0.9.9-2 full release](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2)
+has refreshed downloads and signed update images. The version and release page
+are unchanged. This refresh adds complete Spotify credits, remembered shuffle,
+and migration from Monet's former registry account for regular updates. It retains
+the previously disclosed preview compatibility scope.
+
+Spotify now reads all native credit groups, contributor roles and sources, with
+pagination and explicit retry on failure. Installed-client checks for “I'm Yours”
+verified Artist, Composition & Lyrics, Production & Engineering, and Performers,
+including five production/engineering contributors and eight performers. The
+light layout at 1100×950 and dark layout at 700×750 passed, with the source footer
+reachable and no underlying artist heading leaking through the view.
+
+Shuffle remembers the account's on/off choice across music contexts and restarts,
+while preserving a specifically selected track. Installed Spotify checks verified
+shuffle across two playlists. Isolated regressions additionally cover artists,
+albums, saved on/off preferences, explicit track selection and playback state that
+arrives after theme startup. The live artist/restart sequence was stopped when
+playback moved to a connected phone; that live scope remains unqualified.
+The final-source lyrics UI suite passed 92 checks.
+
+Source: `c0b2102f5f0e11615a343636b0224c813c05e755`.
+[Preparation build](https://github.com/JonathanWenell/Monet/actions/runs/48344685612)
+and [image publication](https://github.com/JonathanWenell/Monet/actions/runs/48384259005)
+passed. The Python desktop suite reported 3,363 cases: 3,344 executed and
+19 expected environment/opt-in skips.
+Required JavaScript checks also passed. There were no failed modules and zero
+dependency-audit vulnerabilities. Device-service tests,
+both installer builds and the fresh Setup desktop walkthrough passed. Installer
+screenshots were reviewed, including Files, Settings and lock/unlock.
+
+A disposable Secure Boot VM upgraded from the original public 0.9.9-2 image to
+the signed refresh, verified 114 installed files on two boots, and used the
+installed rollback helper to return to the exact original image. Repeating the
+rollback request selected the same deployment. Files and saved settings survived.
+Before publication, the original installed updater offered no OS update while
+the candidate was staged. After publication, it offered and installed the
+refreshed image through its normal channel despite the unchanged version. The
+rebooted desktop passed the same 114-file verification and preservation checks,
+with the original image retained for rollback. Secure Boot remained enabled and
+SELinux enforcing throughout; the host OS was not updated by these tests.
+
+All five public downloads were fetched anonymously and fully hashed against the
+new SHA256SUMS.txt. The public source archive contains the refreshed Spotify and
+updater code. Both versioned and normal update channels match the qualified
+digests, and both signatures were verified after publication:
+
+| Graphics variant | Qualified and published digest |
+| --- | --- |
+| NVIDIA | `sha256:37d36abe66fabba2a415c6831b2303f826ebba8595022c4cd0c3480e157b49ee` |
+| AMD / Intel | `sha256:72571c0178b2882f988f2a1ba5f7f7c6cd3ee04e5d5b4a922e65b5089ace61c8` |
+
+The previous source and images were preserved under archive tags ending in
+`before-1609ad57c00f`. Local evidence is retained in
+`target/release0992-refresh-20261209/`; the refreshed
+[qualification receipt](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/qualification.json)
+and [publication/update verification](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/release-verification.json)
+are attached to the existing full release. The records below describe earlier
+images and their historical test scopes.
+
+## Original full release — 8 December 2026
 
 [Monet 0.9.9-2](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2) is available as the regular full release, including
 all accumulated beta changes and the newer Spotify scrolling/artwork and Task
-Manager memory explanations. Both normal update channels now identify the exact
-qualified images. This release retains Monet's **preview compatibility scope**;
+Manager memory explanations. At that publication, both normal update channels
+identified the exact qualified images below. This release retains Monet's
+**preview compatibility scope**;
 physical-hardware coverage and a successful current Windows roundtrip remain
 unqualified, as disclosed on the download page.
 
@@ -39,9 +102,8 @@ images, and both signatures were verified again:
 | AMD / Intel | `sha256:8d390fb75d6e014a5c2798cf52a7495da0e951d0a8ca048fea5109802996bc16` |
 
 Local receipts and screenshots: `target/release0992-20261207/`.
-Public [qualification receipt](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/qualification.json)
-and [download, installer and update verification](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/release-verification.json)
-are attached to the full release.
+The original qualification and publication receipts remain in that local evidence
+folder. The public attachments now describe the 9 December refresh above.
 The earlier beta records below describe their own historical images.
 
 ## Earlier beta.11 baseline

@@ -1,11 +1,27 @@
 # 0.9.9-2 stable readiness
 
-## Published regular release — 8 December 2026
+## Refreshed full release — 9 December 2026
+
+The existing 0.9.9-2 release now includes complete Spotify credits, remembered
+shuffle and the registry-address migration fix. The refreshed source is
+`c0b2102f5f0e11615a343636b0224c813c05e755`.
+Both signed images and all five downloads were verified;
+the desktop suite, fresh installer walkthrough, same-version VM upgrade and
+rollback, and the original installed updater's normal-channel update passed.
+See the [refresh qualification record](RELEASE-0.9.9-2.md#refreshed-full-release--9-december-2026)
+for the exact digests, evidence and limits.
+
+This publication retains Monet's preview compatibility scope. It does not close
+the physical-hardware or Windows-roundtrip qualification gaps listed below.
+The following records describe the earlier images and their test coverage.
+
+## Original full release — 8 December 2026
 
 [Monet 0.9.9-2](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2) is available as the regular full release, including
 all accumulated beta changes and the newer Spotify scrolling/artwork and Task
-Manager memory explanations. Both normal update channels now identify the exact
-qualified images. This release retains Monet's **preview compatibility scope**;
+Manager memory explanations. At that publication, both normal update channels
+identified the exact qualified images below. This release retains Monet's
+**preview compatibility scope**;
 physical-hardware coverage and a successful current Windows roundtrip remain
 unqualified, as disclosed on the download page.
 
@@ -39,9 +55,8 @@ images, and both signatures were verified again:
 | AMD / Intel | `sha256:8d390fb75d6e014a5c2798cf52a7495da0e951d0a8ca048fea5109802996bc16` |
 
 Local receipts and screenshots: `target/release0992-20261207/`.
-Public [qualification receipt](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/qualification.json)
-and [download, installer and update verification](https://github.com/JonathanWenell/Monet/releases/download/v0.9.9-2/release-verification.json)
-are attached to the full release.
+The original qualification and publication receipts remain in that local evidence
+folder. The public attachments now describe the 9 December refresh above.
 The earlier beta records below describe their own historical images.
 
 ## Earlier beta.11 readiness record
