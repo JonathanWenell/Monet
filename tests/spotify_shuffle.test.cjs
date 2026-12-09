@@ -34,6 +34,7 @@ function setup(initial, saved = new Map()) {
     });
     vm.runInContext(code + ';attachFreshShuffle()', ctx);
     return {
+        state(value) { initial = value; },
         play(uri, options = {}) { action({data: {action: 'play', context: {uri}, options}}); return options; },
         choose(mode, contextURI = 'spotify:playlist:first') { remembered({data: {shuffleMode: mode, contextURI}}); },
         cleanup() { cleanup(); assert.equal(action, null); assert.equal(remembered, null); }
@@ -53,6 +54,13 @@ test('shuffle follows the latest user choice across playlists, artists, albums a
     assert.equal(restarted.play('spotify:playlist:old', {shuffle: true}).shuffle, false);
     restarted.cleanup();
     assert.equal(setup(true, saved).play('spotify:album:new', {shuffle: true}).shuffle, false);
+});
+test('first-run playback state can arrive after the theme attaches', () => {
+    const saved = new Map(), fixture = setup(undefined, saved);
+    fixture.state(true);
+    assert.equal(fixture.play('spotify:playlist:first', {shuffle: false}).shuffle, true);
+    fixture.cleanup();
+    assert.equal(setup(false, saved).play('spotify:artist:next', {shuffle: false}).shuffle, true);
 });
 test('explicit tracks stay selected, podcasts stay untouched, and Smart Shuffle retains its native mode', () => {
     const fixture = setup(true);

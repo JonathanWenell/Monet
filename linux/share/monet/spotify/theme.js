@@ -210,6 +210,8 @@
             // Native context playback restores that playlist's old shuffle flag.
             // Carry the latest user choice instead; retain explicit track offsets,
             // native restrictions, and any supported Smart Shuffle configuration.
+            // Playback state can arrive after this listener attaches on first run.
+            if (typeof preferred !== 'boolean') preferred = player.getState?.()?.shuffle;
             if (typeof preferred === 'boolean') {
                 options.shuffle = preferred;
                 if (!preferred && options.modes?.context_enhancement)
