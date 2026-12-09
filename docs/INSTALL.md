@@ -383,6 +383,52 @@ beta's release page and drop it onto Make-USB-Stick.exe. A PC installed from
 it stays on that beta in the same way. Monet Bridge in Windows keeps updating
 from releases only.
 
+### Updates fail with 403 at the former repository address
+
+An older Monet installation can still follow `ghcr.io/happyhamster135/monet`
+or `ghcr.io/happyhamster135/monet-amd`. Those registry addresses stopped
+working after the account rename. A bearer-token `403 Forbidden` mentioning
+one of them needs a one-time update-source repair; retrying the same address
+will not fix it. The current public repositories are under `jonathanwenell`.
+
+Monet 0.9.9 configured signature trust for the former addresses only. Carry
+its **existing installed signing key** over to the new addresses before
+switching. The signing key did not change. Download and extract the
+[0.9.9-2 source ZIP](https://github.com/JonathanWenell/Monet/archive/refs/tags/v0.9.9-2.zip),
+then open a terminal in the extracted `Monet-0.9.9-2` folder and run:
+
+```sh
+sudo python3 image/install-update-trust.py /etc/containers/keys/monet-update.pub
+sudo bootc status
+```
+
+Only continue when the first command succeeds. If the current image is
+`ghcr.io/happyhamster135/monet:latest`, use:
+
+```sh
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/jonathanwenell/monet:latest
+```
+
+If the current image is `ghcr.io/happyhamster135/monet-amd:latest`, use:
+
+```sh
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/jonathanwenell/monet-amd:latest
+```
+
+Keep the same variant. For an intentionally pinned version or a beta, preserve
+its tag instead of changing it to `latest`. Save your work and restart only
+after the switch succeeds. This stages a signed system update, retains the
+previous deployment for rollback, and does not reinstall or erase personal
+files. After restarting, normal updates follow the new address. If signature
+verification fails, keep the error and do not disable verification.
+
+Older installed updaters cannot obtain this repair through an address that
+already returns 403. The one-time steps above work with the published 0.9.9-2
+source. The refreshed 0.9.9-2 build also recognizes the former address during
+regular update checks and preserves the image variant, selected tag and
+signature verification when switching to the new address. An older installation
+still needs the one-time repair above to obtain that build.
+
 ### First signed update from 0.9.7
 
 Monet 0.9.8 Setup and the Fedora fallback configure signature verification for

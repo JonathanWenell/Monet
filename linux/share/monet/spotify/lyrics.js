@@ -119,6 +119,46 @@
             && !url.username && !url.password && (!url.port || url.port === '443') ? url.href : ''; } catch { return ''; }
     };
 
+    const creditsQuery = {name: 'queryTrackCreditsModal', operation: 'query',
+        sha256Hash: 'e2ca40d46cf1fde36562261ccec754f23fb31b561877252e9fe0d6834aabb84b', value: null};
+    function normalizeCredits(contributors, sources) {
+        const groups = new Map();
+        for (const person of contributors) {
+            if (typeof person?.name !== 'string' || !person.name.trim()) continue;
+            const title = person.roleGroup?.name || 'Other credits';
+            if (!groups.has(title)) groups.set(title, new Map());
+            const people = groups.get(title), key = (person.uri || '') + '\0' + person.name;
+            if (!people.has(key)) people.set(key, {name: person.name, uri: person.uri, subroles: []});
+            const roles = people.get(key).subroles;
+            if (typeof person.role === 'string' && person.role && !roles.includes(person.role)) roles.push(person.role);
+        }
+        return {groups: [...groups].map(([title, people]) => ({title, people: [...people.values()]})),
+            sources: [...new Set(sources.filter(name => typeof name === 'string' && name.trim()))]};
+    }
+    async function readCredits(platform, uri, signal) {
+        const load = platform?.getGraphQLLoader?.();
+        if (typeof load !== 'function') throw Error('Credits service is not ready.');
+        const contributors = [], sources = [], seenPages = new Set(), limit = 100;
+        // Use the same complete contributor feed as Spotify's credits dialog.
+        // The old experimental endpoint omits engineering and performer roles.
+        for (let offset = 0; offset < 10000; offset += limit) {
+            signal?.throwIfAborted();
+            const result = await load(creditsQuery, {trackUri: uri, contributorsLimit: limit, contributorsOffset: offset});
+            signal?.throwIfAborted();
+            const track = result?.data?.trackUnion;
+            if (result?.errors?.length || track?.__typename !== 'Track') throw Error('Credits could not be loaded.');
+            const page = track.creditsTrait?.contributors?.items;
+            if (track.creditsTrait == null && offset === 0) return normalizeCredits([], []);
+            if (!Array.isArray(page)) throw Error('Credits could not be read.');
+            const fingerprint = JSON.stringify(page);
+            if (page.length && seenPages.has(fingerprint)) throw Error('The remaining credits could not be loaded.');
+            seenPages.add(fingerprint);
+            contributors.push(...page);
+            sources.push(...(track.creditsTrait.sources?.items || []).map(source => source?.name));
+            if (page.length < limit) return normalizeCredits(contributors, sources);
+        }
+        throw Error('The remaining credits could not be loaded.');
+    }
     function create(adapter) {
         let prefs; try { prefs = preferences(JSON.parse(localStorage.getItem(PREFS))); } catch { prefs = preferences(); }
         const views = new Set(), cache = new Map();
@@ -536,23 +576,24 @@
             const uri = current?.uri, id = uri?.match(/^spotify:track:([a-zA-Z0-9]+)$/)?.[1];
             if (!id) return;
             if (view.tab === 'credits' && view.creditsLoaded !== uri) {
+                const request = {}; view.creditsRequest = request;
                 view.creditsLoaded = uri; view.extra.replaceChildren(el('p', 'monet-lyrics-muted', 'Loading track credits…'));
                 try {
-                    const body = await nativeRequest('https://spclient.wg.spotify.com/track-credits-view',
-                        '/v0/experimental/' + id + '/credits', '/v0/experimental/{trackId}/credits', controller.signal);
-                    if (!views.has(view) || current?.uri !== uri || view.tab !== 'credits') { view.creditsLoaded = null; return; }
+                    const credits = await readCredits(adapter.platform(), uri, controller.signal);
+                    if (!views.has(view) || current?.uri !== uri || view.tab !== 'credits' || view.creditsRequest !== request) return;
                     view.extra.replaceChildren();
-                    for (const group of body.roleCredits || []) {
-                        const section = el('section', 'monet-lyrics-credit-group'); section.append(el('h3', '', group.roleTitle));
-                        for (const person of group.artists || []) {
+                    for (const group of credits.groups) {
+                        const section = el('section', 'monet-lyrics-credit-group'); section.append(el('h3', '', group.title));
+                        for (const person of group.people) {
                             const row = el('div', 'monet-lyrics-credit-person'); row.append(link(person.uri, person.name));
                             row.append(el('small', '', (person.subroles || []).join(' · '))); section.append(row);
                         }
                         view.extra.append(section);
                     }
-                    view.extra.append(el('p', 'monet-lyrics-muted', body.sourceNames?.length ? 'Source: ' + body.sourceNames.join(', ') : 'No additional credits supplied.'));
+                    if (credits.sources.length) view.extra.append(el('p', 'monet-lyrics-muted', 'Source: ' + credits.sources.join(', ')));
+                    else if (!credits.groups.length) view.extra.append(el('p', 'monet-lyrics-muted', 'No credits supplied for this song.'));
                 } catch {
-                    if (views.has(view) && current?.uri === uri && view.tab === 'credits') {
+                    if (views.has(view) && current?.uri === uri && view.tab === 'credits' && view.creditsRequest === request) {
                         view.creditsLoaded = null;
                         view.extra.replaceChildren(el('p', 'monet-lyrics-muted', 'Credits could not be loaded.'), button('Try again', null, () => extras(view)));
                     }
@@ -938,5 +979,5 @@
         document.addEventListener('visibilitychange', update);
         return {sync, read: readLyrics};
     }
-    window.MonetLyrics = Object.freeze({create, normalize, activeIndex, position, preferences, popupLimits, fitPopupSize, resizePopup, matchingReferents});
+    window.MonetLyrics = Object.freeze({create, normalize, readCredits, normalizeCredits, activeIndex, position, preferences, popupLimits, fitPopupSize, resizePopup, matchingReferents});
 })();

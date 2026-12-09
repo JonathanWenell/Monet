@@ -4,6 +4,9 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 
 ### New in 0.9.9-2: A more reliable everyday desktop
 
+- **Complete Spotify song credits.** Song details use Spotify's full contributor feed, including composition, engineering, production and performer roles. Multiple roles stay grouped under the credited person, and long credit lists load beyond the first page.
+- **Keep shuffle when changing music.** The latest shuffle choice carries across playlists, artists and albums and survives restarting Spotify. Picking a specific song still starts that song. Background artist headings stay hidden while the full song-details view is open.
+- **Repair older update addresses.** Regular updates recognize Monet's former registry account while retaining the image variant, tag and signature checks. PCs already stuck on the retired address need the [one-time repair](https://github.com/JonathanWenell/Monet/blob/main/docs/INSTALL.md#updates-fail-with-403-at-the-former-repository-address).
 - **Smoother Spotify Home scrolling.** Offscreen rows keep their real layout, avoiding repeated whole-page recalculations. Local before/after tests show fewer long frames and dropped frames. Full visual effects remain available on capable hardware. Initial content loading can still hitch.
 - **Clean artwork corners.** Album covers, playlists and library pictures keep Spotify's matching image and container corners, removing the grey rim. Artist pictures retain their circular shape.
 - **A clearer Task Manager.** Startup shows app icons, statuses, counts and filters. Applications includes terminal-launched apps, AppImages and minimized windows. Keyboard navigation keeps focused actions visible, and the System row explains memory outside app processes, including kernel memory and temporary files in RAM.

@@ -309,6 +309,43 @@ class Registry(unittest.TestCase):
 
 
 class PullPolicy(unittest.TestCase):
+    def test_namespace_repair_reuses_the_installed_key_and_preserves_other_policies(self):
+        install = runpy.run_path(str(ROOT / "image/install-update-trust.py"))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            containers = root / "etc/containers"
+            key = containers / "keys/monet-update.pub"
+            key.parent.mkdir(parents=True)
+            key.write_bytes((ROOT / "image/monet-update.pub").read_bytes())
+            original_key = key.read_bytes()
+            old_policy = {
+                "default": [{"type": "reject"}],
+                "transports": {"docker": {
+                    "example.org/private": [{"type": "reject"}],
+                    "ghcr.io/happyhamster135/monet": [{"type": "sigstoreSigned",
+                        "keyPath": "/etc/containers/keys/monet-update.pub",
+                        "signedIdentity": {"type": "matchRepository"}}],
+                }},
+            }
+            policy_path = containers / "policy.json"
+            policy_path.write_text(json.dumps(old_policy))
+            install["install"](root, key)
+            result = json.loads(policy_path.read_text())
+            self.assertEqual(key.read_bytes(), original_key)
+            self.assertEqual(result["default"], old_policy["default"])
+            docker = result["transports"]["docker"]
+            for name, rules in old_policy["transports"]["docker"].items():
+                self.assertEqual(docker[name], rules)
+            for name in (NVIDIA, AMD):
+                self.assertEqual(docker[name], old_policy["transports"]["docker"]["ghcr.io/happyhamster135/monet"])
+                self.assertIn(f"  {name}:\n    use-sigstore-attachments: true\n",
+                              (containers / "registries.d/monet.yaml").read_text())
+            # Retrying the repair leaves the same trust configuration and key.
+            before = policy_path.read_bytes()
+            install["install"](root, key)
+            self.assertEqual(policy_path.read_bytes(), before)
+            self.assertEqual(key.read_bytes(), original_key)
+
     def test_installed_pcs_trust_every_tag_of_monets_two_repositories(self):
         """The policy is per repository, with any tag: a beta's own tag, :beta, and :latest after
         a promotion are all checked against the same key."""
@@ -368,6 +405,21 @@ class Workflows(unittest.TestCase):
         self.build_text, self.build = workflow("build.yml")
         self.image_text, self.image = workflow("image.yml")
 
+    def test_same_version_refresh_stages_all_downloads_without_publication(self):
+        self.assertIn("prepare_refresh:", self.build_text)
+        self.assertIn("inputs.prepare_refresh", self.build["os"]["if"])
+        prepared = self.build["refresh-prepared"]
+        self.assertEqual(prepared["if"], "inputs.prepare_refresh")
+        for job in ("test", "desktop", "check", "linux", "windows", "os"):
+            self.assertIn(job, prepared["needs"])
+        script = "\n".join(step.get("run", "") for step in prepared["steps"])
+        for suffix in ("Setup.iso", "Installer.iso", "Make-USB-Stick.exe", "Linux.tar.gz", "Windows.zip"):
+            self.assertIn(suffix, script)
+        self.assertIn("published=False", script)
+        self.assertNotIn("release-images.py rolling", script)
+        self.assertNotIn("gh release edit", script)
+        self.assertEqual(self.build["release"]["if"], "needs.check.outputs.new == 'true'")
+
     def test_full_release_requires_nonempty_downloads_before_publishing(self):
         steps = self.build['release']['steps']
         check = next(step for step in steps if step.get('name') == 'Require every full release download')
@@ -405,14 +457,14 @@ class Workflows(unittest.TestCase):
         self.assertEqual(jobs["beta"]["needs"], "[test, desktop]")
         self.assertEqual(jobs["beta-os"]["with"], {"beta": "${{ needs.beta.outputs.tag }}"})
         self.assertEqual(jobs["beta-release"]["needs"], "[beta, linux, windows, beta-os]")
-        # The release path is the default branch's, as before; it only learns which beta to promote.
+        # A refresh can prepare from a branch, but only a new version uses automatic publication.
         self.assertEqual(jobs["check"]["if"],
-                         "github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && !inputs.prepare_beta")
+                         "github.event_name != 'pull_request' && (github.ref_name == github.event.repository.default_branch || inputs.prepare_refresh) && !inputs.prepare_beta")
         self.assertEqual(jobs["os"]["with"], {"promote": "${{ needs.check.outputs.promote }}"})
-        self.assertEqual(jobs["os"]["if"], "needs.check.outputs.new == 'true'")
+        self.assertEqual(jobs["os"]["if"], "needs.check.outputs.new == 'true' || inputs.prepare_refresh")
         self.assertEqual(jobs["release"]["if"], "needs.check.outputs.new == 'true'")
         self.assertEqual([step.get("if") for step in jobs["check"]["steps"]],
-                         [None, None, "steps.version.outputs.new == 'true'"])
+                         [None, None, "inputs.prepare_refresh", "steps.version.outputs.new == 'true'"])
         release = "\n".join(step.get("run", "") for step in jobs["release"]["steps"])
         self.assertIn('release-images.py downloads "$VERSION" "$GITHUB_SHA" dist this-release.md', release)
         beta_release = "\n".join(step.get("run", "") for step in jobs["beta-release"]["steps"])

@@ -1178,13 +1178,6 @@ fn followed_image() -> Option<beta::Image> {
     beta::next_image(&serde_json::from_slice(&out.stdout).ok()?)
 }
 
-/// The beta this PC is on (or starts at the next restart), if it's one of Monet's.
-fn followed_beta() -> Option<(beta::Image, beta::Beta)> {
-    let image = followed_image()?;
-    let beta = image.beta()?;
-    Some((image, beta))
-}
-
 /// What the registry says of an image; None when it has no such image.
 fn inspect(image: &str, tags: bool) -> Res<Option<beta::Inspected>> {
     let mut command = Command::new("skopeo");
@@ -1215,6 +1208,20 @@ fn release_after_beta(image: &beta::Image, on: &beta::Beta) -> Res<Option<beta::
         return Ok(None);
     };
     Ok(beta::leaves_beta(on, &latest, went_back_digest().as_deref()).then_some(latest))
+}
+
+/// A registry account rename must also work for regular updates. Keep the image
+/// variant and tag, and never retry an image that failed to boot or downgrade.
+/// Checking only reads metadata; installation still uses the signed switch.
+fn release_at_new_address(image: &beta::Image) -> Res<Option<beta::Inspected>> {
+    let found = inspect(&format!("{}:{}", image.update_repository(), image.tag), false)?
+        .ok_or("Monet's new update address doesn't have this release yet. Try again later.")?;
+    let version = found.version.as_deref().and_then(beta::release_order)
+        .ok_or("Monet's new update address returned an unrecognized release version.")?;
+    let current = image.version.as_deref().and_then(beta::release_order)
+        .or_else(|| beta::release_order(monet_core::VERSION))
+        .ok_or("The installed Monet version couldn't be read.")?;
+    Ok((version >= current && went_back_digest().as_deref() != Some(found.digest.as_str())).then_some(found))
 }
 
 /// The newest beta that's fully out (`:beta` points at it) and newer than `image`.
@@ -1274,10 +1281,17 @@ fn helper_install_beta(wanted: Option<&str>) -> Res<()> {
 }
 
 fn check_for_updates() -> Res<UpdateCheck> {
-    let (system, version) = if let Some((image, on)) = followed_beta() {
+    let image = followed_image();
+    let on = image.as_ref().and_then(|image| image.beta().map(|on| (image, on)));
+    let (system, version) = if let Some((image, on)) = on {
         // On a beta: only the release of its version, or a newer one, is an update.
-        match release_after_beta(&image, &on)? {
+        match release_after_beta(image, &on)? {
             Some(latest) => (true, latest.version),
+            None => (false, None),
+        }
+    } else if let Some(image) = image.as_ref().filter(|image| image.repository != image.update_repository()) {
+        match release_at_new_address(image)? {
+            Some(found) => (true, found.version),
             None => (false, None),
         }
     } else if has("bootc") {
@@ -1419,16 +1433,22 @@ fn helper_update(check: bool, json: bool, beta: bool) -> Res<()> {
     require_update_selection()?;
     progress("Downloading the newest Monet…");
     let bootc = has("bootc");
-    let output = match followed_beta() {
+    let image = followed_image();
+    let on = image.as_ref().and_then(|image| image.beta().map(|on| (image, on)));
+    let output = if let Some((image, on)) = on {
         // On a beta: its release (or a newer one) once that's out. Until then the beta
         // stays, and only Install beta brings another.
-        Some((image, on)) => release_after_beta(&image, &on)?
-            .map(|_| switch_command(bootc, &format!("{}:latest", image.update_repository())).output()),
-        None => Some(if bootc {
+        release_after_beta(image, &on)?
+            .map(|_| switch_command(bootc, &format!("{}:latest", image.update_repository())).output())
+    } else if let Some(image) = image.as_ref().filter(|image| image.repository != image.update_repository()) {
+        release_at_new_address(image)?
+            .map(|_| switch_command(bootc, &format!("{}:{}", image.update_repository(), image.tag)).output())
+    } else {
+        Some(if bootc {
             Command::new("bootc").arg("upgrade").env("LC_ALL", "C").output()
         } else {
             Command::new("rpm-ostree").arg("upgrade").env("LC_ALL", "C").output()
-        }),
+        })
     };
     if let Some(output) = output {
         let output = output.map_err(|e| e.to_string())?;

@@ -1159,7 +1159,8 @@ html[data-monet-spotify] .monet-credits-toggle:hover { background: var(--monet-h
 /* Lyrics use their own contained scroller. Native routing and the player stay
    live; the covered native lyrics DOM is not moved or reconstructed. */
 html[data-monet-spotify] [data-monet-lyrics-host] { position: relative; }
-html[data-monet-spotify] [data-monet-lyrics-host] > .main-view-container { visibility: hidden !important; pointer-events: none; }
+html[data-monet-spotify] [data-monet-lyrics-host] > .main-view-container,
+html[data-monet-spotify] [data-monet-lyrics-host] > .main-view-container * { visibility: hidden !important; pointer-events: none; }
 html[data-monet-spotify] .monet-lyrics-view {
     --lyrics-size: 28px;
     color: var(--monet-ink);

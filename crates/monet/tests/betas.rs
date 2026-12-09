@@ -124,6 +124,96 @@ exit 0
 }
 
 #[test]
+fn regular_updates_migrate_both_former_repositories_with_signatures_and_keep_the_tag() {
+    let Some(fixture) = Fixture::new() else { return };
+    for suffix in ["", "-amd"] {
+        for tag in ["latest", "0.9.9"] {
+            let repository = format!("{REPOSITORY}{suffix}");
+            fixture.on(tag, "0.9.9");
+            let status_path = fixture.0.join("status.json");
+            let status = fs::read_to_string(&status_path).unwrap()
+                .replace(REPOSITORY, &repository.replace("jonathanwenell", "happyhamster135"));
+            fs::write(status_path, status).unwrap();
+            fixture.publish(tag, &digest('a'), "0.9.9", &[tag]);
+            fixture.script("skopeo", &format!(r#"
+printf 'skopeo %s\n' "$*" >> "$FIXTURE_LOG"
+for last; do :; done
+[ "$last" = 'docker://{repository}:{tag}' ] || exit 91
+exec cat "$FIXTURE_DIR/registry/{tag}"
+"#));
+            let found = fixture.check(false);
+            assert_eq!(found["system"], true, "Moving the same version still repairs its update source");
+            assert_eq!(found["version"], "0.9.9");
+            assert!(!fixture.log().contains("bootc "), "A check must not stage or change the source");
+            let out = fixture.run(&[]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(fixture.log().contains(&format!("bootc switch --enforce-container-sigpolicy {repository}:{tag}\n")));
+            assert!(!fixture.log().contains("ghcr.io/happyhamster135"));
+            assert!(!fixture.log().contains("bootc upgrade"));
+            assert!(!fixture.log().contains("--apply"));
+
+            fixture.publish(tag, &digest('b'), "0.9.8", &[tag]);
+            assert_eq!(fixture.check(false)["system"], false, "Do not downgrade during a rename");
+            assert!(fixture.run(&[]).status.success());
+            assert!(!fixture.log().contains("switch "));
+
+            fixture.publish(tag, &digest('c'), "0.9.9-2", &[tag]);
+            fs::write(fixture.0.join("state/went-back.json"),
+                serde_json::json!({"digest": digest('c')}).to_string()).unwrap();
+            assert_eq!(fixture.check(false)["system"], false, "Do not reinstall a failed image");
+            assert!(fixture.run(&[]).status.success());
+            assert!(!fixture.log().contains("switch "));
+            fs::remove_file(fixture.0.join("state/went-back.json")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn renamed_regular_updates_keep_registry_and_signature_failures_retryable() {
+    let Some(fixture) = Fixture::new() else { return };
+    fixture.on("latest", "0.9.9");
+    let status_path = fixture.0.join("status.json");
+    let status = fs::read_to_string(&status_path).unwrap().replace("jonathanwenell", "happyhamster135");
+    fs::write(status_path, status).unwrap();
+    // Missing manifests and malformed release labels must not stage anything.
+    for version in [None, Some("not-a-release")] {
+        if let Some(version) = version {
+            fixture.publish("latest", &digest('a'), version, &["latest"]);
+        }
+        for args in [&["--check", "--json"][..], &[][..]] {
+            let out = fixture.run(args);
+            assert!(!out.status.success());
+            assert!(!fixture.log().contains("switch "));
+            assert!(!fixture.log().contains("flatpak "));
+        }
+    }
+    fixture.publish("latest", &digest('a'), "0.9.9-2", &["latest"]);
+    fixture.script("bootc", r#"
+printf 'bootc %s\n' "$*" >> "$FIXTURE_LOG"
+printf 'Signature verification failed\n' >&2
+exit 1
+"#);
+    let out = fixture.run(&[]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Signature verification failed"));
+    assert!(!fixture.log().contains("flatpak "));
+    assert!(!fixture.log().contains("upgrade"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));
+
+    // Systems using rpm-ostree also enforce signatures after the rename.
+    fs::remove_file(fixture.0.join("bootc")).unwrap();
+    fixture.script("rpm-ostree", r#"
+printf 'rpm-ostree %s\n' "$*" >> "$FIXTURE_LOG"
+[ "$1" = status ] && exec cat "$FIXTURE_DIR/status.json"
+[ "$1" = rebase ] || exit 90
+"#);
+    let out = fixture.run(&[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(fixture.log().contains(&format!("rpm-ostree rebase ostree-image-signed:docker://{REPOSITORY}:latest\n")));
+    assert!(!fixture.log().contains("ghcr.io/happyhamster135"));
+}
+
+#[test]
 fn an_explicit_beta_install_from_the_former_namespace_keeps_signature_enforcement() {
     let Some(fixture) = Fixture::new() else { return };
     fixture.on("latest", "0.9.9");

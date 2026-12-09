@@ -60,7 +60,7 @@
         const style = doc.createElement('style'); style.textContent = await fetch('/monet.css').then(r => r.text()); doc.head.append(style);
         const storage = new Map();
         Object.defineProperty(win, 'localStorage', {value: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value)}});
-        doc.body.innerHTML = '<div><div class="main-view-container"></div></div><button data-testid="lyrics-button"></button>';
+        doc.body.innerHTML = '<div><div class="main-view-container"><h1 style="visibility:visible">Underlying artist</h1></div></div><button data-testid="lyrics-button"></button>';
         win.eval(source);
         let listener, subscriptions = 0, stateNow = {item: {uri: 'spotify:track:A', name: 'Track A', artists: []}, isPaused: true, restrictions: {canSeek: true}};
         const pending = [], requests = [];
@@ -77,6 +77,7 @@
         const settle = () => new Promise(resolve => setTimeout(resolve, 0));
         view.sync();
         check('one player subscription on open', subscriptions === 1 && pending.length === 1);
+        check('native headings cannot show through full song details', win.getComputedStyle(doc.querySelector('.main-view-container h1')).visibility === 'hidden');
         stateNow = {...stateNow, item: {uri: 'spotify:track:B', name: 'Track B', artists: []}}; listener();
         check('track change cancels old request', requests[0].signal.aborted && pending.length === 2);
         pending[1].resolve({body: body([{words: 'New track words', startTimeMs: '1000'}, {words: 'Next test words', startTimeMs: '3000'}])}); await settle();

@@ -186,18 +186,49 @@
     function attachFreshShuffle() {
         const player = nativeAPI('PlayerAPI');
         if (!player?.getEvents || typeof crypto?.randomUUID !== 'function') return false;
+        const store = nativeAPI('LocalStorageAPI'), shuffle = nativeAPI('ShuffleAPI');
+        const key = 'monet.shuffle.v1';
+        const music = uri => /^spotify:(?:playlist|album|artist):[a-zA-Z0-9]+$/.test(uri || '')
+            || /^spotify:(?:collection:tracks|user:[^:]+:collection)$/.test(uri || '')
+            || /^spotify:list:popular-release-segments-main-roles:artist_[a-zA-Z0-9]+$/.test(uri || '');
+        let preferred;
+        try { preferred = store?.getItem(key); } catch {}
+        if (typeof preferred !== 'boolean') preferred = player.getState?.()?.shuffle;
+        const remember = event => {
+            const {shuffleMode, contextURI} = event.data || {};
+            // These are Spotify's confirmed Off, Shuffle and Smart Shuffle modes.
+            // Account-scoped storage keeps the choice across client restarts.
+            if (!music(contextURI) || ![0, 1, 2].includes(shuffleMode)) return;
+            preferred = shuffleMode !== 0;
+            try { store?.setItem(key, preferred); } catch {}
+        };
+        const shuffleEvents = shuffle?.getEvents?.();
+        shuffleEvents?.addListener('update_complete', remember);
         const fresh = event => {
             const {action, context, options} = event.data || {};
+            if (action !== 'play' || !music(context?.uri) || !options) return;
+            // Native context playback restores that playlist's old shuffle flag.
+            // Carry the latest user choice instead; retain explicit track offsets,
+            // native restrictions, and any supported Smart Shuffle configuration.
+            if (typeof preferred === 'boolean') {
+                options.shuffle = preferred;
+                if (!preferred && options.modes?.context_enhancement)
+                    options.modes = {...options.modes, context_enhancement: 'NONE'};
+                try { store?.setItem(key, preferred); } catch {}
+            }
             // A new playlist shuffle should not reuse its previous session's
             // deterministic order. Spotify still supplies Smart Shuffle picks,
             // restrictions and queue management. Explicit track clicks stay exact.
-            if (action === 'play' && /^spotify:playlist:[a-zA-Z0-9]+$/.test(context?.uri)
+            if (/^spotify:playlist:[a-zA-Z0-9]+$/.test(context?.uri)
                     && options?.shuffle === true && !options.skipTo)
                 options.sessionId = crypto.randomUUID();
         };
         const events = player.getEvents();
         events.addListener('action', fresh);
-        window.addEventListener('beforeunload', () => events.removeListener('action', fresh), {once: true});
+        window.addEventListener('beforeunload', () => {
+            events.removeListener('action', fresh);
+            shuffleEvents?.removeListener('update_complete', remember);
+        }, {once: true});
         return true;
     }
     let videoVolumeAttached = false;
@@ -1184,7 +1215,8 @@
         }
         return player.play({uri, metadata: {'monet.personal': '1', 'monet.artist': uri, context_description: 'Most listened to by you'},
             pages: [{items: tracks.map(track => ({uri: track.uri, uid: null, provider: null}))}]},
-            {featureIdentifier: 'artist', viewURI: uri}, {skipTo: {index: index ?? 0}, shuffle: false});
+            {featureIdentifier: 'artist', viewURI: uri},
+            {shuffle: state?.shuffle === true, ...(index === null ? {} : {skipTo: {index}})});
     }
     const artworkQuery = {name: 'getTrack', operation: 'query',
         sha256Hash: '1a2f0cce77c90a4a5b1730beecc4da7e34290d684324c16663bf09a268ebce48', value: null};
