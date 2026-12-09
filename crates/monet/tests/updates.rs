@@ -79,8 +79,9 @@ exit "$OS_EXIT"
     fixture.script("flatpak", r#"
 printf 'flatpak %s\n' "$*" >> "$FIXTURE_LOG"
 case "$1" in
-    remote-ls) printf 'org.fixture.App\n'; exit "$APPS_EXIT" ;;
-    update) exit "$APPS_EXIT" ;;
+    remote-ls) if [ -e "$FIXTURE_LOG-force-error" ]; then printf 'Remote unavailable\n' >&2; exit 1; fi
+        if [ ! -e "$FIXTURE_LOG-updated" ]; then printf 'org.fixture.App\n'; fi; exit "$APPS_EXIT" ;;
+    update) if [ "$APPS_EXIT" = 0 ]; then : > "$FIXTURE_LOG-updated"; fi; exit "$APPS_EXIT" ;;
     uninstall) exit 0 ;;
     *) exit 90 ;;
 esac
@@ -107,6 +108,17 @@ esac
     let retried_update = fixture.run(false, "0", "0");
     assert!(retried_update.status.success());
     assert!(fixture.log().contains("uninstall --unused"));
+
+    // Flatpak can return 0 after ignoring an offline remote. Verification must
+    // fail before unused-runtime cleanup or a misleading completion message.
+    fs::write(fixture.0.join("commands-force-error"), "offline").unwrap();
+    fs::write(fixture.0.join("commands"), "").unwrap();
+    let unverified = fixture.run(false, "0", "0");
+    assert!(!unverified.status.success());
+    assert!(String::from_utf8_lossy(&unverified.stderr).contains("Remote unavailable"));
+    assert!(!fixture.log().contains("uninstall"));
+    assert!(!String::from_utf8_lossy(&unverified.stdout).contains("up to date"));
+    fs::remove_file(fixture.0.join("commands-force-error")).unwrap();
 
     fs::write(fixture.0.join("commands"), "").unwrap();
     let failed_system = fixture.run(false, "1", "0");

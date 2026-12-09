@@ -236,10 +236,11 @@ class SystemBuilds(unittest.TestCase):
         builds = dict(ok=True, current={"version": "0.9.9-1"}, next={"version": "0.9.9-2"}, staged=True)
         with patch.object(self.helper, "system_builds", return_value=builds), \
                 patch.object(self.helper, "update_history", return_value=dict(ok=False, items=[], state="unknown")), \
+                patch.object(self.helper, "user_update_status", return_value="failed"), \
                 patch.object(self.helper, "automatic_updates", return_value="off"), patch.object(self.helper, "emit") as emit:
             self.helper.main(["update-history"])
         self.assertEqual(emit.call_args.args[0], dict(ok=False, items=[], state="unknown", builds=builds,
-                                                   automatic="off", staged=True))
+                                                   automatic="off", staged=True, personal="failed"))
 
 
 class SavedBuilds(unittest.TestCase):

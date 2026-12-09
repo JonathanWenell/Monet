@@ -454,6 +454,8 @@ for unit in monet-keep-prepare.service monet-keep.service monet-keep.timer; do
 done
 put 644 "$SRC/systemd/user/monet-backup.service" "$USERUNITDIR/monet-backup.service"
 put 644 "$SRC/systemd/user/monet-backup.timer" "$USERUNITDIR/monet-backup.timer"
+put 644 "$SRC/systemd/user/monet-user-update.service" "$USERUNITDIR/monet-user-update.service"
+put 644 "$SRC/systemd/user/monet-user-update.timer" "$USERUNITDIR/monet-user-update.timer"
 put 644 "$SRC/systemd/user/monet-rest.service" "$USERUNITDIR/monet-rest.service"
 put 644 "$SRC/systemd/user/monet-rest.timer" "$USERUNITDIR/monet-rest.timer"
 # A game in front comes first; Steam's shader processing has lower background priority.
@@ -619,7 +621,7 @@ if [ "$IMAGE" = 1 ]; then
     systemctl --global enable monet-work.service
     systemctl --global enable monet-game-names.path
     systemctl enable monet-keep-prepare.service monet-keep.timer
-    systemctl --global enable monet-backup.timer monet-rest.timer
+    systemctl --global enable monet-backup.timer monet-rest.timer monet-user-update.timer
     systemctl --global enable monet-priority.service
     systemctl enable monet-boot-arm.service monet-boot-check.service monet-reset.service monet-seal.service \
         monet-seal-relearn.service
@@ -853,7 +855,7 @@ else
     # The homes become a subvolume at the next start, before anyone signs in.
     systemctl enable monet-keep-prepare.service >/dev/null 2>&1 || true
     systemctl enable --now monet-keep.timer >/dev/null 2>&1 || true
-    systemctl --global enable monet-backup.timer monet-rest.timer >/dev/null 2>&1 || true
+    systemctl --global enable monet-backup.timer monet-rest.timer monet-user-update.timer >/dev/null 2>&1 || true
     systemctl --global enable monet-priority.service >/dev/null 2>&1 || true
     systemctl enable --now monet-game-keys.service >/dev/null 2>&1 || true
     # Started now, so the next shutdown already puts a staged update on trial.

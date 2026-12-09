@@ -703,6 +703,7 @@ Shared.MonetWindow {
     property string updateMessage: ""
     property string restartProblem: ""
     property var updateHistory: ({ ok: false, items: [], state: "unknown" })
+    property string personalUpdateState: "unavailable"
     property bool updateHistoryBusy: false
     property var updateBuilds: ({ ok: false })
     property string autoUpdatesState: "unknown"
@@ -724,7 +725,7 @@ Shared.MonetWindow {
     readonly property bool betaRestartReady: showBetas && betaState === "done" && betaStaged && updateStaged
         && !systemChangeBusy && previousCheckState === "ready" && previous.pending !== true
     readonly property bool localSystemChangeBusy: updateState === "installing" || betaState === "installing" || rollbackBusy
-    readonly property bool systemChangeBusy: localSystemChangeBusy || updateHistory.state === "running"
+    readonly property bool systemChangeBusy: localSystemChangeBusy || updateHistory.state === "running" || personalUpdateState === "running"
     // Firmware for the PC's own parts (fwupd): the same states, and the updates.
     // Security: what keeps the PC safe (monet-quick security), the fix that's running, asking
     // before the restart into the firmware settings, and Monet's key asked for.
@@ -1280,6 +1281,8 @@ Shared.MonetWindow {
                     && item.time <= 8640000000000000)
                 && ["unknown", "idle", "running", "retry"].includes(found.state)
                 ? found : { ok: false, items: [], state: "unknown" }
+            sheet.personalUpdateState = code === 0 && ["unavailable", "idle", "running", "retry", "done", "failed", "skipped"].includes(found.personal)
+                ? found.personal : "unavailable"
             if (revision !== sheet.updateInstallRevision || automaticRevision !== sheet.autoUpdatesRevision)
                 sheet.loadUpdateHistory()
         })
@@ -1298,9 +1301,11 @@ Shared.MonetWindow {
         previousCheckState = "loading"
     }
     Timer {
-        interval: 3000
+        objectName: "updateHistoryPoll"
+        interval: sheet.updateHistory.state === "retry" || sheet.personalUpdateState === "retry" ? 30000 : 3000
         repeat: true
-        running: sheet.pollingActive && sheet.page === "updates" && sheet.updateHistory.state === "running"
+        running: sheet.pollingActive && sheet.page === "updates"
+            && (["running", "retry"].includes(sheet.updateHistory.state) || ["running", "retry"].includes(sheet.personalUpdateState))
         onTriggered: sheet.loadUpdateHistory()
     }
     function updateHistoryDetail() {
@@ -1313,6 +1318,19 @@ Shared.MonetWindow {
         if (latest.result === "failed") return i18n("The last automatic update didn't finish. Check your connection, then choose Check for updates.")
         if (latest.result === "skipped") return i18n("The last automatic update was skipped because its conditions weren't met.")
         return i18n("Recent attempts saved by this PC. Older results may no longer be available.")
+    }
+
+    function personalUpdateDetail() {
+        switch (personalUpdateState) {
+        case "running": return i18n("Updating apps installed only for your account…")
+        case "retry": return i18n("Your personal app updates will be retried automatically.")
+        case "failed": return i18n("Your personal app updates didn't finish. Check for updates to try again.")
+        case "skipped": return i18n("Personal app updates are waiting for your update, network or power settings to allow them.")
+        case "done": return i18n("The last personal app update completed.")
+        case "idle": return autoUpdatesState === "off" ? i18n("Your personal apps update only when you ask.")
+            : i18n("Apps installed only for your account are included in automatic updates.")
+        default: return i18n("Couldn't read personal app update status. Refresh to try again.")
+        }
     }
 
     function checkUpdates() {
@@ -1676,6 +1694,7 @@ Shared.MonetWindow {
 
     function updateDetail() {
         const found = updateFound
+        if (!localSystemChangeBusy && personalUpdateState === "running") return personalUpdateDetail()
         if (!localSystemChangeBusy && updateHistory.state === "running") return i18n("An automatic update is in progress.")
         if (!localSystemChangeBusy && updateStaged && previousCheckState === "loading") return i18n("Checking the installed system…")
         if (updateRestartReady && updateState !== "failed") return i18n("The new Monet starts the next time you restart.")

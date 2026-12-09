@@ -81,7 +81,7 @@ ColumnLayout {
                     active: sheet.pollingActive
                     Layout.fillWidth: true
                     Layout.topMargin: 6
-                    visible: sheet.updateState === "checking" || sheet.updateState === "installing" || sheet.updateHistory.state === "running"
+                    visible: sheet.updateState === "checking" || sheet.updateState === "installing" || sheet.updateHistory.state === "running" || sheet.personalUpdateState === "running"
                     indeterminate: true
                 }
             }
@@ -96,7 +96,7 @@ ColumnLayout {
                 kind: sheet.updateState === "available" || restartReady ? "lily" : "plain"
                 visible: sheet.updateState !== "done" || restartReady
                 text: sheet.updateState === "checking" ? i18n("Checking…")
-                    : sheet.updateState === "installing" || sheet.updateHistory.state === "running" ? i18n("Installing…")
+                    : sheet.updateState === "installing" || sheet.updateHistory.state === "running" || sheet.personalUpdateState === "running" ? i18n("Installing…")
                     : sheet.updateState === "available" ? i18n("Install")
                     : restartReady ? i18n("Restart now")
                     : sheet.updateState === "failed" ? i18n("Try again")
@@ -347,6 +347,16 @@ ColumnLayout {
                         font.pixelSize: Math.max(15, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) - 1)
                     }
                 }
+            }
+            Text {
+                Layout.fillWidth: true
+                objectName: "personalUpdateStatus"
+                text: sheet.personalUpdateDetail()
+                color: look.dim
+                font.pixelSize: Math.max(15, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) - 1)
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
             }
         }
     }

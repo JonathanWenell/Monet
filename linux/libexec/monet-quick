@@ -1768,6 +1768,35 @@ def update_history():
     return {"ok": True, "items": items, "state": state}
 
 
+def user_update_ready():
+    """Use the shared choice, failing closed on an unreadable flag or network."""
+    return automatic_updates() == "on" and (run(
+        "busctl", "get-property", "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager", "Metered", timeout=5) or "").strip() in ("u 2", "u 4")
+
+
+def user_update_status():
+    """Observe the user manager's actual result; never start an update here."""
+    shown = run("systemctl", "--user", "show", "monet-user-update.service",
+                "--property=LoadState,ActiveState,SubState,Result,ConditionResult,ExecMainExitTimestampMonotonic", timeout=5)
+    properties = dict(line.split("=", 1) for line in (shown or "").splitlines() if "=" in line)
+    if properties.get("LoadState") != "loaded":
+        return "unavailable"
+    active, sub, result = (properties.get(key, "") for key in ("ActiveState", "SubState", "Result"))
+    if sub in ("auto-restart", "auto-restart-queued"):
+        return "retry"
+    if active in ("active", "activating", "deactivating"):
+        return "running"
+    if result == "exec-condition" or properties.get("ConditionResult") == "no":
+        return "skipped"
+    if active == "failed" or result not in ("", "success"):
+        return "failed"
+    stamp = properties.get("ExecMainExitTimestampMonotonic", "")
+    if result == "success" and stamp.isdecimal() and int(stamp) > 0:
+        return "done"
+    return "idle"
+
+
 # Firmware: the PC's own parts (its UEFI, disks, docks), from LVFS through
 # fwupd, like Monet itself: only when asked.
 
@@ -11675,7 +11704,10 @@ def main(argv):
         emit(install_beta(args[0]))
     elif cmd == "update-history":
         builds = system_builds()
-        emit(dict(update_history(), staged=builds["staged"], builds=builds, automatic=automatic_updates()))
+        emit(dict(update_history(), staged=builds["staged"], builds=builds, automatic=automatic_updates(),
+                  personal=user_update_status()))
+    elif cmd == "user-update-ready":
+        return 0 if user_update_ready() else 1
     elif cmd == 'profile-recovery':
         emit(profile_recovery(args))
     elif cmd == "previous":

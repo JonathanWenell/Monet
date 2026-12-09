@@ -37,9 +37,17 @@ jobs:
         run: |
           tools/configure-ci-apt.sh
           sudo apt-get update -q
-          sudo apt-get install -y -q cryptsetup-bin fdisk ntfs-3g dosfstools wimtools skopeo
+          sudo apt-get install -y -q cryptsetup-bin fdisk ntfs-3g dosfstools wimtools skopeo flatpak dbus-daemon
       - name: Tests
         run: cargo test --workspace
+      - name: Personal app updates and offline retry with real Flatpak
+        run: python3 tests/fixtures/user-app-updates-flatpak.py --binary target/debug/monet --output target/user-app-updates.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: user-app-update-results
+          path: target/user-app-updates.json
+          if-no-files-found: warn
       - name: Publication interruption and retry on a private registry
         run: python3 tests/fixtures/publication-registry.py --output target/publication-registry.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -515,6 +515,38 @@ class LookFeedback(unittest.TestCase):
         self.wait_for(lambda: self.window.property("previousCheckState") == "ready")
         self.assertTrue(action.property("restartReady"))
 
+    def test_personal_automatic_updates_keep_controls_and_feedback_consistent(self):
+        select_settings_page(self.window, "updates")
+        action = self.window.findChild(QObject, "updateAction")
+        detail = self.window.findChild(QObject, "personalUpdateStatus")
+        self.assertIsNotNone(detail)
+        for state in ('running', 'retry', 'failed', 'skipped', 'done', 'idle', 'unavailable'):
+            with self.subTest(state=state):
+                self.helper.replies['update-history'] = json.dumps(dict(ok=True, items=[], state='idle', staged=False, personal=state))
+                self.assertTrue(QMetaObject.invokeMethod(self.window, 'loadUpdateHistory'))
+                self.wait_for(lambda: self.window.property('personalUpdateState') == state)
+                self.assertTrue(detail.property('text'))
+                self.assertEqual(self.window.property('systemChangeBusy'), state == 'running')
+                self.assertEqual(action.property('enabled'), state != 'running')
+                if state == 'running': self.assertEqual(action.property('text'), self.words.i18n('Installing…'))
+                poll = self.window.findChild(QObject, 'updateHistoryPoll')
+                self.assertEqual(poll.property('running'), state in ('running', 'retry'))
+                self.assertEqual(poll.property('interval'), 30000 if state == 'retry' else 3000)
+
+    def test_personal_only_offer_installs_and_failed_personal_apps_keep_restart(self):
+        select_settings_page(self.window, 'updates')
+        action = self.window.findChild(QObject, 'updateAction')
+        self.helper.replies['update-check'] = json.dumps(dict(ok=True, system=False, apps=2, userApps=2))
+        self.helper.replies['update'] = json.dumps(dict(ok=False, staged=True, message="Your personal apps couldn't update. Try again."))
+        action.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.window.property('updateState') == 'available')
+        self.assertEqual(action.property('text'), self.words.i18n('Install'))
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.window.property('updateState') == 'failed')
+        self.wait_for(lambda: action.property('restartReady'))
+        self.assertIn('personal apps', self.window.property('updateMessage'))
+
     def test_unreadable_update_check_recovers_without_losing_a_pending_restart(self):
         self.helper.held_commands = {"update-check"}
         self.helper.replies["update-history"] = '{"ok":true,"items":[],"state":"idle","staged":true}'

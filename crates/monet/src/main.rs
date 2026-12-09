@@ -14,6 +14,7 @@ mod efivarfs;
 mod esp;
 mod rollback;
 mod trip;
+mod user_updates;
 mod windows_setup;
 
 use std::fs;
@@ -51,6 +52,7 @@ Usage:
   monet update              Install the newest Monet and app updates (Monet starts
                             the new version at the next restart)
   monet update --check      Only look: is there anything new?
+  monet update --user-apps  Update only this account's Flatpak apps, without root
   monet update --beta       Install the newest beta: a Monet that's out for testing
                             before its release (that release replaces it by itself)
   monet update --check --beta
@@ -134,6 +136,9 @@ fn main() -> ExitCode {
         ["windows"] => switch(None, None, confirm),
         ["doctor"] => doctor(),
         ["make-default"] => elevate(&["helper", "make-default"]),
+        ["update"] if args.iter().any(|a| a == "--user-apps") =>
+            user_updates::personal(check, json, args.iter().any(|a| a == "--inhibited")),
+        ["update"] if check && !is_root() => user_updates::check(json, wants_beta),
         ["update"] if check => {
             let helper: &[&str] = match (json, wants_beta) {
                 (true, true) => &["helper", "update", "--check", "--json", "--beta"],
@@ -153,6 +158,7 @@ fn main() -> ExitCode {
                 elevate(&helper)
             }
         }
+        ["update"] if !is_root() => user_updates::install(),
         ["update"] => elevate(&["helper", "update"]),
         ["helper", "update"] => inhibited_update(check, json, args.iter().any(|a| a == "--inhibited"), wants_beta, None),
         ["helper", "update", wanted] if wants_beta && !check =>
@@ -1152,6 +1158,18 @@ fn count_app_updates(out: &str) -> usize {
     out.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("Application")).count()
 }
 
+fn available_app_updates(personal: bool) -> Res<usize> {
+    let failed = if personal { "Your personal app updates couldn't be checked." }
+        else { "App updates couldn't be checked." };
+    let mut command = Command::new("flatpak");
+    command.arg("remote-ls");
+    if personal { command.arg("--user"); }
+    let output = command.args(["--updates", "--columns=application"]).env("LC_ALL", "C").output()
+        .map_err(|e| format!("{failed} {e}"))?;
+    if !output.status.success() { return Err(update_error(failed, &output)); }
+    Ok(count_app_updates(&String::from_utf8_lossy(&output.stdout)))
+}
+
 fn update_is_staged(bootc: bool) -> Option<bool> {
     let (program, command) = if bootc { ("bootc", "status") } else { ("rpm-ostree", "status") };
     let result = Command::new(program).args([command, "--json"]).output().ok()?;
@@ -1314,18 +1332,9 @@ fn check_for_updates() -> Res<UpdateCheck> {
     };
     let mut app_error = None;
     let apps = if has("flatpak") {
-        let failed = "App updates couldn't be checked.";
-        let result = Command::new("flatpak")
-            .args(["remote-ls", "--updates", "--columns=application"])
-            .env("LC_ALL", "C")
-            .output();
-        match result {
-            Ok(out) if out.status.success() => count_app_updates(&String::from_utf8_lossy(&out.stdout)),
-            result => {
-                let error = match result {
-                    Ok(out) => update_error(failed, &out),
-                    Err(error) => format!("{failed} {error}"),
-                };
+        match available_app_updates(false) {
+            Ok(count) => count,
+            Err(error) => {
                 if !system { return Err(error); }
                 app_error = Some(error);
                 0
@@ -1471,6 +1480,12 @@ fn helper_update(check: bool, json: bool, beta: bool) -> Res<()> {
             .map_err(|_| failed.to_string())?;
         if !output.status.success() {
             return Err(update_error(failed, &output));
+        }
+        // Flatpak can exit successfully after treating an unreachable remote
+        // as a warning. A separate refresh must confirm the result before we
+        // claim success or remove unused runtimes.
+        if available_app_updates(false).map_err(|detail| format!("{failed} {detail}"))? > 0 {
+            return Err(format!("{failed} Some app updates are still available."));
         }
         // And what no app uses anymore (old runtimes) makes room.
         let _ = Command::new("flatpak").args(["uninstall", "--unused", "-y", "--noninteractive"]).status();

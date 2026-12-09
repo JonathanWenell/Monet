@@ -25,6 +25,8 @@ if [ "$(id -u)" -ne 0 ]; then
         "${XDG_STATE_HOME:-$HOME/.local/state}/monet/trip-apps.lock"
     # Stop this account's independent Store workers before removing their helpers/state.
     systemctl --user stop 'monet-store-downloads-*.service' >/dev/null 2>&1 || true
+    systemctl --user disable --now monet-user-update.timer >/dev/null 2>&1 || true
+    systemctl --user stop monet-user-update.service >/dev/null 2>&1 || true
     rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/monet/store/downloads.json" \
         "${XDG_STATE_HOME:-$HOME/.local/state}/monet/store/queue.lock" \
         "${XDG_STATE_HOME:-$HOME/.local/state}/monet/store/worker.lock"
@@ -97,7 +99,8 @@ rm -f /etc/systemd/user/monet-work.service
 # Backups: no more earlier versions (the ones kept go, with Monet; the files themselves
 # stay), and no more copies to a drive (what's on it stays there).
 systemctl disable --now monet-keep.timer monet-keep-prepare.service >/dev/null 2>&1 || true
-systemctl --global disable monet-backup.timer monet-rest.timer >/dev/null 2>&1 || true
+systemctl --global disable monet-backup.timer monet-rest.timer monet-user-update.timer >/dev/null 2>&1 || true
+rm -f /etc/systemd/user/monet-user-update.service /etc/systemd/user/monet-user-update.timer
 [ -x "$PREFIX/libexec/monet-keep" ] && "$PREFIX/libexec/monet-keep" off >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/monet-keep-prepare.service /etc/systemd/system/monet-keep.service \
     /etc/systemd/system/monet-keep.timer /etc/systemd/user/monet-backup.service /etc/systemd/user/monet-backup.timer \

@@ -1,0 +1,18 @@
+[Unit]
+Description=Monet: update this account's apps
+ConditionUser=!@system
+StartLimitIntervalSec=6h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+# Re-evaluate the shared preference and network before every retry. A stopped
+# system timer also means automatic updates are off. Unknown state waits.
+ExecCondition=@LIBEXECDIR@/monet-quick user-update-ready
+ExecCondition=@LIBEXECDIR@/monet-on-power
+ExecStart=@BINDIR@/monet update --user-apps
+Restart=on-failure
+RestartSec=30min
+Nice=19
+IOSchedulingClass=idle
+

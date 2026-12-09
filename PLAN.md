@@ -1,5 +1,20 @@
 # Monet: Project Plan
 
+## Next beta: personal app update reliability — 9 December 2026
+
+The next candidate closes a verified update-coverage gap: apps installed only
+for an account were invisible to the root updater, while their base update
+timer was masked. Manual checks/installs now include those apps, and a Monet
+user timer honors the existing automatic-update, network and power choices.
+Both system and personal app updates verify remote state before reporting
+success. Settings shows the personal worker's progress and retry/failure state.
+
+The [development and test record](docs/NEXT-BETA.md) records 162 Rust tests,
+139 Python/native Qt tests, real Flatpak app/runtime updates with offline retry,
+and native service policy checks. This candidate is separate from the published
+0.9.9-2 release. Image installation, update and rollback qualification must use
+the final candidate before the next downloadable beta is published.
+
 ## 0.9.9-2 beta preparation — 5 December 2026
 
 The requested focus is reliability, measured responsiveness and completing
