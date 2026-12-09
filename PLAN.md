@@ -14,6 +14,8 @@ The [development and test record](docs/NEXT-BETA.md) records 162 Rust tests,
 and native service policy checks. This candidate is separate from the published
 0.9.9-2 release. Image installation, update and rollback qualification must use
 the final candidate before the next downloadable beta is published.
+[Hosted Build #312](https://github.com/JonathanWenell/Monet/actions/runs/48405978385)
+also passed the full required desktop suite and Linux/Windows packaging.
 
 ## 0.9.9-2 beta preparation — 5 December 2026
 

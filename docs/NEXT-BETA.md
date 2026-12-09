@@ -101,6 +101,25 @@ CI now runs the real Flatpak fixture and retains its result artifact. The
 native user-service fixture requires a running user systemd manager; it does
 not start the machine's installed Monet updater or change its preferences.
 
+## Hosted qualification
+
+[Build #312](https://github.com/JonathanWenell/Monet/actions/runs/48405978385)
+passed for source commit `ebd277f39fac35c384b98091be4577c0e0206ef0`:
+
+- Rust workspace, lint, real Flatpak updates, publication interruption/retry
+  and the installer suite passed.
+- Required native desktop testing completed 3,370 checks with 19 documented
+  skips and no failed modules. The 95 JavaScript tests and 11 browser form
+  checks also passed. The separate local service checks above cover the opt-in
+  automatic-update cases.
+- The complete Electron dependency audit and isolated restore, VPN, printing
+  and scanning service checks passed.
+- Linux and Windows packages built successfully.
+
+The subsequent qualification-note commit changes documentation only. This run
+did not build or publish OS images or advance a release channel; its packages
+are development artifacts, not a qualified downloadable beta.
+
 ## Before a downloadable beta
 
 Build the candidate images and installers, then qualify a fresh installation
