@@ -40,6 +40,8 @@ application and runtime fixes without adding another setting.
   active and retry states while Updates is visible, and pauses polling when
   hidden. Running personal updates disable conflicting update/restart actions.
   Failed personal apps do not erase a system update already waiting to restart.
+  The new status messages are included in the translation catalogs, with
+  Swedish translations and an English fallback for untranslated languages.
 - **Keep the account boundary.** A per-account advisory lock prevents overlapping
   Monet app operations. Personal updates run without elevation, hold a sleep
   inhibitor, preserve permissions and data, and do not remove unused personal
@@ -62,6 +64,7 @@ change saved-system/rollback selection.
 | Rendered Settings | Actual QML in private light/dark Monet profiles. Personal update status fits a 760-pixel-wide window, including dark mode at a 14-point system font and 520-pixel height. |
 | Source/package checks | Installer and uninstaller shell syntax, Python compilation and diff whitespace checks passed. Both image and live-install paths include the new user units. |
 | Release pipeline | 75 staged-release, publication, refresh and beta-workflow checks passed after the build-container source repair below. |
+| Catalog and timer integration | 28 catalog and Rest timer tests passed after refreshing the catalogs and the existing shared-timer installation expectation; both new Settings interaction tests also passed in Swedish. |
 
 Evidence is saved locally in `target/next-beta-update-reliability/`, including
 `rust-final.log`, `desktop-rerun.json`, `settings.json`, `system-retry.log`,
@@ -72,7 +75,7 @@ module passed again. Native service fixture corrections handled user journal
 field names and transient-unit lifetime; they did not relax the required outcomes.
 
 The first hosted run passed all 162 Rust tests but exposed two setup problems.
-Fedora's former registry returned a TLS client-certificate error before desktop
+Fedora's previously used registry returned a TLS client-certificate error before desktop
 tests could start. Desktop and installer build containers now use the Fedora
 Project's [published Quay source](https://fedoraproject.org/misc/), retaining the
 same Fedora version selectors and TLS verification. This changes build tools,

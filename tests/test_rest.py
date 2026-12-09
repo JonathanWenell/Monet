@@ -359,8 +359,8 @@ class Installed(unittest.TestCase):
         self.assertIn('Type=oneshot', service)
         install = (ROOT / 'linux/install.sh').read_text()
         self.assertIn('put 644 "$SRC/systemd/user/monet-rest.timer" "$USERUNITDIR/monet-rest.timer"', install)
-        self.assertIn('systemctl --global enable monet-backup.timer monet-rest.timer\n', install)  # the image
-        self.assertIn('systemctl --global enable monet-backup.timer monet-rest.timer >/dev/null', install)  # a system
+        self.assertIn('systemctl --global enable monet-backup.timer monet-rest.timer monet-user-update.timer\n', install)  # the image
+        self.assertIn('systemctl --global enable monet-backup.timer monet-rest.timer monet-user-update.timer >/dev/null', install)  # a system
         self.assertIn(' monet-rest ', install.split('for tool in ', 1)[1].split('; do', 1)[0] + ' ')
         uninstall = (ROOT / 'linux/uninstall.sh').read_text()
         self.assertIn('/etc/systemd/user/monet-rest.timer', uninstall)
