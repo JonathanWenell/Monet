@@ -34,6 +34,10 @@ with private_session() as env, tempfile.TemporaryDirectory(prefix='monet-user-up
     repo = root / 'repo'
     env.update(FLATPAK_USER_DIR=str(root / 'flatpak-user'), FLATPAK_SYSTEM_DIR=str(root / 'flatpak-system'),
                FLATPAK_CONFIG_DIR=str(root / 'flatpak-config'))
+    # Ubuntu's Flatpak also probes AccountsService during app installation.
+    # Give it the empty private bus, never the host's system bus. A missing
+    # optional service is valid; an unreachable bus is a fatal transport error.
+    env['DBUS_SYSTEM_BUS_ADDRESS'] = env['DBUS_SESSION_BUS_ADDRESS']
     for key in ('FLATPAK_USER_DIR', 'FLATPAK_SYSTEM_DIR', 'FLATPAK_CONFIG_DIR'):
         Path(env[key]).mkdir()
     helpers = root / 'bin'; helpers.mkdir()

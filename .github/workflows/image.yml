@@ -313,7 +313,7 @@ jobs:
           # last: it rebuilds the EFI boot image from the edited menu and
           # /EFI/BOOT (that copy is what PCs actually boot), renames the stick
           # and adds the media checksum.
-          docker run --rm --privileged -v "$PWD:/work" -w /work -e VERSION="$VERSION" -e MONET_FALLBACK_IMAGE="$IMAGE:$TAG" "registry.fedoraproject.org/fedora:$FEDORA_ISO" bash -ec "
+          docker run --rm --privileged -v "$PWD:/work" -w /work -e VERSION="$VERSION" -e MONET_FALLBACK_IMAGE="$IMAGE:$TAG" "quay.io/fedora/fedora:$FEDORA_ISO" bash -ec "
             dnf -y -q install lorax xorriso isomd5sum mtools python3 cpio diffutils
             PYTHONPATH=setup python3 -m monet_setup.trust \"\$MONET_FALLBACK_IMAGE\" monet.ks image-digests.json --kickstart image/monet.ks
             OLD=\$(xorriso -indev netinst.iso -pvd_info 2>/dev/null | sed -n 's/^Volume Id *: *//p' | tr -d \"'\" | xargs)
@@ -415,7 +415,7 @@ jobs:
           TAG=${BETA:-$VERSION}
           printf '{"%s:%s":"%s","%s-amd:%s":"%s"}\n' \
             "$IMAGE" "$TAG" "$NVIDIA_DIGEST" "$IMAGE" "$TAG" "$AMD_DIGEST" > image-digests.json
-          docker run --rm --privileged -v "$PWD:/work" -w /work "registry.fedoraproject.org/fedora:$FEDORA" \
+          docker run --rm --privileged -v "$PWD:/work" -w /work "quay.io/fedora/fedora:$FEDORA" \
             image/setup/build.sh "$VERSION" "$IMAGE:$TAG" "/work/Monet-$VERSION-Setup.iso" \
             /work/bootc-settings.tar /work/image-digests.json
           sudo chown "$(id -u)" Monet-*-Setup.iso

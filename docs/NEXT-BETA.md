@@ -61,6 +61,7 @@ change saved-system/rollback selection.
 | Native user services | Six temporary-service scenarios passed: success, retry recovery, three-attempt failure limit, automatic updates turned off between attempts, metered network between attempts, and power saver. Actual policy helpers use fixture settings; the update worker counts attempts instead of changing installed apps. |
 | Rendered Settings | Actual QML in private light/dark Monet profiles. Personal update status fits a 760-pixel-wide window, including dark mode at a 14-point system font and 520-pixel height. |
 | Source/package checks | Installer and uninstaller shell syntax, Python compilation and diff whitespace checks passed. Both image and live-install paths include the new user units. |
+| Release pipeline | 75 staged-release, publication, refresh and beta-workflow checks passed after the build-container source repair below. |
 
 Evidence is saved locally in `target/next-beta-update-reliability/`, including
 `rust-final.log`, `desktop-rerun.json`, `settings.json`, `system-retry.log`,
@@ -69,6 +70,18 @@ The first scheduling run exposed an outdated exact-response assertion after
 adding the personal status field; the expectation was updated and that entire
 module passed again. Native service fixture corrections handled user journal
 field names and transient-unit lifetime; they did not relax the required outcomes.
+
+The first hosted run passed all 162 Rust tests but exposed two setup problems.
+Fedora's former registry returned a TLS client-certificate error before desktop
+tests could start. Desktop and installer build containers now use the Fedora
+Project's [published Quay source](https://fedoraproject.org/misc/), retaining the
+same Fedora version selectors and TLS verification. This changes build tools,
+not the installed OS image source. Ubuntu's Flatpak also required a reachable
+bus for its optional account-service probe: the fixture now supplies its empty
+private bus instead of an unreachable address. The full real-app/runtime,
+offline and retry fixture then passed in a disposable Ubuntu 24.04 container,
+as well as on the Fedora host. No host account service or app installation is
+exposed to either fixture.
 
 Reproduce the native checks as an ordinary account:
 
