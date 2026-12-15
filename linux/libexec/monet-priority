@@ -4,15 +4,16 @@ processing at a lower background priority.
 
 Steam's shader processing. Before a game's first start ("Processing Vulkan shaders"), and in the
 background whenever Steam has a moment, Steam works through a game's shaders with
-fossilize_replay: a process and helpers of its own on every processor. Each thread gets
+fossilize_replay: a process and helpers of its own. Each thread gets
 niceness 5 or keeps its existing lower priority, and best-effort I/O priority 7. This leaves
 interactive work ahead while allowing compilation to make progress when other apps are busy.
 SCHED_IDLE and idle-class I/O can starve the compiler even when the person is waiting for a
-game to open. Helpers and threads they start later inherit the lower priority.
+game to open. On larger PCs leave some CPUs free of compiler work, even when Steam
+starts a worker on every processor. New helpers inherit this limit.
 Only this account's own processes, and only Steam's
 shader tool: Linux lets anyone lower their own programs' priority, so nothing needs an
-administrator. While Steam runs (the process ~/.steam/steam.pid names), it looks every two
-seconds; otherwise it only checks every half minute whether Steam has started.
+administrator. While Steam runs it looks every two seconds. Otherwise it only checks
+whether Steam has started.
 
 Games first, as Windows' Game Mode does it. A browser with dozens of tabs could take most of the
 processors while a game ran, and the game stuttered. While a game's window is in front (the
@@ -46,7 +47,7 @@ import time
 PROC = "/proc"
 STEAM_PID = Path.home() / ".steam/steam.pid"
 LOOK = 2                    # seconds between looks while Steam runs
-REST = 30                   # seconds between asking whether Steam has started
+REST = 5                    # catch a cold launch before the game starts
 NAME = "fossilize_repla"    # fossilize_replay as the kernel names a process (15 letters at most)
 TOOL = "fossilize_replay"
 IOPRIO_SET = {"x86_64": 251, "aarch64": 30}.get(platform.machine())  # the system call's number
@@ -112,9 +113,46 @@ def steam_running(pid_file=STEAM_PID, proc=PROC, uid=None):
     return owners(pid, proc) == {uid} and any(b"steam" in os.path.basename(w).lower() for w in words)
 
 
+@lru_cache(maxsize=1)
+def shader_cpus(cpus, topology=Path("/sys/devices/system/cpu")):
+    """Leave roughly a fifth of the CPUs for other work. Prefer whole physical
+    cores so busy compiler threads don't compete with the desktop on both siblings."""
+    if len(cpus) < 3:
+        return cpus
+    free = max(1, (len(cpus) + 2) // 5)
+    cores = {}
+    for cpu in sorted(cpus):
+        try:
+            group = (topology / f"cpu{cpu}/topology/thread_siblings_list").read_text().strip()
+        except OSError:
+            group = str(cpu)
+        cores.setdefault(group, set()).add(cpu)
+    reserved = set()
+    for siblings in sorted(cores.values(), key=len, reverse=True):
+        if len(reserved) + len(siblings) <= free:
+            reserved.update(siblings)
+        if len(reserved) == free:
+            break
+    if not reserved:
+        reserved.add(min(cpus))
+    return cpus - reserved
+
+
 def background_processor(tid):
     current = os.getpriority(os.PRIO_PROCESS, tid)
     os.setpriority(os.PRIO_PROCESS, tid, max(current, SHADER_NICE))
+    # Never widen a game's custom CPU mask or shrink an inherited limit again.
+    # Compute against the session's mask, never one worker's already narrowed set.
+    try:
+        available = frozenset(os.sched_getaffinity(0))
+        if os.sched_getaffinity(tid) == available:
+            pool = shader_cpus(available)
+            if pool != available:
+                os.sched_setaffinity(tid, pool)
+    except ProcessLookupError:
+        raise
+    except OSError:
+        pass  # Some sandboxes forbid affinity changes. Still apply disk priority.
 
 
 @lru_cache(maxsize=1)
@@ -165,7 +203,7 @@ class Shaders:
             entry = self.known.get(pid)
             if entry is None or entry[0] != start:
                 self.known.pop(pid, None)  # Ended, and its number given to another.
-                if name != NAME or not self.shader_tool(pid):
+                if name not in (NAME, TOOL) or not self.shader_tool(pid):
                     continue
                 entry = self.known[pid] = (start, set())
                 if parent not in self.known:  # One line for each run, not for each helper.

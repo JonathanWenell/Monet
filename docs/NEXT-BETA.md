@@ -6,6 +6,12 @@ number has been published and the public channels have not moved.
 
 ## Desktop changes
 
+- **Steam shaders** can compile ahead of launch. The sign-in check sets
+  Steam's background processing preference once when the native client is
+  closed and its existing config has no choice saved. It respects disabled
+  pre-caching and saves the original as `config.vdf.before-monet-shaders`.
+  The compiler leaves some CPU capacity for the desktop. Steam still decides
+  when shaders need rebuilding. No caches or launch options are removed.
 - **Spotify Home** tracks the main viewport and the compact header threshold.
   Carousel scrolling skips the header entirely. New Home shelves get their
   local controls and visibility tracking without another pass over the whole
@@ -73,6 +79,19 @@ number has been published and the public channels have not moved.
   within 12 seconds update the same notification while retaining each job.
 
 ## Local checks
+
+The account preview passed 90 priority, library, memory and preview checks.
+With a real Linux process standing in for Steam's compiler, the installed
+helper left four of this laptop's 20 logical CPUs free for other work. The
+unrelated control process retained all 20. Both priority checks passed and
+the original closed Steam config matched its backup byte for byte. CS2 was
+absent on this laptop, so repeat launch times and cache reuse remain open.
+
+The paused Spotify client passed Back and Forward after switching native
+artist filters and opening an album. Discover Weekly, a mix and an editorial
+playlist showed photos, titles, tracks and actions with the Library open
+and collapsed. Both dock fixtures built with KDE Frameworks 6.32 and passed
+18 motion and launcher checks.
 
 The earlier workspace checks covered 162 Rust tests and 90 release and
 version checks. The desktop follow-up passed 334 focused Python and Qt
@@ -337,8 +356,7 @@ Check a physical charger disconnect and reconnect with Keep awake on.
 Repeat the scroll comparison with physical touchpad and wheel gestures.
 Investigate the remaining first-pass image and scroll-handler stalls.
 Repeat the menu alignment checks at other desktop display scales.
-Verify Back and Forward after switching native artist filters and opening an
-album. Compare personal playlists, Discover Weekly and mixes with both
+Compare personal playlists, Discover Weekly and mixes with both
 sidebars open and closed. Check real mounting and removal of external drives
 in the final image. The image, installer and rollback checks below still apply.
 

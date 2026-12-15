@@ -5,6 +5,7 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 ### New in 0.9.9-3
 
 - **Smoother scrolling in Spotify Home.** Home prepares playlist covers one card at a time during idle periods. It keeps thumbnails on demand when Data Saver is on, the connection is slow or rendering quality is reduced.
+- **Less waiting at game launch.** Monet lets Steam prepare Vulkan shaders in the background when you haven't already chosen a setting. On PCs with at least three logical CPUs, it leaves some CPU capacity free for the desktop while shaders compile. You can change background processing in Steam → Settings → Downloads. New shaders and driver updates can still require processing.
 - **Matching artist stats.** World ranking lines up with Top listener cities below it. Monthly listeners and Followers share the remaining space evenly. In narrow windows the cards stack at full width.
 - **Back leaves the artist.** Switch between Overview, Albums, Singles, About and other sections, then press Back once to return to the page you came from.
 - **More artwork for playlists.** Discover mixes and personal playlists share a photo header. Wide views use a photo of the most featured artist when available, with the playlist cover as a fallback.

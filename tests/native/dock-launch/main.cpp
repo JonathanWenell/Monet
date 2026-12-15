@@ -15,6 +15,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <KConfigGroup>
+#include <kconfig_version.h>
 #include <KLocalizedString>
 #include <Plasma/Applet>
 #include <Plasma/Containment>
@@ -107,7 +108,13 @@ int main(int argc, char **argv) {
         auto applet = panel->createApplet(QStringLiteral("org.kde.plasma.icontasks")); require(applet, "Task applet missing");
         auto config = applet->config().group(QStringLiteral("General"));
         config.writeEntry("launchers", QStringList{"applications:monet-dock-slow.desktop", "applications:monet-dock-other.desktop", "applications:monet-dock-missing.desktop"});
-        config.writeEntry("taskHoverEffect", true); config.writeEntry("middleClickAction", 2); config.sync();
+        config.writeEntry("taskHoverEffect", true);
+        config.writeEntry("middleClickAction", 2);
+#if KCONFIG_VERSION >= QT_VERSION_CHECK(6, 33, 0)
+        config.syncNow();
+#else
+        config.sync();
+#endif
         auto dock = PlasmaQuick::AppletQuickItem::itemForApplet(applet); require(dock, "Applet did not instantiate");
         QQuickWindow window; window.resize(640, 240);
         dock->setParentItem(window.contentItem()); dock->setPosition({48,100}); dock->setSize({440,64}); window.show();

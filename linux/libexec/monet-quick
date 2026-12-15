@@ -5778,7 +5778,7 @@ def vdf_insert(text, keys, body):
     line = text.rfind("\n", 0, span[1]) + 1
     at = line if line > span[0] and not text[line:span[1]].strip() else span[1]
     if not text[:at].endswith("\n"):
-        body = "\n" + body
+        body = ("\r\n" if "\r\n" in text else "\n") + body
     return text[:at] + body + text[at:]
 
 
@@ -5794,6 +5794,79 @@ def write_steam_file(path, text):
 
 def steam_running():
     return run("pgrep", "-u", str(os.getuid()), "-x", "steam") is not None
+
+
+def shader_default(text):
+    """Insert one Steam preference only in an unambiguous, complete KeyValues file."""
+    setting = "EnableShaderBackgroundProcessing"
+    keys = ["InstallConfigStore", "Software", "Valve", "Steam", "ShaderCacheManager"]
+    # Unlike a read-only library lookup, refuse unknown syntax or a truncated write.
+    # In particular don't treat an unreadable user choice as an absent choice.
+    depth, key, end, managers = 0, None, 0, 0
+    for token in VDF_TOKEN.finditer(text):
+        if text[end:token.start()].strip():
+            return None
+        end = token.end()
+        quoted, brace = token.groups()
+        if brace == "{":
+            if key is None:
+                return None
+            managers += key == "shadercachemanager"
+            depth, key = depth + 1, None
+        elif brace == "}":
+            if key is not None or not depth:
+                return None
+            depth -= 1
+        elif key is None:
+            key = quoted.lower()
+            if key == setting.lower():
+                return None
+        else:
+            if key == "disableshadercache" and quoted != "0":
+                return None
+            key = None
+    if depth or key is not None or managers != 1 or text[end:].strip():
+        return None
+    body = vdf_lines({setting: "1"}, len(keys))
+    if "\r\n" in text:
+        body = body.replace("\n", "\r\n")
+    return vdf_insert(text, keys, body)
+
+
+def prepare_steam_shaders(steam=OWN_STEAM):
+    """Once per existing Steam installation, while closed, before Steam autostart.
+    The private original also marks this as done if Steam later removes the key."""
+    path = steam / "config/config.vdf"
+    before = path.with_name("config.vdf.before-monet-shaders")
+    try:
+        if before.exists() or path.parent.is_symlink():
+            return False
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or info.st_size > 2 * 1024 * 1024 or not info.st_mode & stat.S_IWUSR or steam_running()):
+            return False
+        raw = path.read_bytes()
+        changed = shader_default(raw.decode("utf-8"))
+        if changed is None:
+            return False
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".monet-shaders-") as work:
+            new = Path(work) / "config.vdf"
+            new.write_bytes(changed.encode("utf-8"))
+            new.chmod(info.st_mode & 0o777)
+            copy = Path(work) / "original"
+            copy.write_bytes(raw)
+            copy.chmod(0o600)
+            if steam_running() or not os.path.samestat(info, path.lstat()) or path.read_bytes() != raw:
+                return False
+            os.link(copy, before)  # exclusive, even across simultaneous sign-ins
+            try:
+                os.replace(new, path)
+            except OSError:
+                before.unlink()
+                raise
+        return True
+    except (OSError, UnicodeError):
+        return False  # Steam startup and library detection must still proceed.
 
 
 def share_with_steam(steam=OWN_STEAM, folder=SHARED):
@@ -12209,6 +12282,7 @@ def main(argv):
             fcntl.flock(lock, fcntl.LOCK_EX)
             if args[:1] == ["wait"]:
                 wait_for_drives()
+                prepare_steam_shaders()
             emit({"done": steam_drives()})
     elif cmd == "shared":
         emit(shared_info())

@@ -31,6 +31,7 @@ LOCAL = {'monet-game-keys', 'monet-quick', 'monet-settings', 'monet-games', 'mon
 LOCAL |= {'monet-resume', 'monet-files-session', 'monet-browser-session', 'monet-editor-session', 'monet-pdf-session'}
 LOCAL |= {'monet-session', 'monet-passwords', 'monet-passwords-browser', 'monet-keep-awake', 'monet-brightness'}
 LOCAL |= {'monet-look', 'monet-fresh', 'monet-region', 'monet-files', 'monet-file-jobs'}
+LOCAL |= {'monet-priority', 'monet-rest'}
 
 
 def digest(path):
@@ -669,6 +670,10 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
         render(ROOT / 'linux/systemd/user/monet-keep-awake.service', local_helpers=True))
     add(CONFIG / 'systemd/user/monet-brightness.service',
         render(ROOT / 'linux/systemd/user/monet-brightness.service', local_helpers=True))
+    # Keep the system unit and the earlier 20-game-keys.conf intact on retirement.
+    # Both previews use the matching focus helper beside monet-priority.
+    add(CONFIG / 'systemd/user/monet-priority.service.d/30-desktop-preview.conf',
+        f'[Service]\nExecStart=\nExecStart="{HELPERS}/monet-priority"\n'.encode())
     add(CONFIG / 'systemd/user/graphical-session.target.wants/monet-brightness.service',
         CONFIG / 'systemd/user/monet-brightness.service')
     # Preserve the installed launch command and all existing desktop metadata.

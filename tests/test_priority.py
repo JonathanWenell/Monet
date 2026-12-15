@@ -200,15 +200,42 @@ class OnlyWhileSteamRuns(Fixture):
         self.assertEqual(self.cpu, [])
         self.assertEqual(priority.turn(self.watch, steam=lambda: True), priority.LOOK)
         self.assertEqual(self.done(), [500])
-        self.assertEqual((priority.LOOK, priority.REST), (2, 30))
+        self.assertEqual((priority.LOOK, priority.REST), (2, 5))
 
 
 
 class Kernel(unittest.TestCase):
+    def test_shader_workers_leave_whole_cores_free_on_smt_and_hybrid_cpus(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for cpu in range(20):
+                path = root / f"cpu{cpu}/topology/thread_siblings_list"
+                path.parent.mkdir(parents=True)
+                path.write_text(f"{cpu // 2 * 2}-{cpu // 2 * 2 + 1}" if cpu < 12 else str(cpu))
+            self.assertEqual(priority.shader_cpus(frozenset(range(20)), root), set(range(4, 20)))
+            for count, remaining in [(1, 1), (2, 2), (3, 2), (4, 3), (8, 6), (16, 13)]:
+                self.assertEqual(len(priority.shader_cpus(frozenset(range(count)), root)), remaining)
+            self.assertEqual(priority.shader_cpus(frozenset([3, 6, 8, 11]), root / "gone"), {6, 8, 11})
+
+    def test_shader_helpers_never_narrow_an_inherited_or_custom_mask_twice(self):
+        all_cpus = set(range(8))
+        for mask in (all_cpus, {2, 3}, set(range(1, 8))):
+            with mock.patch.object(priority.os, 'getpriority', return_value=0), \
+                    mock.patch.object(priority.os, 'setpriority'), \
+                    mock.patch.object(priority.os, 'sched_getaffinity', side_effect=[all_cpus, mask]), \
+                    mock.patch.object(priority.os, 'sched_setaffinity') as setmask:
+                priority.background_processor(4242)
+                if mask == all_cpus:
+                    self.assertEqual(setmask.call_args.args[0], 4242)
+                    self.assertEqual(len(setmask.call_args.args[1]), 6)
+                else:
+                    setmask.assert_not_called()
+
     def test_the_processor_and_the_disk_are_asked_for_one_thread_each(self):
         for current, expected in ((0, 5), (5, 5), (12, 12)):
             with self.subTest(current=current), mock.patch.object(priority.os, 'getpriority', return_value=current), \
-                    mock.patch.object(priority.os, 'setpriority') as setpriority:
+                    mock.patch.object(priority.os, 'setpriority') as setpriority, \
+                    mock.patch.object(priority.os, 'sched_getaffinity', side_effect=PermissionError):
                 priority.background_processor(4242)
                 setpriority.assert_called_once_with(os.PRIO_PROCESS, 4242, expected)
         libc = mock.Mock()

@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <KConfigGroup>
 #include <KConfigPropertyMap>
+#include <kconfig_version.h>
 #include <KLocalizedString>
 #include <Plasma/Applet>
 #include <Plasma/Containment>
@@ -87,7 +88,11 @@ int main(int argc, char **argv)
         config.writeEntry("maxStripes", 1);
         config.writeEntry("sortingStrategy", 1);
         config.writeEntry("monetIconAlignment", QStringLiteral("center"));
+#if KCONFIG_VERSION >= QT_VERSION_CHECK(6, 33, 0)
+        config.syncNow();
+#else
         config.sync();
+#endif
         auto dock = PlasmaQuick::AppletQuickItem::itemForApplet(applet);
         require(dock, "Native task applet failed to instantiate");
         QQuickWindow window;

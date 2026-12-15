@@ -611,14 +611,17 @@ brought back from zram stutters for minutes. While one runs anywhere in the
 account, KWin is asked which windows are on screen every ten minutes at most.
 `monet-priority.service` decides who gets the PC first. Steam's shader
 processing (`fossilize_replay`, which "Processing Vulkan shaders" and the
-background pre-caching run on every processor) gets niceness 5, preserving an
+background pre-caching use) gets niceness 5, preserving an
 existing lower CPU priority, and best-effort I/O priority 7. This lets compilation
 make progress under load while interactive apps keep a larger CPU share.
+On three or more logical CPUs the compiler also leaves roughly a fifth free,
+preferring whole physical cores. The helper respects custom affinity masks.
+It changes only compiler threads, leaving the game and Steam client alone.
 Its helpers and threads inherit the priority. It reads only
 `/proc/PID/stat` of each process (the tool's own `exe` and `status` too),
 remembers what it has done by process number and start time, and looks
 every two seconds while `~/.steam/steam.pid` names a running Steam,
-otherwise every half minute for Steam alone. And games come first, as in
+otherwise every five seconds for Steam alone. And games come first, as in
 Windows' Game Mode: the Monet Work KWin script tells it (`org.monet.Priority`
 `Front`, a quarter second after a change, only when it differs) the process
 of the active window and of any window full screen on another screen. When

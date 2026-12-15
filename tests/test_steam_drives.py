@@ -42,6 +42,65 @@ def steam_list(entries):
     return '"libraryfolders"\n{\n' + "".join(f'\t"{k}"\n\t{{\n{v}\t}}\n' for k, v in entries.items()) + "}\n"
 
 
+class ShaderDefaults(unittest.TestCase):
+    def setUp(self):
+        self.q = quick_helper()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.steam = Path(folder.name)
+        self.path = self.steam / "config/config.vdf"
+        self.path.parent.mkdir()
+        self.before = self.path.with_name("config.vdf.before-monet-shaders")
+        self.text = ('"InstallConfigStore"\r\n{\r\n"Software" { "Valve" { "Steam" {\r\n'
+                     '"ShaderCacheManager" { "HasCurrentBucket" "1" }\r\n'
+                     '"Other" { "User" "quotes \\" and }" }\r\n} } }\r\n}\r\n')
+        self.q.steam_running = mock.Mock(return_value=False)
+
+    def test_once_with_a_private_backup_and_unchanged_other_bytes(self):
+        original = self.text.encode()
+        self.path.write_bytes(original)
+        self.path.chmod(0o640)
+        self.assertTrue(self.q.prepare_steam_shaders(self.steam))
+        result = self.path.read_bytes()
+        addition = b'\r\n\t\t\t\t\t"EnableShaderBackgroundProcessing"\t\t"1"\r\n'
+        self.assertEqual(result.count(addition), 1)
+        self.assertEqual(result.replace(addition, b''), original)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.before.read_bytes(), original)
+        self.assertEqual(self.before.stat().st_mode & 0o777, 0o600)
+        self.path.write_bytes(original)  # Steam removed the setting again.
+        self.assertFalse(self.q.prepare_steam_shaders(self.steam))
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_steam_choices_and_unrecognized_or_incomplete_files_survive(self):
+        for choice in ['"EnableShaderBackgroundProcessing" "0"', '"enableshaderbackgroundprocessing" "1"',
+                       '"DisableShaderCache" "1"', '"DisABLEShaderCache" "unexpected"', 'unknown']:
+            self.assertIsNone(self.q.shader_default(self.text.replace('"HasCurrentBucket" "1"', choice)))
+        for text in [self.text.rstrip()[:-1], self.text * 2, self.text.replace('ShaderCacheManager', 'Old'),
+                     self.text + '"dangling"', '', self.text + ' // comment']:
+            self.assertIsNone(self.q.shader_default(text))
+
+    def test_ignore_uninstalled_running_linked_and_concurrently_changed_configs(self):
+        self.assertFalse(self.q.prepare_steam_shaders(self.steam))
+        original = self.text.encode()
+        other = self.path.with_name("other")
+        other.write_bytes(original)
+        self.path.symlink_to(other)
+        self.assertFalse(self.q.prepare_steam_shaders(self.steam))
+        self.assertEqual(other.read_bytes(), original)
+        self.path.unlink()
+        self.path.write_bytes(original)
+        self.q.steam_running.side_effect = [True, False, True]
+        self.assertFalse(self.q.prepare_steam_shaders(self.steam))
+        self.assertFalse(self.q.prepare_steam_shaders(self.steam))
+        self.assertEqual(self.path.read_bytes(), original)
+        self.q.steam_running.side_effect = [False, False]
+        with mock.patch.object(self.q, "shader_default", side_effect=lambda text: self.path.write_bytes(b'changed') and text):
+            self.assertFalse(self.q.prepare_steam_shaders(self.steam))
+        self.assertEqual(self.path.read_bytes(), b'changed')
+        self.assertFalse(self.before.exists())
+
+
 class SteamDrives(unittest.TestCase):
     def setUp(self):
         self.q = quick_helper()
