@@ -1825,10 +1825,10 @@ Item {
         id: calendarPage
         ColumnLayout {
             id: calendar
-            readonly property bool editingEvent: edit.visible || !!dailyAgenda.item?.editingEvent
-            function closeEditor() { if (edit.visible) edit.close(); else dailyAgenda.item?.closeEditor() }
+            readonly property bool editingEvent: edit.visible
+            function closeEditor() { edit.close() }
             onEnabledChanged: if (!enabled) edit.close()
-            readonly property bool split: width >= 410 && height >= 235 && root.offerAgenda
+            readonly property bool split: width >= 410 && height >= 200
             spacing: 5
             NoteStore { id: notes; helper: root.helper; Component.onCompleted: refresh() }
             RowLayout {
@@ -1840,7 +1840,7 @@ Item {
                     Layout.preferredWidth: 225; Layout.minimumWidth: 0
                     island: true; titleSize: 16
                     ink: "#f5f5f7"; dim: "#aaaab1"; lily: "#ff6974"
-                    notesButton: false; store: notes
+                    notesButton: false; store: notes; peekLine: !calendar.split
                     property bool ready: false
                     Component.onCompleted: { choose(root.agendaDay); ready = true }
                     onChosenChanged: if (ready) root.agendaDay = chosen
@@ -1851,17 +1851,15 @@ Item {
                     Layout.preferredWidth: 1; Layout.fillHeight: true
                     color: "#24ffffff"
                 }
-                Loader {
-                    id: dailyAgenda
-                    visible: active; active: calendar.split
+                CalendarNote {
+                    visible: calendar.split
                     Layout.fillWidth: true; Layout.fillHeight: true
                     Layout.preferredWidth: 174; Layout.minimumWidth: 0
-                    sourceComponent: Agenda {
-                        editorParent: pages
-                        embedded: true; day: month.chosen
-                        onUpcomingRequested: navigation.openDetail("agenda")
-                        onCalendarsRequested: navigation.openDetail("tool-calendars")
-                    }
+                    dayLabel: month.dayName(month.chosen)
+                    note: notes.noteFor(month.chosen)
+                    offerAgenda: root.offerAgenda
+                    onEditRequested: month.opened(month.chosen)
+                    onAgendaRequested: navigation.openDetail("agenda")
                 }
             }
             IslandButton {

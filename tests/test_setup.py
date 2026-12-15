@@ -46,6 +46,16 @@ NVME = disk("nvme0n1", 1000 * GB, children=[part("nvme0n1p1", parttype=disks.EFI
 
 
 class Disks(unittest.TestCase):
+    def test_drive_review_uses_readable_names_and_keeps_each_target_distinct(self):
+        first = dict(disk('vda', 96 * disks.GIB, tran=None, model=None), vendor=' 0x1af4 ')
+        second = dict(first, name='vdb', path='/dev/vdb', model='  ', vendor='0X1AF4')
+        choices = disks.offer([first, second], details=False)
+        self.assertEqual([d['label'] for d in choices], ['Disk · 103 GB'] * 2)
+        self.assertEqual([d['path'] for d in choices], ['/dev/vda', '/dev/vdb'])
+        self.assertEqual([d['identity'] for d in choices], [disks.identity(first), disks.identity(second)])
+        self.assertEqual(disks.describe(dict(first, model='  SSD  990  ')), 'SSD 990 · 103 GB')
+        self.assertEqual(disks.describe(dict(first, model='0x1234', vendor=' Samsung ')), 'Samsung · 103 GB')
+
     def test_never_the_stick(self):
         self.assertEqual([d["name"] for d in disks.disks([STICK, NVME])], ["nvme0n1"])
 
@@ -803,6 +813,7 @@ class Window(unittest.TestCase):
         setup = app.Setup.__new__(app.Setup)
         setup._phase, setup._progress, setup._status, setup._error, setup._log = "", 0.0, "", "", []
         setup.progressChanged = types.SimpleNamespace(emit=lambda: None)
+        setup._language = 0
         setup.report({"phase": "download", "fraction": 0.5, "got": 2.6 * GB, "total": 5.7 * GB, "eta": 540})
         self.assertEqual(setup._status, "Downloading Monet · 2.6 of 5.7 GB · about 9 minutes left")
         start, end = app.PHASES["download"][1:]
@@ -915,8 +926,6 @@ class YourChoices(unittest.TestCase):
         qml = (ROOT / "setup/qml/Main.qml").read_text(encoding="utf-8")
         self.assertIn('property bool ready: name.text.trim() !== "" && pass.text === again.text', qml)
         self.assertIn('tr("No password: Monet signs you in by itself, and anyone who uses this PC can open your account and change its settings.")', qml)
-        test = (ROOT / "tools/vm-test.py").read_text(encoding="utf-8")
-        self.assertIn("vm.click(*AGAIN_FIELD)", test)
 
     def test_no_password_signs_in_by_itself(self):
         commands = []

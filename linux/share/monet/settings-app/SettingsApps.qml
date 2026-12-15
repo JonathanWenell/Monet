@@ -18,7 +18,8 @@ ColumnLayout {
     property string choosing: ""
     readonly property var names: ({
         browser: i18n("Web browser"), mail: i18n("Email"), files: i18n("Folders"), music: i18n("Music"),
-        video: i18n("Video"), photos: i18n("Photos"), pdf: i18n("PDF documents"), text: i18n("Text files")
+        video: i18n("Video"), photos: i18n("Photos"), pdf: i18n("PDF documents"), text: i18n("Text files"),
+        slides: i18n("Presentations"), sheets: i18n("Spreadsheets"), documents: i18n("Word documents")
     })
     spacing: 20
     SettingsControls.PageTitle {
@@ -26,18 +27,42 @@ ColumnLayout {
         entry: sheet.entry("apps")
         art: sheet.art
         text: i18n("Default Apps")
-        detail: i18n("What opens web links, mail, folders, music, films, photos, PDFs and text.")
+        detail: i18n("Choose which app opens each type of file, web link or email.")
     }
     SettingsControls.Card {
         tone: look
+        visible: sheet.appDefaults.length === 0 || sheet.defaultsFailed
+        SettingsControls.SettingRow {
+            tone: look
+            divider: false
+            title: sheet.defaultsFailed ? i18n("Could not read the app list") : i18n("Finding installed apps…")
+            SettingsControls.Pill {
+                tone: look
+                visible: sheet.defaultsFailed
+                text: i18n("Try again")
+                onClicked: sheet.loadDefaults()
+            }
+        }
+    }
+    SettingsControls.Card {
+        tone: look
+        visible: sheet.appDefaults.length > 0
         Repeater {
             model: sheet.appDefaults
             ColumnLayout {
                 id: kindBlock
+                objectName: "search-" + modelData.id
                 required property var modelData
                 required property int index
                 readonly property var current: modelData.apps.find(a => a.id === modelData.current) || null
+                readonly property string formats: current?.formats?.join(", ") || ""
                 readonly property bool opened: appsColumn.choosing === modelData.id
+                function findApp() {
+                    if (modelData.store === "monet-store.desktop" && ["documents", "slides", "sheets"].includes(modelData.id))
+                        sheet.ask("store-app org.libreoffice.LibreOffice")
+                    else
+                        sheet.ask("launch " + sheet.hex(modelData.store))
+                }
                 Layout.fillWidth: true
                 spacing: 0
                 SettingsControls.SettingRow {
@@ -45,7 +70,9 @@ ColumnLayout {
                     divider: kindBlock.index > 0
                     tappable: kindBlock.modelData.apps.length > 0 || (kindBlock.modelData.store || "") !== ""
                     title: appsColumn.names[kindBlock.modelData.id] || kindBlock.modelData.id
-                    detail: kindBlock.current ? kindBlock.current.name
+                    detail: sheet.savingDefault === kindBlock.modelData.id ? i18n("Saving choice…")
+                        : sheet.failedDefault === kindBlock.modelData.id ? i18n("Couldn’t confirm the change. Select an app to try again.")
+                        : kindBlock.current ? kindBlock.current.name + (kindBlock.formats ? "  ·  " + kindBlock.formats : "")
                         : kindBlock.modelData.apps.length > 0 ? i18n("Nothing chosen yet")
                         : (kindBlock.modelData.store || "") !== "" ? i18n("No app for this yet. Find one in the Store")
                         : i18n("No app for this yet")
@@ -58,7 +85,7 @@ ColumnLayout {
                         if (kindBlock.modelData.apps.length > 0) {
                             appsColumn.choosing = kindBlock.opened ? "" : kindBlock.modelData.id
                         } else {
-                            sheet.ask("launch " + sheet.hex(kindBlock.modelData.store))
+                            kindBlock.findApp()
                         }
                     }
                     // A row, so only what shows takes room.
@@ -75,7 +102,7 @@ ColumnLayout {
                             visible: kindBlock.modelData.apps.length === 0 && (kindBlock.modelData.store || "") !== ""
                             kind: "lily"
                             text: i18n("Find one")
-                            onClicked: sheet.ask("launch " + sheet.hex(kindBlock.modelData.store))
+                            onClicked: kindBlock.findApp()
                         }
                     }
                 }
@@ -86,9 +113,10 @@ ColumnLayout {
                         required property var modelData
                         Layout.leftMargin: 28
                         tone: look
-                        tappable: true
+                        tappable: sheet.savingDefault === "" && !sheet.loadingDefaults
                         strong: false
                         title: modelData.name
+                        detail: modelData.formats?.join(", ") || ""
                         lead: Kirigami.Icon {
                             width: 24
                             height: 24

@@ -90,6 +90,14 @@ class Controller:
         self.acquire()
         self.changed()
 
+    def profile_changed(self):
+        # PowerDevil delays new inhibitions for several seconds. Keep the
+        # connection-owned pair across AC/battery switches and retry only a
+        # pending request. Never reset the deadline or promote an AC rule.
+        if self.duration and not self.expired():
+            self.acquire()
+            self.changed()
+
     def acquire(self):
         if not (self.duration or self.reasons and not self.rules_paused):
             self.release()
@@ -267,6 +275,13 @@ def main():
             if not controller.duration:
                 GLib.idle_add(quit_if_idle)
 
+    def profile_changed(*_):
+        if controller.duration:
+            controller.profile_changed()
+            arm_expiry()
+            if not controller.duration:
+                GLib.idle_add(quit_if_idle)
+
     # A boottime deadline includes explicit suspend and needs no periodic wakeups.
     # Older portable Python builds use the existing clock check.
     deadline_fd = None
@@ -308,6 +323,8 @@ def main():
     subscriptions = [connection.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus',
         'NameOwnerChanged', '/org/freedesktop/DBus', name, Gio.DBusSignalFlags.NONE, owner_changed)
         for name in (POWER[0], SCREEN[0], KWIN, SYSTEMD)]
+    subscriptions.append(connection.signal_subscribe(POWER[0], POWER[0], 'profileChanged',
+        '/org/kde/Solid/PowerManagement', None, Gio.DBusSignalFlags.NONE, profile_changed))
     for signum in (signal.SIGINT, signal.SIGTERM):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, quit_later)
 

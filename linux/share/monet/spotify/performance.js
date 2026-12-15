@@ -39,14 +39,18 @@
     }
     const policy = createPolicy({cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory});
     const listeners = new Set();
+    let activeMode, activeReason;
     let lastInput = -Infinity, frame = 0, previous = 0, duration = 0, frames = 0, slow = 0, stalled = 0;
     const publish = () => {
-        document.documentElement.dataset.monetPerformance = policy.mode;
-        for (const listener of listeners) listener(policy.mode);
+        if (activeMode === policy.mode) return;
+        activeMode = policy.mode;
+        activeReason = policy.reason;
+        document.documentElement.dataset.monetPerformance = activeMode;
+        for (const listener of listeners) listener(activeMode);
     };
     const reset = now => { previous = now; duration = frames = slow = stalled = 0; };
     const report = now => {
-        if (policy.observe({frames, slow, stalled, duration}, now)) publish();
+        policy.observe({frames, slow, stalled, duration}, now);
         reset(now);
     };
     const tick = now => {
@@ -58,7 +62,12 @@
         stalled += Math.max(0, elapsed - 25);
         if (duration >= 1200) report(now);
         if (now - lastInput < 250) frame = requestAnimationFrame(tick);
-        else if (duration >= 900) report(now);
+        else {
+            if (duration >= 900) report(now);
+            // Changing the root attribute restyles every card and notifies
+            // the React shelf loader. Do that once after the gesture ends.
+            publish();
+        }
     };
     const activity = event => {
         if (document.hidden || !event.target.closest?.('.main-view-container')) return;
@@ -77,7 +86,9 @@
         document.addEventListener(event, activity, {passive: true, capture: true});
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) { cancelAnimationFrame(frame); frame = 0; lastInput = -Infinity; }
+        else publish();
     });
+    window.addEventListener('focus', () => { if (!frame && !document.hidden) publish(); });
     let measuring = false;
     function measure(label, {durationMs = 15000, refreshHz = 60} = {}) {
         if (measuring || typeof label !== 'string' || !label.trim() || label.length > 80
@@ -90,8 +101,8 @@
             const started = performance.now(), intervals = [], delays = [], durations = [], modes = [];
             let previousFrame = null, handle = 0, observer = null, timer = null, done = false;
             let eventTiming = 'unavailable';
-            const modeChanged = mode => modes.push({afterMs: performance.now() - started, mode, reason: policy.reason});
-            modeChanged(policy.mode);
+            const modeChanged = mode => modes.push({afterMs: performance.now() - started, mode, reason: activeReason});
+            modeChanged(activeMode);
             listeners.add(modeChanged);
             const collect = entries => {
                 for (const entry of entries) {
@@ -149,8 +160,8 @@
         });
     }
     window.MonetPerformance = {
-        get mode() { return policy.mode; },
-        get reason() { return policy.reason; },
+        get mode() { return activeMode; },
+        get reason() { return activeReason; },
         get interacting() { return performance.now() - lastInput < 250; },
         measure,
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }

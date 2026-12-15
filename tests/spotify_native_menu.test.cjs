@@ -53,6 +53,45 @@ test('a remounted navigation button replaces the detached observer target', asyn
     assert.equal(env.observers.length, 1); assert.equal(env.observers[0].targets.size, 2);
     assert.ok(env.observers[0].targets.has(replacement)); assert.equal(env.heights.at(-1), 80);
 });
+test('the visible Library follows the menu across zoom levels, skipping the sizing node', async () => {
+    const env = setup();
+    const properties = new Map();
+    const rail = {style: {getPropertyValue: name => properties.get(name),
+        setProperty: (name, value) => properties.set(name, value)}};
+    const sizingNode = {style: {getPropertyValue: () => '', setProperty: () => assert.fail('hidden sizing node')}};
+    env.context.document.querySelector = selector => {
+        if (!selector.includes('--left-sidebar-width')) return null;
+        return selector.includes(':has(> nav)') ? rail : sizingNode;
+    };
+    env.align(); await settle();
+    assert.equal(properties.get('--monet-menu-axis'), '36px');
+    env.setZoom(-100); await env.control.setTitlebarHeight(64);
+    assert.equal(parseFloat(properties.get('--monet-menu-axis')), 36 * 1.2);
+    env.setZoom(100); await env.control.setTitlebarHeight(64);
+    assert.equal(properties.get('--monet-menu-axis'), '30px');
+    env.setZoom(200); await env.control.setTitlebarHeight(64);
+    assert.equal(properties.get('--monet-menu-axis'), '25px');
+    env.setZoom(300); await env.control.setTitlebarHeight(64);
+    assert.equal(properties.get('--monet-menu-axis'), '25px', 'the artwork stays on screen');
+});
+test('the light menu backing follows the native center and updates a replacement header', async () => {
+    const env = setup();
+    let style = new Map(), writes = 0;
+    env.context.document.querySelector = selector => selector === '[data-monet-navigation]' ? {
+        style: {getPropertyValue: name => style.get(name), setProperty(name, value) { writes++; style.set(name, value); }}
+    } : null;
+    env.align(); await settle();
+    assert.equal(style.get('--monet-menu-unit'), '1px');
+    assert.equal(style.get('--monet-menu-center'), '48px');
+    env.align(); await settle();
+    assert.equal(writes, 2);
+    env.setZoom(100); await env.control.setTitlebarHeight(64);
+    assert.equal(parseFloat(style.get('--monet-menu-unit')) * 1.2, 1);
+    assert.equal(parseFloat(style.get('--monet-menu-center')) * 1.2, env.heights.at(-1) / 2);
+    style = new Map();
+    env.align(); await settle();
+    assert.equal(style.size, 2);
+});
 test('views without navigation retain the requested native height', async () => {
     const env = setup(); env.align(); await settle(); env.setButton(null);
     await env.control.setTitlebarHeight(64); assert.equal(env.heights.at(-1), 64);

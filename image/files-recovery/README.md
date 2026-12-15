@@ -1,5 +1,12 @@
 # Native Files recovery metadata
 
+The desktop toolbar now provides Up, Home and New Folder beside the native
+breadcrumb control. This PC has an independent icon view with Folders and
+Devices and drives sections. Its generated shortcuts carry a group marker.
+Files reads only a short header of each local entry at listing time and
+leaves extra files visible under Other. Up stops at This PC. No other folder
+uses the special grouping, and a saved view choice survives reopening.
+
 The paired build also supplies Monet's everyday Files actions: Space previews
 the selected/current local item, without taking spaces away from inline rename;
 Tools offers Quick preview and Transfers. The preview launches through KIO so

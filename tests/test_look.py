@@ -931,6 +931,17 @@ class Updates(unittest.TestCase):
         self.assertIn("video/mp4", apps["org.kde.haruna.desktop"])
         self.assertIn("audio/mpeg", apps["org.kde.elisa.desktop"])
         self.assertIn("application/zip", apps["monet-archive.desktop"])
+        office = (SHARE / "applications/monet-office.desktop").read_text().split("MimeType=")[1].splitlines()[0]
+        office_types = set(office.rstrip(";").split(";"))
+        declared = set()
+        for component, kind in (("impress", "presentationml.presentation"),
+                                ("writer", "wordprocessingml.document"), ("calc", "spreadsheetml.sheet")):
+            handlers = next(key for key in apps if key.startswith(f"org.libreoffice.LibreOffice.{component}.desktop;"))
+            self.assertIn(f"libreoffice-{component}.desktop", handlers.split(";"))
+            self.assertIn(f"application/vnd.openxmlformats-officedocument.{kind}", apps[handlers])
+            declared.update(apps[handlers])
+        self.assertEqual(office_types, declared)
+        self.assertTrue(office_types.isdisjoint(apps["monet-archive.desktop"]))
         self.assertIn("text/plain", apps["org.kde.kate.desktop;org.kde.kwrite.desktop"])
         types = [t for listed in apps.values() for t in listed]
         self.assertEqual(len(types), len(set(types)))

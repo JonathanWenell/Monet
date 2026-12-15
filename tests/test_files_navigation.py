@@ -96,7 +96,8 @@ class Details(unittest.TestCase):
             self.assertTrue(details_layout(data, config, force=True))
             self.assertEqual(read(view, 'Dolphin', 'ViewMode'), '1')
             self.assertEqual(read(view, 'Desktop Entry', 'Icon'), 'custom-folder')
-            self.assertEqual(read(config / 'dolphinrc', 'DetailsMode', 'ExpandableFolders'), 'false')
+            self.assertEqual(read(config / 'dolphinrc', 'DetailsMode', 'ExpandableFolders'), 'true')
+            self.assertEqual(read(config / 'dolphinrc', 'General', 'EditableUrl'), 'false')
             # A choice saved as native metadata must also survive ordinary login.
             view.unlink()
             os.setxattr(view.parent, 'user.kde.fm.viewproperties#1', b'[Dolphin]\nVersion=4\nViewMode=0\n')

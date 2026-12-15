@@ -81,6 +81,31 @@ def active_window(serial):
     return {}
 
 
+def require_first_login(serial):
+    """Only accept observations from the current installed desktop session."""
+    marker = 'MONET_VM_FIRST_LOGIN '
+    line = next((line for line in reversed(serial.splitlines()) if marker in line), '')
+    try:
+        login = json.loads(line.split(marker, 1)[1])
+    except (IndexError, ValueError):
+        raise RuntimeError("Missing or unreadable first sign-in report") from None
+    if not isinstance(login, dict) or 'error' in login:
+        raise RuntimeError(f"Couldn't query the first account: {login}")
+    if login.get('screenshot') != 'active':
+        raise RuntimeError(f"Screenshot capture did not start: {login}")
+    handlers = ('monet-office.desktop', 'org.libreoffice.LibreOffice.impress.desktop',
+                'libreoffice-impress.desktop', 'org.onlyoffice.desktopeditors.desktop')
+    if login.get('presentation') not in handlers:
+        raise RuntimeError(f"Couldn't verify the PowerPoint file association: {login}")
+    checked = login.get('conditionTime')
+    if (login.get('timer') != 'active' or login.get('automatic') not in ('on', 'off')
+            or type(checked) is not int or checked < 0
+            or login.get('personal') not in ('idle', 'done', 'skipped', 'running')
+            or (checked == 0 and login['personal'] != 'idle')):
+        raise RuntimeError(f"Unexpected update status on first sign-in: {login}")
+    return dict(verified=True, status=login)
+
+
 def require_focus(vm, resources, seconds=15):
     end = time.monotonic() + seconds
     while True:
@@ -281,9 +306,6 @@ def u(n):
 # Where things are in Monet Setup (its 1440 x 900 grid, scaled).
 SHEET = (u(64), u(64), u(604), H - u(64))
 NEXT = (u(540), H - u(123))                               # inside Continue, Restart and Install
-NAME_FIELD = (u(300), u(279))                             # person step: name entry
-PASSWORD_FIELD = (u(300), u(388))                         # person step: password entry
-AGAIN_FIELD = (u(300), u(475))                            # person step: the password again
 TRY_AGAIN = (u(130), u(258))                              # failed step: Try again
 ASK_AGAIN = (u(214), u(656))                              # Hello, Monet here can't start: Ask again and restart
 DETAILS = (u(279), u(258))                                # failed step: Details (the install's log)
@@ -336,6 +358,21 @@ def setup_showing(img):
     return brightness(img, (u(80), u(300), u(580), u(600))) > 170 and brightness(img, (u(900), u(20), W - 20, u(60))) < 200
 
 
+def setup_step(img, step):
+    """Verify the active orange marker in the fixed-size Setup VM footer."""
+    if img.size != (W, H):
+        return False
+    left = u(64) + u(48) + step * (u(10) + u(6))
+    y = H - u(64) - u(36) - u(46) // 2
+    # Check both ends. The centres of adjacent steps are less than one
+    # active marker width apart.
+    for x in (left + u(5), left + u(23)):
+        r, g, b = img.getpixel((x, y))[:3]
+        if not (r > 215 and g < 145 and b < 110):
+            return False
+    return True
+
+
 def changed(a, b):
     """How different two screenshots are: 0 (the same) to 255."""
     return ImageStat.Stat(ImageChops.difference(a, b).convert("L")).mean[0]
@@ -356,6 +393,15 @@ def settle(vm, seconds, every=5, quiet=1.0):
 
 
 PASSWORD = "monet-test"
+
+
+def fill_account(vm):
+    # Names and passwords move down when a translated heading wraps.
+    vm.type("Test Player")
+    vm.keys("ret")
+    vm.type(PASSWORD)
+    vm.keys("ret")
+    vm.type(PASSWORD)
 
 
 def tour(vm, run):
@@ -380,10 +426,17 @@ def tour(vm, run):
     run.shot("sign-in")
     vm.type(PASSWORD)
     vm.keys("ret")
-    time.sleep(30)
-    # The first sign-in gives the account Monet's look, which redraws the desktop.
-    settle(vm, 300, every=10)
+    return signed_in_tour(vm, run)
+
+
+def signed_in_tour(vm, run):
+    # A quiet desktop can precede the first account's delayed Welcome window.
+    # Do not let it take focus midway through entering a terminal command.
+    require_focus(vm, SETTINGS_WINDOWS, seconds=240)
+    settle(vm, 60)
+    run.checked_shot("welcome", SETTINGS_WINDOWS)
     run.shot("first-sign-in")
+    run.tour_checks['first-login'] = require_first_login(vm.serial()[run.session_start:])
     # Whatever opened by itself then (Bazzite's portal, Steam): close it, and
     # dismiss the leave screen in case nothing was open.
     for _ in range(3):
@@ -476,6 +529,7 @@ class Run:
         self.vm, self.out, self.n = vm, Path(out), 0
         self.out.mkdir(parents=True, exist_ok=True)
         self.tour_checks = {}
+        self.session_start = 0
 
     def checked_shot(self, name, resources):
         before = require_focus(self.vm, resources)
@@ -486,8 +540,15 @@ class Run:
         self.tour_checks[name] = dict(verified=True, window=after)
         return picture
 
+    def setup_page(self, name, step):
+        if not self.wait(lambda image: setup_step(image, step), 15, every=1):
+            self.shot(name + "-unexpected-step")
+            raise RuntimeError(f"Setup did not reach {name}")
+        if not setup_step(self.shot(name), step):
+            raise RuntimeError(f"Setup changed during {name} capture")
+
     def tour_result(self, unlocked=False, error=None):
-        required = ('terminal', 'app-menu', 'files', 'settings', 'lock', 'unlock')
+        required = ('first-login', 'terminal', 'app-menu', 'files', 'settings', 'lock', 'unlock')
         result = dict(complete=not error and unlocked and all(self.tour_checks.get(name, {}).get('verified') is True for name in required),
                       unlocked=unlocked, apps=self.tour_checks, error=error)
         (self.out / 'desktop-tour.json').write_text(json.dumps(result, indent=2) + '\n')
@@ -536,27 +597,22 @@ class Run:
             print("Monet Setup didn't appear")
             return 2
         time.sleep(3)
-        run.shot("hello")
+        run.setup_page("hello", 0)
         vm.click(*NEXT)
         time.sleep(2)
-        run.shot("network")
+        run.setup_page("network", 1)
         vm.click(*NEXT)
         time.sleep(2)
-        run.shot("person")
-        vm.click(*NAME_FIELD)
-        vm.type("Test Player")
-        vm.click(*PASSWORD_FIELD)
-        vm.type("monet-test")
-        vm.click(*AGAIN_FIELD)
-        vm.type("monet-test")
+        run.setup_page("person", 2)
+        fill_account(vm)
         time.sleep(1)
         run.shot("person-filled")
         vm.click(*NEXT)
         time.sleep(3)
-        run.shot("apps")
+        run.setup_page("apps", 3)
         vm.click(*NEXT)
         time.sleep(3)
-        run.shot("ready")
+        run.setup_page("ready", 4)
         if not full:
             return 0
         # Ready focuses the drive selector. This VM owns one fresh disposable
@@ -640,6 +696,7 @@ class Run:
         print("monet: " + ("its journal says it started" if monet_started(vm.serial()[mark:])
                            else "its screen is up (no journal on the serial port)"), flush=True)
         run.shot("monet-starting")
+        run.session_start = mark
         return run.desktop_tour()
 
 

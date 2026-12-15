@@ -26,13 +26,33 @@ TOKEN = re.compile('[a-f0-9]{32}\\Z')
 
 
 def notify_failure():
-    # A failed background operation needs feedback even when Transfers is closed.
+    """Update a single Files popup for a burst of failed extractions.
+
+    Keep the individual errors and destinations in Transfers. The ID is
+    local to this login and never reused after a long gap.
+    """
+    args = ['notify-send', '--app-name=' + tr('Files'), '--icon=org.kde.dolphin',
+            '--hint=string:desktop-entry:org.kde.dolphin', '--print-id']
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
     try:
-        subprocess.run(['notify-send', '--app-name=Files', '--icon=folder-download',
-                        tr("Extraction did not finish"),
-                        tr("Open Transfers in Files to see the problem or try again. Partial files were kept.")],
-                       timeout=3, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
+        # Parallel workers must not both create the first notification.
+        with (open(Path(runtime) / 'monet-extraction-notice', 'a+', encoding='ascii')
+              if runtime else tempfile.TemporaryFile(mode='w+')) as cache:
+            fcntl.flock(cache, fcntl.LOCK_EX)
+            cache.seek(0)
+            last = cache.read(100).split()
+            count = 1
+            if len(last) == 3 and all(v.isdigit() for v in last) and 0 <= time.monotonic() - int(last[0]) < 12:
+                args.append('--replace-id=' + last[1])
+                count += int(last[2])
+            title = tr('Extraction did not finish') if count == 1 else tr('%1 extractions did not finish').replace('%1', str(count))
+            result = subprocess.run([*args, title, tr('Open Transfers in Files to review the problem and try again.')],
+                                    timeout=3, check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            if result.returncode == 0 and result.stdout.strip().isdigit():
+                cache.seek(0)
+                cache.truncate()
+                cache.write(f'{int(time.monotonic())} {result.stdout.strip()} {count}')
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         pass  # Notification delivery must not change the durable job result.
 
 

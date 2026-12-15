@@ -47,6 +47,42 @@ C.Control {
         self.addCleanup(lambda: self.assertFalse(warnings, warnings))
         return view, view.rootObject()
 
+    def test_calendar_note_follows_selection_scrolls_and_keeps_actions_available(self):
+        view, root = self.scene('''
+    property int edits: 0
+    property int events: 0
+    Monet.CalendarNote {
+        objectName: "pane"; width: 168; height: 215
+        dayLabel: "Today"; note: ""; offerAgenda: false
+        onEditRequested: edits++
+        onAgendaRequested: events++
+    }
+''')
+        pane = root.findChild(QObject, 'pane')
+        reader = root.findChild(QObject, 'calendarNoteReader')
+        body = root.findChild(QObject, 'calendarNoteText')
+        def click(label):
+            button = next(item for item in pane.findChildren(QObject) if item.property('text') == label
+                          and item.property('visible') and hasattr(item, 'click'))
+            button.click()
+        click('Add a day note')
+        pane.setProperty('note', '<b>literal</b>\n' + 'Long words ' * 200)
+        pane.setProperty('offerAgenda', True)
+        QTest.qWait(50)
+        self.assertTrue(reader.isVisible())
+        self.assertLessEqual(body.width(), reader.width())
+        flick = reader.property('contentItem')
+        self.assertGreater(flick.property('contentHeight'), reader.height())
+        flick.setProperty('contentY', 120)
+        pane.setProperty('dayLabel', 'Tomorrow')
+        QTest.qWait(30)
+        self.assertEqual(flick.property('contentY'), 0)
+        pane.setProperty('note', 'Updated')
+        self.assertEqual(body.property('text'), 'Updated')
+        click('Edit')
+        click('Upcoming events')
+        self.assertEqual((root.property('edits'), root.property('events')), (2, 1))
+
     def test_long_scratchpad_wraps_scrolls_edits_copies_and_undoes(self):
         view, root = self.scene('''
     Monet.Scratchpad {

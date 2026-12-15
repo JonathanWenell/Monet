@@ -217,9 +217,12 @@
         await new Promise(resolve => setTimeout(resolve, 80));
         const [imageWidth, imageHeight] = artistPage.style.getPropertyValue('--monet-artist-photo-size').split(' ').map(parseFloat);
         const [imageX, imageY] = artistPage.style.getPropertyValue('--monet-artist-photo-position').split(' ').map(parseFloat);
+        const resizedEnd = hero.getBoundingClientRect().bottom - artistPage.getBoundingClientRect().top + 700;
+        check('resized artist fade still follows the header', Math.abs(resizedEnd -
+            parseFloat(artistPage.style.getPropertyValue('--monet-artist-artwork-height'))) <= 1);
         check('resized artist artwork fills its box with both black margins outside it', imageX <= 0
             && imageX + imageWidth >= artistPage.getBoundingClientRect().width - 1
-            && imageY + imageHeight * .15 <= 1 && imageY + imageHeight * .85 >= moreFadeEnd - 1);
+            && imageY + imageHeight * .15 <= 1 && imageY + imageHeight * .85 >= resizedEnd - 1);
         photo.style.backgroundImage = 'url("/normal-portrait.jpg")';
         await new Promise(resolve => requestAnimationFrame(resolve));
         check('switching photographs clears the previous crop before loading', artistPage.style.getPropertyValue('--monet-artist-photo-size') === 'cover'
@@ -317,6 +320,19 @@
         check('reduced mode keeps play controls available', adaptiveCard.querySelector('button').getClientRects().length > 0);
         doc.documentElement.dataset.monetPerformance = 'full';
         check('full mode restores the richer panel styling', win.getComputedStyle(doc.querySelector('.main-view-container')).boxShadow !== 'none');
+
+        const navigation = doc.createElement('div');
+        navigation.dataset.monetNavigation = '1';
+        navigation.style.cssText = '--monet-menu-unit:1px;--monet-menu-center:48px';
+        doc.body.append(navigation);
+        doc.documentElement.dataset.monetLight = 'mist';
+        const dots = win.getComputedStyle(navigation, '::before');
+        check('Mist backs the native dots without intercepting clicks', dots.pointerEvents === 'none'
+            && dots.position === 'fixed' && dots.top === '48px' && dots.left === '20px' && dots.width === '32px');
+        navigation.style.setProperty('--monet-menu-unit', '1.2px');
+        check('the backing stays centered when zoomed out', Math.abs(parseFloat(dots.left) + parseFloat(dots.width) / 2 - 43.2) < .1);
+        doc.documentElement.dataset.monetLight = 'smoke';
+        check('Smoke retains its own dark background under the menu', dots.content === 'none');
     } finally { frame.remove(); }
     return {passed: passed.length, checks: passed};
 })();

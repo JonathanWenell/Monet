@@ -24,6 +24,9 @@ class EverydaySearch(unittest.TestCase):
     def test_everyday_phrases_reach_the_intended_destinations(self):
         for query, target in (("make text bigger", "accessibility#size"),
                               ("headphones", "sound#output"), ("volume mixer", "sound#mixer"),
+                              ("mute app", "notifications#apps"), ("taskbar badge", "notifications#apps"),
+                              ("do not disturb", "notifications#quiet"), ("notification sound", "notifications#sounds"),
+                              ("notification volume", "sound#notification-volume"),
                               ("speaker limit", "sound#output-order"), ("birthday", "calendar"),
                               ("Windows files", "storage#shared-files"),
                               ("how can I make bigger text?", "accessibility#size"),
@@ -48,6 +51,58 @@ class EverydaySearch(unittest.TestCase):
                 self.assertEqual(settings.call_args.args, (target,))
             write.assert_not_called()
 
+    def test_office_search_and_defaults_use_the_document_type(self):
+        for query, row, mime in (('.pptx', 'slides', 'presentationml.presentation'),
+                                 ('open excel files', 'sheets', 'spreadsheetml.sheet'),
+                                 ('word processor', 'documents', 'wordprocessingml.document')):
+            with self.subTest(query=query):
+                self.assertEqual(self.q.everyday_search(query)[0]['target'], 'apps#' + row)
+                primary = 'application/vnd.openxmlformats-officedocument.' + mime
+                entry = dict(Type='Application', Name='Editor', MimeType=primary + ';')
+                apps = self.q.takers([('editor.desktop', entry), ('archive.desktop', dict(entry, MimeType='application/zip;'))], row)
+                self.assertEqual([app['types'] for app in apps], [[primary]])
+
+    def test_default_preserves_other_associations_and_confirms_desktop_choice(self):
+        primary = self.q.DEFAULT_KINDS['slides'][0]
+        entries = [('editor.desktop', dict(Type='Application', Name='Slides', MimeType=primary + ';'))]
+        with tempfile.TemporaryDirectory() as folder, patch.object(self.q, 'menu_entries', return_value=entries), \
+                patch.object(self.q, 'store_entry', return_value=''), patch.object(self.q, 'run') as run, \
+                patch.object(self.q, 'MIMEAPPS', Path(folder) / 'mimeapps.list'):
+            prefs = Path(folder) / 'mine'
+            prefs.write_text('[Default Applications]\ntext/plain=keep.desktop;\n')
+            prefs.chmod(0o640)
+            self.q.MIMEAPPS.symlink_to(prefs)
+            run.return_value = 'editor.desktop\n'
+            self.assertTrue(self.q.set_default('slides', 'editor.desktop'))
+            self.assertTrue(self.q.MIMEAPPS.is_symlink())
+            self.assertEqual(prefs.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(prefs.read_text(), f'[Default Applications]\ntext/plain=keep.desktop;\n{primary}=editor.desktop;\n')
+            row = next(item for item in self.q.defaults_state() if item['id'] == 'slides')
+            self.assertEqual(row['apps'][0]['formats'], ['PPTX'])
+            run.return_value = 'another.desktop\n'
+            self.assertFalse(self.q.set_default('slides', 'editor.desktop'))
+            self.assertFalse(self.q.set_default('slides', 'removed.desktop'))
+            run.return_value = None
+            self.assertEqual(self.q.defaults_state(), [])
+
+    def test_default_does_not_replace_unreadable_or_concurrently_modified_files(self):
+        entries = [('editor.desktop', dict(Type='Application', Name='Editor', MimeType='text/plain;'))]
+        with tempfile.TemporaryDirectory() as folder, patch.object(self.q, 'menu_entries', return_value=entries), \
+                patch.object(self.q, 'MIMEAPPS', Path(folder) / 'mimeapps.list'), patch.object(self.q, 'run') as run:
+            path = self.q.MIMEAPPS
+            path.write_bytes(b'\xff')
+            self.assertFalse(self.q.set_default('text', 'editor.desktop'))
+            self.assertEqual(path.read_bytes(), b'\xff')
+            path.write_text('old')
+            def edit(text, chosen):
+                path.write_text('newer')
+                return 'stale'
+            with patch.object(self.q, 'with_defaults', side_effect=edit):
+                self.assertFalse(self.q.set_default('text', 'editor.desktop'))
+            self.assertEqual(path.read_text(), 'newer')
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            run.assert_not_called()
+
     def test_password_queries_open_the_dedicated_page(self):
         for query in ('wallet', 'password', 'passwords', 'password manager', 'autofill'):
             self.assertEqual(self.q.everyday_search(query)[0]['target'], 'monet-passwords.desktop')
@@ -64,6 +119,8 @@ class EverydaySearch(unittest.TestCase):
             for query, target in (('sluta låsa skärmen', 'power#lock'),
                                   ('nedladdningsmapp', 'storage#downloads'),
                                   ('laddningsgräns', 'power#battery-limit'),
+                                  ('tysta app', 'notifications#apps'),
+                                  ('notisvolym', 'sound#notification-volume'),
                                   ('håll skärmen på', 'power#keep-awake')):
                 self.assertEqual(self.q.everyday_search(query)[0]['target'], target)
             write.assert_not_called()
@@ -185,6 +242,12 @@ if QT:
                     assert values["revision"] == self.order["revision"]
                     self.order.update(enabled=values["enabled"], devices=values["devices"], revision="second")
                 result = self.order
+            elif verb == "defaults" and hasattr(self, "choices"):
+                result = self.choices
+            elif verb == "default":
+                self.actions.append(command)
+                result = {"ok": not self.fail}
+                delay = 100
             elif verb == "search-open":
                 self.actions.append(command[2]); result = {"ok": not self.fail}
                 code = 1 if self.fail else 0
@@ -262,6 +325,29 @@ class SettingsSearchUI(unittest.TestCase):
                 return focused
             QTest.qWait(10)
         self.fail(f"Settings search result {target} did not receive keyboard focus")
+
+    def test_default_is_confirmed_only_when_the_desktop_reports_the_new_choice(self):
+        apps = [dict(id=name + ".desktop", name=name, icon="x-office-presentation", formats=["PPTX"])
+                for name in ("First", "Second")]
+        self.helper.choices = [dict(id="slides", apps=apps, current=apps[0]["id"], store="")]
+        select_settings_page(self.window, "apps")
+        QTest.qWait(50)
+        def choose():
+            return self.window.setDefault("slides", self.engine.toScriptValue(apps[1]))
+        choose()
+        choose()
+        self.assertEqual(self.window.property("savingDefault"), "slides")
+        self.assertEqual(self.item("search-slides").property("current")["id"], "First.desktop")
+        QTest.qWait(200)
+        self.assertEqual(len(self.helper.actions), 1)
+        self.assertEqual(self.window.property("failedDefault"), "slides")
+        self.assertEqual(self.item("search-slides").property("current")["id"], "First.desktop")
+        choose()
+        self.helper.choices[0]["current"] = "Second.desktop"
+        QTest.qWait(200)
+        self.assertEqual(self.window.property("savingDefault"), "")
+        self.assertEqual(self.window.property("failedDefault"), "")
+        self.assertEqual(self.item("search-slides").property("current")["id"], "Second.desktop")
 
     def test_output_order_editor_keeps_disconnected_devices_and_accepts_single_clicks(self):
         from PySide6.QtCore import QPointF

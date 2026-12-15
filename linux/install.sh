@@ -216,6 +216,7 @@ put 644 "$SRC/share/applications/monet-store.desktop" "$DATADIR/applications/mon
 put 644 "$SRC/share/applications/monet-replay.desktop" "$DATADIR/applications/monet-replay.desktop"
 put 644 "$SRC/share/applications/monet-windows-program.desktop" "$DATADIR/applications/monet-windows-program.desktop"
 put 644 "$SRC/share/applications/monet-archive.desktop" "$DATADIR/applications/monet-archive.desktop"
+put 644 "$SRC/share/applications/monet-office.desktop" "$DATADIR/applications/monet-office.desktop"
 # Earlier versions, in Files' menu.
 put 644 "$SRC/share/kio/servicemenus/monet-earlier.desktop" "$DATADIR/kio/servicemenus/monet-earlier.desktop"
 put 644 "$SRC/share/kio/servicemenus/monet-windows-program.desktop" "$DATADIR/kio/servicemenus/monet-windows-program.desktop"
@@ -714,6 +715,9 @@ ABOUT
     done <<'DEFAULTS'
 org.kde.gwenview.desktop image/jpeg image/png image/gif image/webp image/avif image/heif image/bmp image/tiff image/svg+xml
 org.kde.okular.desktop application/pdf application/epub+zip image/vnd.djvu application/postscript
+org.libreoffice.LibreOffice.impress.desktop;libreoffice-impress.desktop;org.onlyoffice.desktopeditors.desktop application/vnd.openxmlformats-officedocument.presentationml.presentation application/vnd.openxmlformats-officedocument.presentationml.slideshow application/vnd.openxmlformats-officedocument.presentationml.template application/vnd.ms-powerpoint application/vnd.oasis.opendocument.presentation application/vnd.openxmlformats-officedocument.presentationml.slide
+org.libreoffice.LibreOffice.writer.desktop;libreoffice-writer.desktop;org.onlyoffice.desktopeditors.desktop application/vnd.openxmlformats-officedocument.wordprocessingml.document application/vnd.openxmlformats-officedocument.wordprocessingml.template
+org.libreoffice.LibreOffice.calc.desktop;libreoffice-calc.desktop;org.onlyoffice.desktopeditors.desktop application/vnd.openxmlformats-officedocument.spreadsheetml.sheet application/vnd.openxmlformats-officedocument.spreadsheetml.template
 org.kde.haruna.desktop video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg video/ogg
 org.kde.elisa.desktop audio/mpeg audio/flac audio/ogg audio/x-vorbis+ogg audio/x-opus+ogg audio/x-wav audio/mp4 audio/aac
 monet-archive.desktop application/zip application/x-7z-compressed application/vnd.rar application/x-rar application/x-tar application/x-compressed-tar application/x-bzip-compressed-tar application/x-xz-compressed-tar application/x-zstd-compressed-tar application/gzip application/x-bzip2 application/x-xz application/zstd application/x-rpm

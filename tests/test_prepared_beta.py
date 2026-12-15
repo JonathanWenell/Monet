@@ -19,7 +19,8 @@ SPEC.loader.exec_module(p)
 class Qualification(unittest.TestCase):
     def setUp(self):
         source = 'a' * 40
-        version = '0.9.9-2'
+        version = (ROOT / 'VERSION').read_text().strip()
+        tag = f'v{version}-beta.5'
         images = {'nvidia': 'sha256:' + 'b' * 64, 'amd': 'sha256:' + 'c' * 64}
         sums = ''.join('d' * 64 + f'  Monet-{version}-{suffix}\n' for suffix in p.release_images.DOWNLOADS)
         assets = [dict(name=f'Monet-{version}-{suffix}', size=20, state='uploaded', digest='sha256:' + 'd' * 64)
@@ -29,10 +30,10 @@ class Qualification(unittest.TestCase):
         self.args = dict(version=version, source=source, run_id=123,
                          run=dict(id=123, head_sha=source, event='workflow_dispatch', conclusion='success', path='.github/workflows/build.yml'),
                          prepared=dict(commit=source, version=version, run='123', published=False, number=5, images=images),
-                         release=dict(tag_name='v0.9.9-2-beta.5', target_commitish=source, prerelease=True, draft=True, assets=assets),
+                         release=dict(tag_name=tag, target_commitish=source, prerelease=True, draft=True, assets=assets),
                          tag_commit=source, sums=sums,
                          qualification=dict(ready=True, pending=[], sourceCommit=source, run=123,
-                                            tag='v0.9.9-2-beta.5', images=images))
+                                            tag=tag, images=images))
 
     def test_exact_candidate_and_publication_retry_are_accepted(self):
         self.assertEqual(p.validate(**self.args), (5, self.args['prepared']['images']))
@@ -48,7 +49,7 @@ class Qualification(unittest.TestCase):
 
     def test_stale_or_partial_qualification_cannot_publish(self):
         for key, value in [('ready', False), ('pending', ['VM checks']), ('sourceCommit', 'e' * 40),
-                           ('run', 124), ('tag', 'v0.9.9-2-beta.4'), ('images', {'amd': 'sha256:' + 'f' * 64})]:
+                           ('run', 124), ('tag', f"v{self.args['version']}-beta.4"), ('images', {'amd': 'sha256:' + 'f' * 64})]:
             args = copy.deepcopy(self.args); args['qualification'][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 p.validate(**args)
@@ -64,7 +65,7 @@ class Qualification(unittest.TestCase):
             p.validate(**self.args)
 
     def test_changed_release_or_download_is_rejected(self):
-        for key, value in [('prerelease', False), ('target_commitish', 'main'), ('tag_name', 'v0.9.9-2')]:
+        for key, value in [('prerelease', False), ('target_commitish', 'main'), ('tag_name', 'v' + self.args['version'])]:
             args = copy.deepcopy(self.args); args['release'][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 p.validate(**args)
@@ -96,7 +97,7 @@ class Qualification(unittest.TestCase):
         release = copy.deepcopy(self.args['release'])
         release['assets'].append(dict(name='qualification.json', id=456, size=len(qualification), state='uploaded'))
         responses = {'actions/runs/123': self.args['run'], 'releases?per_page=100': [release],
-                     'git/ref/tags/v0.9.9-2-beta.5': dict(object=dict(type='commit', sha=self.args['source']))}
+                     'git/ref/tags/' + self.args['release']['tag_name']: dict(object=dict(type='commit', sha=self.args['source']))}
         writes = []
 
         def read(command, **kwargs):

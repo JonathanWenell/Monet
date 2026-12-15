@@ -26,6 +26,7 @@ class NotchAwake(unittest.TestCase):
 
 def fixture():
     import datetime
+    import json
     import time
 
     import dbus
@@ -80,11 +81,34 @@ Item {
 
         QTest.qWait(140)
         assert not bus.name_has_owner(name)
+        power = dbus.Interface(bus.get_object("org.monet.KeepAwakeTest", "/org/monet/KeepAwakeTest"),
+                               "org.monet.KeepAwakeTest")
+        power.SetBattery(False)
         one.toggle()
         wait(lambda: one.property("active") and two.property("active") and not one.property("busy"))
         assert state()["indefinite"]
+        def held():
+            return {r['kind']: r['cookie'] for r in json.loads(power.Snapshot())}
+        for battery in (True, False):
+            previous = held()
+            assert set(previous) == {'power', 'screen'}
+            received = two.property("receivedAt")
+            QTest.qWait(5)
+            power.SetBattery(battery)
+            wait(lambda: two.property("receivedAt") > received)
+            assert held() == previous
+            assert state()["indefinite"] and state()["display"]
+            assert len(json.loads(power.Snapshot())) == 2
         two.toggle()
         wait(lambda: not bus.name_has_owner(name) and not one.property("active") and not two.property("busy"))
+        assert not held()
+        power.SetBattery(True)
+        two.toggle()
+        wait(lambda: one.property("active") and state().get("indefinite") and not two.property("busy"))
+        assert set(held()) == {'power', 'screen'}
+        one.toggle()
+        wait(lambda: not bus.name_has_owner(name) and not two.property("active") and not one.property("busy"))
+        assert not held()
         one.setDuration(1800)
         wait(lambda: one.property("active") and state().get("duration") == 1800)
         assert two.property("compactText") == "30 min"

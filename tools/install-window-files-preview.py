@@ -11,20 +11,23 @@ ROOT=Path(__file__).resolve().parents[1]
 def load(path,name):
     spec=importlib.util.spec_from_file_location(name,path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
 
-def plan(bundles,p=None):
+def plan(bundles,p=None,*,files_only=False):
     p=p or load(ROOT/'tools/install-desktop-preview.py','window_preview')
     native=load(ROOT/'tools/desktop-preview-native.py','window_native')
     # Validate every native component before any installation plan escapes.
-    activity=native.load(ROOT/'image/activity/bundle.py','window_activity')
-    am=native.checked(bundles/'activity',activity,activity.FILES);activity.compatible(bundles/'activity',am)
-    picker=native.load(ROOT/'image/file-dialogs/bundle.py','window_picker')
-    pm=picker.verified(bundles/'file-dialogs')
+    if not files_only:
+        activity=native.load(ROOT/'image/activity/bundle.py','window_activity')
+        am=native.checked(bundles/'activity',activity,activity.FILES);activity.compatible(bundles/'activity',am)
+        picker=native.load(ROOT/'image/file-dialogs/bundle.py','window_picker')
+        pm=picker.verified(bundles/'file-dialogs')
     dolphin=native.load(ROOT/'image/files-recovery/bundle.py','window_files')
     fm=json.loads((bundles/'files/runtime.json').read_text());dolphin.verify(fm)
     names=[Path(t['path']).name for t in fm['targets']]+['source.tar.xz']
     native.checked(bundles/'files',dolphin,names)
     for t in fm['targets']:dolphin.compatible(t['path'],bundles/'files'/Path(t['path']).name)
-    files=p.settings_plan();files.update(p.notch_plan());files.update(p.zen_notch_plan())
+    files={}
+    if not files_only:
+        files=p.settings_plan();files.update(p.notch_plan());files.update(p.zen_notch_plan())
     def put(path,data,mode=0o644):files[path]=(data,mode)
     manifest=p.HELPERS/'native-preview.json'
     state=json.loads(manifest.read_text()) if manifest.exists() else dict(schema=1,components={})
@@ -40,21 +43,56 @@ def plan(bundles,p=None):
                 runtime.update(str(Path(path).resolve()) for path in re.findall(r'(?:=>\s+|^\s*)(/\S+)',text,re.M))
         state['components'][name]=dict(runtime={path:native.identity(path) for path in sorted(runtime)},files=hashes,**options)
         for filename in ('runtime.json','source.tar.xz','README.md'):put(folder/filename,(bundles/({'dolphin':'files'}.get(name,name))/filename).read_bytes())
-    base=p.PRIVATE/'native/activity';qml=base/'qml'
-    record('activity',base,[(bundles/'activity'/name,qml/'org/monet/activity'/name) for name in (activity.PLUGIN,'qmldir')],am['originals'],qml=str(qml))
-    base=p.PRIVATE/'native/file-dialogs';name=Path(pm['path']).name
-    record('file-dialogs',base,[(bundles/'file-dialogs'/name,base/name)],[pm['path']],libraries=str(base),executable='/usr/libexec/xdg-desktop-portal-kde')
-    put(base/'libKF6KIOWidgets.so.6',base/name)
-    state['components']['file-dialogs']['files'][str(base/'libKF6KIOWidgets.so.6')]=native.digest(bundles/'file-dialogs'/name)
+    if not files_only:
+        base=p.PRIVATE/'native/activity';qml=base/'qml'
+        record('activity',base,[(bundles/'activity'/name,qml/'org/monet/activity'/name) for name in (activity.PLUGIN,'qmldir')],am['originals'],qml=str(qml))
+        base=p.PRIVATE/'native/file-dialogs';name=Path(pm['path']).name
+        record('file-dialogs',base,[(bundles/'file-dialogs'/name,base/name)],[pm['path']],libraries=str(base),executable='/usr/libexec/xdg-desktop-portal-kde')
+        put(base/'libKF6KIOWidgets.so.6',base/name)
+        state['components']['file-dialogs']['files'][str(base/'libKF6KIOWidgets.so.6')]=native.digest(bundles/'file-dialogs'/name)
     base=p.PRIVATE/'native/dolphin'
     record('dolphin',base,[(bundles/'files'/Path(t['path']).name,base/Path(t['path']).name) for t in fm['targets']],
            [t['path'] for t in fm['targets']],libraries=str(base),executable=str(base/'dolphin'))
+    # The executable requests the library by SONAME. Without this link
+    # the system library silently takes precedence over the tested pair.
+    library=Path(fm['targets'][1]['path']).name
+    link=base/'libdolphinprivate.so.6'
+    put(link,base/library)
+    state['components']['dolphin']['files'][str(link)]=native.digest(bundles/'files'/library)
     put(manifest,(json.dumps(state,indent=2)+'\n').encode(),0o600)
     put(p.HELPERS/'monet_native_preview.py',(ROOT/'tools/native-preview-runtime.py').read_bytes(),0o755)
+    def wrapper(name,fallback):
+        return ('#!/usr/bin/python3\nimport sys\nsys.path.insert(0, '+repr(str(p.HELPERS))+')\nfrom monet_native_preview import launch\nlaunch('+repr(name)+', '+repr(fallback)+', sys.argv[1:])\n').encode()
+    put(p.BIN/'dolphin',wrapper('dolphin','/usr/bin/dolphin'),0o755)
+    for original,target in (
+            (Path('/usr/share/applications/org.kde.dolphin.desktop'),p.DATA/'applications/org.kde.dolphin.desktop'),
+            (Path('/usr/share/dbus-1/services/org.kde.dolphin.FileManager1.service'),p.DATA/'dbus-1/services/org.kde.dolphin.FileManager1.service')):
+        text=original.read_text();text=re.sub(r'^Exec=(?:/usr/bin/)?dolphin(?= |$)','Exec='+str(p.BIN/'dolphin'),text,flags=re.M)
+        if target.suffix == '.desktop':
+            text = p.named_launcher(text, 'Files')
+        put(target,text.encode())
+    put(p.CONFIG/'systemd/user/plasma-dolphin.service.d/monet-native.conf',
+        ('[Service]\nExecStart=\nExecStart='+str(p.BIN/'dolphin')+' --daemon\n').encode())
+    put(p.BIN/'monet-files',p.render(ROOT/'linux/libexec/monet-files'),0o755)
+    put(p.DATA/'applications/monet-office.desktop',
+        p.render(ROOT/'linux/share/applications/monet-office.desktop',bindir=p.BIN))
+    for source in (ROOT/'linux/share/monet/monet_files').glob('*.py'):
+        put(p.DATA/'monet/monet_files'/source.name,source.read_bytes())
+    put(p.CONFIG/'systemd/user/monet-this-pc.service.d/monet-preview.conf',
+        ('[Service]\nExecStart=\nExecStart="'+str(p.BIN/'monet-files')+'" watch-this-pc\n').encode())
+    if files_only:
+        return files
     # Use one shared frame directory for the standalone app windows.
     root=p.PRIVATE/'own-windows';share=root/'share';games=share/'monet/games'
     for resource in Path('/usr/share/monet').iterdir():
         if resource.name!='games':put(share/'monet'/resource.name,resource)
+    # Earlier previews linked store-app directly into /usr/share. Stage
+    # the updated QML beside Games and swap just the link on this account.
+    store = share/'monet/store-ui'
+    for source in (ROOT/'linux/share/monet/store-app').rglob('*'):
+        if source.is_file() and source.suffix not in ('.qmlc', '.jsc', '.pyc'):
+            put(store/source.relative_to(ROOT/'linux/share/monet/store-app'), source.read_bytes())
+    put(share/'monet/store-app', store)
     for source in (ROOT/'linux/share/monet/games').rglob('*'):
         if source.is_file() and source.suffix not in ('.qmlc','.jsc','.pyc'):
             put(games/source.relative_to(ROOT/'linux/share/monet/games'),source.read_bytes())
@@ -82,15 +120,6 @@ def plan(bundles,p=None):
             text=desktop.read_text()
             if '@LIBEXECDIR@/'+name in text:
                 put(p.DATA/'applications'/desktop.name,text.replace('@LIBEXECDIR@/'+name,str(launcher)).encode())
-    def wrapper(name,fallback):
-        return ('#!/usr/bin/python3\nimport sys\nsys.path.insert(0, '+repr(str(p.HELPERS))+')\nfrom monet_native_preview import launch\nlaunch('+repr(name)+', '+repr(fallback)+', sys.argv[1:])\n').encode()
-    put(p.BIN/'dolphin',wrapper('dolphin','/usr/bin/dolphin'),0o755)
-    for original,target in (
-            (Path('/usr/share/applications/org.kde.dolphin.desktop'),p.DATA/'applications/org.kde.dolphin.desktop'),
-            (Path('/usr/share/dbus-1/services/org.kde.dolphin.FileManager1.service'),p.DATA/'dbus-1/services/org.kde.dolphin.FileManager1.service')):
-        text=original.read_text();text=re.sub(r'^Exec=(?:/usr/bin/)?dolphin(?= |$)','Exec='+str(p.BIN/'dolphin'),text,flags=re.M);put(target,text.encode())
-    put(p.CONFIG/'systemd/user/plasma-dolphin.service.d/monet-native.conf',
-        ('[Service]\nExecStart=\nExecStart='+str(p.BIN/'dolphin')+' --daemon\n').encode())
     portal=p.HELPERS/'monet-file-dialog-portal'
     put(portal,wrapper('file-dialogs','/usr/libexec/xdg-desktop-portal-kde'),0o755)
     put(p.CONFIG/'systemd/user/plasma-xdg-desktop-portal-kde.service.d/monet-file-dialogs.conf',
@@ -110,7 +139,9 @@ def plan(bundles,p=None):
     return files
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--bundles',type=Path,required=True);parser.add_argument('--apply',action='store_true');args=parser.parse_args()
-    p=load(ROOT/'tools/install-desktop-preview.py','window_preview');files=plan(args.bundles.resolve(),p)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--bundles',type=Path,required=True);parser.add_argument('--apply',action='store_true')
+    parser.add_argument('--files-only',action='store_true',help='Update just Files and its This PC shortcuts')
+    args=parser.parse_args()
+    p=load(ROOT/'tools/install-desktop-preview.py','window_preview');files=plan(args.bundles.resolve(),p,files_only=args.files_only)
     if args.apply:p.apply(files)
     else:print(json.dumps(dict(files=len(files),targets=[str(path) for path in files]),indent=2))

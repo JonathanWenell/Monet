@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Open office file
+Name[sv]=Öppna Office-fil
+Exec="@BINDIR@/monet-files" office %f
+Icon=x-office-document
+NoDisplay=true
+Terminal=false
+InitialPreference=1
+MimeType=application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.openxmlformats-officedocument.presentationml.slideshow;application/vnd.openxmlformats-officedocument.presentationml.template;application/vnd.ms-powerpoint;application/vnd.oasis.opendocument.presentation;application/vnd.openxmlformats-officedocument.presentationml.slide;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.wordprocessingml.template;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.spreadsheetml.template;
+X-Monet=true

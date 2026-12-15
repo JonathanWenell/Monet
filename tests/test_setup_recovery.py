@@ -650,6 +650,31 @@ class FinishAndResources(unittest.TestCase):
             self.assertEqual(run.call_args.args[:2], ('sync', '-f'))
             clear.assert_not_called()
 
+    def test_write_speed_uses_the_selected_partition_and_actual_sample_interval(self):
+        meter = resources.WriteSpeed()
+        disk = SimpleNamespace(st_rdev=os.makedev(259, 3))
+        with patch.object(resources.os, 'stat', return_value=disk), \
+                patch.object(Path, 'read_text', autospec=True) as read, \
+                patch.object(resources.time, 'monotonic', side_effect=[10, 14, 19, 24, 29]):
+            read.return_value = '0 0 0 0 0 0 1000 0'
+            self.assertIsNone(meter.sample('/dev/nvme0n1p3'))
+            read.assert_called_with(Path('/sys/dev/block/259:3/stat'))
+            read.return_value = '0 0 0 0 0 0 9192 0'
+            self.assertEqual(meter.sample('/dev/nvme0n1p3'), 1048576)
+            self.assertEqual(meter.sample('/dev/nvme0n1p3'), 0)
+            read.return_value = '0 0 0 0 0 0 7 0'
+            self.assertIsNone(meter.sample('/dev/nvme0n1p3'))
+            disk.st_rdev = os.makedev(259, 4)
+            self.assertIsNone(meter.sample('/dev/nvme0n1p4'))
+
+    def test_unavailable_write_counters_do_not_interrupt_setup_or_reuse_stale_data(self):
+        meter = resources.WriteSpeed()
+        with patch.object(resources.os, 'stat', return_value=SimpleNamespace(st_rdev=os.makedev(8, 3))), \
+                patch.object(Path, 'read_text', side_effect=[
+                    '0 0 0 0 0 0 1000', FileNotFoundError(), '0 0 0 0 0 0 2000', '', '0 0 0 0 0 0 ?']):
+            for _ in range(5):
+                self.assertIsNone(meter.sample('/dev/sda3'))
+
     def test_health_distinguishes_missing_sensors_and_bounds_invalid_values(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); memory = root/'meminfo'; memory.write_text('MemAvailable: 1048576 kB\n')

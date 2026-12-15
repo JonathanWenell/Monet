@@ -23,6 +23,16 @@ def load(name, filename):
 
 
 class NativePreview(unittest.TestCase):
+    def test_files_launcher_keeps_the_native_name_searchable_and_actions_usable(self):
+        preview = load('named_apps', 'install-desktop-preview.py')
+        action = '[Desktop Action new]\nName=New Window\nExec=dolphin --new-window\n'
+        entry = ('[Desktop Entry]\nType=Application\nName=Dolphin\nName[sv]=Dolphin\n'
+                 'Exec=/home/test/bin/dolphin %u\nKeywords=explorer;\nActions=new;\n')
+        result = preview.named_launcher(entry + action, 'Files')
+        self.assertTrue(result.startswith('[Desktop Entry]\n'))
+        for field in ('Name=Files', 'Name[sv]=Filer', 'Keywords=Dolphin;explorer;', 'Exec=/home/test/bin/dolphin %u', action):
+            self.assertIn(field, result)
+
     def test_title_reload_waits_for_unload_and_starts_through_the_manager(self):
         p = load('titles_reload', 'install-desktop-preview.py')
         with tempfile.TemporaryDirectory() as folder:
@@ -67,7 +77,7 @@ class NativePreview(unittest.TestCase):
             p.DATA, p.HELPERS, p.STATE = base / 'data', base / 'helpers', base / 'state'
             system = base / 'system'
             with self.assertRaises(ValueError): p.task_manager_plan(system)
-            for name in ('applications', 'performance', 'startup'):
+            for name in ('applications', 'performance', 'processes', 'startup'):
                 package = system / 'ksysguard/sensorfaces' / ('org.monet.' + name)
                 (package / 'contents/ui').mkdir(parents=True)
                 (package / 'metadata.json').write_text('{}')
@@ -80,6 +90,9 @@ class NativePreview(unittest.TestCase):
             self.assertIn(str(p.HELPERS / 'monet-startup').encode(), files[destination / 'Startup.qml'][0])
             names = p.DATA / 'ksysguard/sensorfaces/org.monet.performance/contents/ui/AppNames.qml'
             self.assertIn(b'/usr/libexec/monet-quick', files[names][0])
+            self.assertIn(names.with_name('ProcessNames.qml'), files)
+            cell = p.DATA / 'ksysguard/sensorfaces/org.monet.processes/contents/ui/ProcessCell.qml'
+            self.assertIn(b'Performance.ProcessNames', files[cell][0])
             self.assertEqual(files[p.HELPERS / 'monet-startup'][1], 0o755)
             self.assertTrue(all(path.is_relative_to(p.DATA / 'ksysguard/sensorfaces') or path == p.HELPERS / 'monet-startup' for path in files))
             destination.mkdir(parents=True)
@@ -130,10 +143,15 @@ class NativePreview(unittest.TestCase):
             p.PRIVATE = base / 'private'; p.DATA = base / 'data'; p.HELPERS = base / 'helpers'
             system = base / 'system'; (system / 'monet').mkdir(parents=True)
             (system / 'monet/existing-resource').write_text('keep')
+            (system / 'monet/release-notes.md').write_text('### New in 0.9.9-1')
             helpers = base / 'system-helpers'; helpers.mkdir()
             (helpers / 'monet-resume').write_text('# installed sibling')
             files = p.settings_plan(system, helpers)
             private = p.PRIVATE / 'settings-preview'
+            self.assertEqual(files[private / 'monet/release-notes.md'][0], (ROOT / 'RELEASE_NOTES.md').read_bytes())
+            catalog = Path('locale/sv/LC_MESSAGES/monet.mo')
+            self.assertEqual(files[private / catalog][0], (ROOT / 'linux/share' / catalog).read_bytes())
+            self.assertIn(b'games.WORDS = ', files[private / 'libexec/monet-settings'][0])
             for name in ('GuidedRestore.qml', 'VpnControls.qml', 'PrinterControls.qml'):
                 self.assertEqual(files[private / 'monet/settings-app' / name][0],
                                  (ROOT / 'linux/share/monet/settings-app' / name).read_bytes())
@@ -433,6 +451,13 @@ class NativePreview(unittest.TestCase):
             (installed / 'contents/ui/Scratchpad.qmlc').write_bytes(b'old bytecode')
             (installed / 'contents/ui/VolumeMixer.qml').write_text('shared mixer')
             files = p.notch_plan(root / 'system')
+            self.assertIn(p.DATA / package / 'contents/ui/CalendarNote.qml', files)
+            self.assertIn(b'SetEnabled', files[p.PRIVATE / 'monet/monet_runtime/keep_awake.py'][0])
+            service = p.HELPERS / 'monet-keep-awake'
+            self.assertIn(str(p.PRIVATE).encode(), files[service][0])
+            for unit in (p.CONFIG / 'systemd/user/monet-keep-awake.service',
+                         p.DATA / 'dbus-1/services/org.monet.KeepAwake.service'):
+                self.assertIn(str(service).encode(), files[unit][0])
             for name in ('NotchEditor.qml', 'NotchDesktopEdit.qml', 'NotchPagePreview.qml', 'PanelItemDragArea.qml'):
                 self.assertEqual(files[p.PRIVATE/'notch/panel'/name][0],
                                  (ROOT/'linux/share/monet/panel'/name).read_bytes())

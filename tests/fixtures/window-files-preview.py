@@ -9,8 +9,27 @@ import time
 ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
 from tools.test import private_session,stop
 
+def check_files_only(bundles):
+    with private_session() as env:
+        result=subprocess.run([sys.executable,str(ROOT/'tools/install-window-files-preview.py'),
+            '--bundles',str(bundles),'--files-only','--apply'],env=env,capture_output=True,text=True,check=True,timeout=60)
+        receipt=json.loads(result.stdout)
+        home=Path(env['HOME'])
+        folder=Path(env['XDG_DATA_HOME'])/'monet-desktop-preview/native/dolphin'
+        config=Path(env['XDG_CONFIG_HOME'])
+        manifest=json.loads((home/'.local/libexec/monet-desktop-preview/native-preview.json').read_text())
+        assert set(manifest['components'])=={'dolphin'}
+        link=folder/'libdolphinprivate.so.6'
+        assert link.is_symlink() and link.resolve().parent==folder
+        assert str(link) in manifest['components']['dolphin']['files']
+        assert str(home/'.local/bin/monet-files') in (config/'systemd/user/monet-this-pc.service.d/monet-preview.conf').read_text()
+        subprocess.run([sys.executable,str(ROOT/'tools/install-desktop-preview.py'),'--restore',receipt['receipt']],
+                       env=env,capture_output=True,text=True,check=True,timeout=30)
+        assert not link.is_symlink() and not (home/'.local/bin/dolphin').exists()
+
 def run(bundles,output):
     output.mkdir(parents=True,exist_ok=True)
+    check_files_only(bundles)
     with private_session() as env:
         result=subprocess.run([sys.executable,str(ROOT/'tools/install-window-files-preview.py'),'--bundles',str(bundles),'--apply'],
             env=env,capture_output=True,text=True,check=True,timeout=60)

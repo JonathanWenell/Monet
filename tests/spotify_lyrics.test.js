@@ -157,7 +157,7 @@
         history.push('/'); view.sync();
         noteRequests[3].reject(Error('cancelled')); await settle();
         doc.querySelector('[data-testid="lyrics-button"]').click(); await settle();
-        check('popup uses manual dismissal with no close shortcut', doc.querySelector('.monet-lyrics-popup')?.getAttribute('popover') === 'manual' && !doc.querySelector('.monet-lyrics-popup [aria-label="Close lyrics"]'));
+        check('popup always has its own close button', doc.querySelector('.monet-lyrics-popup')?.getAttribute('popover') === 'manual' && doc.querySelector('.monet-lyrics-popup [aria-label="Close lyrics"]'));
         history.push('/artist/example'); view.sync();
         check('navigation preserves the open popup', !!doc.querySelector('.monet-lyrics-popup:popover-open'));
         const main = doc.querySelector('.main-view-container');
@@ -220,6 +220,27 @@
         doc.querySelector('[data-testid="lyrics-button"]').click(); await settle();
         doc.querySelector('[data-testid="lyrics-button"]').click(); await settle();
         check('lyrics icon closes the popup and unsubscribes', !doc.querySelector('.monet-lyrics-popup') && subscriptions === 0);
+        const microphone = doc.querySelector('[data-testid="lyrics-button"]');
+        const popupRoute = history.location.pathname;
+        microphone.click(); await settle();
+        const withLyrics = stateNow;
+        stateNow = {...stateNow, item: {uri: 'spotify:track:Missing', name: 'No lyrics', artists: []}};
+        listener(); await settle();
+        pending.at(-1).reject({status:404}); await settle();
+        microphone.remove(); view.sync();
+        const closePopup = doc.querySelector('.monet-lyrics-popup [aria-label="Close lyrics"]');
+        const boundsClose = closePopup.getBoundingClientRect();
+        check('a track without lyrics has an accessible exit without the microphone',
+            doc.querySelector('.monet-lyrics-popup .monet-lyrics-status').textContent.includes('aren’t available')
+            && !closePopup.disabled && boundsClose.width > 0 && boundsClose.height > 0
+            && closePopup.contains(doc.elementFromPoint(boundsClose.x + boundsClose.width / 2, boundsClose.y + boundsClose.height / 2)));
+        closePopup.click(); await settle();
+        check('close releases the popup and listener without navigating', !doc.querySelector('.monet-lyrics-popup')
+            && subscriptions === 0 && history.location.pathname === popupRoute);
+        stateNow = withLyrics; doc.body.append(microphone); view.sync(); microphone.click(); await settle();
+        doc.querySelector('.monet-lyrics-popup').dispatchEvent(new win.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+        check('Escape closes a focused popup and returns to the player', !doc.querySelector('.monet-lyrics-popup')
+            && doc.activeElement === microphone && subscriptions === 0);
         for (const [position, close] of [[0, 'button'], [1370, 'escape'], [main.scrollHeight, 'microphone']]) {
             main.scrollTop = position; const savedTop = main.scrollTop;
             const route = history.location.pathname;

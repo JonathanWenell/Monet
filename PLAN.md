@@ -1,5 +1,13 @@
 # Monet: Project Plan
 
+## 0.9.9-3 beta development — 15 December 2026
+
+The candidate on `codex/0.9.9-3-beta` includes the personal app updater below.
+It focuses on Spotify Home, artist navigation, playlist artwork, open apps
+and process names in Task Manager, and navigation in Files. The
+[beta record](docs/NEXT-BETA.md) covers local results and remaining checks
+before an image can be offered.
+
 ## Next beta: personal app update reliability — 9 December 2026
 
 The next candidate closes a verified update-coverage gap: apps installed only

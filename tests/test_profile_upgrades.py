@@ -261,6 +261,19 @@ class ProfileUpgrades(unittest.TestCase):
         self.assertEqual(len(self.record()["applied"]), 1)
         self.assertEqual(subprocess.check_output(['kreadconfig6', *args], env=env, text=True).strip(), 'false')
 
+    def test_retired_actions_leave_task_manager_launchable(self):
+        target = self.data / "applications/org.kde.plasma-systemmonitor.desktop"
+        target.parent.mkdir(exist_ok=True)
+        source = self.root / "app.desktop"
+        entry = "[Desktop Entry]\nType=Application\nX-Monet=true\nName=Task Manager\nExec=plasma-systemmonitor\n"
+        source.write_text(entry)
+        custom = "[Desktop Action custom]\nName=Custom\nExec=custom\n"
+        target.write_text("[Desktop Action overview]\n\n" + custom + entry + "Actions=custom;\n")
+        self.call("file", str(target), str(source))
+        self.assertTrue(target.read_text().startswith("[Desktop Entry]\n"))
+        self.assertIn(custom, target.read_text())
+        self.assertNotIn("[Desktop Action overview]", target.read_text())
+
     def test_launcher_three_way_merge_preserves_custom_fields_and_removed_shortcuts(self):
         target = self.data / "applications/org.example.App.desktop"
         source = self.root / "app.desktop"

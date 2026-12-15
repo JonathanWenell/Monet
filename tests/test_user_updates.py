@@ -35,7 +35,16 @@ class PersonalUpdates(unittest.TestCase):
             result = self.q.user_update_status()
         command = read.call_args.args
         self.assertEqual(command[:4], ('systemctl', '--user', 'show', 'monet-user-update.service'))
+        self.assertIn('ConditionTimestampMonotonic', command[4].split(','))
         return result
+
+    def test_first_sign_in_is_idle_until_the_manager_evaluates_conditions(self):
+        self.assertEqual(self.status(ConditionResult='no', ConditionTimestampMonotonic='0'), 'idle')
+        self.assertEqual(self.status(ConditionResult='no', ConditionTimestampMonotonic='115088794'), 'skipped')
+        self.assertEqual(self.status(ConditionResult='no', ConditionTimestampMonotonic='0',
+                                     Result='exec-condition'), 'skipped')
+        self.assertEqual(self.status(ConditionResult='no', ConditionTimestampMonotonic='0',
+                                     ActiveState='failed', Result='start-limit-hit'), 'failed')
 
     def test_never_run_skipped_and_failed_attempts_do_not_look_successful(self):
         self.assertEqual(self.status(), 'idle')

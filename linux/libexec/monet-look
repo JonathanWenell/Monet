@@ -148,6 +148,12 @@ plain_names() {
                fi ;;
         esac
         localized "$work" Name "$2"
+        case "$1" in
+            org.kde.kfind) sed -i 's/^Icon=kfind$/Icon=preferences-desktop-search/' "$work" ;;
+            org.kde.krdc) sed -i 's/^Icon=krdc$/Icon=preferences-system-network-remote/' "$work" ;;
+            org.kde.krfb) sed -i 's/^Icon=krfb$/Icon=preferences-desktop-display/' "$work" ;;
+            org.kde.kjournaldbrowser) sed -i 's/^Icon=org.kde.kjournaldbrowser$/Icon=applications-system/' "$work" ;;
+        esac
         if [ "$f" = /usr/share/applications/org.kde.elisa.desktop ] && grep -qx 'NAME="Monet"' /usr/lib/os-release; then
             # Qt's native PipeWire stream can repeatedly underrun while Music is paused.
             # Use PipeWire's PulseAudio interface for Music on the Monet image.
@@ -199,6 +205,12 @@ plain_names() {
         sed -e '/^Name\[/d' -e "0,/^Name=/s/^Name=.*/Name=$2/" \
             -e '0,/^\[Desktop Entry\]$/s//[Desktop Entry]\nX-Monet=true/' "$f" > "$work" || { failed=1; rm -f "$work"; return 1; }
         localized "$work" Name "$2"
+        case "$1" in
+            org.kde.kfind) sed -i 's/^Icon=kfind$/Icon=preferences-desktop-search/' "$work" ;;
+            org.kde.krdc) sed -i 's/^Icon=krdc$/Icon=preferences-system-network-remote/' "$work" ;;
+            org.kde.krfb) sed -i 's/^Icon=krfb$/Icon=preferences-desktop-display/' "$work" ;;
+            org.kde.kjournaldbrowser) sed -i 's/^Icon=org.kde.kjournaldbrowser$/Icon=applications-system/' "$work" ;;
+        esac
         "$PROFILE" file "$out" "$work" || failed=1
         rm -f "$work" "$work.words"
     }
@@ -234,7 +246,8 @@ plain_names() {
     for app in "org.kde.dolphin:Files" "org.kde.konsole:Terminal" "org.kde.kate:Text Editor" "org.kde.gwenview:Photos" \
         "org.kde.okular:Documents" "org.kde.ark:Archives" "org.kde.spectacle:Screenshot" "org.kde.kcalc:Calculator" \
         "org.kde.elisa:Music" "org.kde.haruna:Videos" "org.kde.filelight:Disk Usage" "org.kde.partitionmanager:Disks" \
-        "org.kde.plasma-systemmonitor:Task Manager" \
+        "org.kde.kfind:File Search" "org.kde.krdc:Remote Desktop" "org.kde.krfb:Screen Sharing" \
+        "org.kde.kjournaldbrowser:System Logs" "org.kde.plasma-systemmonitor:Task Manager" \
         "org.kde.kdeconnect.app:Phone" "org.kde.kdeconnect.sms:Phone Messages"; do
         rename "${app%%:*}" "${app#*:}" || :
     done
@@ -785,7 +798,9 @@ kw_default dolphinrc IconsMode IconSize 80
 kw_default dolphinrc IconsMode PreviewSize 96
 kw_default dolphinrc PlacesPanel IconSize 22
 kw_default dolphinrc DetailsMode IconSize 22
-kw_default dolphinrc DetailsMode ExpandableFolders false
+# Evolve the former Monet default, preserving a person's own view choices.
+look --file dolphinrc --group DetailsMode --key ExpandableFolders true
+kw_default dolphinrc General EditableUrl false
 kw_default dolphinrc General ShowZoomSlider false
 kw_default dolphinrc General AlwaysShowTabBar true
 kw_default dolphinrc General ShowFullPath false

@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.ksysguard.formatter as Formatter
 import org.kde.ksysguard.process as Process
+import "../../../org.monet.performance/contents/ui" as Performance
 import "../../../org.monet.performance/contents/ui/appnames.js" as Names
 
 // A row of Monet's under KDE's apps (Other, System), its readings under each of the table's
@@ -186,7 +187,9 @@ Rectangle {
                     id: processName
                     x: pinned.indent
                     width: Math.max(0, (pinned.nameCell ? pinned.nameCell.x + pinned.nameCell.width : pinned.width) - x)
-                    text: modelData.name
+                    readonly property string label: Performance.ProcessNames.label(modelData.name)
+                    text: label === modelData.name ? label : label + " · " + modelData.name
+                    textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: Kirigami.Theme.disabledTextColor
                 }

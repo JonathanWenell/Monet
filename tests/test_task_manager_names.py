@@ -428,6 +428,22 @@ class Logic(unittest.TestCase):
         web = dict(same, appId='chrome-cadlkienfkclaiaibeoongdcgmdikeeg-Default')
         self.assertFalse(self.call('representedWindow', web, row))
 
+    def test_application_view_matches_the_window_owner_and_searches_hidden_rows(self):
+        terminal = dict(name='Terminal', key='org.kde.konsole.desktop', pids=[10, 11])
+        service = dict(name='Background Services', key='services', pids=[99])
+        windows = [dict(pid=11, appId='org.example.Editor', appName='Editor', title='Notes')]
+        self.assertFalse(self.call('showApplication', terminal, windows, '', False))
+        windows.append(dict(pid=10, appId='org.kde.konsole', appName='Terminal', title='Build log', minimized=True))
+        self.assertTrue(self.call('showApplication', terminal, windows, '', False))
+        self.assertTrue(self.call('showApplication', terminal, windows, 'konsOle', False))
+        self.assertTrue(self.call('showApplication', terminal, windows, 'Build', False))
+        self.assertFalse(self.call('showApplication', terminal, windows, 'Notes', False))
+        self.assertFalse(self.call('showApplication', service, windows, '', False))
+        self.assertTrue(self.call('showApplication', service, windows, '', True))
+        self.assertTrue(self.call('showApplication', service, windows, 'services', False))
+        self.assertTrue(self.call('showApplication', service, [], '', False))
+        self.assertFalse(self.call('showApplication', dict(terminal, pids=[]), windows, '', True))
+
     def test_windows_front_first(self):
         windows = [{"pid": 7, "title": "Back", "order": 1}, {"pid": 7, "title": "Hidden", "minimized": True, "order": 9},
                    {"pid": 7, "title": "Top", "order": 5}, {"pid": 8, "title": "Other app", "active": True},
@@ -644,7 +660,7 @@ QtObject {
                                   "singleton Windows 1.0 Windows.qml\n",
     "org/kde/taskmanager/Windows.qml": "pragma Singleton\nimport QtQuick\nQtObject { property var list: []; property var actions: [] }\n",
     "org/kde/taskmanager/AbstractTasksModel.qml": "import QtQuick\nQtObject { enum AdditionalRoles { AppId = 257, AppName, "
-                                                  "IsWindow, IsActive, IsMinimized, AppPid, StackingOrder, WinIdList } }\n",
+                                                  "IsWindow, IsActive, IsMinimized, AppPid, StackingOrder, WinIdList, SkipTaskbar } }\n",
     "org/kde/taskmanager/TasksModel.qml": """import QtQuick
 QtObject {
     id: tasks
@@ -673,6 +689,7 @@ QtObject {
         case AbstractTasksModel.AppId: return w.appId
         case AbstractTasksModel.AppName: return w.appName
         case AbstractTasksModel.IsWindow: return true
+        case AbstractTasksModel.SkipTaskbar: return !!w.skipTaskbar
         case AbstractTasksModel.IsActive: return !!w.active
         case AbstractTasksModel.IsMinimized: return !!w.minimized
         case AbstractTasksModel.AppPid: return w.pid
@@ -899,7 +916,21 @@ class Tables(unittest.TestCase):
     property QtObject pageStack: QtObject { property QtObject currentItem: QtObject { property bool edit: false } }
     Item { id: globalDrawer; property Item contentItem: Item { parent: globalDrawer } }
 '''
-        scene.write_text(SCENE.replace('import QtQuick.Controls\n', 'import QtQuick.Controls\nimport QtQuick.Templates as T\n')
+        source = SCENE
+        if self._testMethodName == 'test_native_background_filter_and_title_search':
+            from PySide6.QtCore import QLibraryInfo
+            imports = Path(QLibraryInfo.path(QLibraryInfo.QmlImportsPath))
+            if not (imports / 'org/kde/kitemmodels/qmldir').exists():
+                self.skipTest("requires KDE's native item models")
+            source = ('import org.kde.kitemmodels as Models\n' + source).replace(
+                'property var model: proxyModel', '''property var model: realFilter
+            Models.KSortFilterProxyModel {
+                id: realFilter
+                sourceModel: proxyModel
+                filterString: table.filterString
+                filterRowCallback: function(row, parent) { return true }
+            }''').replace('model: proxyModel', 'model: realFilter')
+        scene.write_text(source.replace('import QtQuick.Controls\n', 'import QtQuick.Controls\nimport QtQuick.Templates as T\n')
                          .replace('    id: scene\n', drag)
                          .replace("APPS", (faces / "org.monet.applications/contents/ui").as_uri()), encoding="utf-8")
         # Steam's game and Flatpak's Chromium, where monet-quick looks.
@@ -978,7 +1009,8 @@ class Tables(unittest.TestCase):
         child = dict(appId='com.bambulab.BambuStudio', appName='Bambu Studio', pid=5001,
                      title='Print <draft>', ids=['child'], minimized=True)
         orphan = dict(appId='', appName='Downloaded App', pid=777, title='Notes', ids=['orphan'])
-        self.call(self.scene, 'setWindows', [native, child, orphan])
+        popup = dict(appId='org.example.Menu', title='Quick menu', pid=888, ids=['menu'], skipTaskbar=True)
+        self.call(self.scene, 'setWindows', [native, child, orphan, popup])
         panel = next(i for i in self.items() if i.objectName() == 'monetOpenWindows')
         def shown():
             return panel.property('windows').toVariant()
@@ -1014,6 +1046,26 @@ class Tables(unittest.TestCase):
         self.assertTrue(self.wait_for(lambda: not shown()))
         self.assertFalse(panel.isVisible())
         self.assertFalse(self.call(self.scene, 'windowAction', key, True))
+
+    def test_native_background_filter_and_title_search(self):
+        self.call(self.scene, 'setWindows', [
+            dict(appId='steam', appName='Steam', pid=2001, title='Library open', ids=['native'], minimized=True)])
+        proxy = self.apps.property('rowFilter')
+        def shown():
+            return [proxy.data(proxy.index(row, 0)) for row in range(proxy.rowCount())]
+        self.assertTrue(self.wait_for(lambda: shown() == ['Steam']))
+        box = next(item for item in self.items() if item.objectName() == 'monetShowBackground')
+        box.forceActiveFocus()
+        QTest.keyClick(self.scene, Qt.Key_Space)
+        self.assertTrue(self.wait_for(lambda: len(shown()) == 5))
+        QTest.keyClick(self.scene, Qt.Key_Space)
+        self.assertTrue(self.wait_for(lambda: shown() == ['Steam']))
+        self.call(self.scene, 'filterWindows', 'library open')
+        self.assertTrue(self.wait_for(lambda: shown() == ['Steam']))
+        self.call(self.scene, 'filterWindows', 'services')
+        self.assertTrue(self.wait_for(lambda: shown() == ['Background Services']))
+        self.call(self.scene, 'filterWindows', '')
+        self.assertTrue(self.wait_for(lambda: shown() == ['Steam']))
 
     def test_open_app_button_survives_live_refresh_during_mouse_click(self):
         child = dict(appId='com.bambulab.BambuStudio', appName='Bambu Studio', pid=777,
@@ -1483,6 +1535,7 @@ class ProcessTable(unittest.TestCase):
         self.assertTrue(attached, errors)
         QMetaObject.invokeMethod(processes, "refresh")
 
+        labels = {}
         def details():
             todo, found = [window.contentItem()], {}
             while todo:
@@ -1490,11 +1543,15 @@ class ProcessTable(unittest.TestCase):
                 todo.extend(item.childItems())
                 if item.property("detail") is not None and item.isVisible():
                     found[item.property("name")] = item.property("detail")
+                    labels[item.property("name")] = (item.property("shownName"), item.property("secondary"))
             return found
         # Monet's name for the game comes from monet-quick, as on the Applications page.
         QTest.qWait(50)
         self.assertEqual(details(), {"steam": "", "steamwebhelper": "Steam", "REPO.exe": "app3241660", "kwin_wayland": "",
                                      "java": ""})
+        self.assertEqual(labels["steamwebhelper"], ("Steam web content", "Steam · steamwebhelper"))
+        self.assertEqual(labels["kwin_wayland"], ("Window manager", "kwin_wayland"))
+        self.assertEqual(labels["java"], ("java", ""))
         import time
         deadline = time.monotonic() + 10
         QMetaObject.invokeMethod(processes, "lookNow")

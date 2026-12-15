@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('vm_tour', ROOT / 'tools/vm-test.py')
@@ -17,7 +17,81 @@ def activation(resource='monet-settings', **values):
         resource=resource, pid=42, minimized=False, width=900, height=700, **values))
 
 
+def login_report(**changes):
+    status = dict(timer='active', screenshot='active', presentation='monet-office.desktop',
+                  automatic='on', personal='idle', conditionTime=0)
+    return 'monet-vm-desktop-observer: MONET_VM_FIRST_LOGIN ' + json.dumps(status | changes)
+
+
 class DesktopTour(unittest.TestCase):
+    def test_account_flow_enters_the_same_password_twice_without_fixed_positions(self):
+        guest = Mock()
+        vm.fill_account(guest)
+        self.assertEqual(guest.method_calls, [
+            call.type('Test Player'), call.keys('ret'), call.type(vm.PASSWORD),
+            call.keys('ret'), call.type(vm.PASSWORD),
+        ])
+
+    def test_stalled_account_page_cannot_pass_as_apps_or_drive_review(self):
+        frame = vm.Image.new('RGB', (1920, 1080), '#dadada')
+        # Account page marker in the 1920 x 1080 Setup guest.
+        frame.paste('#ff5428', (173, 930, 207, 936))
+        self.assertEqual([step for step in range(5) if vm.setup_step(frame, step)], [2])
+        with tempfile.TemporaryDirectory() as folder:
+            guest = Mock()
+            guest.screen.return_value = frame
+            run = vm.Run(guest, folder)
+            run.setup_page('person', 2)
+            with patch.object(run, 'wait', return_value=None), self.assertRaises(RuntimeError):
+                run.setup_page('apps', 3)
+            self.assertFalse(list(Path(folder).glob('*-apps.png')))
+            guest.keys.assert_not_called()
+            guest.click.assert_not_called()
+
+    def test_fresh_user_timer_and_presentation_handler_are_required(self):
+        for change in (dict(timer='inactive'), dict(screenshot='failed'), dict(presentation='monet-archive.desktop'),
+                       dict(presentation=''), dict(automatic='unknown'), dict(personal='unavailable'),
+                       dict(personal='skipped'), dict(personal='done'), dict(conditionTime=False)):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                vm.require_first_login(login_report(**change))
+        for invalid in ('', 'MONET_VM_FIRST_LOGIN broken', 'MONET_VM_FIRST_LOGIN null',
+                        login_report() + '\nMONET_VM_FIRST_LOGIN {}'):
+            with self.assertRaises(RuntimeError):
+                vm.require_first_login(invalid)
+        for change in (dict(automatic='off'), dict(presentation='libreoffice-impress.desktop'),
+                       dict(conditionTime=321, personal='skipped'), dict(conditionTime=456, personal='done')):
+            self.assertTrue(vm.require_first_login(login_report(**change))['verified'])
+
+    def test_login_observer_queries_the_signed_in_user_without_starting_an_update(self):
+        spec = importlib.util.spec_from_file_location('desktop_observer', ROOT / 'tools/vm-desktop-observer.py')
+        observer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(observer)
+        run = Mock(side_effect=[Mock(stdout=value) for value in (
+            'active\n', 'active\n', 'monet-office.desktop\n', '{"automatic":"off","personal":"idle"}', '0\n')])
+        prefix = ['runuser', '-u', 'test', '--']
+        report = observer.first_login(prefix, run)
+        self.assertEqual(report, vm.require_first_login(login_report(automatic='off'))['status'])
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][:len(prefix)], prefix)
+            self.assertTrue(call.kwargs['check'])
+        self.assertEqual([call.args[0][len(prefix):] for call in run.call_args_list], [
+            ['systemctl', '--user', 'is-active', 'monet-user-update.timer'],
+            ['systemctl', '--user', 'show', 'app-org.kde.spectacle.service', '--property=ActiveState', '--value'],
+            ['xdg-mime', 'query', 'default', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+            ['/usr/libexec/monet-quick', 'update-history'],
+            ['systemctl', '--user', 'show', 'monet-user-update.service', '--property=ConditionTimestampMonotonic', '--value'],
+        ])
+
+    def test_a_quiet_desktop_before_welcome_is_not_ready_for_commands(self):
+        guest, run = Mock(), Mock()
+        guest.serial.return_value = activation('plasmashell')
+        with patch.object(vm.time, 'monotonic', side_effect=[0, 0, 241]), \
+                patch.object(vm.time, 'sleep'), self.assertRaises(RuntimeError):
+            vm.signed_in_tour(guest, run)
+        guest.keys.assert_not_called()
+        guest.type.assert_not_called()
+        run.checked_shot.assert_not_called()
+
     def test_lock_requires_a_new_transition_and_rejects_later_read_failures(self):
         machine = Mock()
         previous = 'MONET_VM_LOCKED false\n'
@@ -46,7 +120,7 @@ class DesktopTour(unittest.TestCase):
             run = vm.Run(Mock(), folder)
             with patch.object(vm, 'tour', return_value=True):
                 self.assertEqual(run.desktop_tour(), 10)  # unlock alone is insufficient
-            run.tour_checks = {name: {'verified': True} for name in ('terminal', 'app-menu', 'files', 'settings', 'lock', 'unlock')}
+            run.tour_checks = {name: {'verified': True} for name in ('first-login', 'terminal', 'app-menu', 'files', 'settings', 'lock', 'unlock')}
             with patch.object(vm, 'tour', return_value=False):
                 self.assertEqual(run.desktop_tour(), 10)
             with patch.object(vm, 'tour', side_effect=RuntimeError('Steam stole focus')):
@@ -106,6 +180,8 @@ class DesktopTour(unittest.TestCase):
                 machine.serial.return_value = activation(sorted(resources)[0])
                 run.checked_shot(name, resources)
             run.tour_checks.update(lock={'verified': True}, unlock={'verified': True})
+            self.assertFalse(run.tour_result(unlocked=True))
+            run.tour_checks['first-login'] = vm.require_first_login(login_report())
             run.tour_result(unlocked=True)
             self.assertTrue(json.loads((Path(folder) / 'desktop-tour.json').read_text())['complete'])
             run.tour_result(unlocked=True, error='Lock test interrupted')

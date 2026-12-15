@@ -82,6 +82,45 @@ class SetupWindow(unittest.TestCase):
         self.assertIsNone(self.setup._proc, "worker did not finish")
         QTest.qWait(500)
 
+    def test_activity_replaces_the_duplicate_heading_without_inventing_progress(self):
+        label = self.window.findChild(QQuickItem, 'installStatus')
+        self.setup.report(dict(phase='install', fraction=0.15))
+        self.assertEqual(label.property('text'), '')
+        progress = self.setup.progress
+        self.setup.report(dict(health=dict(phase='install', writeBps=12500000)))
+        self.assertEqual(label.property('text'), 'Disk write speed · 12.5 MB/s')
+        with mock.patch('sys.stderr'):
+            self.setup.report(dict(log='Preparing the deployed system'))
+        self.assertEqual(label.property('text'), 'Disk write speed · 12.5 MB/s')
+        self.assertEqual(self.setup.progress, progress)
+        self.setup.report(dict(health=dict(phase='install', writeBps=None)))
+        self.assertEqual(label.property('text'), '')
+        self.setup.report(dict(phase='configure', fraction=0.1))
+        self.assertEqual(label.property('text'), 'Setting up your account')
+
+    def test_diagnostics_leave_the_download_count_and_time_estimate_visible(self):
+        self.setup.report(dict(phase='download', got=2600000000, total=5700000000, eta=540))
+        with mock.patch('sys.stderr'):
+            self.setup.report(dict(log='Download diagnostic'))
+        self.assertIn('2.6 of 5.7 GB', self.setup.status)
+        self.assertIn('9 minutes', self.setup.status)
+        self.assertIn('Download diagnostic', self.setup.details)
+
+    def test_swedish_setup_uses_local_decimals_and_does_not_round_elapsed_time_up(self):
+        self.addCleanup(app.words.use, '')
+        language = next(i for i, item in enumerate(app.system.LANGUAGES) if item[1].startswith('sv_'))
+        self.setup.setLanguage(language)
+        self.setup.report(dict(phase='download', got=2600000000, total=5700000000))
+        self.assertIn('2,6', self.setup.status)
+        self.setup.report(dict(phase='install', fraction=0.15))
+        self.setup.report(dict(health=dict(phase='install', writeBps=12500000, available=11800000000, elapsed=5)))
+        self.assertIn('12,5 MB/s', self.setup.status)
+        self.assertIn('11,8', self.setup.health)
+        self.assertIn('<1', self.setup.health)
+        self.setup.report(dict(health=dict(phase='install', writeBps=540000, elapsed=65)))
+        self.assertIn('540 kB/s', self.setup.status)
+        self.assertNotIn('<1', self.setup.health)
+
     def test_live_install_details_arrive_while_worker_is_running(self):
         child = "import time; print('Unpacking image', flush=True); time.sleep(2)"
         self.start_worker("import sys; from monet_setup import install; "
@@ -194,6 +233,23 @@ class SetupWindow(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Space); QTest.qWait(30)
         self.assertTrue(self.setup.reviewed)
         self.assertTrue(self.window.findChild(QQuickItem, 'nextButton').isEnabled())
+
+    def test_long_drive_actions_stay_inside_the_footer(self):
+        self.window.setProperty('step', 4)
+        QTest.qWait(250)
+        back = self.window.findChild(QQuickItem, 'backButton')
+        action = self.window.findChild(QQuickItem, 'nextButton')
+        steps = self.window.findChild(QQuickItem, 'setupStepIndicator')
+        self.assertTrue(steps.isVisible())
+        action.setProperty('text', 'Radera disken och installera Monet')
+        QTest.qWait(100)
+        self.assertFalse(steps.isVisible())
+        self.assertGreaterEqual(back.x(), 0)
+        self.assertLessEqual(back.x() + back.width(), action.x())
+        self.assertLessEqual(action.x() + action.width(), action.parentItem().width() + 1)
+        action.setProperty('text', 'Install')
+        QTest.qWait(100)
+        self.assertTrue(steps.isVisible())
 
     def test_noisy_worker_is_bounded_and_keeps_servicing_gui_events(self):
         from PySide6.QtCore import QTimer
@@ -414,6 +470,7 @@ class SetupWindow(unittest.TestCase):
         password = self.window.findChild(QQuickItem, "passwordEntry")
         confirm = self.window.findChild(QQuickItem, "confirmEntry")
         next_button = self.window.findChild(QQuickItem, "nextButton")
+        self.assertTrue(name.hasActiveFocus())
         confirm.forceActiveFocus()
         QTest.keyClick(self.window, Qt.Key_Return)
         self.assertFalse(next_button.isEnabled())

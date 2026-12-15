@@ -97,7 +97,10 @@ Shared.MonetWindow {
         if (page === "power") loadKeepAwake()
         if (page === "input") loadInputDevices()
     }
-    onActiveChanged: if (active && page === "display") scheduleLoad()
+    onActiveChanged: {
+        if (active && page === "display") scheduleLoad()
+        if (active && page === "apps" && !loadingDefaults) loadDefaults()
+    }
     // Also acknowledge changes made in another display settings window.
     Screen.onDevicePixelRatioChanged: if (sheet.pollingActive && ["display", "accessibility"].includes(sheet.page)) displayChanged.restart()
     // Wayland's screen DPR is rounded to an integer; fractional changes also
@@ -128,6 +131,7 @@ Shared.MonetWindow {
         repeat: true
         running: sheet.pageReady && sheet.pendingAnchor !== "" && sheet.anchorAttempts < 20
             && !(sheet.page === "apps" && sheet.loadingDefaults)
+            && !(sheet.page === "notifications" && sheet.readingNotifications)
             // The device list changes the position of every input section below it.
             && !(sheet.page === "input" && (!sheet.inputLoaded || sheet.inputReading))
         onTriggered: { sheet.anchorAttempts++; sheet.revealSearchTarget() }
@@ -297,7 +301,7 @@ Shared.MonetWindow {
         { id: "apps", name: i18n("Default Apps"),
           glyph: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
           words: i18nc("Settings search words, space-separated",
-                      "default apps browser web email mail files music video photos pdf text open with")
+                      "default apps browser web email mail files music video photos pdf text open with office documents presentations spreadsheets")
               + " " + i18nc("Settings search words, space-separated", "bookmarks favorites passwords import windows edge chrome firefox zen") },
         { id: "storage", name: i18n("Storage"),
           glyph: "M4 7.5h16v9H4zM7.5 12h.01M11 12h5.5",
@@ -405,6 +409,8 @@ Shared.MonetWindow {
     property string focusProblem: ""
     property var knownLayouts: []
     property var notifyInfo: ({})
+    property bool readingNotifications: false
+    property bool notificationReadFailed: false
     property string notifyBusy: ""
     property string notifyMessage: ""
     property bool notifyFailed: false
@@ -412,6 +418,30 @@ Shared.MonetWindow {
     property int notifyRevision: 0
     property var appDefaults: []
     property bool loadingDefaults: false
+    property bool defaultsFailed: false
+    property int defaultsRevision: 0
+    property string savingDefault: ""
+    property string failedDefault: ""
+
+    function loadDefaults(expectedId, saved) {
+        if (savingDefault && !expectedId) return
+        const revision = ++defaultsRevision
+        defaultsFailed = false
+        loadingDefaults = true
+        ask("defaults", (out, code) => {
+            if (revision !== sheet.defaultsRevision) return
+            const rows = sheet.json(out, [])
+            const valid = !code && Array.isArray(rows) && rows.length > 0
+            if (valid) sheet.appDefaults = rows
+            else sheet.defaultsFailed = true
+            if (expectedId) {
+                if (!valid || !saved || !rows.some(row => row.id === sheet.savingDefault && row.current === expectedId))
+                    sheet.failedDefault = sheet.savingDefault
+                sheet.savingDefault = ""
+            }
+            sheet.loadingDefaults = false
+        })
+    }
     // Default Apps' From Windows: the bookmarks kept from Windows' browsers (monet-quick windows-browsers).
     property var browserInfo: ({})
     property var storageInfo: ({})
@@ -917,11 +947,7 @@ Shared.MonetWindow {
         } else if (page === "notifications") {
             loadNotifications()
         } else if (page === "apps") {
-            loadingDefaults = true
-            ask("defaults", out => {
-                sheet.appDefaults = sheet.json(out, sheet.appDefaults)
-                sheet.loadingDefaults = false
-            })
+            loadDefaults()
             ask("windows-browsers", out => sheet.browserInfo = sheet.json(out, sheet.browserInfo))
         } else if (page === "display") {
             loadDisplay()
@@ -2038,17 +2064,23 @@ Shared.MonetWindow {
     }
 
     function loadNotifications() {
-        if (notifyBusy !== "") return
+        if (notifyBusy !== "" || readingNotifications) return
         const revision = ++notifyRevision
-        ask("notify", out => {
+        readingNotifications = true
+        ask("notify", (out, code) => {
             if (revision !== sheet.notifyRevision || sheet.notifyBusy !== "") return
             const state = sheet.json(out, null)
-            if (state && Array.isArray(state.apps) && typeof state.quiet === "boolean") sheet.notifyInfo = state
+            sheet.notificationReadFailed = !!code || !state || !Array.isArray(state.apps) || typeof state.quiet !== "boolean"
+            // A poll shouldn't recreate a focused app's switches when nothing changed.
+            if (!sheet.notificationReadFailed && JSON.stringify(state) !== JSON.stringify(sheet.notifyInfo))
+                sheet.notifyInfo = state
+            sheet.readingNotifications = false
         })
     }
     function changeNotification(command) {
         if (notifyBusy !== "") return
         ++notifyRevision
+        readingNotifications = false
         notifyBusy = command
         notifyRetry = command
         notifyFailed = false
@@ -2056,7 +2088,10 @@ Shared.MonetWindow {
         ask(command, (out, code) => {
             const result = sheet.json(out, {})
             const valid = result.state && Array.isArray(result.state.apps) && typeof result.state.quiet === "boolean"
-            if (valid) sheet.notifyInfo = result.state
+            if (valid) {
+                sheet.notifyInfo = result.state
+                sheet.notificationReadFailed = false
+            }
             sheet.notifyBusy = ""
             sheet.notifyFailed = code !== 0 || result.ok !== true || !valid
             if (command === "notify-test") {
@@ -2090,8 +2125,12 @@ Shared.MonetWindow {
     }
 
     function setDefault(kind, app) {
-        appDefaults = appDefaults.map(k => k.id === kind ? Object.assign({}, k, { current: app.id }) : k)
-        ask("default " + kind + " " + hex(app.id), () => ask("defaults", out => sheet.appDefaults = sheet.json(out, sheet.appDefaults)))
+        if (savingDefault || loadingDefaults) return
+        savingDefault = kind
+        failedDefault = ""
+        ask("default " + kind + " " + hex(app.id), (out, code) => {
+            sheet.loadDefaults(app.id, !code && sheet.json(out, {})?.ok === true)
+        })
     }
 
     function emptyTrash() {
@@ -2698,7 +2737,7 @@ Shared.MonetWindow {
                 Keys.onPressed: event => pageInput.key(event)
                 anchors.fill: parent
                 anchors.topMargin: 2
-                anchors.bottomMargin: sheet.page === "notifications" ? notificationFeedback.height + 12 : 2
+                anchors.bottomMargin: notificationFeedback.visible ? notificationFeedback.height + 12 : 2
                 clip: true
                 contentWidth: width
                 contentHeight: pageLoader.height + 60
@@ -2743,8 +2782,32 @@ Shared.MonetWindow {
                 }
                 T.ScrollBar.vertical: SettingsControls.Rail { tone: look; onPressedChanged: if (pressed) scroller.leaveFocus() }
 
+                // Keep quick page changes instant. Only show feedback for a
+                // slow component, and reset the delay on every navigation.
+                Timer {
+                    id: loadingDelay
+                    interval: 120
+                    onTriggered: pageFeedback.delayed = true
+                }
+                QQC2.Label {
+                    id: pageFeedback
+                    property bool delayed: false
+                    x: 34
+                    y: scroller.contentY + 36
+                    width: Math.max(0, scroller.width - 68)
+                    wrapMode: Text.Wrap
+                    visible: pageLoader.status === Loader.Error || (delayed && pageLoader.status === Loader.Loading)
+                    text: pageLoader.status === Loader.Error ? i18n("This page couldn’t open. Choose another page and try again.")
+                        : i18n("Opening %1…", sheet.entry(sheet.page)?.name || i18n("Settings"))
+                    Accessible.role: Accessible.StaticText
+                }
                 Loader {
                     id: pageLoader
+                    onStatusChanged: {
+                        pageFeedback.delayed = false
+                        loadingDelay.stop()
+                        if (status === Loader.Loading) loadingDelay.restart()
+                    }
                     objectName: "settingsPageLoader"
                     x: 34
                     y: 28
@@ -2771,8 +2834,8 @@ Shared.MonetWindow {
 
                 ParallelAnimation {
                     id: enter
-                    NumberAnimation { target: pageLoader; property: "opacity"; from: 0; to: 1; duration: Math.round(280 * sheet.speed); easing.type: Easing.OutCubic }
-                    NumberAnimation { target: pageLoader; property: "shift"; from: 8; to: 0; duration: Math.round(280 * sheet.speed); easing.type: Easing.Bezier; easing.bezierCurve: [0.2, 0.9, 0.25, 1.08, 1, 1] }
+                    NumberAnimation { target: pageLoader; property: "opacity"; from: 0; to: 1; duration: Math.round(120 * sheet.speed); easing.type: Easing.OutCubic }
+                    NumberAnimation { target: pageLoader; property: "shift"; from: 8; to: 0; duration: Math.round(160 * sheet.speed); easing.type: Easing.OutCubic }
                 }
             }
 

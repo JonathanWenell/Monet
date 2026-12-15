@@ -6,21 +6,41 @@ from pathlib import Path
 import stat
 import tempfile
 
-from gi.repository import Gio, GioUnix, GLib
-
+# Preview workers use the same translations without enumerating drives or
+# loading the desktop's mount backend on every page turn.
 WORDS = gettext.translation("monet", localedir=str(Path(__file__).resolve().parents[2] / "locale"), fallback=True)
 tr = WORDS.gettext
 FOLDERS = (("DESKTOP", "user-desktop"), ("DOCUMENTS", "folder-documents"),
            ("DOWNLOAD", "folder-download"), ("MUSIC", "folder-music"),
            ("PICTURES", "folder-pictures"), ("VIDEOS", "folder-videos"))
 OWNED = b"[Desktop Entry]\nType=Link\nX-Monet-ThisPC=1\n"
+FOLDER_ICONS = frozenset(icon for _, icon in FOLDERS)
 
 
 def location():
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "monet" / "This PC"
 
 
+def drive_icon(names):
+    """Prefer the device family over a generic fallback or a folder icon."""
+    for name in names:
+        name = name.removesuffix("-symbolic")
+        if name.startswith(("media-optical", "drive-optical")):
+            return "drive-optical"
+        if name.startswith(("drive-removable-media-usb", "drive-harddisk-usb", "media-flash-usb")):
+            return "drive-removable-media-usb"
+        if name.startswith(("drive-removable", "media-flash")):
+            return "drive-removable-media"
+        if name.startswith(("folder-remote", "folder-network", "network-server")):
+            return "folder-network"
+        if name.startswith("drive-harddisk-"):
+            return name
+    return "drive-harddisk"
+
+
 def devices():
+    from gi.repository import Gio, GioUnix
+
     # GLib applies the desktop's display rules (including x-gvfs-hide/show).
     # Also include local data disks conventionally mounted by an administrator in /mnt.
     mounts, _ = GioUnix.mount_entries_get()
@@ -34,11 +54,13 @@ def devices():
             continue
         icon = mount.guess_icon()
         names = icon.get_names() if isinstance(icon, Gio.ThemedIcon) else ()
-        result.append((mount.guess_name() or path.name, path, next(iter(names), "drive-harddisk")))
+        result.append((mount.guess_name() or path.name, path, drive_icon(names)))
     return sorted(result, key=lambda item: str(item[1]))
 
 
 def entries():
+    from gi.repository import GLib
+
     seen = {Path.home()}
     for kind, icon in FOLDERS:
         folder = GLib.get_user_special_dir(getattr(GLib.UserDirectory, "DIRECTORY_" + kind))
@@ -48,7 +70,7 @@ def entries():
                 seen.add(path)
                 yield path.name, path, icon
 
-    yield tr("System drive"), Path("/"), "drive-harddisk-system"
+    yield tr("System drive"), Path("/"), "preferences-system-disks"
     yield from devices()
 
 
@@ -91,7 +113,8 @@ def refresh(folder=None, items=None):
                 suffix += 1
                 dest = folder / f"{label} ({suffix})"
             wanted.add(dest)
-            data = OWNED + f"Name={dest.name}\nIcon={icon}\nURL={target.as_uri()}\n".encode()
+            group = "folders" if icon in FOLDER_ICONS else "drives"
+            data = OWNED + f"X-Monet-Group={group}\nName={dest.name}\nIcon={icon}\nURL={target.as_uri()}\n".encode()
             old = existing(dest)
             if old == data:
                 continue
@@ -115,6 +138,8 @@ def refresh(folder=None, items=None):
 
 
 def watch():
+    from gi.repository import Gio, GioUnix, GLib
+
     # No periodic scan. GLib's Unix mount monitor observes the kernel mount table.
     loop = GLib.MainLoop()
     timer = 0

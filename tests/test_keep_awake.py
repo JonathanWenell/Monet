@@ -26,6 +26,36 @@ class Backend:
 
 
 class KeepAwake(unittest.TestCase):
+    def test_manual_hold_survives_unplug_without_extending_a_timer_or_resuming_paused_rules(self):
+        now = [100.]
+        backend = Backend()
+        c = Controller(backend, lambda: now[0])
+        c.set_rules(['power'], True)
+        c.set_duration(60)
+        previous = c.cookies
+        c.set_rules([], False)
+        now[0] += 15
+        c.profile_changed()
+        self.assertTrue(c.status()['display'])
+        self.assertEqual(c.status()['remaining'], 45)
+        self.assertEqual(backend.held, 1)
+        self.assertIs(c.cookies, previous)
+        backend.fail = True
+        c.backend_changed()
+        self.assertTrue(c.status()['pending'])
+        backend.fail = False
+        c.profile_changed()
+        self.assertEqual(c.status()['remaining'], 45)
+        self.assertEqual(backend.held, 1)
+        now[0] += 45
+        c.profile_changed()
+        self.assertEqual(backend.held, 0)
+        c.set_rules(['power'], True)
+        c.set_enabled(False)
+        c.profile_changed()
+        self.assertTrue(c.rules_paused)
+        self.assertEqual(backend.held, 0)
+
     def test_explicit_off_releases_automatic_holds_until_the_condition_clears(self):
         backend = Backend(); c = Controller(backend)
         c.set_rules(['Music is playing'], True)

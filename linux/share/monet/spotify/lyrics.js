@@ -639,7 +639,10 @@
                 try { await navigator.clipboard.writeText('https://open.spotify.com/track/' + uri.split(':')[2]); view.notice.textContent = 'Song link copied'; }
                 catch { view.notice.textContent = 'Could not copy the link'; }
             }, true));
-            if (kind === 'full') tools.append(button('Close lyrics', 'close', closeFullRoute, true));
+            // The player can remove or disable its microphone on a track
+            // change. Each view always owns its own way out.
+            const close = kind === 'full' ? closeFullRoute : () => closePopup(true);
+            tools.append(button('Close lyrics', 'close', close, true));
             bar.append(tools); view.root.append(bar);
             if (kind === 'popup') enablePopupDragging(view, bar);
             view.hero = el('div', 'monet-lyrics-hero'); view.root.append(view.hero);
@@ -703,7 +706,9 @@
             view.notice = el('div', 'monet-lyrics-notice'); view.notice.setAttribute('role', 'status'); view.root.append(view.notice);
             if (kind === 'popup') enablePopupResizing(view);
             view.root.addEventListener('keydown', event => {
-                if (event.key === 'Escape' && kind === 'full') { event.preventDefault(); event.stopPropagation(); closeFullRoute(); }
+                if (event.key === 'Escape' && !event.defaultPrevented) {
+                    event.preventDefault(); event.stopPropagation(); close();
+                }
             });
             views.add(view);
             if (current) renderTrack(view);

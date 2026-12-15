@@ -25,7 +25,8 @@
         };
         win.eval(`const find=(id,parent=document)=>parent.querySelector('[data-testid="'+id+'"]');
             const setData=(node,key,value)=>{if(node&&node.dataset[key]!==String(value))node.dataset[key]=String(value)};
-            const syncScrollers=()=>{},syncLayout=()=>{},leaveLibrary=()=>{};
+            window.layoutPasses = 0;
+            const syncScrollers=()=>{},syncLayout=()=>window.layoutPasses++,leaveLibrary=()=>{};
             ${theme.slice(theme.indexOf('    function startLayout()'), theme.indexOf("    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLayout"))}
             startLayout();`);
         const settle = () => new Promise(resolve => setTimeout(resolve, 70));
@@ -86,7 +87,17 @@
         }
         shelf.append(grid); home.append(shelf); doc.body.append(home); await settle();
         const homeVisibility = observers.get(shelf);
+        const beforeFeed = win.layoutPasses;
+        const nextShelf = shelf.cloneNode(true);
+        home.append(nextShelf); await settle();
+        if (!observed.has(nextShelf) || win.layoutPasses !== beforeFeed)
+            throw Error('New Home shelves should only need local setup');
+        nextShelf.remove(); await settle();
+        if (observed.has(nextShelf) || win.layoutPasses !== beforeFeed)
+            throw Error('Cleaning up Home shelves must not rescan the application');
         homeVisibility.deliver([{target: shelf, isIntersecting: false}]);
+        if (shelf.style.getPropertyValue('--monet-measured-height'))
+            throw Error('Home does not use placeholders and must not write measured styles');
         const height = shelf.getBoundingClientRect().height;
         if (grid.getBoundingClientRect().bottom > shelf.getBoundingClientRect().bottom + .1)
             throw Error('A Home shelf must not shrink below its native grid content');
@@ -113,12 +124,145 @@
         homeVisibility.deliver([{target: shelf, isIntersecting: false}]);
         if (doc.activeElement !== focused || shelf.hasAttribute('data-monet-deferred'))
             throw Error('A shelf containing keyboard focus must stay visible');
+        // Home combines all tall recommendations into one native grid. A
+        // changing footer must not re-size a row or hide its gallery controls.
+        const rich = doc.createElement('div');
+        rich.innerHTML = `<div><div style="display:flex;flex-direction:column;gap:8px;container-type:inline-size">
+            <header style="height:20px">Recommended</header>
+            <div data-encore-id="box" style="position:relative;width:100%;aspect-ratio:.769;display:flex;flex-direction:column">
+                <div><div data-testid="carousel-scroller" style="will-change:transform;overflow:auto;white-space:nowrap">
+                    <div data-carousel-item style="width:800px;height:40px"><img style="scale:1.1"></div>
+                </div><button data-testid="carousel-next-button">Next</button></div>
+                <footer style="height:80px;will-change:height;transition:height .4s"><button>Play</button></footer>
+            </div></div></div>`;
+        grid.append(rich); await settle();
+        const box = rich.querySelector('[data-encore-id=box]'), footer = box.querySelector('footer');
+        const gallery = box.querySelector('[data-testid=carousel-scroller]');
+        // A late cover must wait for scrolling to stop and for idle
+        // time. Repeated load events should not queue the same cover twice.
+        const idle = [], delays = [];
+        const timer = win.setTimeout;
+        win.setTimeout = (fn, delay) => delay === 250 ? delays.push(fn) : timer.call(win, fn, delay);
+        win.requestIdleCallback = fn => idle.push(fn);
+        win.MonetPerformance = {interacting: true, mode: 'full'};
+        const connection = {effectiveType: '4g', saveData: false};
+        Object.defineProperty(win.navigator, 'connection', {value: connection, configurable: true});
+        const thumbnail = doc.createElement('img');
+        thumbnail.dataset.testid = 'card-image';
+        thumbnail.loading = 'lazy';
+        Object.defineProperty(thumbnail, 'complete', {value: false});
+        box.prepend(thumbnail);
+        const image = gallery.querySelector('img');
+        Object.defineProperty(image, 'naturalWidth', {value: 500});
+        let currentSrc = 'cover-one';
+        Object.defineProperty(image, 'currentSrc', {get: () => currentSrc});
+        let decodes = 0;
+        image.decode = async () => { ++decodes; };
+        const extra = image.parentElement.cloneNode(true);
+        gallery.firstElementChild.after(extra);
+        const background = extra.querySelector('img');
+        Object.defineProperty(background, 'naturalWidth', {value: 500});
+        background.decode = async () => { throw Error('Background gallery panel decoded early'); };
+        background.dispatchEvent(new win.Event('load'));
+        if (idle.length || background.decoding !== 'async')
+            throw Error('Late panels must use async decoding without taking the next front cover’s slot');
+        extra.remove();
+        for (let i = 0; i < 2; ++i) image.dispatchEvent(new win.Event('load'));
+        if (idle.length !== 1) throw Error('A single idle job should handle the gallery');
+        idle.shift()({timeRemaining: () => 10});
+        if (decodes || delays.length !== 1 || thumbnail.loading !== 'lazy')
+            throw Error('No cover work during input');
+        win.MonetPerformance.interacting = false;
+        delays.shift()();
+        idle.shift()({timeRemaining: () => 10});
+        await Promise.resolve();
+        if (decodes !== 1) throw Error('An already downloaded cover should warm once');
+        if (thumbnail.loading !== 'eager' || thumbnail.decoding !== 'async' || thumbnail.fetchPriority !== 'low')
+            throw Error('An idle gallery should prepare its small thumbnail at low priority');
+        idle.shift()({timeRemaining: () => 10});
+        image.dispatchEvent(new win.Event('load'));
+        if (idle.length) throw Error('A repeated load after finishing should not restart the decoder');
+        currentSrc = 'cover-two';
+        image.dispatchEvent(new win.Event('load'));
+        idle.shift()({timeRemaining: () => 10});
+        await Promise.resolve();
+        if (decodes !== 2) throw Error('A reused image must allow its replacement artwork to warm');
+        idle.shift()({timeRemaining: () => 10});
+        for (const [mode, saveData, effectiveType] of [['reduced', false, '4g'], ['full', true, '4g'], ['full', false, '3g']]) {
+            win.MonetPerformance.mode = mode;
+            Object.assign(connection, {saveData, effectiveType});
+            thumbnail.loading = 'lazy';
+            currentSrc += '-next';
+            image.dispatchEvent(new win.Event('load'));
+            idle.shift()({timeRemaining: () => 10});
+            await Promise.resolve();
+            idle.shift()({timeRemaining: () => 10});
+            if (thumbnail.loading !== 'lazy') throw Error('Respect the connection and rendering budget');
+        }
+        thumbnail.remove();
+        // A whole grid may arrive before the first idle callback. Check
+        // the queue limit, detached cards and one front photo per idle turn.
+        connection.effectiveType = '4g';
+        const batch = [];
+        for (let i = 0; i < 21; i++) {
+            const cell = rich.cloneNode(true), front = cell.querySelector('[data-carousel-item] img');
+            Object.defineProperties(front, {
+                naturalWidth: {value: 500}, currentSrc: {value: 'album-' + i}
+            });
+            front.decode = async () => { batch.push(i); };
+            grid.append(cell);
+            front.dispatchEvent(new win.Event('load'));
+            if (i === 0) cell.remove();
+        }
+        for (let turn = 0; turn < 20; turn++) {
+            if (idle.length !== 1) throw Error('A burst of covers must share one idle callback');
+            idle.shift()({timeRemaining: () => 10});
+            await Promise.resolve();
+            if (batch.length !== turn) throw Error('Detached covers must be skipped and each idle turn bounded');
+        }
+        idle.shift()({timeRemaining: () => 10});
+        if (idle.length || batch.at(-1) !== 19) throw Error('The idle queue must stop at twenty');
+        while (rich.nextElementSibling) rich.nextElementSibling.remove();
+        win.setTimeout = timer;
+        result.idleDecodes = decodes;
+        const beforeHover = shelf.getBoundingClientRect().height;
+        if (win.getComputedStyle(box).contain !== 'strict' || win.getComputedStyle(footer).transitionDuration !== '0s'
+                || win.getComputedStyle(gallery).willChange !== 'auto' || win.getComputedStyle(gallery.querySelector('img')).scale !== 'none')
+            throw Error('Tall recommendations must isolate layout and suppress background motion');
+        if (win.getComputedStyle(grid.firstElementChild).contain === 'strict')
+            throw Error('Ordinary cards must keep intrinsic sizing');
+        footer.style.height = '136px';
+        const next = rich.querySelector('[data-testid=carousel-next-button]');
+        next.focus({preventScroll:true}); gallery.scrollLeft = 64;
+        if (Math.abs(shelf.getBoundingClientRect().height - beforeHover) > .1
+                || doc.activeElement !== next || gallery.scrollLeft < 63)
+            throw Error('Footer expansion must preserve the grid, focus and horizontal scrolling');
+        for (const width of [400, 900]) {
+            home.style.width = width + 'px';
+            const bounds = box.getBoundingClientRect();
+            if (!bounds.height || Math.abs(bounds.width / bounds.height - .769) > .005
+                    || bounds.bottom > shelf.getBoundingClientRect().bottom + .1)
+                throw Error('Tall cards must preserve native artwork geometry on resize');
+        }
+        result.recommendationGrid = true;
         shelf.remove();
         home.style.cssText = 'width:600px;display:flex;flex-flow:row wrap';
         const carousel = doc.createElement('section'); carousel.dataset.testid = 'component-shelf';
         carousel.style.cssText = 'width:900px;min-width:100%;flex:0 1 auto';
-        carousel.innerHTML = '<div><div data-testid="carousel-scroller">Wide carousel</div></div>';
+        carousel.innerHTML = `<div><div data-testid="carousel-scroller">Wide carousel</div>
+            <img data-testid="card-image" style="will-change:opacity">
+            <button data-testid="play-button" style="will-change:transform">Play</button>
+            <button data-testid="carousel-next-button" style="animation-name:arrow">Next</button></div>`;
         home.append(carousel); await settle();
+        for (const item of carousel.querySelectorAll('img,[data-testid=play-button]'))
+            if (win.getComputedStyle(item).willChange !== 'auto') throw Error('Idle Home items retained permanent layers');
+        const arrow = carousel.querySelector('[data-testid=carousel-next-button]');
+        if (win.getComputedStyle(arrow).animationName !== 'none') throw Error('Inactive carousel kept its edge animation');
+        arrow.focus({preventScroll:true});
+        if (doc.activeElement !== arrow || win.getComputedStyle(arrow).animationName !== 'arrow')
+            throw Error('Keyboard focus must restore native carousel behavior');
+        if (observed.has(carousel) || carousel.hasAttribute('data-monet-deferred'))
+            throw Error('A compact Home carousel must scroll without toggling inherited visibility');
         if (carousel.getBoundingClientRect().width > home.getBoundingClientRect().width + .1)
             throw Error('A Home carousel must still shrink to the available viewport width');
         home.remove(); await settle();

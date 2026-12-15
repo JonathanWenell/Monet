@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.ksysguard.process as Process
 import org.kde.ksysguard.table as Table
+import "../../../org.monet.performance/contents/ui" as Performance
 import "../../../org.monet.performance/contents/ui/appnames.js" as Names
 
 // A process in KDE's Processes table, and under its own name the app it belongs to, by the
@@ -34,10 +35,12 @@ Table.FirstCellDelegate {
         return {pid: Number(pid) || 0, parent: Number(parent) || 0}
     }
     readonly property string detail: Names.processApp(name, apps[place.pid], apps[place.parent], flat)
+    readonly property string shownName: Performance.ProcessNames.label(name)
+    readonly property string secondary: Performance.ProcessNames.subtitle(name, shownName, detail)
 
     treeDecorationVisible: !flat
     iconName: name.split(" ")[0].toLowerCase()
-    Accessible.name: detail ? name + ", " + detail : name
+    Accessible.name: secondary ? shownName + ", " + secondary : shownName
 
     contentItem: RowLayout {
         // The style shows the whole name as a tooltip when it doesn't fit.
@@ -60,7 +63,8 @@ Table.FirstCellDelegate {
             Label {
                 id: title
                 Layout.fillWidth: true
-                text: cell.name
+                text: cell.shownName
+                textFormat: Text.PlainText
                 elide: Text.ElideRight
                 maximumLineCount: 1
             }
@@ -68,7 +72,8 @@ Table.FirstCellDelegate {
                 id: subtitle
                 Layout.fillWidth: true
                 visible: text !== ""
-                text: cell.detail
+                text: cell.secondary
+                textFormat: Text.PlainText
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 font: Kirigami.Theme.smallFont

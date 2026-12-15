@@ -24,7 +24,7 @@
         const begin = uri => win.loadAbout(page, content, uri);
         const settle = async info => {win.finishArtist(info); await new Promise(resolve => setTimeout(resolve, 50));};
         const visible = node => win.getComputedStyle(node).display !== 'none';
-        const info = {profile: {name: 'First artist', biography: {text: 'Artist biography'}}};
+        const info = {stats: {monthlyListeners: 123456789, followers: 98765432, worldRank: 1}, profile: {name: 'First artist', biography: {text: 'Artist biography'}}};
         begin('spotify:artist:first');
         for (let i = 0; i < 10; i++) {
             await new Promise(resolve => requestAnimationFrame(resolve));
@@ -36,6 +36,32 @@
         check('loaded biography replaces loading without the native card', !visible(native)
             && content.querySelector('h2').textContent === 'About First artist'
             && content.querySelector('.monet-artist-about').getAttribute('aria-busy') === 'false');
+        const stats = content.querySelector('.monet-artist-stats');
+        const cities = content.querySelector('.monet-artist-cities');
+        const [listeners, followers, rank] = stats.children;
+        check('ranking card identified', rank.querySelector('dt').textContent === 'World ranking');
+        for (const cards of [[listeners, followers, rank], [listeners, rank], [listeners, followers], [listeners]]) {
+            stats.replaceChildren(...cards);
+            for (const width of [1630, 890, 641, 640, 605, 500, 300]) {
+                stats.parentNode.style.width = width + 'px';
+                const boxes = cards.map(card => card.getBoundingClientRect());
+                const cityBox = cities.getBoundingClientRect();
+                const row = stats.getBoundingClientRect();
+                const label = cards.length + ' stats at ' + width;
+                check(label + ' fill the row', Math.abs(boxes[0].left - row.left) < 1
+                    && Math.abs(boxes.at(-1).right - row.right) < 1);
+                check(label + ' aligned', boxes.every(box => Math.abs(box.height - boxes[0].height) < 1
+                    && Math.abs(width > 640 ? box.top - boxes[0].top : box.left - boxes[0].left) < 1));
+                if (cards.includes(rank)) {
+                    const rankBox = rank.getBoundingClientRect();
+                    check(label + ' ranking matches both city panel edges', Math.abs(rankBox.left - cityBox.left) < 1
+                        && Math.abs(rankBox.right - cityBox.right) < 1 && rankBox.bottom < cityBox.top);
+                }
+                if (cards.includes(followers))
+                    check(label + ' audience cards equal', Math.abs(boxes[0].width - boxes[1].width) < 1);
+                check(label + ' values fit', [...stats.querySelectorAll('dd')].every(n => n.scrollWidth <= n.clientWidth + 1));
+            }
+        }
         content.querySelector('.monet-artist-about').remove(); begin('spotify:artist:first');
         await settle(null);
         check('failed request reveals usable native fallback', visible(native) && content.querySelector('button').textContent === 'Try again');

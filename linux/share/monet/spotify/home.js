@@ -23,7 +23,7 @@
             const more = document.createElement('button');
             more.type = 'button'; more.className = 'monet-home-more';
             more.textContent = 'Show more';
-            let pending = false, active = true, idle = 0, retry = 0;
+            let pending = false, active = true, idle = 0, retry = 0, near = false;
             const load = (count = mode === 'reduced' ? 1 : 2) => {
                 if (pending || !active) return;
                 pending = true;
@@ -33,10 +33,7 @@
             };
             more.addEventListener('click', () => load());
             content.append(more);
-            const observer = new IntersectionObserver(entries => {
-                if (entries.some(entry => entry.isIntersecting)) load();
-            }, {root: page.closest('[data-overlayscrollbars-viewport]'), rootMargin: '0px 0px 500px'});
-            observer.observe(more);
+            const root = page.closest('[data-overlayscrollbars-viewport]');
             // Waiting for the scroll edge caused React mounts, image decoding
             // and layout to land in the middle of the user's scrolling gesture.
             // Warm one shelf per idle opportunity, keeping the native content
@@ -48,17 +45,34 @@
                 if (document.hidden || pending || !active) return;
                 // Small machines keep one spare shelf, instead of eagerly
                 // mounting the entire feed. Scrolling still reaches everything.
-                if (mode === 'reduced' && limit >= initial + 1) return;
-                const prepare = () => {
-                    if (document.hidden || !active) return;
-                    if (policy.interacting) { retry = window.setTimeout(warm, 250); return; }
+                if (mode === 'reduced' && limit >= initial + 1 && (!near || !root?.scrollTop)) return;
+                const prepare = deadline => {
+                    if (document.hidden || !active || pending) return;
+                    if (policy.interacting || (deadline && deadline.timeRemaining() < 4)) {
+                        retry = window.setTimeout(warm, policy.interacting ? 250 : 60);
+                        return;
+                    }
                     load(1);
                 };
                 // No forced deadline: background mounts must not interrupt a
                 // gesture just because an idle callback's timeout has expired.
-                if (window.requestIdleCallback) idle = window.requestIdleCallback(prepare);
-                else idle = window.setTimeout(prepare, 200);
+                retry = window.setTimeout(() => {
+                    if (window.requestIdleCallback) idle = window.requestIdleCallback(prepare);
+                    else prepare();
+                }, near ? 0 : 100);
             };
+            const observer = new IntersectionObserver(entries => {
+                near = entries[entries.length - 1].isIntersecting;
+                warm();
+            }, {root, rootMargin: '0px 0px 900px'});
+            // Only a genuinely visible end may interrupt a continuous gesture.
+            // Mount a single shelf here, even on a fast PC. The button still
+            // works immediately and no scroll or wheel events are intercepted.
+            const edge = new IntersectionObserver(entries => {
+                if (entries.some(entry => entry.isIntersecting) && !document.hidden) load(1);
+            }, {root});
+            observer.observe(more);
+            edge.observe(more);
             document.addEventListener('visibilitychange', warm);
             warm();
             return () => {
@@ -67,7 +81,7 @@
                 else window.clearTimeout(idle);
                 window.clearTimeout(retry);
                 document.removeEventListener('visibilitychange', warm);
-                observer.disconnect(); more.remove();
+                observer.disconnect(); edge.disconnect(); more.remove();
             };
         }, [source, total, limit, mode]);
         return limit;

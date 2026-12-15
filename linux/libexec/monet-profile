@@ -218,6 +218,23 @@ def fields(raw):
     return found
 
 
+def normalize_launcher(raw):
+    """KConfig can sort action groups first. Drop only empty, retired
+    action groups left by a merge and keep custom commands and shortcuts."""
+    sections = re.split(rb"(?m)(?=^\[)", raw)
+    main = next((s for s in sections if s.startswith(b"[Desktop Entry]")), None)
+    if main is None:
+        return raw
+    groups = []
+    for section in sections[1:]:
+        if section == main:
+            continue
+        if section.startswith(b"[Desktop Action ") and not section.partition(b"\n")[2].strip():
+            continue
+        groups.append(section)
+    return sections[0] + b"".join(s if s.endswith(b"\n") else s + b"\n" for s in [main, *groups])
+
+
 def merge(current, wanted, old):
     """Retain customized, added and deliberately removed desktop-entry fields."""
     now = fields(current); new = fields(wanted); edits = {}
@@ -283,6 +300,8 @@ def file_update(target, candidate, alias=False):
                             line = "Actions=" + ";".join(names) + ";"
                         if group not in obsolete: lines.append(line)
                     after = ("\n".join(lines) + "\n").encode()
+        if path.suffix == ".desktop":
+            after = normalize_launcher(after)
         if after == before and owner == {"fields": fields(wanted)}: return
         encode = lambda b: None if b is None else base64.b64encode(b).decode()
         journal(state, key, "file", str(path), encode(before), encode(after))

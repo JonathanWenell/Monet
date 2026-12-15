@@ -4,6 +4,9 @@ import sys
 
 
 def main(args):
+    if len(args) == 2 and args[0] == 'office':
+        from .office import open_office
+        return open_office(args[1])
     if args in (['navigation-defaults'], ['details-layout']):
         import os
         from pathlib import Path
@@ -38,9 +41,12 @@ def main(args):
     if args[0] == 'preview-hex' and len(args) == 2 and len(args[1]) < 32768:
         from .preview import show
         return show(bytes.fromhex(args[1]).decode())
-    if args[0] == '--preview-data' and len(args) == 2:
+    if args[0] == '--preview-data' and len(args) in (2, 3):
         from .preview import data
-        print(json.dumps(data(args[1]), ensure_ascii=True))
+        page = args[2] if len(args) == 3 else '0'
+        if len(page) > 7 or not page.isascii() or not page.isdigit():
+            return 2
+        print(json.dumps(data(args[1], int(page)), ensure_ascii=True))
         return 0
     if args[0] in {'transfers', 'stacks-toggle', 'stacks-disable', 'stacks-reconcile'} and len(args) == 1:
         from .desktop import activate

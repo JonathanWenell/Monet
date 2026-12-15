@@ -63,13 +63,21 @@ def refresh(resources, installation, source):
 
 
 def source_directory():
-    # A newer OS payload must supersede a previous account-local preview.
-    # Installed launchers retain this lookup across future Monet upgrades.
+    # install_launchers copies the launcher and its builder together. Mixing
+    # the account launcher with an older image can drop required assets on
+    # every launch. The session installer updates both on an OS upgrade.
+    home = Path.home()
+    local = home / '.local/lib/monet/spotify/source'
+    if (Path(__file__).resolve() == (home / '.local/bin/monet-spotify-preview').resolve()
+            and (local / 'tools/prepare-spotify-theme.py').is_file()):
+        return local
     for share in (Path('@DATADIR@'), Path('/usr/local/share'), Path('/usr/share')):
+        if not share.is_absolute():
+            continue
         source = share / 'monet/spotify/source'
         if (source / 'tools/prepare-spotify-theme.py').is_file():
             return source
-    return Path.home() / '.local/lib/monet/spotify/source'
+    return local
 
 
 def main():

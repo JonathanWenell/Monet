@@ -1,1 +1,2 @@
 singleton MonitorWindows 1.0 MonitorWindows.qml
+singleton ProcessNames 1.0 ProcessNames.qml

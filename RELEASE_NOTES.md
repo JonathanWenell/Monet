@@ -2,6 +2,29 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 
 **Start here: [Install Monet](https://github.com/JonathanWenell/Monet/blob/HEAD/docs/INSTALL.md)**
 
+### New in 0.9.9-3
+
+- **Smoother scrolling in Spotify Home.** Home prepares playlist covers one card at a time during idle periods. It keeps thumbnails on demand when Data Saver is on, the connection is slow or rendering quality is reduced.
+- **Matching artist stats.** World ranking lines up with Top listener cities below it. Monthly listeners and Followers share the remaining space evenly. In narrow windows the cards stack at full width.
+- **Back leaves the artist.** Switch between Overview, Albums, Singles, About and other sections, then press Back once to return to the page you came from.
+- **More artwork for playlists.** Discover mixes and personal playlists share a photo header. Wide views use a photo of the most featured artist when available, with the playlist cover as a fallback.
+- **A clearer Spotify menu.** The three dots stay aligned with the collapsed Library as you zoom. Mist adds a darker background behind the white dots.
+- **Close lyrics on any song.** The small Spotify popup has its own close button, even if the next track has no lyrics. Escape works while the popup has focus.
+- **Keep awake on battery.** A manual hold in the notch stays on when you unplug. Timers keep their original end time.
+- **Read day notes beside the calendar.** Select a date in the notch to see its note on the right. Use the pencil to edit it or open **Upcoming events** for your agenda.
+- **Find the apps you have open.** Task Manager starts with apps that have windows, including minimized ones. Select **Show background processes** to see the rest, or search for a window title, application or desktop ID. Common processes now show a readable name alongside the executable.
+- **Navigate Files from This PC.** Folders and drives have separate sections. Expand folders in Details, go up a level, return Home or create a folder from the toolbar.
+- **See your storage at a glance.** This PC shows space bars and available storage. Toggle the folder tree with F7 and the details pane with F11. Extra folder tools are under **Advanced** in the right-click menu.
+- **Open PowerPoint slides in Files.** Double-click a PowerPoint, Word or Excel file to open it in a compatible app. If you need one, Files offers LibreOffice in the Store. ZIP files still open in Extract.
+- **Browse documents with Space.** Step through PDF pages, simplified PowerPoint slides and visible Excel sheets with the arrows in Quick Preview. Left and Right also turn pages and slides. Press Space again to close.
+- **Choose which app opens your documents.** Search Settings for “pptx”, “Excel” or “Word”. Default Apps lists supported formats and checks that the desktop saved your choice.
+- **Find tools by name.** File Search, Remote Desktop, Screen Sharing and System Logs have new names and icons. You can still search for their original names.
+- **Quieter notifications.** Filter apps by name to control their popups and taskbar badges. Search Settings for “notification volume” to adjust the sound. Several extractions failing in quick succession share a single Files notification. Transfers keeps the individual results.
+- **More consistent desktop controls.** Settings, Games and Store share motion timings and window button feedback. Storage dialogs use matching spacing and buttons. Settings shows progress on slow page loads.
+- **Update personal apps.** Manual and automatic updates cover Flatpak apps installed just for your account. Settings shows progress and retries.
+
+This beta is in development. The published downloads still contain 0.9.9-2.
+
 ### New in 0.9.9-2: A more reliable everyday desktop
 
 - **Complete Spotify song credits.** Song details use Spotify's full contributor feed, including composition, engineering, production and performer roles. Multiple roles stay grouped under the credited person, and long credit lists load beyond the first page.

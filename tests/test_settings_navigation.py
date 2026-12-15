@@ -894,6 +894,15 @@ class SettingsNavigation(unittest.TestCase):
         self.assertEqual(self.helper.commands.count(["helper", "light", "mist"]), 1)
         self.assertEqual(spy.count(), 1)
 
+    def test_advanced_sound_hint_wraps_in_a_narrow_window(self):
+        select_settings_page(self.window, "sound")
+        self.window.setWidth(800)
+        QTest.qWait(100)
+        hint = self.item("advancedSoundHint")
+        self.assertGreater(hint.property("lineCount"), 1)
+        self.assertLessEqual(hint.property("contentWidth"), hint.width() + 1)
+        self.assertFalse(hint.property("truncated"))
+
     def test_choice_captions_are_readable_and_inside_their_cards_when_resizing(self):
         def descendants(item):
             for child in item.childItems():

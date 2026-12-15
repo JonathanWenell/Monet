@@ -61,6 +61,8 @@ if sys.argv[1]=='fake':
         elif method=='RestoreUPower': dbus('RequestName','(su)',('org.freedesktop.UPower',4))
         elif method=='SetBattery':
             battery[0]=values[0]
+            bus.emit_signal(None,'/org/kde/Solid/PowerManagement',POWER[0],'profileChanged',
+                GLib.Variant('(s)',('Battery' if battery[0] else 'AC',)))
             bus.emit_signal(None,'/org/freedesktop/UPower','org.freedesktop.DBus.Properties','PropertiesChanged',
                 GLib.Variant('(sa{sv}as)',('org.freedesktop.UPower',{'OnBattery':GLib.Variant('b',battery[0])},[])))
         elif method=='FailScreen': fail_screen[0]=values[0]

@@ -949,9 +949,13 @@ def main(path):
     previous_tmp = os.environ.get('TMPDIR')
 
     def monitor():
+        speed = resources.WriteSpeed()
         while not stopped.wait(5):
             health = dict(resources.sample(), elapsed=int(time.monotonic() - started), phase=phase)
-            emit(health=health)
+            if health['phase'] == 'install' and parts and parts.get('monet'):
+                emit(health=dict(health, writeBps=speed.sample(parts['monet'])))
+            else:
+                emit(health=health)
             # Only a small health sample survives a hard reset. No account data,
             # command output, password or recovery phrase goes into this record.
             folder = Path(TARGET) / 'boot' / checkpoint.DIRECTORY

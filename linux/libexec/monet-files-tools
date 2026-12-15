@@ -31,7 +31,10 @@ def tr(text, *args):
 def drive_space(path):
     """The selected filesystem's capacity, not a recursive folder-size calculation."""
     path = Path(path).resolve(strict=True)
-    info = os.statvfs(path)
+    # The OSTree root's composefs size describes the read-only image.
+    # Match the This PC meter while preserving the original navigation path.
+    volume = Path('/var') if path == Path('/') and Path('/run/ostree-booted').exists() else path
+    info = os.statvfs(volume)
     return dict(path=str(path), total=info.f_blocks * info.f_frsize,
                 used=(info.f_blocks - info.f_bfree) * info.f_frsize,
                 free=info.f_bavail * info.f_frsize,
@@ -1042,7 +1045,7 @@ def main():
             return 1
         if dialog.exec():
             if mode == "install-appimage":
-                quick_helper().run("notify-send", "--app-name=Monet", "--icon=application-x-executable",
+                quick_helper().run("notify-send", "--app-name=" + tr("Apps"), "--icon=applications-all", "--hint=string:desktop-entry:monet-apps",
                                    tr("App installed"), dialog.saved_name)
             print(dialog.saved_name)
             return 0

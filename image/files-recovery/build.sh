@@ -43,7 +43,7 @@ install -m 755 "$work/build/bin/$library" "$out/$library"
 strip --strip-debug "$out/dolphin" "$out/$library"
 mkdir "$work/monet-build"
 cp "$helper" "$work/monet-build/download-source-rpm.py"
-for name in build.sh bundle.py patch.py thumbnail-jobs.py monetfiles.h view-state.cpp window-state.cpp experience.h experience.cpp README.md; do cp "$here/$name" "$work/monet-build/"; done
+for name in build.sh bundle.py patch.py thumbnail-jobs.py monetfiles.h this-pc.h view-state.cpp window-state.cpp experience.h experience.cpp README.md; do cp "$here/$name" "$work/monet-build/"; done
 cp -r "$here/tests" "$work/monet-build/tests"
 cp "$out/runtime.json" "$work/monet-build/"
 tar -cJf "$out/source.tar.xz" -C "$work" rpm "$release.src.rpm" monet-build

@@ -2,8 +2,10 @@ import QtQuick
 import QtQuick.Controls as Controls
 import Qt.labs.qmlmodels
 import org.kde.ksysguard.formatter as Formatter
+import org.kde.ksysguard.process as Process
 import org.kde.ksysguard.table as Table
 import "../../../org.monet.performance/contents/ui" as Performance
+import "../../../org.monet.performance/contents/ui/appnames.js" as Names
 
 // Monet's part of KDE's Applications table, added to it as it is: each app by its own name
 // and icon (AppNames), what its front window shows under its name (AppCell, in place of KDE's
@@ -23,6 +25,32 @@ Item {
     // These are whole-account/system totals, not application search results.
     // Keep accounting intact while hiding unrelated groups during a search.
     readonly property bool filtering: !!(table && table.filterString)
+    property QtObject rowFilter: null
+    property bool includeBackground: false
+    readonly property bool openOnly: !!rowFilter && !includeBackground && Performance.MonitorWindows.windows.length > 0
+
+    // Keep the native model intact, including selection, sorting, accounting
+    // and Quit targets. Filter its view only on known KDE table versions.
+    function installFilter(found) {
+        const proxy = found.model
+        if (!proxy || typeof proxy.filterRowCallback !== "function" || typeof proxy.invalidateFilter !== "function"
+                || !proxy.sourceModel || !found.sourceModel.enabledAttributes) return
+        rowFilter = proxy
+        const nativeFilter = proxy.filterRowCallback
+        proxy.filterRowCallback = function(row, parent) {
+            const model = found.sourceModel
+            const columns = model.enabledAttributes
+            const nameColumn = columns.indexOf("appName"), menuColumn = columns.indexOf("menuId")
+            if (nameColumn < 0 || menuColumn < 0) return nativeFilter.call(proxy, row, parent)
+            const value = column => String(model.data(model.index(row, column), Process.ProcessDataModel.Value) || "")
+            const name = value(nameColumn)
+            return Names.showApplication({name: name, key: appNames.key(name, value(menuColumn)),
+                pids: model.data(model.index(row, nameColumn), Process.ProcessDataModel.PIDs) || []},
+                Performance.MonitorWindows.windows, found.filterString, apps.includeBackground)
+        }
+        backgroundSwitch.createObject(found.parent)
+    }
+    onIncludeBackgroundChanged: if (rowFilter) rowFilter.invalidateFilter()
 
     // The table in KDE's face: what has its app model, view and selection.
     Component { id: headingDelegate; Performance.TableHeading {} }
@@ -48,6 +76,7 @@ Item {
         if (header) header.delegate = headingDelegate
         chooser = chooserComponent.createObject(apps, {kde: found.delegate})
         found.delegate = chooser
+        installFilter(found)
         pinned = [windowsComponent.createObject(found.parent, {table: found}),
             otherComponent.createObject(found.parent, {table: found}), systemComponent.createObject(found.parent, {table: found})]
         tableFocus.createObject(found.view, {view: found.view})
@@ -73,14 +102,31 @@ Item {
     }
     Connections {
         target: Performance.MonitorWindows
-        function onWindowsChanged() { lookLater.restart() }
+        function onWindowsChanged() {
+            lookLater.restart()
+            if (apps.rowFilter && apps.active) apps.rowFilter.invalidateFilter()
+        }
     }
     Timer {
         id: lookLater
         interval: 3000
         onTriggered: appNames.look(Performance.MonitorWindows.windows)
     }
-    onActiveChanged: if (active) lookLater.restart()
+    onActiveChanged: if (active) {
+        lookLater.restart()
+        if (rowFilter) rowFilter.invalidateFilter()
+    }
+
+    Component {
+        id: backgroundSwitch
+        Controls.CheckBox {
+            objectName: "monetShowBackground"
+            text: i18nd("monet", "Show background processes")
+            visible: !apps.filtering && Performance.MonitorWindows.windows.length > 0
+            checked: apps.includeBackground
+            onToggled: apps.includeBackground = checked
+        }
+    }
 
     Component {
         id: chooserComponent
@@ -125,7 +171,7 @@ Item {
             values: accounting.other
             busiest: accounting.otherBusiest
             cpuMax: accounting.cpuMax
-            visible: !apps.filtering && accounting.otherCount > 0
+            visible: !apps.openOnly && !apps.filtering && accounting.otherCount > 0
         }
     }
     Component {
@@ -139,7 +185,7 @@ Item {
             values: accounting.system
             busiest: accounting.systemBusiest
             cpuMax: accounting.cpuMax
-            visible: !apps.filtering
+            visible: !apps.openOnly && !apps.filtering
         }
     }
 }

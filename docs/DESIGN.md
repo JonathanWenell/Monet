@@ -186,8 +186,9 @@ remain intact.
 
 Artist pages have a compact cover and Overview, Albums, Singles & EPs, All
 releases, About and More sections. Release tabs use the authenticated client's
-existing history router and full discography filters, keeping sorting, playback,
-saving and loading native. Clicking a release header, artwork or title expands
+existing history router and full discography filters. Switching sections
+replaces the current artist entry, so Back returns to the preceding page.
+Sorting, playback, saving and loading stay native. Clicking a release header, artwork or title expands
 its track list; play/save/menu buttons retain their separate actions. “Open album”
 opens the album page, which uses a responsive grid: native tracks and actions on
 the left, artwork and credited artists in a static, normal-flow column on the
@@ -201,8 +202,10 @@ across the complete, paginated playlist, including collaborative tracks. Albums
 and playlists show discovery chips above the credits linking to real Spotify
 curated mixes (or artist radio) from the credited artists' native overview data;
 they exclude the current playlist and do not assert guessed album genres. Artist metadata and portraits are cached
-in memory and loaded two at a time. Main panes at 780 px or narrower return to
-Spotify's original compact layout, with the extra sidebar hidden. Artists come
+in memory and loaded two at a time. A playlist header starts with its cover.
+Wide layouts reuse the leading artist's metadata for a single background
+photo after it decodes. Main panes at 780 px or narrower keep Spotify's
+compact controls and hide the extra sidebar. Artists come
 from album and track metadata; available portraits use the native artist query,
 with initials as the fallback.
 
@@ -223,22 +226,36 @@ recordings. Up to 128 compact associations persist within the same storage
 budget, and a shortened top ten is refilled with unique songs. Spotify does not
 provide numeric personal counts here, so the adapter does not invent summed
 audio/video play counts.
-The native menu's title-bar height follows the navigation row's center; CSS alone
-cannot position the native three-dot control.
+The native menu's title-bar height follows the navigation row's center.
+The collapsed Library centers on the native menu's horizontal position.
+Both a sizing element and the visible Library report a sidebar width. Only
+the pane with a direct navigation child receives the alignment adjustment.
+The rail can shrink from 60 to 50 CSS pixels at high zoom, preserving
+48-pixel artwork and keeping it inside the window. Mist gives the native
+white dots a contrasting background that lets clicks pass through.
 The adapter guards the known page structure and leaves unrecognized artist routes
 alone; it does not move React-owned nodes. Asynchronous shelves and route reuse
 are handled so section controls neither disappear nor drift above the cover.
 
-Distant shelves and cards keep measured placeholders with explicit
-`content-visibility: hidden`; an IntersectionObserver restores them 400px before
-they enter view. Focused content stays live. Unlike `content-visibility: auto`,
-this does not let native carousel measurements repeatedly unlock off-screen
-subtrees. Visible cards reflow during resize, and observers register only on
-structural mounts rather than every hover or playback-text mutation. A local
-Home scrolling comparison reduced renderer task time from 2.03s to 1.45s;
-resizing still showed long frames, so this is not a claim of uniformly smooth
-resizing. The bottleneck is Chromium layout, not background compute that moving
-to Rust would directly fix.
+Home keeps native shelf dimensions even while offscreen. The viewport clips
+short rows without changing the visibility of every descendant. Tall grids
+still skip painting while distant. Other routes use
+measured placeholders with `content-visibility: hidden` for distant shelves.
+An IntersectionObserver restores rendering 400px before the shelf enters
+view. Focused content stays live. Observers register on structural mounts.
+
+The tall Home recommendations share a grid. Each caption and its artwork box
+use normal block flow, with the original 8px gap and native aspect ratio.
+The artwork box contains its own layout, so revealing the footer controls
+doesn't resize the grid. The footer opens immediately. Idle carousel arrows,
+completed cover fades and Library controls can release their rendering layers.
+Horizontal scrolling, keyboard focus and the preview controls remain native.
+The front gallery photos queue for decoding one at a time during idle
+periods. In full rendering mode each turn can also start the matching
+card's existing lazy thumbnail at low priority. The queue holds at most 20
+photos in full mode and 12 in reduced mode. When the client reports Data
+Saver or a 3G or slower connection, thumbnails keep their normal lazy loading.
+Reduced mode also keeps them lazy. No additional artwork URLs are generated.
 The outer application grid fills the viewport directly, with zero minimum sizes
 on its ancestors and the main pane. This avoids the body's native flexbox
 intrinsic-size negotiation during interactive resizing without freezing the
@@ -271,9 +288,12 @@ neither Spotify's installed files nor its preferences are patched.
 
 The preparation step resolves the installed client's layout classes from their
 grid roles and refuses unknown layouts. Installation also saves a self-contained
-theme builder and its assets under `~/.local/lib/monet/spotify/source`. After a
+theme builder and its assets under `~/.local/lib/monet/spotify/source`. The
+account launcher uses this matching copy so a preview can run on an older
+Monet image. The system launcher uses the image's builder. Session setup
+installs the account launcher and builder together on an OS update. After a
 Flatpak update, the launcher rebuilds once against the new deployment before
-opening Spotify; ordinary launches reuse the prepared copy. Preparation validates
+opening Spotify. Ordinary launches reuse the prepared copy. Preparation validates
 and stages resources before replacing them, keeping `Apps.previous` as a backup.
 If rebuilding fails or the layout is unknown, the launcher opens original Spotify.
 The explicit Original action and forwarding to a running client skip rebuilding.
@@ -326,11 +346,12 @@ appropriate contrasting palette. The sample-library fixture remains only a
 fixture, not evidence of account or playback integration. Recheck the actual
 client when preparing a trial for a new Spotify version.
 
-The player’s Lyrics button opens a nonmodal Monet popup; its expand control opens
-the full song page, with Lyrics, Credits and More like this tabs. Collapse returns
-to the previous route. The popup stays open across outside clicks, Escape and
-page navigation; pressing the player’s Lyrics button again dismisses it without
-interrupting playback. Clicking a lyric opens its Genius breakdown inside Notes.
+The player’s Lyrics button opens a nonmodal Monet popup. Its expand control opens
+the full song page, with Lyrics, Credits and More like this tabs. Closing the full
+view restores the previous route. The popup stays open across outside clicks and
+page navigation. Its own close button and Escape within the popup work even when
+the player removes its Lyrics button. The player button can also dismiss it.
+Clicking a lyric opens its Genius breakdown inside Notes.
 Enabling Notes immediately selects the current playback line, then follows lyric
 boundaries as the song plays. Clicking a lyric pins its breakdown until the user
 chooses Follow current lyric (or Resume following). The card labels both states.
@@ -989,9 +1010,13 @@ output stays available after failure or cancellation. **Extract and find
 applications** remains a separate right-click action.
 
 **Quick preview** opens with Space while a local item is focused in Files.
-Space or Escape closes it; inline renaming still accepts spaces. Images,
-the first PDF page, text, Word/OpenDocument text and archive listings are read
-in a disposable worker with a timeout and bounded output. Preview never
+Space or Escape closes it. Inline renaming still accepts spaces. Images,
+PDF pages, text, Word/OpenDocument text, simplified PowerPoint slides,
+spreadsheet cells and archive listings are read in a disposable worker
+with a timeout and bounded output. Previous and Next request one page,
+slide or visible worksheet at a time. Left, Right, Page Up and Page Down
+turn pages and slides. Worksheets reserve those keys for the grid and
+show up to 40 rows and 12 columns per sheet. Preview never
 extracts an archive or runs its contents. Open in application uses the usual
 file association. The image's native Files build adds Preview and Transfers
 to its Tools menu and carries Wayland activation to the preview window.
@@ -1235,6 +1260,13 @@ come from Flathub (`monet-apps`), which skips anything built in. Carlito and
 Caladea, as wide as Calibri and Cambria, keep Word and PowerPoint files' lines
 and pages in the office apps (the base has Liberation for Arial, Times New
 Roman and Courier New).
+
+Office Open XML files inherit the ZIP type on this desktop. The image gives
+presentations, documents and spreadsheets their own defaults for LibreOffice
+and ONLYOFFICE. A low-priority `monet-office.desktop` handles those exact
+types when an editor is missing. It checks for compatible apps before offering
+the Store and passes only LibreOffice's app ID to the Store. Personal file
+associations take precedence. Ordinary ZIP files keep their archive handler.
 
 Files lists only what people open under Devices: USB sticks, other disks and
 Windows' drive. Monet's own disk (Setup's `monet`, btrfs or its encrypted

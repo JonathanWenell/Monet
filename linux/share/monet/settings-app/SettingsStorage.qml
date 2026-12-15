@@ -53,15 +53,13 @@ ColumnLayout {
         text: i18n("More storage settings…")
         onClicked: storageDetailsDialog.open()
     }
-    QQC2.Dialog {
+    SettingsControls.Modal {
+        tone: look
         id: storageDetailsDialog
         objectName: "storageDetailsDialog"
-        parent: QQC2.Overlay.overlay
-        anchors.centerIn: parent
         title: i18n("More storage settings")
         width: Math.min(700, parent ? parent.width - 32 : 700)
         height: Math.min(650, parent ? parent.height - 48 : 650)
-        modal: true
         standardButtons: QQC2.Dialog.Close
         contentItem: StorageDetails { id: storageDetails; host: sheet }
         onOpened: storageDetails.refresh()
@@ -183,13 +181,11 @@ ColumnLayout {
             }
         }
     }
-    QQC2.Dialog {
+    SettingsControls.Modal {
+        tone: look
         id: diskChange
         objectName: "diskChangeDialog"
-        parent: QQC2.Overlay.overlay
-        anchors.centerIn: parent
         width: Math.min(470, parent ? parent.width - 32 : 470)
-        modal: true
         standardButtons: QQC2.Dialog.Ok | QQC2.Dialog.Cancel
         property string action: ""
         property var drive: ({})

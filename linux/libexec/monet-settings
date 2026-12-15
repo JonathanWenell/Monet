@@ -94,6 +94,9 @@ def main():
 
     def first_frame():
         nonlocal painted
+        # Multiple frame notifications may already be queued on the GUI thread.
+        if painted:
+            return
         window.frameSwapped.disconnect(first_frame)
         painted = True
         start_requests()

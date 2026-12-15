@@ -30,12 +30,13 @@ if(MONET_DOLPHIN_SOURCE)
 endif()
 
 if(MONET_DOLPHIN_BUILD)
+    find_package(KF6I18n REQUIRED)
     find_package(KF6Parts REQUIRED)
     find_package(KF6Config REQUIRED)
     add_executable(files-downloads-test downloads-test.cpp)
     target_include_directories(files-downloads-test PRIVATE
         ${MONET_DOLPHIN_SOURCE}/src ${MONET_DOLPHIN_BUILD} ${MONET_DOLPHIN_BUILD}/src)
-    target_link_libraries(files-downloads-test PRIVATE Qt6::Widgets Qt6::Test KF6::Parts KF6::ConfigGui KF6::KIOFileWidgets
+    target_link_libraries(files-downloads-test PRIVATE Qt6::Widgets Qt6::Test KF6::I18n KF6::Parts KF6::ConfigGui KF6::KIOFileWidgets
         ${MONET_DOLPHIN_BUILD}/bin/libdolphinprivate.so)
     add_test(NAME files-downloads COMMAND files-downloads-test)
     set_tests_properties(files-downloads PROPERTIES ENVIRONMENT

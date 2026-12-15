@@ -94,6 +94,7 @@ class Setup(QObject):
         self._disk_loading, self._disk_busy, self._files_busy = True, False, False
         self._disk_generation, self._resume_id, self._reviewed = 0, '', False
         self._gentle, self._health, self._restarting, self._restart_error = False, '', False, ''
+        self._write_speed = ''
         self._files_lock = threading.Lock()
         self._reading, self._exit_code = False, None
         self._read_queued, self._done_received, self._plan_path = False, False, None
@@ -732,6 +733,8 @@ class Setup(QObject):
 
     @Property(str, notify=progressChanged)
     def status(self):
+        if self._phase == 'install' and self._status == _(PHASES['install'][0]):
+            return self._write_speed
         return self._status
 
     @Property(str, notify=progressChanged)
@@ -768,6 +771,7 @@ class Setup(QObject):
         with os.fdopen(fd, "w") as f:
             json.dump(plan, f)
         self._phase, self._error, self._log, self._progress = "disk", "", [], 0.0
+        self._health, self._write_speed = '', ''
         self._exit_code, self._done_received = None, False
         self._status = _(PHASES["disk"][0])
         self.progressChanged.emit()
@@ -821,17 +825,28 @@ class Setup(QObject):
         self._log = (self._log + [text])[-200:]
         print('install: ' + text, file=sys.stderr, flush=True)
 
+    def _number_locale(self):
+        return QLocale(system.LANGUAGES[self._language][1].split('.')[0])
+
     def report(self, event):
         """One progress event from install.py."""
         if event.get('resume'):
             self._resume_id = event['resume']
         if isinstance(event.get('health'), dict):
             health = event['health']; status = []
+            locale = self._number_locale()
+            speed = health.get('writeBps')
+            self._write_speed = ''
+            if health.get('phase') == 'install' and type(speed) is int and speed >= 0:
+                rate = (locale.toString(speed / 1e6, 'f', 1) + ' MB/s' if speed >= 1e6
+                        else locale.toString(speed / 1e3, 'f', 0) + ' kB/s')
+                self._write_speed = _("Disk write speed") + " · " + rate
             if isinstance(health.get('temperature'), (int, float)):
                 status.append(tr('Highest reported temperature: %1 °C', round(health['temperature'])))
             if isinstance(health.get('available'), (int, float)):
-                status.append(tr('Available memory: %1 GB', f"{health['available'] / 1e9:.1f}"))
-            status.append(tr('Elapsed: %1 min', max(1, int(health.get('elapsed', 0)) // 60)))
+                status.append(tr('Available memory: %1 GB', locale.toString(health['available'] / 1e9, 'f', 1)))
+            minutes = int(health.get('elapsed', 0)) // 60
+            status.append(tr('Elapsed: %1 min', locale.toString(minutes) if minutes else '<1'))
             self._health = ' · '.join(status)
             if not getattr(self, '_reading', False): self.progressChanged.emit()
             return
@@ -843,12 +858,16 @@ class Setup(QObject):
             self._progress = max(self._progress, start)
         parts = [_(title)]
         if event.get("got") is not None and event.get("total"):
-            parts.append(tr("%1 of %2 GB", f"{event['got'] / 1e9:.1f}", f"{event['total'] / 1e9:.1f}"))
+            locale = self._number_locale()
+            parts.append(tr("%1 of %2 GB", locale.toString(event['got'] / 1e9, 'f', 1),
+                            locale.toString(event['total'] / 1e9, 'f', 1)))
         if event.get("eta") is not None:
             parts.append(minutes_text(event["eta"]))
         if event.get("note"):
             parts.append(event["note"])
-        self._status = " · ".join(parts)
+        # A log line belongs in Details. It must not erase the transfer count or ETA.
+        if 'phase' in event or len(parts) > 1:
+            self._status = " · ".join(parts)
         if event.get("log"):
             self._append_log(event['log'])
             # The journal too, where a test PC's serial console shows why an install stopped.

@@ -24,6 +24,14 @@ class FilesTools(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
+    def test_system_drive_uses_writable_volume_but_keeps_root_as_destination(self):
+        with patch.object(Path, 'exists', return_value=True), patch.object(
+                self.f.os, 'statvfs', wraps=os.statvfs) as info:
+            result = self.f.drive_space('/')
+            info.assert_called_once_with(Path('/var'))
+        self.assertEqual(result['path'], '/')
+        self.assertGreater(result['total'], 0)
+
     def test_background_extraction_only_opens_transfers_when_requested(self):
         try:
             from PySide6.QtWidgets import QApplication

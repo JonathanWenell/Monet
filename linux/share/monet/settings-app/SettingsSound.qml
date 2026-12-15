@@ -146,6 +146,7 @@ ColumnLayout {
     }
     OutputOrder { tone: look; host: sheet }
     SettingsControls.Card {
+        objectName: "search-notification-volume"
         tone: look
         SettingsControls.SliderRow {
             id: eventVolume
@@ -340,8 +341,11 @@ ColumnLayout {
         Accessible.description: i18n("Each sound device's profile and channels")
         onClicked: sheet.ask("kde sound")
     }
-    SettingsControls.Caption {
+    SettingsControls.MaintenanceText {
+        objectName: "advancedSoundHint"
         tone: look
+        color: look.dim
+        Layout.topMargin: -10
         text: i18n("Only needed for a device's profile or channels, such as surround sound or an interface's direct monitoring.")
     }
 }

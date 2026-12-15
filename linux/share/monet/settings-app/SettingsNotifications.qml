@@ -13,7 +13,15 @@ import "FocusNavigation.js" as FocusNavigation
 
 
 ColumnLayout {
+    id: notificationPage
     spacing: 20
+    readonly property bool canChange: Array.isArray(sheet.notifyInfo.apps) && sheet.notifyBusy === ""
+    readonly property var apps: sheet.notifyInfo.apps || []
+    readonly property var matchingApps: {
+        const query = filter.text.trim().toLocaleLowerCase()
+        return query ? apps.filter(app => app.name.toLocaleLowerCase().includes(query)
+                                         || app.id.toLocaleLowerCase().includes(query)) : apps
+    }
     function cancelConfirmation() {
         if (!positionOverlay.visible) return false
         positionOverlay.hide()
@@ -26,9 +34,25 @@ ColumnLayout {
         text: i18n("Notifications")
         detail: i18n("What may interrupt you, and when it waits.")
     }
+    SettingsControls.Card {
+        tone: look
+        objectName: "notificationReadError"
+        visible: sheet.notificationReadFailed
+        SettingsControls.SettingRow {
+            tone: look
+            divider: false
+            title: i18n("Could not read notification settings")
+            SettingsControls.Pill {
+                tone: look
+                text: i18n("Try again")
+                enabledPill: !sheet.readingNotifications
+                onClicked: sheet.loadNotifications()
+            }
+        }
+    }
     NotificationPlacement {
         tone: look
-        enabled: sheet.notifyBusy === ""
+        enabled: notificationPage.canChange
         place: sheet.notifyInfo.place || "taskbar"
         customX: sheet.notifyInfo.customX ?? 6000
         customY: sheet.notifyInfo.customY ?? 0
@@ -49,8 +73,9 @@ ColumnLayout {
         onChosen: (x, y) => sheet.changeNotification("notify-custom " + x + " " + y)
     }
     SettingsControls.Card {
+        objectName: "search-quiet"
         tone: look
-        enabled: sheet.notifyBusy === ""
+        enabled: notificationPage.canChange
         SettingsControls.SettingRow {
             objectName: "doNotDisturb"
             tone: look
@@ -85,6 +110,7 @@ ColumnLayout {
             }
         }
         SettingsControls.SettingRow {
+            objectName: "search-sounds"
             tone: look
             title: i18n("Sounds")
             detail: i18n("Choose sounds for individual apps")
@@ -101,7 +127,7 @@ ColumnLayout {
     }
     SettingsControls.Card {
         tone: look
-        enabled: sheet.notifyBusy === ""
+        enabled: notificationPage.canChange
         Repeater {
             model: [
                 ["fullscreen", i18n("While a game or film fills the screen"), i18n("They wait until you're done")],
@@ -134,7 +160,7 @@ ColumnLayout {
     }
     SettingsControls.Card {
         tone: look
-        enabled: sheet.notifyBusy === ""
+        enabled: notificationPage.canChange
         SettingsControls.SettingRow {
             tone: look
             title: i18n("How long they stay")
@@ -147,16 +173,37 @@ ColumnLayout {
         }
     }
     SettingsControls.Caption {
+        objectName: "search-apps"
         tone: look
         text: i18n("Apps")
     }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: notificationPage.apps.length > 0
+        SettingsControls.Field {
+            id: filter
+            objectName: "notificationAppFilter"
+            tone: look
+            hint: i18n("Find an app")
+        }
+        SettingsControls.Pill {
+            objectName: "clearNotificationFilter"
+            visible: filter.text !== ""
+            tone: look
+            text: i18n("Clear")
+            onClicked: {
+                filter.text = ""
+                filter.focusInput()
+            }
+        }
+    }
     Repeater {
-        model: sheet.notifyInfo.apps || []
+        model: notificationPage.matchingApps
         SettingsControls.Card {
             id: appCard
             required property var modelData
             tone: look
-            enabled: sheet.notifyBusy === ""
+            enabled: notificationPage.canChange
             SettingsControls.SettingRow {
                 tone: look
                 divider: false
@@ -164,7 +211,7 @@ ColumnLayout {
                 checkable: true
                 checked: appCard.modelData.popups === true
                 title: appCard.modelData.name
-                detail: checked ? i18n("Pops up") : i18n("Only in the list, without popping up")
+                detail: checked ? i18n("Show popups and keep in history") : i18n("History only")
                 lead: Kirigami.Icon {
                     width: 28
                     height: 28
@@ -197,13 +244,15 @@ ColumnLayout {
     }
     SettingsControls.Card {
         tone: look
-        visible: (sheet.notifyInfo.apps || []).length === 0
+        objectName: "notificationAppsEmpty"
+        visible: !sheet.notificationReadFailed && Array.isArray(sheet.notifyInfo.apps) && notificationPage.matchingApps.length === 0
         SettingsControls.SettingRow {
             tone: look
             divider: false
             strong: false
-            title: i18n("No apps yet")
-            detail: i18n("Apps show up here once they've sent a notification.")
+            title: notificationPage.apps.length ? i18n("No matching apps") : i18n("No apps yet")
+            detail: notificationPage.apps.length ? i18n("Try a different name or clear the search.")
+                                                 : i18n("Apps show up here once they've sent a notification.")
         }
     }
     SettingsControls.Pill {

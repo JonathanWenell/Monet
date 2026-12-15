@@ -1150,6 +1150,13 @@ MonetWindow {
         // A screenshot, big: a click puts it away.
         QQC2.Popup {
             id: pictureViewer
+            enter: Transition {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Math.round(120 * root.speed) }
+                NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Math.round(160 * root.speed); easing.type: Easing.OutCubic }
+            }
+            exit: Transition {
+                NumberAnimation { property: "opacity"; to: 0; duration: Math.round(90 * root.speed) }
+            }
             parent: body
             x: 0
             y: 0

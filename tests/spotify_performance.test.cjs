@@ -122,16 +122,32 @@ test('Event Timing is bounded and records delays without event targets or conten
     assert.equal(JSON.stringify(report).includes('private'), false);
     assert.equal(disconnected, true);
 });
-test('renderer publishes adaptive changes, subscriptions can be removed', () => {
+test('renderer applies changes after a gesture and subscriptions can be removed', () => {
     const r = renderer(), changes = [], policy = r.context.window.MonetPerformance;
     const remove = policy.subscribe(mode => changes.push(mode));
     for (let i = 0; i < 64; i++) {r.input(); r.advance(50);}
+    assert.equal(r.document.documentElement.dataset.monetPerformance, 'full');
+    assert.deepEqual(changes, []);
+    for (let i = 0; i < 4; i++) r.advance(50);
     assert.equal(policy.mode, 'reduced'); assert.deepEqual(changes, ['reduced']);
     assert.equal(r.document.documentElement.dataset.monetPerformance, 'reduced');
     remove(); r.advance(21000); // Idle time alone does not promote quality.
     assert.equal(policy.mode, 'reduced');
     for (let i = 0; i < 240; i++) {r.input(); r.advance(16);}
+    assert.equal(policy.mode, 'reduced');
+    for (let i = 0; i < 16; i++) r.advance(16);
     assert.equal(policy.mode, 'full'); assert.deepEqual(changes, ['reduced']);
+});
+test('hiding during a gesture releases the frame and resumes at the new quality', () => {
+    const r = renderer();
+    for (let i = 0; i < 64; i++) {r.input(); r.advance(50);}
+    r.document.hidden = true;
+    r.events.get('visibilitychange')();
+    assert.equal(r.callbacks.size, 0);
+    assert.equal(r.context.window.MonetPerformance.mode, 'full');
+    r.document.hidden = false;
+    r.events.get('visibilitychange')();
+    assert.equal(r.context.window.MonetPerformance.mode, 'reduced');
 });
 test('repeated short stuttering scrolls lower quality without counting idle gaps', () => {
     const r = renderer(), policy = r.context.window.MonetPerformance;

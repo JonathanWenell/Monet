@@ -227,13 +227,42 @@ class Theme(unittest.TestCase):
                 self.assertEqual(launcher.main(), 0)
             self.assertEqual(execute.call_args.args[1][-1], 'spotify:playlist:example')
 
+    def test_account_launcher_uses_its_own_builder_on_an_older_os(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home = root / 'home'
+            share = root / 'usr/share'
+            system = share / 'monet/spotify/source'
+            prepare.bundle_source(system)
+            (system / 'linux/share/monet/spotify/performance.js').unlink()
+            (system / 'revision').write_text('older-image\n')
+            prepare.install_launchers(home, default=True)
+            local = home / '.local/lib/monet/spotify/source'
+            account = home / '.local/bin/monet-spotify-preview'
+            packaged = root / 'usr/libexec/monet-spotify-preview'
+            packaged.parent.mkdir(parents=True)
+            # Make the older system bundle discoverable even on a test host
+            # that has no Monet image installed.
+            script = account.read_text().replace('@DATADIR@', str(share))
+            account.write_text(script)
+            packaged.write_text(script)
+            with patch.object(Path, 'home', return_value=home):
+                installed = module('account_spotify', account)
+                self.assertEqual(installed.source_directory(), local)
+                self.assertEqual(module('system_spotify', packaged).source_directory(), system)
+                (local / 'tools/prepare-spotify-theme.py').unlink()
+                self.assertEqual(installed.source_directory(), system)
+
     def test_installed_source_rebuilds_update_without_checkout(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
             prepare.install_launchers(home, default=True)
             source = home / '.local/lib/monet/spotify/source'
+            with patch.object(Path, 'home', return_value=home):
+                installed = module('installed_spotify', home / '.local/bin/monet-spotify-preview')
+                self.assertEqual(installed.source_directory(), source)
             bundled = module('spotify_bundled', source / 'tools/prepare-spotify-theme.py')
-            output = home / 'theme/Apps'
+            output = home / '.var/app/com.spotify.Client/data/monet/spotify/theme/Apps'
             def installation(commit, css=STYLE):
                 location = home / commit
                 apps = location / 'files/extra/share/spotify/Apps'
@@ -245,6 +274,20 @@ class Theme(unittest.TestCase):
                 return location
             first, second = installation('first'), installation('second')
             bundled.prepare(output, first)
+            # Run the installed entry point twice, just as a desktop launch
+            # would. An ordinary cold start must not rebuild the theme.
+            with patch.object(Path, 'home', return_value=home), \
+                 patch.dict(installed.os.environ, {'XDG_RUNTIME_DIR': temporary, 'DISPLAY': ''}), \
+                 patch.object(installed, 'already_running', return_value=False), \
+                 patch.object(installed.sys, 'argv', [installed.__file__]), \
+                 patch.object(installed.subprocess, 'check_output', return_value=str(first)), \
+                 patch.object(installed.subprocess, 'run', side_effect=AssertionError('unexpected rebuild')), \
+                 patch.object(installed.os, 'execvp') as execute:
+                installed.main()
+                installed.main()
+                self.assertEqual(execute.call_count, 2)
+                for call in execute.call_args_list:
+                    self.assertIn('--app-directory=', ' '.join(call.args[1]))
             def rebuild(command, **kwargs):
                 self.assertEqual(command[1:], [str(source / 'tools/prepare-spotify-theme.py'),
                                               '--output', str(output)])

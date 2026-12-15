@@ -42,7 +42,9 @@ QtObject {
                 isWindow: tasks.data(index, TaskManager.AbstractTasksModel.IsWindow),
                 minimized: tasks.data(index, TaskManager.AbstractTasksModel.IsMinimized)}
             all.push(window)
-            if (window.isWindow !== true) continue
+            // Skip panels, popups and helper windows the compositor excludes
+            // from the taskbar. Minimized windows remain normal applications.
+            if (window.isWindow !== true || tasks.data(index, TaskManager.AbstractTasksModel.SkipTaskbar) === true) continue
             const seen = {key: identity(index), pid: Number(tasks.data(index, TaskManager.AbstractTasksModel.AppPid)) || 0,
                 title: String(tasks.data(index, Qt.DisplayRole) || ""),
                 appId: String(window.appId || ""),

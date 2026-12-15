@@ -1,6 +1,34 @@
 """Installer-only scheduling and read-only health samples; no firmware changes."""
 import os
 from pathlib import Path
+import time
+
+
+class WriteSpeed:
+    """Sample writes to the selected Monet partition, excluding other drives."""
+
+    def __init__(self):
+        self.previous = None
+
+    def sample(self, device):
+        try:
+            number = os.stat(device).st_rdev
+            counters = Path(f'/sys/dev/block/{os.major(number)}:{os.minor(number)}/stat')
+            # The kernel's seventh counter is sectors written, in 512-byte units
+            # even on drives with a different logical block size.
+            written = int(counters.read_text().split()[6]) * 512
+        except (OSError, ValueError, IndexError):
+            self.previous = None
+            return None
+        now = time.monotonic()
+        previous = self.previous
+        self.previous = number, written, now
+        if previous is None:
+            return None
+        source, before, start = previous
+        if source != number or written < before or now <= start:
+            return None
+        return int((written - before) / (now - start))
 
 
 def gentler():

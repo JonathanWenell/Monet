@@ -97,6 +97,7 @@ def details_layout(data, config, force=False):
         Path(temporary).unlink(missing_ok=True)
     if force:
         for group, key, value in [('General', 'GlobalViewProps', 'true'), ('General', 'ShowFullPath', 'false'),
-                                  ('DetailsMode', 'IconSize', '22'), ('DetailsMode', 'ExpandableFolders', 'false')]:
+                                  ('General', 'EditableUrl', 'false'),
+                                  ('DetailsMode', 'IconSize', '22'), ('DetailsMode', 'ExpandableFolders', 'true')]:
             subprocess.run(['kwriteconfig6', '--file', str(Path(config) / 'dolphinrc'), '--group', group, '--key', key, value], check=True, timeout=10)
     return True

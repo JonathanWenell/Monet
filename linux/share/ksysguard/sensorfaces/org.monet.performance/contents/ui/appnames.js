@@ -75,12 +75,25 @@ function representedWindow(window, row) {
         && window.appName && same(window.appName, row.name)
 }
 
+function matchesSearch(text, search) {
+    if (!search) return true
+    const target = text.toLocaleLowerCase()
+    return String(search).toLocaleLowerCase().split(",").some(part => part.trim() && target.includes(part.trim()))
+}
+
+// Use the very same identity test as the supplementary window list. A GUI
+// started in a terminal should neither expose an empty terminal nor disappear.
+function showApplication(row, windows, search, includeBackground) {
+    if (!row.pids || !row.pids.length) return false
+    if (search && matchesSearch(row.name + " " + row.key, search)) return true
+    if (!search && (includeBackground || !windows.length)) return true
+    return windows.some(win => representedWindow(win, row)
+        && matchesSearch([win.appName, win.appId, win.title].join(" "), search))
+}
+
 function missingWindows(windows, rows, search) {
-    const query = String(search || "").toLocaleLowerCase()
-    const parts = query.split(",").map(part => part.trim()).filter(part => part.length > 0)
     return (windows || []).filter(window => {
-        const name = window.appName || window.appId || window.title || ""
-        if (query && !parts.some(part => (name + " " + window.title).toLocaleLowerCase().includes(part))) return false
+        if (!matchesSearch([window.appName, window.appId, window.title].join(" "), search)) return false
         return !(rows || []).some(row => representedWindow(window, row))
     }).sort((a, b) => String(a.appName || a.appId || a.title).localeCompare(String(b.appName || b.appId || b.title))
         || String(a.title).localeCompare(String(b.title)))

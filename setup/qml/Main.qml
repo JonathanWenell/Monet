@@ -202,9 +202,13 @@ ApplicationWindow {
                 visible: !installing || phase === "done"
 
                 Row {
+                    objectName: "setupStepIndicator"
                     spacing: px(6)
                     Layout.alignment: Qt.AlignVCenter
-                    visible: !installing
+                    // Give long translated actions priority over the step dots.
+                    visible: !installing && implicitWidth + next.implicitWidth
+                             + (backButton.visible ? backButton.implicitWidth : 0)
+                             + 3 * footer.spacing <= footer.width
                     Repeater {
                         model: 6
                         Rectangle {
@@ -219,6 +223,7 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 PillButton {
+                    id: backButton
                     objectName: "backButton"
                     text: tr("Back")
                     plain: true
@@ -546,7 +551,15 @@ ApplicationWindow {
             Body { text: tr("This password is for your Monet account.") }
             Field {
                 label: tr("Your name")
-                Entry { id: name; objectName: "nameEntry"; width: parent.width; placeholder: tr("Name"); focus: true; text: setup.personName; onAccepted: pass.forceActiveFocus() }
+                Entry {
+                    id: name
+                    objectName: "nameEntry"
+                    width: parent.width
+                    placeholder: tr("Name")
+                    text: setup.personName
+                    Component.onCompleted: forceActiveFocus()
+                    onAccepted: pass.forceActiveFocus()
+                }
                 Text {
                     horizontalAlignment: Text.AlignLeft
                     opacity: name.text.trim() !== "" ? 1 : 0     // keeps its place, so nothing jumps
@@ -890,6 +903,7 @@ ApplicationWindow {
             Bar { width: parent.width; value: setup.progress }
             Body { text: setup.health; horizontalAlignment: Text.AlignHCenter; visible: text !== "" }
             Text {
+                objectName: "installStatus"
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap

@@ -259,6 +259,7 @@ Documents	uk	Документи
 Documents	vi	Tài liệu
 Documents	zh_CN	文档
 Documents	zh_TW	文件
+File Search	sv	Filsökning
 Files	ar	الملفات
 Files	cs	Soubory
 Files	da	Filer
@@ -404,6 +405,8 @@ Photos	uk	Фото
 Photos	vi	Ảnh
 Photos	zh_CN	照片
 Photos	zh_TW	相片
+Remote Desktop	sv	Fjärrskrivbord
+Screen Sharing	sv	Skärmdelning
 Screenshot	ar	لقطة الشاشة
 Screenshot	cs	Snímek obrazovky
 Screenshot	da	Skærmbillede
@@ -491,6 +494,7 @@ Store	uk	Крамниця
 Store	vi	Cửa hàng
 Store	zh_CN	应用商店
 Store	zh_TW	商店
+System Logs	sv	Systemloggar
 Terminal	ar	الطرفية
 Terminal	cs	Terminál
 Terminal	da	Terminal

@@ -18,6 +18,27 @@ patch('src/dolphinmainwindow.h','    bool isUrlOpen(const QString &url);',
 patch('src/dolphinmainwindow.cpp', '    setupActions();', '    setupActions();\n    setupMonetFiles();')
 patch('src/dolphinui.rc', '<Action name="manage_disk_space" />',
       '<Action name="monet_preview" />\n            <Action name="monet_transfers" />\n            <Action name="manage_disk_space" />')
+# The desktop toolbar uses Dolphin's existing actions and native breadcrumbs.
+# Keep phone UI, menu bindings and personal toolbar overrides independent.
+patch('src/dolphinui.rc', '        <Action name="view_settings" />\n        <Action name="url_navigators" />',
+      '        <Action name="go_up" />\n        <Action name="go_home" />\n'
+      '        <Action name="url_navigators" />\n        <Action name="create_dir" />\n'
+      '        <Action name="show_folders_panel" />\n        <Action name="show_information_panel" />\n'
+      '        <Action name="view_settings" />')
+patch('src/dolphinui.rc', '<Action priority="0" name="go_home"/>',
+      '<Action priority="0" name="go_home"/>\n        <Action priority="0" name="create_dir"/>\n'
+      '        <Action priority="0" name="show_folders_panel"/>\n        <Action priority="0" name="show_information_panel"/>')
+# This PC is a navigation root. Its physical parent contains private app
+# data and is never the destination of Up, including keyboard requests.
+patch('src/dolphinmainwindow.cpp', '#include "dolphinmainwindow.h"',
+      '#include "dolphinmainwindow.h"\n#include "this-pc.h"')
+patch('src/dolphinmainwindow.cpp', 'goUpAction->setEnabled(KIO::upUrl(currentUrl) != currentUrl);',
+      'goUpAction->setEnabled(!MonetComputer::isLanding(currentUrl) && KIO::upUrl(currentUrl) != currentUrl);')
+patch('src/dolphinmainwindow.cpp', '    m_activeViewContainer->urlNavigatorInternalWithHistory()->goUp();',
+      '    if (MonetComputer::isLanding(m_activeViewContainer->url())) return;\n'
+      '    m_activeViewContainer->urlNavigatorInternalWithHistory()->goUp();')
+patch('src/dolphinmainwindow.cpp', '    openNewTab(KIO::upUrl(currentUrl));',
+      '    if (!MonetComputer::isLanding(currentUrl)) openNewTab(KIO::upUrl(currentUrl));')
 patch('src/CMakeLists.txt', 'add_library(dolphinstatic STATIC)',
       'add_library(dolphinstatic STATIC)\nfind_package(Qt6 REQUIRED COMPONENTS GuiPrivate)\n'
       'find_package(PkgConfig REQUIRED)\npkg_check_modules(MonetWayland REQUIRED IMPORTED_TARGET wayland-client)\n'
@@ -25,19 +46,78 @@ patch('src/CMakeLists.txt', 'add_library(dolphinstatic STATIC)',
 patch('src/views/dolphinview.h','#include <QWidget>', '#include <QWidget>\n#include <QJsonObject>')
 patch('src/views/dolphinview.h','    int selectedItemsCount() const;',
       '    int selectedItemsCount() const;\n    QJsonObject monetViewState() const;')
+# Give This PC its own native icon view. Like Downloads, it remembers changes
+# independently of the global Details preset and does not write into the folder.
+(root/'src/this-pc.h').write_bytes((here/'this-pc.h').read_bytes())
+patch('src/views/viewproperties.cpp', '#include "viewproperties.h"',
+      '#include "viewproperties.h"\n#include "../this-pc.h"')
+patch('src/views/viewproperties.cpp', '    bool useDownloadsView = false;',
+      '    bool useDownloadsView = false;\n    const bool computer = MonetComputer::isLanding(url);')
+patch('src/views/viewproperties.cpp', 'm_hasOwnDefaultStyle = useSearchView ||',
+      'm_hasOwnDefaultStyle = computer || useSearchView ||')
+# Downloads starts with a plain newest-first list, Recents keeps date groups.
+patch('src/views/viewproperties.cpp', '            setGroupedSorting(true);',
+      '            setGroupedSorting(useRecentDocumentsView);')
+patch('src/views/viewproperties.cpp', '        } else if (useTrashView) {', '''
+        } else if (computer) {
+            setViewMode(DolphinView::IconsView);
+            setPreviewsShown(false);
+            setVisibleRoles({"text"});
+            setSortRole(QByteArrayLiteral("text"));
+            setSortOrder(Qt::AscendingOrder);
+            setGroupRole(QByteArrayLiteral("text"));
+            setGroupedSorting(true);
+        } else if (useTrashView) {''')
 # Downloads is a special view even when other folders share one global view.
 # Keep its preferences in Dolphin's private data, not in the person's files.
 patch('src/views/viewproperties.cpp',
       '    } else if (useGlobalViewProps) {\n        m_filePath = destinationDir(QStringLiteral("global"));',
+      '    } else if (computer) {\n        m_filePath = destinationDir(QStringLiteral("monet-this-pc"));\n'
       '    } else if (useGlobalViewProps && url.isLocalFile()\n'
       '               && QDir::cleanPath(url.toLocalFile()) == QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))) {\n'
       '        m_filePath = destinationDir(QStringLiteral("downloads"));\n'
       '        useDownloadsView = true;\n'
       '    } else if (useGlobalViewProps) {\n        m_filePath = destinationDir(QStringLiteral("global"));')
-# A plain newest-first list is easier to scan than date groups. Explicit later
-# sort choices remain in the native per-Downloads view properties.
-patch('src/views/viewproperties.cpp', '            setGroupedSorting(true);',
-      '            setGroupedSorting(useRecentDocumentsView);')
+# Cache the group at listing time. Sorting can run in parallel, so its
+# comparator must never read a link, consult a mount or translate a label.
+model = 'src/kitemviews/kfileitemmodel.cpp'
+patch('src/kitemviews/kfileitemmodel.h', '    struct ItemData {',
+      '    struct ItemData {\n        int monetGroup = -1;\n        QUrl monetDrive;\n        QString monetFree;\n        double monetUsed = -1;')
+patch(model, '#include "kfileitemmodel.h"', '#include "kfileitemmodel.h"\n#include "../this-pc.h"')
+patch(model, '    itemDataList.reserve(items.count());',
+      '    itemDataList.reserve(items.count());\n    const bool computer = !parentItem && MonetComputer::isLanding(parentUrl);')
+patch(model, '        itemData->item = item;',
+      '        itemData->item = item;\n        if (computer) itemData->monetGroup = MonetComputer::group(item.localPath(), &itemData->monetDrive);')
+patch(model, '            m_itemData[indexForItem]->item = newItem;', '''            auto *updated = m_itemData[indexForItem];
+            updated->item = newItem;
+            if (updated->monetGroup != MonetComputer::Ordinary) {
+                const int next = MonetComputer::group(newItem.localPath(), &updated->monetDrive);
+                if (updated->monetGroup != next) {
+                    updated->monetGroup = next;
+                    changedRoles.insert("text");
+                }
+                updateDriveSpace(updated);
+            }''')
+patch(model, '                itemData->item = newItem;',
+      '                itemData->item = newItem;\n'
+      '                if (itemData->monetGroup != MonetComputer::Ordinary) { itemData->monetGroup = MonetComputer::group(newItem.localPath(), &itemData->monetDrive); updateDriveSpace(itemData); }')
+patch(model, '    // Show hidden files and folders last', '''
+    if (a->monetGroup != b->monetGroup && groupedSorting() && groupRole() == QByteArrayLiteral("text")) {
+        return a->monetGroup < b->monetGroup;
+    }
+
+    // Show hidden files and folders last''')
+patch(model, '            m_groups = nameRoleGroups();', '''            if (m_itemData.first()->monetGroup == MonetComputer::Ordinary) {
+                m_groups = nameRoleGroups();
+            } else {
+                int previous = MonetComputer::Ordinary;
+                for (int i = 0; i < count(); ++i) {
+                    const auto *item = m_itemData.at(i);
+                    if (item->parent || item->monetGroup == previous) continue;
+                    previous = item->monetGroup;
+                    m_groups.append({i, MonetComputer::title(previous)});
+                }
+            }''')
 for target, source in [('src/dolphinmainwindow.cpp','window-state.cpp'), ('src/views/dolphinview.cpp','view-state.cpp')]:
     path=root/target
     text=path.read_text()
@@ -105,3 +185,153 @@ patch('src/dolphinmainwindow.cpp',
 
 import runpy
 runpy.run_path(str(here / 'thumbnail-jobs.py'))['apply'](root)
+
+# The only paths touched synchronously are the small local This PC links.
+# Ask KIO for capacity outside sorting/painting. A reply is valid only for
+# the same visible shortcut and target, even after a drive swap or resort.
+patch(model, '#include "../this-pc.h"', '#include "../this-pc.h"\n#include <KIO/FileSystemFreeSpaceJob>\n#include <KFormat>')
+patch('src/kitemviews/kfileitemmodel.h', '    QList<ItemData *> createItemDataList(',
+      '    void updateDriveSpace(ItemData *entry);\n    QList<ItemData *> createItemDataList(')
+patch(model, '    Q_EMIT itemsInserted(itemRanges);', '''    for (auto *entry : std::as_const(newItems)) {
+        if (entry->monetGroup == MonetComputer::Drives) updateDriveSpace(entry);
+    }
+    Q_EMIT itemsInserted(itemRanges);''')
+patch(model, 'void KFileItemModel::insertItems(QList<ItemData *> &newItems)', '''void KFileItemModel::updateDriveSpace(ItemData *entry)
+{
+    entry->monetUsed = -1;
+    entry->monetFree.clear();
+    const QUrl target = entry->monetDrive;
+    if (entry->monetGroup != MonetComputer::Drives || !target.isLocalFile() || !target.authority().isEmpty()) return;
+    // The OSTree root is a read-only composefs snapshot (always 0 B
+    // available). Query the writable system volume, keeping the link at /.
+    const bool system = target.path() == QLatin1String("/") && QFile::exists(QStringLiteral("/run/ostree-booted"));
+    auto *job = KIO::fileSystemFreeSpace(system ? QUrl::fromLocalFile(QStringLiteral("/var")) : target);
+    connect(job, &KJob::result, this, [this, job, target, link = entry->item.url()] {
+        if (job->error() || !job->size() || job->availableSize() > job->size()) return;
+        const int row = index(link);
+        if (row < 0) return;
+        auto *current = m_itemData.at(row);
+        if (current->monetGroup != MonetComputer::Drives || current->monetDrive != target) return;
+        current->monetUsed = 1.0 - double(job->availableSize()) / double(job->size());
+        current->monetFree = KFormat().formatByteSize(job->availableSize(), 1);
+        Q_EMIT itemsChanged(KItemRangeList() << KItemRange(row, 1), {"monetFree", "monetUsed"});
+    });
+}
+
+void KFileItemModel::insertItems(QList<ItemData *> &newItems)''')
+patch(model, '        return data->values;', '''        if (data->monetGroup != MonetComputer::Ordinary) {
+            auto values = data->values;
+            values.insert("monetGroup", data->monetGroup);
+            if (data->monetGroup == MonetComputer::Drives) {
+                values.insert("monetFree", data->monetFree);
+                values.insert("monetUsed", data->monetUsed);
+            }
+            return values;
+        }
+        return data->values;''')
+widget = 'src/kitemviews/kstandarditemlistwidget.cpp'
+patch(widget, '        textHeight += additionalRolesSpacing;', '''        textHeight += additionalRolesSpacing;
+        if (view->model()->data(index).contains("monetUsed")) textHeight += option.fontMetrics.height() + 14;''')
+patch(widget, '    painter->drawStaticText(textInfo->pos, textInfo->staticText);\n\n    bool clipAdditionalInfoBounds = false;', '''    painter->drawStaticText(textInfo->pos, textInfo->staticText);
+
+    if (m_layout == IconsLayout && data().contains("monetUsed")) {
+        const double used = data().value("monetUsed").toDouble();
+        const int line = styleOption().fontMetrics.height();
+        const qreal width = qMin(160.0, size().width() - 12);
+        if (width > 0 && used >= 0) {
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            const QRectF track((size().width() - width) / 2, size().height() - line - 10, width, 5);
+            auto ink = textColor(*widget);
+            auto base = ink;
+            base.setAlpha(38);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(base);
+            painter->drawRoundedRect(track, 2.5, 2.5);
+            painter->setBrush(used >= 0.9 ? QColor(207, 97, 63) : widget->palette().color(QPalette::Link));
+            QRectF fill = track;
+            fill.setWidth(track.width() * used);
+            if (widget->layoutDirection() == Qt::RightToLeft) fill.moveRight(track.right());
+            painter->drawRoundedRect(fill, 2.5, 2.5);
+            const QString free = data().value("monetFree").toString();
+            const auto label = i18nd("monet", "%1 free", free);
+            painter->setPen(ink);
+            const QFontMetrics fm(painter->font());
+            painter->drawText(QRectF(2, size().height() - line - 2, size().width() - 4, line), Qt::AlignCenter,
+                              fm.horizontalAdvance(label) <= size().width() - 4 ? label : fm.elidedText(free, Qt::ElideRight, size().width() - 4));
+            painter->restore();
+        }
+    }
+
+    bool clipAdditionalInfoBounds = false;''')
+patch('src/views/dolphinview.cpp', '#include "dolphinview.h"', '#include "dolphinview.h"\n#include "../this-pc.h"')
+patch('src/views/dolphinview.cpp', '        int folderCount = 0;\n        int fileCount = 0;\n        KIO::filesize_t totalFileSize = 0;\n\n        // Give a summary', '''        if (MonetComputer::isLanding(url())) {
+            const auto selection = selectedItems();
+            if (selection.size() == 1) {
+                const auto item = selection.first();
+                const QString free = m_model->data(m_model->index(item)).value("monetFree").toString();
+                Q_EMIT statusBarTextChanged(free.isEmpty() ? item.text() : item.text() + QStringLiteral(" · ") + i18nd("monet", "%1 free", free));
+            } else {
+                Q_EMIT statusBarTextChanged(i18ncp("@info:status", "1 item selected", "%1 items selected", selection.size()));
+            }
+            return;
+        }
+        int folderCount = 0;
+        int fileCount = 0;
+        KIO::filesize_t totalFileSize = 0;
+
+        // Give a summary''')
+patch('src/views/dolphinview.cpp', '        m_statJobForStatusBarText = KIO::stat(m_model->rootItem().url(),', '''        if (MonetComputer::isLanding(url())) {
+            int counts[] = {0, 0, 0};
+            for (int i = 0; i < m_model->count(); ++i) {
+                const int group = m_model->data(i).value("monetGroup", MonetComputer::Other).toInt();
+                ++counts[qBound(0, group, 2)];
+            }
+            QStringList parts;
+            for (int group = 0; group < 3; ++group) {
+                if (counts[group]) parts << MonetComputer::title(group) + QStringLiteral("  ") + QString::number(counts[group]);
+            }
+            Q_EMIT statusBarTextChanged(parts.join(QStringLiteral("   ·   ")));
+            return;
+        }
+        m_statJobForStatusBarText = KIO::stat(m_model->rootItem().url(),''')
+# Keep primary operations and file-specific actions such as Extract in
+# place. Folders can have a large set of service and version-control actions.
+patch('src/dolphincontextmenu.cpp', '    m_fileItemActions->addActionsTo(this, KFileItemActions::MenuActionSource::All, additionalActions);',
+      '''    QMenu *tools = this;
+    if (props.isDirectory()) {
+        tools = new QMenu(i18nd("monet", "Advanced"), this);
+        tools->setIcon(QIcon::fromTheme(QStringLiteral("configure")));
+    }
+    m_fileItemActions->addActionsTo(tools, KFileItemActions::MenuActionSource::All, additionalActions);''')
+patch('src/dolphincontextmenu.cpp', '''    if (!versionControlActions.isEmpty()) {
+        addSeparator();
+        addActions(versionControlActions);
+        addSeparator();
+    }''', '''    if (!versionControlActions.isEmpty()) {
+        tools->addSeparator();
+        tools->addActions(versionControlActions);
+    }
+    if (tools != this && !tools->isEmpty()) addMenu(tools);''')
+
+# This PC contains shortcuts, not directories. The tree should start from
+# the user's home even if This PC was set as the main window's start page.
+folders = 'src/panels/folders/folderspanel.cpp'
+patch(folders, '#include "folderspanel.h"', '#include "folderspanel.h"\n#include "../../this-pc.h"')
+patch(folders, '''    QUrl baseUrl;
+    if (!url.isLocalFile()) {''', '''    QUrl baseUrl;
+    const auto home = MonetComputer::isLanding(Dolphin::homeUrl()) ? QUrl::fromLocalFile(QDir::homePath()) : Dolphin::homeUrl();
+    if (MonetComputer::isLanding(url)) {
+        if (m_model->directory() != home) m_model->refreshDirectory(home);
+        updateCurrentItem(-1);
+        return;
+    }
+    if (!url.isLocalFile()) {''')
+patch(folders, 'Dolphin::homeUrl().isParentOf(url) || (Dolphin::homeUrl() == url)', 'home.isParentOf(url) || home == url')
+patch(folders, '            baseUrl = Dolphin::homeUrl();', '            baseUrl = home;')
+patch(folders, '        baseUrl = Dolphin::homeUrl();', '        baseUrl = home;')
+patch('src/dolphinmainwindow.cpp', 'createPanelAction(QIcon::fromTheme(QStringLiteral("folder")), Qt::Key_F7',
+      'createPanelAction(QIcon::fromTheme(QStringLiteral("view-sidetree")), Qt::Key_F7')
+patch('src/dolphinviewcontainer.cpp', '#include "dolphinviewcontainer.h"', '#include "dolphinviewcontainer.h"\n#include "this-pc.h"')
+patch('src/dolphinviewcontainer.cpp', '        m_statusBar->setHoveredItemText(item.getStatusBarInfo());',
+      '        m_statusBar->setHoveredItemText(MonetComputer::isLanding(url()) ? QString() : item.getStatusBarInfo());')

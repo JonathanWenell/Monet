@@ -11,6 +11,8 @@ import datetime
 import hashlib
 import json
 import os
+import re
+import runpy
 import stat
 from pathlib import Path
 import shutil
@@ -79,7 +81,7 @@ def cli_prefix(requested=None):
 
 
 def notch_plan(system_share=Path('/usr/share')):
-    """Update just the island, keeping installed native helpers and preferences."""
+    """Update the island together with its matching Keep awake interface."""
     files = {}
     package = Path('plasma/plasmoids/org.monet.notch')
     installed = system_share / package
@@ -101,9 +103,20 @@ def notch_plan(system_share=Path('/usr/share')):
                 data = (data.replace(b'@LIBEXECDIR@', b'/usr/libexec')
                         .replace(b'@DATADIR@', str(system_share).encode()).replace(b'@BINDIR@', b'/usr/bin'))
             files[destination / source.relative_to(folder)] = (data, 0o644)
-    # This shared calendar suppresses its hover previews only in island mode.
-    files[destination / 'contents/ui/Month.qml'] = (
-        (ROOT / 'linux/share/monet/widgets/Month.qml').read_bytes(), 0o644)
+    for name in ('Month.qml', 'NoteStore.qml', 'NoteLogic.js'):
+        files[destination / 'contents/ui' / name] = (
+            (ROOT / 'linux/share/monet/widgets' / name).read_bytes(), 0o644)
+    # Older images only support SetDuration. Keep the two activation paths
+    # and the toggle in sync without replacing other desktop helpers.
+    for name in ('__init__.py', 'awake_session.py', 'awake_apps.py', 'awake_rules.py', 'keep_awake.py'):
+        files[PRIVATE / 'monet/monet_runtime' / name] = (
+            (ROOT / 'linux/share/monet/monet_runtime' / name).read_bytes(), 0o644)
+    files[HELPERS / 'monet-keep-awake'] = (
+        render(ROOT / 'linux/libexec/monet-keep-awake', private_data=True), 0o755)
+    files[DATA / 'dbus-1/services/org.monet.KeepAwake.service'] = (
+        render(ROOT / 'linux/share/dbus-1/services/org.monet.KeepAwake.service', local_helpers=True), 0o644)
+    files[CONFIG / 'systemd/user/monet-keep-awake.service'] = (
+        render(ROOT / 'linux/systemd/user/monet-keep-awake.service', local_helpers=True), 0o644)
     files[destination / 'contents/ui/GraphicsPolicy.qml'] = ((ROOT/'linux/share/monet/widgets/GraphicsPolicy.qml').read_bytes(),0o644)
     files[destination / 'contents/ui/ResizeGrip.qml'] = ((ROOT/'linux/share/monet/panel/ResizeGrip.qml').read_bytes(),0o644)
     files[destination / 'contents/ui/SessionActivity.qml'] = (
@@ -260,10 +273,53 @@ def reload_titles(scripting=None):
     return dict(reloaded=True, source=str(source))
 
 
-def task_manager_plan(system_share=Path('/usr/share')):
-    """Install just the app/startup faces and their account-scoped startup helper."""
+def named_launcher(text, name, icon=None):
+    """Apply the same menu labels to the local build without changing its command."""
+    entry, *actions = re.split(r"(?m)(?=^\[Desktop Action )", text)
+    old = re.search(r"(?m)^Name=(.*)$", entry)
+    if not old:
+        return text
+    labels = ['Name=' + name]
+    for line in (ROOT / 'linux/share/monet/names.tsv').read_text().splitlines():
+        english, language, translated = line.split('\t')
+        if english == name:
+            labels.append(f'Name[{language}]={translated}')
+    entry = re.sub(r"(?m)^(?:Name\[.*?\]|GenericName[^=]*)=.*\n", "", entry)
+    entry = re.sub(r"(?m)^Name=.*$", lambda _: '\n'.join(labels), entry, count=1)
+    if 'X-Monet=true' not in entry:
+        entry = entry.replace('[Desktop Entry]', '[Desktop Entry]\nX-Monet=true')
+    if icon:
+        entry = re.sub(r"(?m)^Icon=.*$", 'Icon=' + icon, entry)
+    if old[1] != name:
+        if 'Keywords=' in entry:
+            entry = re.sub(r"(?m)^Keywords(?:\[.*?\])?=", lambda m: m[0] + old[1] + ';', entry)
+        else:
+            entry += f'Keywords={old[1]};\n'
+    return entry + ''.join(actions)
+
+
+def utility_launchers(system_share=Path('/usr/share')):
     files = {}
-    for name in ('applications', 'performance', 'startup'):
+    for stem, name, icon in (('kfind', 'File Search', 'preferences-desktop-search'),
+                             ('krdc', 'Remote Desktop', 'preferences-system-network-remote'),
+                             ('krfb', 'Screen Sharing', 'preferences-desktop-display'),
+                             ('kjournaldbrowser', 'System Logs', 'applications-system')):
+        relative = Path('applications') / f'org.kde.{stem}.desktop'
+        source = system_share / relative
+        target = DATA / relative
+        if source.is_file() and not target.exists() and not target.is_symlink():
+            files[target] = (named_launcher(source.read_text(), name, icon).encode(), 0o644)
+    return files
+
+
+def normalized_monitor(raw):
+    return runpy.run_path(str(ROOT / 'linux/libexec/monet-profile'))['normalize_launcher'](raw)
+
+
+def task_manager_plan(system_share=Path('/usr/share')):
+    """Install the Task Manager views and their account-scoped startup helper."""
+    files = {}
+    for name in ('applications', 'performance', 'processes', 'startup'):
         package = Path('ksysguard/sensorfaces') / ('org.monet.' + name)
         installed = system_share / package
         if not (installed / 'metadata.json').is_file():
@@ -279,6 +335,9 @@ def task_manager_plan(system_share=Path('/usr/share')):
                     data = data.replace(b'@LIBEXECDIR@', b'/usr/libexec').replace(b'@BINDIR@', b'/usr/bin')
                     data = data.replace(b'@DATADIR@', str(system_share).encode())
                 files[DATA / package / source.relative_to(folder)] = (data, 0o644)
+    monitor = DATA / 'applications/org.kde.plasma-systemmonitor.desktop'
+    if monitor.is_file() and not monitor.is_symlink() and b'X-Monet=true' in monitor.read_bytes():
+        files[monitor] = (normalized_monitor(monitor.read_bytes()), stat.S_IMODE(monitor.stat().st_mode))
     files[HELPERS / 'monet-startup'] = ((ROOT / 'linux/libexec/monet-startup').read_bytes(), 0o755)
     return files
 
@@ -433,6 +492,8 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
     helpers = private / 'libexec'
     def put(path, data, mode=0o644):
         files[path] = (data, mode)
+    for source in (ROOT / 'linux/share/locale').glob('*/LC_MESSAGES/monet.mo'):
+        put(private / source.relative_to(ROOT / 'linux/share'), source.read_bytes())
     for folder in ('widgets', 'games', 'window-buttons', 'settings', 'textures'):
         put(private / 'monet' / folder, system_share / 'monet' / folder)
     for folder in ('settings-app', 'monet_runtime', 'monet_files'):
@@ -448,6 +509,9 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
         target = private / 'monet' / source.name
         if source.suffix not in ('.qmlc', '.jsc', '.pyc') and source.name not in ('settings-app', 'monet_runtime', 'monet_files', 'widgets', 'games', 'window-buttons', 'settings', 'textures'):
             put(target, source)
+    # Preview the same What's New section that tools/package.sh ships,
+    # even when this account is testing Settings on an older deployment.
+    put(private / 'monet/release-notes.md', (ROOT / 'RELEASE_NOTES.md').read_bytes())
     # These scripts are consumed by the matching Settings helper/controller.
     for name in ('panel-notch.js', 'panel-layout.js', 'panel-items.js', 'desktop-layouts.js'):
         put(private / 'monet' / name, (ROOT / 'linux/share/monet' / name).read_bytes())
@@ -462,7 +526,9 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
         quick = quick.replace(('{LIBEXECDIR}/' + name).encode(), str(helpers / name).encode())
     put(helpers / 'monet-quick', quick, 0o755)
     launcher = (ROOT / 'linux/libexec/monet-settings').read_text().replace('@DATADIR@', str(private)).replace('@LIBEXECDIR@', '/usr/libexec')
-    launcher = launcher.replace('_loader.exec_module(games)', '_loader.exec_module(games)\ngames.PROGRAMS["helper"] = ' + repr(str(helpers / 'monet-quick')))
+    launcher = launcher.replace('_loader.exec_module(games)', '_loader.exec_module(games)\n'
+                                'games.WORDS = games.gettext.translation("monet", localedir=f"{DATADIR}/locale", fallback=True)\n'
+                                'games.PROGRAMS["helper"] = ' + repr(str(helpers / 'monet-quick')))
     put(helpers / 'monet-settings', launcher.encode(), 0o755)
     desktop = (ROOT / 'linux/share/applications/monet-settings.desktop').read_text().replace('@LIBEXECDIR@/monet-settings', str(helpers / 'monet-settings'))
     put(DATA / 'applications/monet-settings.desktop', desktop.encode())
@@ -581,6 +647,7 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
     for name in ('stacks.js', 'transfers.js', 'bar-defaults.js'):
         add(DATA / 'monet' / name, render(ROOT / 'linux/share/monet' / name, local_helpers=True))
     add(DATA / 'applications/monet-archive.desktop', render(ROOT / 'linux/share/applications/monet-archive.desktop', local_helpers=True))
+    add(DATA / 'applications/monet-office.desktop', render(ROOT / 'linux/share/applications/monet-office.desktop', bindir=BIN))
     add(CONFIG / 'systemd/user/monet-fresh.service', render(ROOT / 'linux/systemd/user/monet-fresh.service', local_helpers=True))
     # Layout packages are resolved as a unit. Keep installed logout and other
     # unrelated files while replacing only Monet's current layout instructions.
@@ -633,7 +700,8 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
         value = key + ','.join(interfaces) + '\n'
         if entry is None: lines.insert(start, value)
         else: lines[entry] = value
-        add(DATA / monitor, ''.join(lines).encode())
+        add(DATA / monitor, normalized_monitor(''.join(lines).encode()))
+    files.update(utility_launchers())
     for source in (ROOT / 'linux/share/monet/passwords').glob('*.py'):
         add(PRIVATE / 'monet/passwords' / source.name, source.read_bytes())
     add(PRIVATE / 'monet/passwords/connector.xpi', connector_data)
@@ -964,7 +1032,7 @@ if __name__ == '__main__':
     parser.add_argument('--window-frames', action='store_true', help='Update Monet window shadows without changing the selected theme; may be combined with --notch')
     parser.add_argument('--window-placement', action='store_true', help='Update window geometry and restart checkpoints; KWin loads the script at the next sign-in')
     parser.add_argument('--titles', action='store_true', help='Update the dropdown window controls')
-    parser.add_argument('--task-manager', action='store_true', help='Update only Task Manager app/startup views and startup controls')
+    parser.add_argument('--task-manager', action='store_true', help='Update only Task Manager views and startup controls')
     parser.add_argument('--pointer-shortcuts-bundle', type=Path, help='Runtime-checked mouse shortcut preview bundle')
     parser.add_argument('--panel-editor-bundle', type=Path, help='Runtime-checked inline widget settings module; requires --editor')
     parser.add_argument('--monet-prefix', type=Path, help='Root-owned tested CLI preview; remembered for future previews')
@@ -1004,6 +1072,8 @@ if __name__ == '__main__':
         if args.pointer_shortcuts_bundle: files.update(pointer_preview_plan(args.pointer_shortcuts_bundle))
         if args.apply:
             apply(files)
+            if args.notch:
+                subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
             if args.zen_notch:
                 subprocess.run(['systemd-tmpfiles','--user','--create',str(DATA/'user-tmpfiles.d/monet-notch.conf')],check=True)
         else: print(json.dumps({'files': len(files), 'data': str(DATA), 'targets': [name for name, active in [('notch', args.notch), ('zen-notch', args.zen_notch), ('editor', args.editor), ('window-frames', args.window_frames), ('window-placement', args.window_placement), ('titles',args.titles), ('task-manager',args.task_manager), ('mouse-shortcuts',bool(args.pointer_shortcuts_bundle))] if active]}, indent=2))

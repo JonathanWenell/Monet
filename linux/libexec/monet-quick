@@ -1778,7 +1778,8 @@ def user_update_ready():
 def user_update_status():
     """Observe the user manager's actual result; never start an update here."""
     shown = run("systemctl", "--user", "show", "monet-user-update.service",
-                "--property=LoadState,ActiveState,SubState,Result,ConditionResult,ExecMainExitTimestampMonotonic", timeout=5)
+                "--property=LoadState,ActiveState,SubState,Result,ConditionResult,"
+                "ConditionTimestampMonotonic,ExecMainExitTimestampMonotonic", timeout=5)
     properties = dict(line.split("=", 1) for line in (shown or "").splitlines() if "=" in line)
     if properties.get("LoadState") != "loaded":
         return "unavailable"
@@ -1787,10 +1788,13 @@ def user_update_status():
         return "retry"
     if active in ("active", "activating", "deactivating"):
         return "running"
-    if result == "exec-condition" or properties.get("ConditionResult") == "no":
+    if result == "exec-condition":
         return "skipped"
     if active == "failed" or result not in ("", "success"):
         return "failed"
+    if properties.get("ConditionResult") == "no":
+        # A freshly loaded timer target reports "no" before the first check.
+        return "idle" if properties.get("ConditionTimestampMonotonic") == "0" else "skipped"
     stamp = properties.get("ExecMainExitTimestampMonotonic", "")
     if result == "success" and stamp.isdecimal() and int(stamp) > 0:
         return "done"
@@ -2697,7 +2701,7 @@ def native_shortcut_dialog(path):
     except (OSError, ValueError) as error:
         run("kdialog", "--title", tr("Add to apps"), "--error", tr(str(error)), timeout=600)
         return False
-    run("notify-send", "--app-name=Monet", "--icon=application-x-executable",
+    run("notify-send", "--app-name=" + tr("Apps"), "--icon=applications-all", "--hint=string:desktop-entry:monet-apps",
         tr("Added to apps"), name)
     return True
 
@@ -3995,7 +3999,7 @@ def notify_state():
         popups = popup_settings.get(app_id, True)
         entry = entry_by_id(app_id + ".desktop")
         if entry and entry.get("NoDisplay") != "true":
-            apps.append({"id": app_id, "name": entry.get("Name", app_id), "icon": entry.get("Icon", ""), "popups": popups,
+            apps.append({"id": app_id, "name": entry.get("Name", app_id), "icon": entry.get("Icon") or "application-x-executable", "popups": popups,
                          "badges": badges.get(app_id, True)})
     state["apps"] = sorted(apps, key=lambda app: app["name"].lower())
     return state
@@ -5230,7 +5234,7 @@ def replay_save():
         except (OSError, ValueError):
             continue
     if found and shutil.which("notify-send"):
-        answer = run("notify-send", "--app-name=Monet", "--icon=media-record", f"--action=open={tr('Show')}", "--wait",
+        answer = run("notify-send", "--app-name=" + tr("Monet Utilities"), "--icon=applications-utilities", "--hint=string:desktop-entry:monet-utilities", f"--action=open={tr('Show')}", "--wait",
                      tr("Saved the last 30 seconds"), tr("In Videos."), timeout=600)
         if (answer or "").strip() == "open":
             show_in_files(videos_folder())
@@ -7318,7 +7322,7 @@ def program_here(path):
 
 def program_notice(title, detail, *, failed=False):
     if shutil.which("notify-send"):
-        ok("notify-send", "--app-name=Monet", "--icon=monet-windows",
+        ok("notify-send", "--app-name=" + tr("Windows"), "--icon=monet-windows", "--hint=string:desktop-entry:monet-windows",
            "--urgency=critical" if failed else "--urgency=normal", "--", title, detail)
 
 
@@ -9084,9 +9088,28 @@ DEFAULT_KINDS = {
     "photos": ("image/jpeg", "image/png", "image/gif", "image/webp", "image/heif", "image/avif", "image/tiff",
                "image/bmp"),
     "pdf": ("application/pdf",),
+    "documents": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+                  "application/msword", "application/vnd.oasis.opendocument.text"),
+    "sheets": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+               "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+               "application/vnd.ms-excel", "application/vnd.oasis.opendocument.spreadsheet"),
+    "slides": ("application/vnd.openxmlformats-officedocument.presentationml.presentation",
+               "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+               "application/vnd.openxmlformats-officedocument.presentationml.template",
+               "application/vnd.openxmlformats-officedocument.presentationml.slide",
+               "application/vnd.ms-powerpoint", "application/vnd.oasis.opendocument.presentation"),
     "text": ("text/plain", "text/markdown"),
 }
 MIMEAPPS = CONFIG / "mimeapps.list"
+OFFICE_FORMATS = {
+    kind: dict(zip(DEFAULT_KINDS[kind], extensions, strict=True))
+    for kind, extensions in (
+        ("documents", ("DOCX", "DOTX", "DOC", "ODT")),
+        ("sheets", ("XLSX", "XLTX", "XLS", "ODS")),
+        ("slides", ("PPTX", "PPSX", "POTX", "SLDX", "PPT", "ODP")),
+    )
+}
 
 
 def takers(entries, kind):
@@ -9137,28 +9160,69 @@ def defaults_state():
     entries, store = menu_entries(), store_entry()
     kinds = []
     for kind, types in DEFAULT_KINDS.items():
-        current = (run("xdg-mime", "query", "default", types[0]) or "").strip()
-        apps = [{k: a[k] for k in ("id", "name", "icon")} for a in takers(entries, kind)]
+        current = run("xdg-mime", "query", "default", types[0])
+        if current is None:
+            return []  # An unreadable desktop is distinct from an unset default.
+        apps = []
+        for app in takers(entries, kind):
+            supported = app.pop("types")
+            if kind in OFFICE_FORMATS:
+                app["formats"] = [OFFICE_FORMATS[kind][mime] for mime in supported]
+            apps.append(app)
         # Nothing to open it with: the Store, to find something.
-        kinds.append({"id": kind, "current": current, "apps": apps, "store": "" if apps else store})
+        kinds.append({"id": kind, "current": current.strip(), "apps": apps, "store": "" if apps else store})
     return kinds
+
+
+def save_associations(chosen):
+    """Keep the original file if it can't be read, written or changed safely."""
+    path = MIMEAPPS.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def snapshot():
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return None, ""
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("Expected a regular mimeapps.list")
+        return stat.S_IMODE(info.st_mode), path.read_text(encoding="utf-8")
+
+    mode, text = snapshot()
+    stage = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            stage = Path(stream.name)
+            stream.write(with_defaults(text, chosen))
+            if mode is not None:
+                os.fchmod(stream.fileno(), mode)
+        if snapshot() != (mode, text):
+            return False
+        stage.replace(path)
+        return True
+    finally:
+        if stage:
+            stage.unlink(missing_ok=True)
 
 
 def set_default(kind, app_id):
     app = next((a for a in takers(menu_entries(), kind) if a["id"] == app_id), None)
     if app is None:
-        return
+        return False
     try:
-        text = MIMEAPPS.read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-    MIMEAPPS.parent.mkdir(parents=True, exist_ok=True)
-    MIMEAPPS.write_text(with_defaults(text, {mime: app_id for mime in app["types"]}), encoding="utf-8")
-    if kind == "browser":
-        kwrite("kdeglobals", "General", "BrowserApplication", app_id)
-    # KDE answers "what opens this" from its cache: rebuilt in the background.
+        if not save_associations({mime: app_id for mime in app["types"]}):
+            return False
+    except (OSError, UnicodeError, RuntimeError):
+        return False
+    browser = ("kdeglobals", "General", "BrowserApplication")
+    if kind == "browser" and not kwrite(*browser, app_id):
+        return False
+    # This helper already runs outside the UI. Let KDE finish rebuilding
+    # before asking the desktop which application it would actually open.
     if shutil.which("kbuildsycoca6"):
-        subprocess.Popen(["kbuildsycoca6"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run("kbuildsycoca6")
+    current = run("xdg-mime", "query", "default", DEFAULT_KINDS[kind][0])
+    return (current or "").strip() == app_id and (kind != "browser" or kread(*browser) == app_id)
 
 
 def plasma_script(script):
@@ -9797,7 +9861,7 @@ def search_catalog():
          N_("touchpad clicks; trackpad; three finger middle click; two finger tap; clickfinger; tap and drag; test clicks"),
          "input#touchpad-clicks", "input-touchpad"),
         ("keep-awake", tr("Keep awake"), tr("Power & Sleep · Temporarily prevent idle sleep and locking"),
-         N_("keep awake; stay awake; prevent sleep temporarily; presentation mode; keep screen on"), "power#keep-awake", "preferences-system-power-management"),
+         N_("keep awake; stay awake; prevent sleep temporarily; presentation mode; keep screen on; prevent sleep on battery; stay awake unplugged; keep laptop awake"), "power#keep-awake", "preferences-system-power-management"),
         ("saved-passwords", tr("Passwords"), tr("Saved logins, app access and vault unlocking"),
          N_("password; passwords; wallet; vault; autofill; save passwords; password manager"), "monet-passwords.desktop", "wallet-open"),
         ("text-size", tr("Make text and windows bigger"), tr("Accessibility · Size of everything"),
@@ -9829,8 +9893,14 @@ def search_catalog():
          N_("birthday; birthdays; anniversary; anniversaries; calendar; repeat a note; repeating notes; yearly reminder; monthly reminder; weekly reminder; daily reminder"), "calendar", "x-office-calendar"),
         ("windows-files", tr("Windows files"), tr("Storage · Your shared folder and access to Windows files"),
          N_("windows files; files from windows; shared with windows; shared folder; windows documents"), "storage#shared-files", "folder-publicshare"),
-        ("quiet", tr("Quiet notifications"), tr("Notifications · Do Not Disturb and app popups"),
-         N_("do not disturb; quiet notifications; stop notifications; mute app; popups; focus time"), "notifications", "notifications-disabled"),
+        ("quiet", tr("Quiet notifications"), tr("Notifications · Do Not Disturb"),
+         N_("do not disturb; quiet notifications; stop notifications; focus time"), "notifications#quiet", "notifications-disabled"),
+        ("app-notifications", tr("App notifications"), tr("Notifications · Popups and taskbar badges"),
+         N_("mute app; app popups; popups; taskbar badge; badge count; notification badges"), "notifications#apps", "preferences-desktop-notification"),
+        ("notification-sounds", tr("Notification sounds"), tr("Notifications · Sounds for individual apps"),
+         N_("notification sound; app sounds; change alert sound"), "notifications#sounds", "audio-volume-high"),
+        ("notification-volume", tr("Notification volume"), tr("Sound · Adjust notification volume"),
+         N_("notification volume; alert volume; quieter notifications; louder notifications"), "sound#notification-volume", "audio-volume-high"),
         ("backups", tr("Back up or restore files"), tr("Backups · Copies and earlier versions"),
          N_("backup; back up; restore files; lost file; deleted document; earlier version; undo file changes; file history; time machine; deja dup"), "backups", "document-revert"),
         ("updates", tr("Check for updates"), tr("Updates · New versions and recovery"),
@@ -9842,8 +9912,17 @@ def search_catalog():
         ("reopen-work", tr("Reopen your work"), tr("Power & Sleep · Your apps come back after a restart"),
          N_("reopen apps after restart; apps after reboot; open apps again after restart; remember open apps; restore apps after shutdown; windows where they were"),
          "power#reopen", "view-restore"),
+        ("default-slides", tr("Presentations"), tr("Default Apps · Open PowerPoint and OpenDocument slides"),
+         N_("ppt; pptx; ppsx; odp; powerpoint; impress; slide deck; default presentation app; open slides; powerpoint opens as zip"),
+         "apps#slides", "x-office-presentation"),
+        ("default-sheets", tr("Spreadsheets"), tr("Default Apps · Open Excel and OpenDocument spreadsheets"),
+         N_("xls; xlsx; ods; excel; calc; default spreadsheet app; open workbook; open excel files"),
+         "apps#sheets", "x-office-spreadsheet"),
+        ("default-documents", tr("Word documents"), tr("Default Apps · Open Word and OpenDocument text"),
+         N_("doc; docx; odt; microsoft word; writer; word processor; default document app; open word files"),
+         "apps#documents", "x-office-document"),
         ("default-apps", tr("Choose default apps"), tr("Default Apps · Browser, email and files"),
-         N_("default apps; change default browser; open with; email app; pdf app"), "apps", "preferences-desktop-default-applications"),
+         N_("default apps; change default browser; open with; email app; pdf app; office apps; file associations; choose app by file type"), "apps", "preferences-desktop-default-applications"),
         ("settings", tr("Settings"), tr("Personalize Monet and manage your devices"),
          N_("control panel; system preferences; system settings; gnome settings; kde settings"), "welcome", "preferences-system"),
     ]
@@ -10868,7 +10947,7 @@ def windows_files_note(brought=WINDOWS_FILES, seen=CONFIG / "monet/windows-files
     else:
         text = tr("Your clips from Windows are in Videos.")
     pictures_dir = Path((run("xdg-user-dir", "PICTURES") or "").strip() or Path.home() / "Pictures")
-    answer = run("notify-send", "--app-name=Monet", "--icon=monet-windows", f"--action=open={tr('Show')}", "--wait",
+    answer = run("notify-send", "--app-name=" + tr("Windows"), "--icon=monet-windows", "--hint=string:desktop-entry:monet-windows", f"--action=open={tr('Show')}", "--wait",
                  tr("From Windows"), text, timeout=600)
     if (answer or "").strip() == "open":
         show_in_files(pictures_dir / "Screenshots" if pictures else videos_folder())
@@ -11146,7 +11225,7 @@ def backup_auto():
             return backup_run()
     elif last and now - last > 7 * 86400 and now - prefs.get("reminded", 0) > 7 * 86400 and shutil.which("notify-send"):
         save_backup(reminded=int(now))
-        run("notify-send", "--app-name=Monet", "--icon=drive-removable-media", tr("Your files haven't been copied for a week"),
+        run("notify-send", "--app-name=" + tr("Settings"), "--icon=monet-settings", "--hint=string:desktop-entry:monet-settings", tr("Your last backup was over a week ago"),
             tr("Plug in %1 and Monet copies them.", prefs.get("label") or tr("your backup drive")))
     return True
 
@@ -11361,7 +11440,7 @@ def main(argv):
             data = {"ok": result["ok"], "message": tr("Playing through %1", playing.get("name", chosen["name"]))
                     if result["ok"] else tr("The sound output could not be changed.")}
         if args:
-            run("notify-send", "--app-name=Monet", "--icon=audio-card", "--", tr("Sound output"), data["message"])
+            run("notify-send", "--app-name=" + tr("Settings"), "--icon=monet-settings", "--hint=string:desktop-entry:monet-settings", "--", tr("Sound output"), data["message"])
         emit(data)
     elif cmd == "bluetooth-sleep":
         shared = Path(DATADIR) / "monet" if Path(DATADIR).is_absolute() else Path(__file__).resolve().parents[1] / "share/monet"
@@ -11841,7 +11920,7 @@ def main(argv):
         provider = "claude" if cmd == "notch-claude-limits" else "codex"
         emit(display(snapshot(QSettings("Monet", "Utilities"), provider=provider), provider))
     elif cmd == "accessory-alert" and len(args) == 2 and re.fullmatch(r"(?:[a-f0-9]{2}){1,1024}", args[0]) and args[1].isdigit() and len(args[1]) <= 2 and int(args[1]) <= 20:
-        run("notify-send", "--app-name=Monet", "--icon=battery-low", "--", tr("Low accessory battery"),
+        run("notify-send", "--app-name=" + tr("Settings"), "--icon=monet-settings", "--hint=string:desktop-entry:monet-settings", "--", tr("Low accessory battery"),
             tr("%1 has %2% battery remaining.", unhex(args[0]), args[1]))
     elif cmd == "utilities" and args and args[0] in ("tools", "screenshot", "color", "ocr", "recordings", "snippets", "compress", "shelf", "notes", "downloads", "notifications", "awake", "media", "media-keys", "quit-on-close", "window-switcher", "extra-clicks", "wheel-scrolling", "agents", "watch", "wheel", "calendars"):
         extra = []
@@ -12051,8 +12130,9 @@ def main(argv):
         emit(defaults_state())
     elif cmd == "default" and len(args) == 2 and args[0] in DEFAULT_KINDS and re.fullmatch(r"(?:[0-9a-f]{2})+", args[1]):
         app_id = unhex(args[1])
-        if re.fullmatch(r"[\w.+-]+\.desktop", app_id):
-            set_default(args[0], app_id)
+        saved = bool(re.fullmatch(r"[\w.+-]+\.desktop", app_id)) and set_default(args[0], app_id)
+        emit({"ok": saved})
+        return 0 if saved else 1
     elif cmd == "music":
         emit(music())
     elif cmd == "notes":

@@ -469,6 +469,45 @@ class NotificationUI(unittest.TestCase):
             pending.extend(item.childItems())
         self.fail(name + " missing")
 
+    def test_failed_read_keeps_existing_notifications_and_can_recover(self):
+        state = self.helper.state
+        self.helper.state = {}
+        self.window.loadNotifications()
+        QTest.qWait(60)
+        self.assertTrue(self.item("notificationReadError").isVisible())
+        self.assertFalse(self.item("notificationAppsEmpty").isVisible())
+        self.helper.state = state
+        self.window.loadNotifications()
+        QTest.qWait(60)
+        self.assertFalse(self.item("notificationReadError").isVisible())
+        self.assertTrue(self.item("notificationAppsEmpty").isVisible())
+
+    def test_filter_by_name_or_id_and_clear_without_changing_notifications(self):
+        self.helper.state["apps"] = [dict(id="org.kde.dolphin", name="Files", icon="folder", badges=True, popups=False),
+                                     dict(id="org.mail", name="Mail", icon="mail", badges=False, popups=True)]
+        self.window.loadNotifications()
+        QTest.qWait(70)
+        field = self.item("notificationAppFilter")
+        badge = self.item("taskbarBadge-org.kde.dolphin")
+        badge.forceActiveFocus()
+        self.window.loadNotifications()
+        QTest.qWait(60)
+        self.assertTrue(badge.hasActiveFocus())
+        for query, name in (("  FILES ", "Files"), ("dolPHin", "Files"), ("mail", "Mail")):
+            field.setProperty("text", query)
+            QTest.qWait(20)
+            apps = field.parentItem().parentItem().property("matchingApps").toVariant()
+            self.assertEqual([app["name"] for app in apps], [name])
+        field.setProperty("text", "nothing matches")
+        QTest.qWait(20)
+        self.assertTrue(self.item("notificationAppsEmpty").isVisible())
+        self.item("clearNotificationFilter").forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Space)
+        QTest.qWait(20)
+        self.assertEqual(field.property("text"), "")
+        self.assertFalse(self.item("notificationAppsEmpty").isVisible())
+        self.assertFalse(self.helper.actions)
+
     def test_keyboard_duration_waits_for_result_and_repeated_click_is_ignored(self):
         button = self.item("quiet-hour")
         QMetaObject.invokeMethod(button, "forceActiveFocus")

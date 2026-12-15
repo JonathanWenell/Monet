@@ -94,6 +94,47 @@ class Previews(unittest.TestCase):
         self.assertEqual({path.name: path.read_bytes() for path in self.root.iterdir()}, before)
         self.assertFalse((self.root.parent / 'outside.txt').exists())
 
+    def test_pdf_worker_turns_pages_and_stops_at_both_ends(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QDialog, QLabel, QToolButton
+        pdf = self.root / 'pages.pdf'
+        writer = QPdfWriter(str(pdf))
+        painter = QPainter(writer)
+        painter.drawText(50, 100, 'First')
+        writer.newPage()
+        painter.drawText(50, 100, 'Second')
+        painter.end()
+        del writer
+        self.assertNotEqual(preview.data(pdf)['image'], preview.data(pdf, 1)['image'])
+        self.assertEqual(preview.data(pdf, 2)['kind'], 'message')
+        original = QDialog.exec
+        seen = []
+
+        def capture(dialog):
+            previous = dialog.findChild(QToolButton, 'previewPrevious')
+            following = dialog.findChild(QToolButton, 'previewNext')
+            position = dialog.findChild(QLabel, 'previewPosition')
+
+            def check():
+                if not (previous.isEnabled() or following.isEnabled()):
+                    return
+                seen.append((position.text(), previous.isEnabled(), following.isEnabled()))
+                if len(seen) == 3:
+                    dialog.reject()
+                else:
+                    (following if len(seen) == 1 else previous).click()
+
+            timer = QTimer(dialog)
+            timer.timeout.connect(check)
+            timer.start(50)
+            QTimer.singleShot(8000, dialog.reject)
+            return original(dialog)
+
+        with patch.object(QDialog, 'exec', capture):
+            preview.show(str(pdf))
+        first = ('Page 1 of 2', False, True)
+        self.assertEqual(seen, [first, ('Page 2 of 2', True, False), first])
+
     def test_special_files_do_not_block_and_archive_lists_are_capped(self):
         if hasattr(os, 'mkfifo'):
             pipe = self.root / 'pipe'; os.mkfifo(pipe)
@@ -215,6 +256,20 @@ class Transfers(unittest.TestCase):
             time.sleep(.025)
         self.fail((state, job))
 
+    def test_extraction_notices_coalesce_for_one_burst_only(self):
+        result = subprocess.CompletedProcess([], 0, stdout="75\n")
+        with patch.dict(os.environ, XDG_RUNTIME_DIR=str(self.root)), patch.object(
+                self.module.subprocess, 'run', return_value=result) as notify, patch.object(
+                self.module.time, 'monotonic', side_effect=[100, 103, 103, 140, 140]):
+            for _ in range(3):
+                self.module.notify_failure()
+        first, repeated, later = [call.args[0] for call in notify.call_args_list]
+        self.assertIn('--hint=string:desktop-entry:org.kde.dolphin', first)
+        self.assertNotIn('--replace-id=75', first)
+        self.assertIn('--replace-id=75', repeated)
+        self.assertIn('2', repeated[-2])
+        self.assertNotIn('--replace-id=75', later)
+
     def test_background_failure_notifies_without_opening_a_transfers_window(self):
         self.ark('raise SystemExit(1)\n')
         job = self.queue.submit(self.source, self.root / 'extracted')
@@ -311,6 +366,14 @@ class NativeWidgets(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux Files')
 class ThisPC(unittest.TestCase):
+    def test_mount_icons_distinguish_drives_from_personal_folders(self):
+        from monet_files.computer import drive_icon
+        for name, icon in (('drive-harddisk-usb-symbolic', 'drive-removable-media-usb'),
+                           ('media-optical-dvd', 'drive-optical'), ('media-flash-sd', 'drive-removable-media'),
+                           ('folder-remote', 'folder-network'), ('folder-music', 'drive-harddisk'),
+                           ('drive-harddisk-solidstate', 'drive-harddisk-solidstate')):
+            self.assertEqual(drive_icon([name, 'drive-harddisk']), icon)
+
     def test_drive_removal_preserves_user_files_and_other_shortcuts(self):
         from monet_files.computer import refresh
 
@@ -348,3 +411,5 @@ class ThisPC(unittest.TestCase):
                               ('Photos', root / 'mnt' / 'Photos', 'drive-removable-media')])
             self.assertIn((root / 'home' / 'Photos').as_uri(), (landing / 'Photos').read_text())
             self.assertIn((root / 'mnt' / 'Photos').as_uri(), (landing / 'Photos (2)').read_text())
+            self.assertIn('X-Monet-Group=folders\n', (landing / 'Photos').read_text())
+            self.assertIn('X-Monet-Group=drives\n', (landing / 'Photos (2)').read_text())

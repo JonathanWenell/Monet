@@ -37,6 +37,17 @@ class Catalogs(unittest.TestCase):
         # Russian counts 1, 3 and 5 games three ways.
         self.assertEqual(len({words.ngettext("%1 game", "%1 games", n) for n in (1, 3, 5)}), 3)
 
+    def test_swedish_setup_translates_disk_review_progress_and_recovery(self):
+        setup = gettext.translation('monet-setup', localedir=ROOT / 'setup/locale', languages=['sv'])
+        for text in ('Choose where to install', 'Erase drive & install',
+                     'Erase everything on %1. All other drives will be kept unchanged.',
+                     'Resume interrupted installation', 'Checking the downloaded image…',
+                     'Disk write speed', 'Elapsed: %1 min', 'Available memory: %1 GB'):
+            with self.subTest(message=text):
+                translated = setup.gettext(text)
+                self.assertNotEqual(translated, text)
+                self.assertEqual(translated.count('%1'), text.count('%1'))
+
 
 class Finding(unittest.TestCase):
     def test_widgets_and_the_painting_find_monets_words(self):

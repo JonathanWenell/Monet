@@ -297,6 +297,10 @@ Window {
                 source: Qt.resolvedUrl("../window-buttons/" + (button.dark ? "MonetSmoke" : "Monet")
                     + "-" + button.paintAction + "-" + appearance + ".svg")
                 opacity: button.enabled ? 1 : 0.35
+                scale: button.down ? 0.92 : button.hovered ? 1.05 : 1
+                Behavior on scale {
+                    NumberAnimation { duration: Math.round(Kirigami.Units.longDuration * 0.6); easing.type: Easing.OutCubic }
+                }
             }
             // A packaging or artwork error must never make a frameless window
             // impossible to close. Keep the action recognizable without assets.

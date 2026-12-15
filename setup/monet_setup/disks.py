@@ -117,9 +117,15 @@ def live_media(devices):
 
 
 def describe(disk):
-    """"Samsung SSD 990 PRO · 1 TB": what people see on the box."""
-    model = " ".join((disk.get("model") or disk.get("vendor") or _("Disk")).split())
-    return f"{model} · {size_text(int(disk['size']))}"
+    """Prefer a readable model or vendor over a hardware identifier."""
+    for field in ("model", "vendor"):
+        name = " ".join((disk.get(field) or "").split())
+        # Some controllers expose a PCI ID such as 0x1af4 in place of a name.
+        if name and not re.fullmatch(r"0x[0-9a-f]{4,8}", name, re.IGNORECASE):
+            break
+    else:
+        name = _("Disk")
+    return f"{name} · {size_text(int(disk['size']))}"
 
 
 def size_text(size):

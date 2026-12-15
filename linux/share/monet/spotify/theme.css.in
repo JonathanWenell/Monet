@@ -178,6 +178,54 @@ html[data-monet-spotify] [data-testid='home-page'] [data-testid='component-shelf
 html[data-monet-spotify] [data-testid='home-page'] [data-testid='component-shelf'][data-monet-deferred] {
     visibility: hidden !important;
 }
+/* Home's tall recommendations have a caption above an aspect-ratio box.
+   A nested column flex layout asks the whole grid for intrinsic sizes when
+   the footer expands. Keep the native width and aspect ratio, and let the
+   controls reflow inside just their own card. Ordinary grids stay native. */
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='grid-container'] > div > div > div:has(> header + [data-encore-id='box'] > footer) {
+    display: block !important;
+    contain: layout style;
+}
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='grid-container'] header + [data-encore-id='box']:has(> footer) {
+    margin-block-start: 8px; /* native caption gap */
+    contain: strict;
+}
+/* A wheel gesture crosses several footers and image galleries. Don't start
+   a height animation and a five-second zoom each time the pointer enters. */
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='grid-container'] :is(footer,footer > *,button,img) {
+    transition: none !important;
+    animation: none !important;
+    will-change: auto !important;
+}
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='grid-container'] [data-carousel-item] img {
+    scale: none !important;
+}
+/* Compact rows keep their own cover and play-button layers even when the
+   grid is on screen. Release those hints without changing the hit targets. */
+html[data-monet-spotify] [data-testid='home-page'] :is([data-testid='play-button'],[data-testid='card-image'],[data-monet-card-play]) {
+    will-change: auto !important;
+    transition: none !important;
+    animation: none !important;
+}
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='grid-container'] [data-testid='carousel-scroller'],
+html[data-monet-spotify] .YourLibraryX [data-encore-id='listRow'] :is(button,div,img) {
+    will-change: auto !important;
+}
+html[data-monet-spotify] .YourLibraryX [data-testid='entity-image'][data-image-status='loaded'],
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='component-shelf'] img[data-image-status='loaded'] {
+    animation: none !important;
+    transition: none !important;
+    will-change: auto !important;
+    opacity: 1 !important;
+}
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='grid-container'] :is(button span,[data-monet-card-play],[data-testid='carousel-previous-button'],[data-testid='carousel-next-button']) {
+    transition: none !important;
+}
+/* Keep native edge detection and hit testing whenever a carousel is in use. */
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='component-shelf']:not(:hover,:focus-within) :is([data-testid='carousel-previous-button'],[data-testid='carousel-next-button']),
+html[data-monet-spotify] [data-testid='home-page'] [data-testid='grid-container'] header + [data-encore-id='box']:not(:hover,:focus-within) :is([data-testid='carousel-previous-button'],[data-testid='carousel-next-button']) {
+    animation: none !important;
+}
 /* Play buttons fade in place, without sliding and scaling at the same time. */
 html[data-monet-spotify] [data-monet-card-play] {
     transform: none !important;
@@ -270,7 +318,7 @@ html[data-monet-spotify] .YourLibraryX button:not([data-encore-id='buttonPrimary
 html[data-monet-spotify] :is([data-testid='home-ads-container'], [data-testid='home-ad-card']) {
     display: none !important;
 }
-html[data-monet-spotify] div:has(> [data-testid='home-page']) > div[style*='background-color:'] {
+html[data-monet-spotify] [data-monet-home-host] > div[style*='background-color:'] {
     background: linear-gradient(var(--monet-wash), transparent) !important;
 }
 /* Native carousel edge shades assume a black page, even in the light theme. */
@@ -756,13 +804,13 @@ html[data-monet-spotify] [data-monet-player] [aria-pressed='true'] {
     html[data-monet-spotify] [data-testid='home-button'] > span { display: none; }
 }
 /* Genre tiles keep their colorful artwork palette in both glass modes. */
-html[data-monet-spotify] .main-view-container a > div[style*='background-color:']:has(> img) {
+html[data-monet-spotify] .main-view-container a[href^='/genre/'] > div[style*='background-color:'] {
     --text-base: #fff !important;
     --text-subdued: #fff !important;
     color: #fff !important;
     background-image: linear-gradient(120deg, #0005, transparent 80%);
 }
-html[data-monet-spotify] .main-view-container a > div[style*='background-color:']:has(> img) > span {
+html[data-monet-spotify] .main-view-container a[href^='/genre/'] > div[style*='background-color:'] > span {
     color: #fff !important;
     text-shadow: 0 1px 3px #0006;
 }
@@ -777,7 +825,35 @@ html[data-monet-spotify] .main-view-container a > div[style*='background-color:'
 }
 
 /* One alignment line, including history arrows, search and the account. */
+/* Spotify paints the desktop menu 36 DIP from the window edge. Center the
+   collapsed Library on that axis, keeping its 48px artwork and hit targets.
+   The expanded / resizable Library retains its native width and position. */
+html[data-monet-spotify] :is(@LIBRARY@)[style*='--left-sidebar-width: 72;'] {
+    /* At high zoom, reduce only the empty inset around the 48px artwork.
+       Keep one pixel on each side even at the largest zoom setting. */
+    --monet-rail-half: clamp(25px, var(--monet-menu-axis, 36px) - 2px, 30px);
+    width: calc(2 * var(--monet-rail-half)) !important;
+    margin-inline-start: calc(var(--monet-menu-axis, 36px) - var(--monet-rail-half) - var(--panel-gap));
+}
+html[data-monet-spotify] :is(@LIBRARY@)[style*='--left-sidebar-width: 72;'] > nav {
+    width: 72px;
+    align-self: center;
+}
 html[data-monet-spotify] [data-monet-navigation] { align-items: center; }
+/* Spotify paints the white desktop dots above the web view. Give them
+   contrast on Mist without adding a control or intercepting a menu click. */
+html[data-monet-light='mist'] [data-monet-navigation]::before {
+    content: '';
+    pointer-events: none;
+    position: fixed;
+    left: calc(20 * var(--monet-menu-unit, 0px));
+    top: var(--monet-menu-center, 0px);
+    transform: translateY(-50%);
+    width: calc(32 * var(--monet-menu-unit, 0px));
+    height: calc(21 * var(--monet-menu-unit, 0px));
+    border-radius: 100px;
+    background: color-mix(in srgb, var(--monet-muted) 88%, transparent);
+}
 html[data-monet-spotify] [data-testid='home-button'] { margin-inline-start: 0; }
 html[data-monet-spotify] :is([data-testid='top-bar-back-button'],[data-testid='top-bar-forward-button']) {
     display: inline-flex; align-items: center; justify-content: center;
@@ -875,15 +951,44 @@ html[data-monet-spotify] [data-monet-artist-content] > [data-monet-artist-sectio
 html[data-monet-spotify] [data-monet-artist-view='about'][data-monet-artist-about-state='error'] [data-monet-artist-content] > [data-monet-artist-section='about']:not(.monet-artist-about) {
     display: block;
 }
-html[data-monet-spotify] .monet-artist-about { container-type: inline-size; padding: 12px 0; }
+html[data-monet-spotify] .monet-artist-about {
+    container-type: inline-size; padding: 12px 0;
+    /* Preserve the biography/cities ratio of 1.7 : 1 after the column gap.
+       Both rows resolve the percentage against the full About width. */
+    --monet-about-gap: 28px;
+    --monet-about-inset: clamp(14px, 2cqi, 20px);
+    --monet-cities-width: max(220px, calc((100% - var(--monet-about-gap)) / 2.7));
+}
 html[data-monet-spotify] .monet-artist-about-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
 html[data-monet-spotify] .monet-artist-about-heading h2 { margin: 0; font-size: 30px; }
 html[data-monet-spotify] .monet-artist-verified { color: var(--monet-lily); font-size: 13px; }
-html[data-monet-spotify] .monet-artist-stats { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 28px; }
-html[data-monet-spotify] .monet-artist-stat { flex: 1 1 160px; padding: 20px; border: 1px solid var(--monet-line); border-radius: 18px; background: var(--monet-pebble); }
-html[data-monet-spotify] .monet-artist-stat dt { color: var(--monet-muted); margin-bottom: 8px; }
-html[data-monet-spotify] .monet-artist-stat dd { font-size: 32px; line-height: 1.15; margin: 0; font-variant-numeric: tabular-nums; }
-html[data-monet-spotify] .monet-artist-about-columns { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr); gap: 28px; align-items: start; }
+/* Ranking shares the city panel's edges. Other metrics split the rest. */
+html[data-monet-spotify] .monet-artist-stats {
+    display: flex; gap: 12px; margin: 0 0 var(--monet-about-gap); padding: 0;
+}
+html[data-monet-spotify] .monet-artist-stat {
+    display: flex; flex: 1 1 0; box-sizing: border-box;
+    flex-direction: column; justify-content: space-between;
+    min-width: 0; gap: 8px; padding: var(--monet-about-inset);
+    border: 1px solid var(--monet-line); border-radius: 18px; background: var(--monet-pebble);
+}
+html[data-monet-spotify] .monet-artist-rank:not(:only-child) { flex: 0 0 var(--monet-cities-width); }
+html[data-monet-spotify] .monet-artist-stat dt { color: var(--monet-muted); margin: 0; }
+html[data-monet-spotify] .monet-artist-stat dd {
+    font-size: clamp(19px, 3.35cqi, 32px); line-height: 1.15; margin: 0;
+    font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+@container (max-width: 640px) {
+    html[data-monet-spotify] .monet-artist-stats { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; gap: 8px; }
+    html[data-monet-spotify] .monet-artist-stat {
+        flex-direction: row; align-items: center; padding: 14px 16px;
+    }
+    html[data-monet-spotify] .monet-artist-stat dd { text-align: end; }
+}
+@container (max-width: 325px) {
+    html[data-monet-spotify] .monet-artist-stat { flex-direction: column; align-items: start; gap: 4px; }
+}
+html[data-monet-spotify] .monet-artist-about-columns { display: grid; grid-template-columns: minmax(0, 1fr) var(--monet-cities-width); gap: var(--monet-about-gap); align-items: start; }
 html[data-monet-spotify] .monet-artist-about h3 { margin: 0 0 16px; font-size: 20px; }
 html[data-monet-spotify] .monet-artist-biography p { line-height: 1.65; margin: 0 0 16px; overflow-wrap: anywhere; }
 html[data-monet-spotify] .monet-artist-biography a {
@@ -894,7 +999,7 @@ html[data-monet-spotify] .monet-artist-biography a:hover,
 html[data-monet-spotify] .monet-artist-biography a:focus-visible {
     color: var(--monet-ink) !important; text-decoration-thickness: 2px; background: var(--monet-wash);
 }
-html[data-monet-spotify] .monet-artist-cities { background: var(--monet-pebble); border: 1px solid var(--monet-line); border-radius: 18px; padding: 20px; }
+html[data-monet-spotify] .monet-artist-cities { background: var(--monet-pebble); border: 1px solid var(--monet-line); border-radius: 18px; padding: 20px var(--monet-about-inset); }
 html[data-monet-spotify] .monet-artist-cities ol { list-style: none; padding: 0; margin: 0; }
 html[data-monet-spotify] .monet-artist-cities li { display: flex; flex-direction: column; gap: 5px; padding: 12px 0; border-top: 1px solid var(--monet-line); }
 html[data-monet-spotify] .monet-artist-cities li:first-child { border-top: 0; padding-top: 0; }
@@ -903,7 +1008,7 @@ html[data-monet-spotify] .monet-artist-links { display: flex; flex-wrap: wrap; g
 html[data-monet-spotify] .monet-artist-links a { text-transform: capitalize; padding: 8px 14px; border-radius: 18px; border: 1px solid var(--monet-line); }
 @container (max-width: 640px) {
     html[data-monet-spotify] .monet-artist-about-columns { grid-template-columns: minmax(0, 1fr); }
-    html[data-monet-spotify] .monet-artist-cities { grid-row: 1; }
+    html[data-monet-spotify] .monet-artist-cities { grid-row: 1; padding-inline: 16px; }
 }
 html[data-monet-spotify] [data-monet-artist-section='overview'] > [data-testid='grid-container'] {
     display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px;
@@ -1069,6 +1174,33 @@ html[data-monet-spotify] [data-monet-collection='wide'] [data-monet-collection-h
     font-weight: 400 !important; margin: 8px 0 18px; white-space: normal;
 }
 html[data-monet-spotify] [data-monet-collection='wide'] [data-monet-collection-hero] .contentSpacing > div:last-child { gap: 6px; }
+/* Editorial mixes and personal playlists share the same quiet title area.
+   The image is decorative and never changes the track list's layout. */
+html[data-monet-spotify] [data-monet-collection-type='playlist'] [data-monet-collection-hero] {
+    position: relative; isolation: isolate;
+}
+html[data-monet-spotify] .monet-playlist-photo {
+    position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    overflow: hidden; border-radius: 16px;
+    background: linear-gradient(110deg, var(--monet-wash), var(--monet-paper));
+}
+html[data-monet-spotify] .monet-playlist-photo > img {
+    position: absolute; inset: 0 0 0 auto; width: 62%; height: 100%;
+    object-fit: cover; object-position: center 32%; border-radius: 0;
+    mask-image: linear-gradient(to right, transparent, #0003 29%, #000 78%);
+}
+html[data-monet-spotify] [data-monet-collection='wide'][data-monet-collection-type='playlist'] [data-monet-collection-hero] {
+    display: grid; align-content: center; min-height: clamp(176px, 16vw, 244px) !important;
+    padding: 22px clamp(18px, 2vw, 32px); box-sizing: border-box;
+}
+html[data-monet-spotify] [data-monet-collection='wide'][data-monet-collection-type='playlist'] [data-monet-collection-hero] .contentSpacing {
+    width: 70%; min-width: 0; margin: 0; padding: 0 !important;
+    display: block; height: auto; overflow-wrap: anywhere;
+}
+html[data-monet-spotify] [data-monet-collection='compact'] .monet-playlist-photo > img { opacity: .24; }
+html[data-monet-spotify] [data-monet-collection-type='playlist'] [data-monet-collection-hero] [data-testid='background-image'] {
+    display: none;
+}
 html[data-monet-spotify] [data-monet-collection='wide'] [data-monet-collection-actions] {
     grid-column: 1; grid-row: 2; position: static !important;
     background: transparent !important; height: auto !important;
