@@ -92,7 +92,7 @@ Rectangle {
         Button {
             id: row
             Layout.fillWidth: true
-            implicitHeight: Math.max(Kirigami.Units.iconSizes.smallMedium, label.implicitHeight) + Kirigami.Units.smallSpacing * 2
+            implicitHeight: Math.max(Kirigami.Units.iconSizes.smallMedium, summaryLabel.implicitHeight) + Kirigami.Units.smallSpacing * 2
             padding: 0
             focusPolicy: Qt.StrongFocus
             // A real control keeps the window's background-drag surface from
@@ -114,7 +114,7 @@ Rectangle {
                     }
                 }
                 RowLayout {
-                    id: label
+                    id: summaryLabel
                     x: (pinned.nameCell ? pinned.nameCell.x : 0) + Kirigami.Units.largeSpacing
                     width: Math.max(0, (pinned.nameCell ? pinned.nameCell.width : pinned.width) - Kirigami.Units.largeSpacing)
                     anchors.verticalCenter: parent.verticalCenter
