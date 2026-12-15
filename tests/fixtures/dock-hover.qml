@@ -85,6 +85,7 @@ Window {
             distance: (trashPointer.position.x - trash.width / 2) / trash.width
         }
         PlasmaCore.ToolTipArea {
+            objectName: "trashTooltip"
             anchors.fill: parent; mainText: "Synthetic Trash"
             Monet.MonetDockHover {
                 id: trashPointer

@@ -130,8 +130,16 @@ class DockPointer(unittest.TestCase):
         self.assertEqual(self.window.property('menus'), 1)
         self.move(400)
         self.assertFalse(self.window.property('tracking'))
-        self.assertTrue(self.find('trash').property('containsMouse'))
+        self.assertTrue(self.find('trashTooltip').property('containsMouse'))
         self.assertAlmostEqual(self.find('trashMotion').property('amount'), 1, places=2)
+        # Qt 6.12 can notify the enclosing MouseArea after the tooltip has
+        # already received hover. Keep the motion deadline and the single move.
+        trash = self.find('trash')
+        for _ in range(100):
+            if trash.property('containsMouse'):
+                break
+            QTest.qWait(10)
+        self.assertTrue(trash.property('containsMouse'))
         QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, QPoint(400, 132))
         self.assertEqual(self.window.property('clicks'), 2)
         self.move(80)
