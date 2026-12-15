@@ -107,7 +107,18 @@ FROM runtime AS dock
 COPY image/dock /src/dock
 RUN sh /src/dock/build.sh /out
 
-FROM runtime AS editor-recovery
+# On Qt 6.11, Fedora's archive metadata can skip the installed KParts
+# build. Resolve its signed headers before DNF can downgrade the library.
+# Only these builders need KParts headers. The final image uses runtime.
+FROM runtime AS parts-builder
+RUN --mount=type=bind,source=image/download-source-rpm.py,target=/tmp/monet-rpm.py,ro \
+    if test -f /etc/dnf/libdnf5.conf.d/90-monet-build.conf; then \
+      python3 /tmp/monet-rpm.py --devel kf6-kparts /tmp/monet-parts && \
+      dnf5 -y install --setopt=install_weak_deps=False /tmp/monet-parts/kf6-kparts-devel-*.rpm && \
+      rm -r /tmp/monet-parts && dnf5 clean all; \
+    fi
+
+FROM parts-builder AS editor-recovery
 COPY image/editor-recovery /src/editor-recovery
 RUN sh /src/editor-recovery/build.sh /out
 
@@ -132,7 +143,7 @@ COPY linux/share/Kvantum/Monet /src/file-dialogs/tests/Monet
 COPY image/download-source-rpm.py /src/file-dialogs/download-source-rpm.py
 RUN sh /src/file-dialogs/build.sh /out
 
-FROM runtime AS files-recovery
+FROM parts-builder AS files-recovery
 COPY image/files-recovery /src/files-recovery
 COPY image/download-source-rpm.py /src/files-recovery/download-source-rpm.py
 RUN sh /src/files-recovery/build.sh /out
@@ -142,7 +153,7 @@ RUN cmake -S /src/files-paste-image -B /tmp/build-paste-image -DCMAKE_BUILD_TYPE
  && dbus-run-session -- ctest --test-dir /tmp/build-paste-image --output-on-failure \
  && DESTDIR=/out/paste-image cmake --install /tmp/build-paste-image
 
-FROM runtime AS archive-recovery
+FROM parts-builder AS archive-recovery
 COPY image/archive-recovery /src/archive-recovery
 COPY image/download-source-rpm.py /src/archive-recovery/download-source-rpm.py
 RUN sh /src/archive-recovery/build.sh /out

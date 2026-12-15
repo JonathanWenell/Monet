@@ -16,6 +16,32 @@ SIGNATURE = "RSA/SHA256, date, Key ID " + KEY
 
 
 class SourceRpm(unittest.TestCase):
+    def test_build_headers_come_from_the_same_signed_fedora_build(self):
+        import io
+        src = "kf6-kparts-6.32.0-1.fc45.src.rpm"
+        rpm = "kf6-kparts-devel-6.32.0-1.fc45.x86_64.rpm"
+        signed = "https://kojipkgs.fedoraproject.org/packages/kf6-kparts/6.32.0/1.fc45/data/signed/f577861e"
+        with tempfile.TemporaryDirectory() as output, \
+                patch.object(source, "query", side_effect=[f"{src}\nFedora Project\n{SIGNATURE}",
+                             "x86_64", f"{rpm}\n{src}\n{SIGNATURE}"]), \
+                patch.object(source.urllib.request, "urlopen", return_value=io.BytesIO(b"rpm")) as fetch, \
+                patch.object(source.subprocess, "run") as verify:
+            path = source.download("kf6-kparts", output, devel=True)
+            self.assertEqual(path, Path(output) / rpm)
+            self.assertEqual(path.read_bytes(), b"rpm")
+            fetch.assert_called_once_with(f"{signed}/x86_64/{rpm}", timeout=60)
+            self.assertIn("_pkgverify_level all", verify.call_args.args[0])
+
+    def test_reject_wrong_headers_source_architecture_or_signer(self):
+        rpm = "plasma-systemmonitor-devel-6.8.2-1.fc45.x86_64.rpm"
+        for item, built, signer in [(rpm.replace("x86_64", "i686"), NAME, SIGNATURE),
+                                    (rpm.replace("devel", "libs"), NAME, SIGNATURE),
+                                    (rpm, NAME.replace("6.8.2", "6.8.1"), SIGNATURE),
+                                    (rpm, NAME, "RSA/SHA256, date, Key ID 1234567812345678")]:
+            with self.subTest(item=item, built=built, signer=signer), patch.object(source.subprocess, "run"), \
+                    patch.object(source, "query", return_value=f"{item}\n{built}\n{signer}"), self.assertRaises(ValueError):
+                source.verify(Path("headers"), NAME, KEY, devel=rpm)
+
     def test_archive_url_is_pinned_to_installed_source_and_signer(self):
         with patch.object(source, "query", return_value=f"{NAME}\nFedora Project\n{SIGNATURE}"):
             name, key, url = source.source_info("plasma-systemmonitor")
