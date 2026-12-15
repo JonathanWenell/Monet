@@ -56,7 +56,10 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                 raise AssertionError(why + '\n' + logpath.read_text()[-6000:])
 
             def state():
-                rows = [line.split('MONET_COMPACT ', 1)[1] for line in logpath.read_text().splitlines() if 'MONET_COMPACT ' in line]
+                # The compositor can still be writing the last JSON record.
+                # Only a newline completes it. Malformed complete records still fail.
+                lines = logpath.read_bytes().split(b'\n')[:-1]
+                rows = [line.split(b'MONET_COMPACT ', 1)[1] for line in lines if b'MONET_COMPACT ' in line]
                 return json.loads(rows[-1]) if rows else {}
 
             def bus(*args):

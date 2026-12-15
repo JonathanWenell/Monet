@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import call, patch
 
@@ -12,6 +13,25 @@ SPEC.loader.exec_module(runtime)
 
 
 class NativeRuntimeRefresh(unittest.TestCase):
+    def test_partial_frameworks_update_is_filtered_only_during_affected_builds(self):
+        recipe = (ROOT / "image/Containerfile").read_text()
+        command = recipe.split("FROM ${BASE} AS runtime", 1)[1].split("RUN ", 1)[1].split("\nRUN ", 1)[0]
+        config = "/etc/dnf/libdnf5.conf.d/90-monet-build.conf"
+        self.assertIn(config, command)
+        self.assertGreater(recipe.index("rm -f " + config), recipe.rindex("dnf5 -y install"))
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "90-monet-build.conf"
+            command = command.replace("/etc/dnf/libdnf5.conf.d", folder)
+            for qt, kio, expected in [("6.11.2", "6.32.0", True), ("6.12.1", "6.32.0", False),
+                                      ("6.12.1", "6.33.0", False), ("6.11.2", "6.31.0", False)]:
+                with self.subTest(qt=qt, kio=kio):
+                    target.unlink(missing_ok=True)
+                    rpm = f'rpm() {{ case "$4" in qt6-qtbase.*) echo {qt} ;; kf6-kio-core-libs.*) echo {kio} ;; esac; }}\n'
+                    subprocess.run(["sh", "-ec", rpm + command], check=True)
+                    self.assertEqual(target.exists(), expected)
+                    if expected:
+                        self.assertEqual(target.read_text(), "[main]\nexcludepkgs=kf6-*-6.33.*\n")
+
     def test_all_bundle_dependency_closures_are_upgraded_once(self):
         def bundle(path):
             name = Path(path).parent.name
