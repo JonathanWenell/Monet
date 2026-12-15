@@ -178,7 +178,8 @@ COPY image/graphics /src/graphics
 COPY LICENSE /src/graphics/LICENSE
 RUN sh /src/graphics/build.sh /out
 
-FROM runtime AS pdf-recovery
+# Okular's build dependencies pull in KParts through its document viewer.
+FROM parts-builder AS pdf-recovery
 COPY image/pdf-recovery /src/pdf-recovery
 COPY image/download-source-rpm.py /src/pdf-recovery/download-source-rpm.py
 RUN sh /src/pdf-recovery/build.sh /out

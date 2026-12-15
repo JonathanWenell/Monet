@@ -13,6 +13,14 @@ SPEC.loader.exec_module(runtime)
 
 
 class NativeRuntimeRefresh(unittest.TestCase):
+    def test_builders_using_kparts_share_the_exact_headers_including_okular(self):
+        recipe = (ROOT / "image/Containerfile").read_text()
+        builder = recipe.split("FROM runtime AS parts-builder\n", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn("--devel kf6-kparts", builder)
+        for app in ("editor-recovery", "files-recovery", "archive-recovery", "pdf-recovery"):
+            self.assertIn(f"FROM parts-builder AS {app}\n", recipe)
+        self.assertEqual(recipe.split("\nFROM ")[-1].splitlines()[0], "runtime")
+
     def test_partial_frameworks_update_is_filtered_only_during_affected_builds(self):
         recipe = (ROOT / "image/Containerfile").read_text()
         command = recipe.split("FROM ${BASE} AS runtime", 1)[1].split("RUN ", 1)[1].split("\nRUN ", 1)[0]
