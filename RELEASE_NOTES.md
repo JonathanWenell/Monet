@@ -24,7 +24,11 @@ One USB stick installs everything: Monet, and a games-only Windows that sets its
 - **More consistent desktop controls.** Settings, Games and Store share motion timings and window button feedback. Storage dialogs use matching spacing and buttons. Settings shows progress on slow page loads.
 - **Update personal apps.** Manual and automatic updates cover Flatpak apps installed just for your account. Settings shows progress and retries.
 
-This beta is in development. The published downloads still contain 0.9.9-2.
+Install 0.9.9-3 in **Settings → Updates**. Choose **Check for updates**, install the regular update and restart. Beta 3 uses the same signed OS images. Its next regular update switches back to the stable channel.
+
+For a new installation, use **Monet-0.9.9-3-Make-USB-Stick.exe** on Windows or write **Monet-0.9.9-3-Setup.iso** to a USB stick. **Monet-0.9.9-3-Installer.iso** is the fallback installer. Check the downloads against **SHA256SUMS.txt**.
+
+**Compatibility** · Monet remains a preview. Testing covered fresh installation, upgrades and rollback in virtual machines. We haven't measured repeat CS2 launch times or verified every physical GPU, display, battery and sleep configuration. A complete round trip through Windows on current hardware remains unverified.
 
 ### New in 0.9.9-2: A more reliable everyday desktop
 

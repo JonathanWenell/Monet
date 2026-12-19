@@ -1,8 +1,9 @@
-# Monet 0.9.9-3 beta
+# Monet 0.9.9-3 development record
 
-Development record, 15 December 2026. The local branch `codex/0.9.9-3-beta`
-starts from `cd83f8e2` and includes the app updater described below. No beta
-number has been published and the public channels have not moved.
+This page records work in progress on 15 December 2026. Monet subsequently
+published [beta 3](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-3-beta.3)
+and the [full release](RELEASE-0.9.9-3.md). The release record covers final
+qualification and the public upgrade path.
 
 ## Desktop changes
 
