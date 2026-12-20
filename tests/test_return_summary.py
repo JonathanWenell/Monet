@@ -226,7 +226,8 @@ if QT:
 
 
 @unittest.skipUnless(QT, "Qt/Kirigami runtime")
-class ReturnUI(unittest.TestCase):
+class ReturnWindowFixture(unittest.TestCase):
+    """Shared window helpers. Each Settings page owns its tests."""
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("QT_QUICK_BACKEND", "software")
@@ -281,6 +282,8 @@ class ReturnUI(unittest.TestCase):
             QTest.qWait(10)
         self.assertTrue(condition())
 
+
+class ReturnUI(ReturnWindowFixture):
     def test_repeat_keyboard_actions_are_ignored_while_retry_is_starting_and_running(self):
         self.helper.delay = 100
         self.press("returnRetry-a.desktop"); self.press("returnRetry-a.desktop")

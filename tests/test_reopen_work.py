@@ -948,7 +948,7 @@ from tests import test_return_summary as summary_tests
 
 
 @unittest.skipUnless(summary_tests.QT, "Qt/Kirigami runtime")
-class PowerAndSleep(summary_tests.ReturnUI):
+class PowerAndSleep(summary_tests.ReturnWindowFixture):
     """The switch and what didn't reopen after a restart, on Power & Sleep, by keyboard."""
 
     def setUp(self):
@@ -991,17 +991,6 @@ class PowerAndSleep(summary_tests.ReturnUI):
         self.assertIn("After your last restart", found)
         self.press("returnRetry-a.desktop")
         self.wait_for(lambda: ["return-retry", "a" * 32, "a.desktop"] in self.helper.asked)
-
-    # The Windows page's own checks, inherited from ReturnUI, don't apply here.
-    test_repeat_keyboard_actions_are_ignored_while_retry_is_starting_and_running = None
-    test_tab_from_the_return_destination_reaches_its_actions_without_visiting_the_sidebar = None
-    test_failed_action_remains_visible_across_successful_refresh_and_can_be_retried = None
-    test_late_refresh_cannot_resurrect_a_dismissed_list_and_focus_is_retained = None
-    test_failed_refresh_keeps_last_known_list_and_retry_restores_status = None
-    test_background_refresh_keeps_keyboard_focus_inside_the_recovery_card = None
-    test_controls_fit_a_narrow_window_and_missing_names_are_plain_text = None
-    test_missing_document_retry_uses_the_existing_recovery_worker = None
-    test_games_restart_explanation_and_buttons_fit_a_small_window = None
 
 
 if summary_tests.QT:
