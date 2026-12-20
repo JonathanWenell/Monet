@@ -197,6 +197,7 @@ if QT:
         def __init__(self):
             super().__init__(); self.ticket = 0; self.actions = []; self.fail = False; self.readFail = False
             self.delay = 30; self.readDelay = 5
+            self.windows = "Ready"
             self.state = {"id": "a" * 32, "available": True, "busy": False, "retry": True, "items": [
                 {"app": "a.desktop", "name": "A saved app", "detail": "Opening wasn't confirmed.",
                  "retry": True, "canOpen": True, "status": "unconfirmed"},
@@ -216,9 +217,10 @@ if QT:
                     if verb == "return-dismiss": self.state = {"available": False, "busy": False, "items": []}
                     elif verb == "return-retry": self.state = dict(self.state, busy=True, retry=False)
                 result = {"ok": not self.fail, "state": self.state}; code = 1 if self.fail else 0
-            elif verb == "pc": result = {"windows": "Ready"}
+            elif verb == "pc": result = {"windows": self.windows}
             elif verb == "library": result = []
-            output = json.dumps(result)
+            # Games reads the plain-text CLI status, while Settings uses JSON.
+            output = f"  Windows   {self.windows}\n" if command == ["monet"] else json.dumps(result)
             QTimer.singleShot(delay, lambda: self.done.emit(ticket, output, code, ""))
             return ticket
 
@@ -354,6 +356,13 @@ class ReturnUI(unittest.TestCase):
         self.assertEqual(self.helper.actions, [["return-retry", "a" * 32, "b.desktop"]])
 
     def test_games_restart_explanation_and_buttons_fit_a_small_window(self):
+        self.check_windows_sheet("Ready", "Unsaved changes", "Restart & Play")
+
+    def test_games_review_explanation_and_buttons_fit_without_windows(self):
+        self.check_windows_sheet("Not found", "Open Play on Windows", "Review setup")
+
+    def check_windows_sheet(self, status, explanation, action):
+        self.helper.windows = status
         engine = QQmlApplicationEngine(); errors = []
         engine.warnings.connect(lambda values: errors.extend(v.toString() for v in values))
         context = engine.rootContext(); context.setContextObject(self.words)
@@ -372,13 +381,14 @@ class ReturnUI(unittest.TestCase):
             while todo:
                 item = todo.pop(); todo.extend(item.childItems())
                 text = item.property("text") or ""
-                if item.isVisible() and (text.startswith("Unsaved changes") or text in ("Cancel", "Restart & Play")):
-                    found.add("explanation" if text.startswith("Unsaved") else text)
+                if item.isVisible() and (text.startswith(explanation) or text in ("Cancel", "Restart & Play", "Review setup")):
+                    found.add("explanation" if text.startswith(explanation) else text)
                     point = item.mapToItem(window.contentItem(), 0, 0)
                     self.assertGreaterEqual(point.y(), 0)
                     self.assertLessEqual(point.y() + item.height(), window.height())
                     self.assertLessEqual(point.x() + item.width(), window.width())
-            self.assertEqual(found, {"explanation", "Cancel", "Restart & Play"})
+            self.assertEqual(window.property("windowsHere"), status == "Ready")
+            self.assertEqual(found, {"explanation", "Cancel", action})
             self.assertEqual(errors, [])
         finally:
             window.close(); engine.deleteLater(); QTest.qWait(5)
