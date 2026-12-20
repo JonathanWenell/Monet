@@ -122,6 +122,7 @@ put 644 "$SRC/systemd/user/app-org.kde.spectacle.service.d/monet.conf" "$USERUNI
 put 644 "$SRC/libexec/monet-quick" "$LIBEXECDIR/monet_quick.py"
 python3 -I -m compileall -q -f --invalidation-mode checked-hash "$LIBEXECDIR/monet_quick.py"
 put 755 "$SRC/launchers/monet-quick" "$LIBEXECDIR/monet-quick"
+put 755 "$SRC/libexec/monet-steam-game" "$LIBEXECDIR/monet-steam-game"
 for tool in monet-notch-access monet-editor-window monet-utilities monet-session monet-look monet-profile monet-light monet-daylight monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-paint monet-games monet-settings monet-passwords monet-passwords-browser monet-store monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
     put 755 "$SRC/libexec/$tool" "$LIBEXECDIR/$tool"
 done
@@ -722,7 +723,7 @@ org.kde.haruna.desktop video/mp4 video/x-matroska video/webm video/quicktime vid
 org.kde.elisa.desktop audio/mpeg audio/flac audio/ogg audio/x-vorbis+ogg audio/x-opus+ogg audio/x-wav audio/mp4 audio/aac
 monet-archive.desktop application/zip application/x-7z-compressed application/vnd.rar application/x-rar application/x-tar application/x-compressed-tar application/x-bzip-compressed-tar application/x-xz-compressed-tar application/x-zstd-compressed-tar application/gzip application/x-bzip2 application/x-xz application/zstd application/x-rpm
 org.kde.kate.desktop;org.kde.kwrite.desktop text/plain text/markdown
-monet-store.desktop x-scheme-handler/appstream
+monet-store.desktop x-scheme-handler/appstream application/vnd.flatpak.ref application/vnd.flatpak
 monet-windows-program.desktop application/x-ms-dos-executable application/x-msdownload application/vnd.microsoft.portable-executable application/x-msi application/x-ms-installer
 DEFAULTS
     command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file /etc/xdg/kdeglobals --group General --key BrowserApplication "$browser"

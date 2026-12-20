@@ -81,6 +81,7 @@
     monet-quick owned-refresh            ask Steam again which games its account here owns, when it's a quarter hour old, as JSON
     monet-quick steam-key                keep the Steam Web API key given on stdin and ask Steam with it (empty: forget it)
     monet-quick steam-key-hint-off       Games stops offering to add a Steam key
+    monet-quick steam-client COMMAND ... start Steam with the current game graphics policy
     monet-quick install GAME             open a launcher's installer for a game you own: steam:APPID, heroic:RUNNER:APP
                                          or lutris:SERVICE:ID
     monet-quick downloads LAUNCHER       open steam's, heroic's or lutris' downloads
@@ -157,6 +158,8 @@
     monet-quick printers                 the printers, the default and what's waiting, as JSON
     monet-quick printer-default NAME     your default printer (NAME as hex of its UTF-8)
     monet-quick gaming                   controllers and their batteries, the overlay, where games are kept, as JSON
+    monet-quick game-boost on|off        allow temporary Performance mode for games on external power
+    monet-quick steam-battery-gpu on|off prefer dedicated graphics for new games when Steam starts on battery
     monet-quick overlay on|off           the performance overlay over games (MangoHud), from the next sign-in
     monet-quick pair-controller          KDE's Bluetooth wizard, to pair a controller
     monet-quick notes                    the day notes the Calendar and the clock share, as JSON
@@ -3472,10 +3475,10 @@ def has_lid():
     return any(Path("/proc/acpi/button/lid").glob("*/state"))
 
 
-def power_mode():
+def power_mode(*bus_options):
     """(the mode now, the modes there are), or ("", []) without a power-profiles service."""
     for service, path in PROFILE_SERVICES:
-        reply = busjson("--system", "call", service, path, "org.freedesktop.DBus.Properties", "GetAll", "s", service)
+        reply = busjson("--system", *bus_options, "call", service, path, "org.freedesktop.DBus.Properties", "GetAll", "s", service)
         if not isinstance(reply, list) or not reply or not isinstance(reply[0], dict):
             continue
         props = reply[0]
@@ -5041,6 +5044,8 @@ def whats_new_here():
 # and where games are kept (Steam's libraries, and ~/Games for Heroic and Lutris).
 
 OVERLAY = CONFIG / "environment.d/monet-mangohud.conf"
+GAME_BOOST_OFF = CONFIG / "monet/game-boost-off"
+STEAM_BATTERY_GPU_OFF = CONFIG / "monet/steam-battery-gpu-off"
 MANGOHUD_CONF = CONFIG / "MangoHud/MangoHud.conf"
 MONETS_MANGOHUD = """\
 # Monet's colors for the performance overlay (Monet Settings, Games & Controllers).
@@ -5167,10 +5172,37 @@ def game_function_keys(command="status"):
         return {}
 
 
+def set_game_preference(off, enabled):
+    try:
+        if enabled:
+            off.unlink(missing_ok=True)
+        else:
+            off.parent.mkdir(parents=True, exist_ok=True)
+            if not off.exists():
+                off.touch(exist_ok=False)
+    except OSError:
+        return False
+    return off.exists() != enabled
+
+
+def set_game_boost(enabled):
+    if not set_game_preference(GAME_BOOST_OFF, enabled):
+        return False
+    busctl("--expect-reply=no", "call", "org.monet.Priority", "/org/monet/Priority",
+           "org.monet.Priority", "RefreshPower")
+    return True
+
+
 def gaming_state():
     libraries = game_libraries()
+    boost = not GAME_BOOST_OFF.exists() if "performance" in power_mode()[1] else None
+    gpu = steam_gpu_name() if boost is not None else ""
     return {"controllers": controllers(),
             "functionKeys": game_function_keys(),
+            "boost": boost,
+            "steamGPU": gpu,
+            "steamPerGame": bool(gpu and shutil.which("steam") and os.access(STEAM_GAME_HELPER, os.X_OK)),
+            "steamBatteryGpu": not STEAM_BATTERY_GPU_OFF.exists() if gpu else None,
             "overlay": OVERLAY.is_file() if shutil.which("mangohud") else None,
             "replay": replay_on() if shutil.which("flatpak") else None,
             "pair": bool(shutil.which("bluedevil-wizard")),
@@ -5321,13 +5353,15 @@ def steam_cover(steam, appid):
     return steam_cached(steam, appid, *STEAM_TALLS, "header.jpg")
 
 
-def steam_games():
+def steam_games(roots=None, *, skip=()):
     """(Steam's folder, appid, name, its manifest) of each Steam game installed here."""
-    for steam in STEAM_ROOTS:
+    for steam in STEAM_ROOTS if roots is None else roots:
         if not (steam / "steamapps").is_dir():
             continue
         for library in steam_libraries(steam):
             for manifest in sorted((library / "steamapps").glob("appmanifest_*.acf")):
+                if manifest.stem.removeprefix("appmanifest_") in skip:
+                    continue
                 try:
                     state = pick(vdf(manifest.read_text(encoding="utf-8", errors="replace")), "AppState")
                 except OSError:
@@ -5935,8 +5969,7 @@ def steam_share(now=False):
             return "steam-running"
     done = share_with_steam()
     if running and shutil.which("steam"):
-        subprocess.Popen(["steam", "-silent"], start_new_session=True,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        start_steam(["steam", "-silent"])
     return done
 
 
@@ -7026,10 +7059,209 @@ def lutris_owned(roots=None):
 INSTALLABLE = re.compile(rf"steam:(\d+)|heroic:(legendary|gog|nile):({APP})|lutris:({'|'.join(LUTRIS_SERVICES)}):({APP})")
 
 
+STEAM_FLATPAK = "com.valvesoftware.Steam"
+STEAM_CLIENTS = {"steam", "/usr/bin/steam", "/usr/bin/bazzite-steam", "/usr/bin/bazzite-steam-bpm"}
+# Steam expands %command% on the host. A client started outside Monet (or
+# after a rollback) runs the original command through env, with no helper.
+STEAM_GAME_OPTION = '"${MONET_STEAM_GAME:-/usr/bin/env}" %command%'
+STEAM_GAME_HELPER = Path(__file__).absolute().with_name("monet-steam-game")
+
+
+def steam_game_defaults(text, installed):
+    """Patch only empty launch options. Validate the entire KeyValues document
+    in one pass so a truncated file or an ambiguous path is never rewritten."""
+    apps = ("userlocalconfigstore", "software", "valve", "steam", "apps")
+    path, key, end = (), None, 0
+    blocks, options = {}, {}
+    seen = set()
+    for token in VDF_TOKEN.finditer(text):
+        if text[end:token.start()].strip():
+            return None
+        end = token.end()
+        quoted, brace = token.groups()
+        if brace == "{":
+            if key is None:
+                return None
+            path += (key,)
+            key = None
+        elif brace == "}":
+            if not path or key is not None:
+                return None
+            if path == apps or (path[:-1] == apps and path[-1] in installed):
+                blocks[path] = token.start()
+            path = path[:-1]
+        elif key is None:
+            key = quoted.lower()
+            # Some unrelated Steam blocks legitimately repeat keys.
+            if (path == apps[:len(path)] and len(path) < len(apps) and key == apps[len(path)]
+                    or path == apps and key in installed
+                    or path[:-1] == apps and path[-1] in installed and key == "launchoptions"):
+                identity = path + (key,)
+                if identity in seen:
+                    return None
+                seen.add(identity)
+        else:
+            if path[:-1] == apps and path[-1] in installed and key == "launchoptions":
+                options[path[-1]] = (quoted, token.span())
+            key = None
+    if path or key is not None or text[end:].strip() or apps not in blocks:
+        return None
+
+    edits, missing = [], {}
+    option = {"LaunchOptions": STEAM_GAME_OPTION}
+    for appid in sorted(installed):
+        app = apps + (appid,)
+        if app not in seen:
+            missing[appid] = option
+        elif app in blocks and app + ("launchoptions",) not in seen:
+            edits.append((blocks[app], blocks[app], "\n" + vdf_lines(option, len(app)) + "\t" * (len(app) - 1)))
+        elif appid in options and not options[appid][0]:
+            edits.append((*options[appid][1], vdf_quote(STEAM_GAME_OPTION)))
+    if missing:
+        edits.append((blocks[apps], blocks[apps], "\n" + vdf_lines(missing, len(apps)) + "\t" * (len(apps) - 1)))
+    if not edits:
+        return None
+    pieces, pos = [], 0
+    for start, stop, replacement in sorted(edits):
+        pieces.extend((text[pos:start], replacement))
+        pos = stop
+    return "".join(pieces) + text[pos:]
+
+
+def steam_closed_for_setup():
+    """Only pgrep's explicit 'no match' result permits a profile write."""
+    try:
+        return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"], timeout=1,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 1
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def prepare_steam_games(steam=OWN_STEAM):
+    """Seed installed games once for the last local player, before starting
+    native Steam. Keep a private original and remember even a later removal."""
+    import fcntl
+    try:
+        if not (steam / "userdata").is_dir() or not steam_closed_for_setup():
+            return False
+        accounts = steam_accounts(steam)
+        if not accounts or (len(accounts) > 1 and (not accounts[0]["recent"] or accounts[1]["recent"])):
+            return False
+        user = int(accounts[0]["id"]) - 76561197960265728
+        if not 0 < user < 2**32:
+            return False
+        directory = steam / "userdata" / str(user) / "config"
+        if directory.resolve() != steam.resolve() / "userdata" / str(user) / "config":
+            return False
+        path = directory / "localconfig.vdf"
+        before = directory / "localconfig.vdf.before-monet-graphics"
+        record = directory / ".monet-game-graphics"
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+            info = os.fstat(source.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                    or not info.st_mode & stat.S_IWUSR or info.st_size > 16 * 1024 * 1024):
+                return False
+            fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if record.is_symlink() or before.is_symlink() or before.exists() != record.exists():
+                return False
+            first = not before.exists()
+            if not first and (not before.is_file() or not record.is_file() or record.stat().st_size > 1024 * 1024):
+                return False
+            known = set() if first else set(record.read_text().splitlines())
+            ids = {appid for _, appid, _, state in steam_games([steam], skip=known)
+                   if re.fullmatch(r"[1-9][0-9]{0,9}", appid) and str(state.get("StateFlags", "")).isdigit()
+                   and int(state["StateFlags"]) & 4}
+            if not ids - known:
+                return False
+            raw = source.read(info.st_size + 1)
+            if len(raw) != info.st_size:
+                return False
+            changed = steam_game_defaults(raw.decode("utf-8"), ids - known)
+            if changed is None:
+                return False
+            with tempfile.TemporaryDirectory(dir=directory, prefix=".monet-games-") as work:
+                new, copy, marker = (Path(work) / name for name in ("new", "original", "games"))
+                new.write_bytes(changed.encode("utf-8"))
+                new.chmod(info.st_mode & 0o777)
+                marker.write_text("\n".join(sorted(known | ids)) + "\n")
+                marker.chmod(0o600)
+                if first:
+                    copy.write_bytes(raw)
+                    copy.chmod(0o600)
+                if not steam_closed_for_setup() or not os.path.samestat(info, path.lstat()):
+                    return False
+                source.seek(0)
+                if source.read(info.st_size + 1) != raw:
+                    return False
+                if first:
+                    os.link(copy, before)
+                try:
+                    os.replace(new, path)
+                except OSError:
+                    if first:
+                        before.unlink()
+                    raise
+                os.replace(marker, record)
+                return True
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def steam_command(command):
+    """Keep Steam's launcher, URIs and arguments. Native games can refresh
+    their GPU selection on Play even if the tray client started on battery."""
+    flatpak = (len(command) >= 3 and command[0] in ("flatpak", "/usr/bin/flatpak")
+               and command[1] == "run"
+               and next((a for a in command[2:] if not a.startswith("--")), None) == STEAM_FLATPAK)
+    if not command or not (command[0] in STEAM_CLIENTS or flatpak):
+        raise ValueError("Not a Steam launcher")
+    if (command[0] == "steam" and shutil.which("steam") == "/usr/bin/steam"
+            and shutil.which("bazzite-steam") == "/usr/bin/bazzite-steam"):
+        # Match the image's menu entry, including its controller and shader setup.
+        command = ["/usr/bin/bazzite-steam", *command[1:]]
+    if flatpak:
+        # Flatpak filters some graphics variables. Keep explicit launcher
+        # options and Steam-specific overrides ahead of automatic selection.
+        for arg in command[2:command.index(STEAM_FLATPAK)]:
+            if arg.startswith(("--env=", "--unset-env=")) and arg.split("=", 2)[1] in GPU_CHOICES:
+                return command, None
+        for root in (DATA_HOME / "flatpak", Path("/var/lib/flatpak")):
+            for name in (STEAM_FLATPAK, "global"):
+                try:
+                    lines = (root / "overrides" / name).read_text(encoding="utf-8").splitlines()
+                except FileNotFoundError:
+                    continue
+                except (OSError, UnicodeError):
+                    return command, None
+                if any(line.partition("=")[0].strip() in GPU_CHOICES for line in lines):
+                    return command, None
+    # A title installed after Steam started has no per-game helper yet. Give
+    # it the client's dedicated default on its very first Play. Native games
+    # with a helper discard these inherited hints and check power afresh.
+    hints = game_graphics(steam_client=True)
+    if not flatpak and os.access(STEAM_GAME_HELPER, os.X_OK) and not GPU_CHOICES.intersection(os.environ):
+        if not GAME_BOOST_OFF.exists() and (hints or discrete_graphics(game_cards())):
+            prepare_steam_games()
+        # A powered-down card may be invisible at client startup. Keep the
+        # launch helper available for configured games when it returns.
+        return command, {**os.environ, **hints, "MONET_STEAM_GAME": str(STEAM_GAME_HELPER),
+                         "MONET_STEAM_AUTO_GPU": json.dumps(hints)}
+    if not hints:
+        return command, None
+    if flatpak:
+        return [*command[:2], *(f"--env={k}={v}" for k, v in hints.items()), *command[2:]], None
+    return command, {**os.environ, **hints}
+
+
+def start_steam(command):
+    command, env = steam_command(command)
+    subprocess.Popen(command, env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def launcher_commands(launcher):
     """How to open a launcher, its own first, then Flathub's, then whatever opens its links."""
     if launcher == "steam":
-        commands = [["steam"], ["flatpak", "run", "com.valvesoftware.Steam"]]
+        commands = [["steam"], ["flatpak", "run", STEAM_FLATPAK]]
     elif launcher == "heroic":
         flatpak = [["flatpak", "run", HEROIC_APP]] if shutil.which("flatpak") and run("flatpak", "info", HEROIC_APP) is not None else []
         commands = [["heroic"], *flatpak]
@@ -7038,10 +7270,13 @@ def launcher_commands(launcher):
     return [c for c in commands if shutil.which(c[0])] + [["xdg-open"]]
 
 
-def hand_to(launcher, url):
+def hand_to(launcher, url, *, silent=False):
     for command in launcher_commands(launcher):
         if shutil.which(command[0]):
-            subprocess.Popen(command + [url], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if launcher == "steam" and command[0] != "xdg-open":
+                start_steam(command + (["-silent"] if silent else []) + [url])
+            else:
+                subprocess.Popen(command + [url], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True
     return False
 
@@ -7256,10 +7491,7 @@ def steam_page(appid, what="page"):
     """The game's page in Steam's library, where Properties moves it to another folder; or
     Steam's own question about uninstalling it."""
     url = f"steam://uninstall/{appid}" if what == "uninstall" else f"steam://nav/games/details/{appid}"
-    for command in (["steam"], ["xdg-open"]):
-        if shutil.which(command[0]):
-            subprocess.Popen(command + [url], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
+    hand_to("steam", url)
 
 
 def play(game):
@@ -7269,8 +7501,8 @@ def play(game):
     and Heroic starts the game without its window (--no-gui)."""
     appid, runner, app, lutris = PLAYABLE.fullmatch(game).groups()
     if appid:
-        url, commands = f"steam://rungameid/{appid}", (["steam", "-silent"], ["flatpak", "run", "com.valvesoftware.Steam", "-silent"],
-                                                        ["xdg-open"])
+        hand_to("steam", f"steam://rungameid/{appid}", silent=True)
+        return
     elif lutris:
         url, commands = f"lutris:rungameid/{lutris}", (["lutris"], ["flatpak", "run", "net.lutris.Lutris"], ["xdg-open"])
     else:
@@ -7378,13 +7610,15 @@ def steam_proton(roots=STEAM_ROOTS):
     return (experimental or numbered[-1:] or [None])[0]
 
 
-def program_here(path):
+def program_here(path, *, game=False):
     """Run in Monet: in a unit of its own, so it keeps going after Files or Settings close."""
     command = [sys.executable, str(Path(__file__).resolve()), "program-proton", path.encode().hex()]
     gui_env = [f"--setenv={key}={os.environ[key]}" for key in
                ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
                 "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")
                if key in os.environ]
+    if game:
+        gui_env.extend(f"--setenv={key}={value}" for key, value in local_game_environment().items())
     if not ok("systemd-run", "--user", "--collect", "--quiet", f"--unit=monet-program-{time.time_ns()}",
               f"--description={Path(path).name}", *gui_env, *command):
         program_notice(tr("Couldn't open %1", Path(path).name),
@@ -7657,18 +7891,89 @@ def edit_local_game(value, remove=False, registry=None):
     return True
 
 
+# Direct games and Steam's initial client can select the dedicated GPU. A
+# Steam client left in the tray keeps this selection until it fully exits.
+GPU_HINTS = {"DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD", "__GLX_VENDOR_LIBRARY_NAME",
+             "__VK_LAYER_NV_optimus", "VK_LOADER_DRIVERS_SELECT", "CARDWIRE_FORCE_DGPU"}
+GPU_CHOICES = GPU_HINTS | {"__NV_PRIME_RENDER_OFFLOAD_PROVIDER", "CARDWIRE_ALLOW", "VK_ICD_FILENAMES",
+                          "VK_DRIVER_FILES", "VK_LOADER_DRIVERS_DISABLE", "MESA_VK_DEVICE_SELECT",
+                          "DXVK_FILTER_DEVICE_NAME", "VKD3D_FILTER_DEVICE_NAME", "VKD3D_VULKAN_DEVICE"}
+
+
+def game_cards():
+    return busjson("--system", "--auto-start=no", "--timeout=500ms", "get-property", "net.hadess.SwitcherooControl",
+                   "/net/hadess/SwitcherooControl", "net.hadess.SwitcherooControl", "GPUs")
+
+
+def discrete_graphics(cards):
+    """Use a single unambiguous offload target reported by SwitcherooControl."""
+    def field(card, name):
+        value = card.get(name) if isinstance(card, dict) else None
+        return value.get("data") if isinstance(value, dict) else None
+
+    if not isinstance(cards, list) or len(cards) != 2:
+        return {}
+    default = [c for c in cards if field(c, "Default") is True and field(c, "Discrete") is False]
+    other = [c for c in cards if field(c, "Default") is False and field(c, "Discrete") is True]
+    if not default or not other:
+        return {}
+    pairs = field(other[0], "Environment")
+    if (not isinstance(pairs, list) or len(pairs) % 2
+            or not all(isinstance(s, str) and s and "\0" not in s and len(s) <= 256 for s in pairs)):
+        return {}
+    hints = dict(zip(pairs[::2], pairs[1::2]))
+    if len(hints) != len(pairs) // 2 or not hints.keys() <= GPU_HINTS:
+        return {}
+    return hints
+
+
+def steam_gpu_name():
+    """A possible target, never a guess about a running game's actual renderer."""
+    if GPU_CHOICES.intersection(os.environ):
+        return ""
+    cards = game_cards()
+    if not discrete_graphics(cards):
+        return ""
+    card = next(c for c in cards if c["Discrete"]["data"])
+    name = card.get("Name")
+    label = name.get("data") if isinstance(name, dict) else None
+    return label.strip() if isinstance(label, str) else ""
+
+
+def game_graphics(*, steam_client=False):
+    """Only Steam's default for unconfigured games can opt into battery use."""
+    explicit = {key: os.environ[key] for key in GPU_CHOICES if key in os.environ}
+    if explicit or GAME_BOOST_OFF.exists():
+        return explicit
+    options = ("--auto-start=no", "--timeout=500ms")
+    battery = busjson("--system", *options, "get-property", "org.freedesktop.UPower", "/org/freedesktop/UPower",
+                      "org.freedesktop.UPower", "OnBattery")
+    if type(battery) is not bool or (battery and (not steam_client or STEAM_BATTERY_GPU_OFF.exists())):
+        return {}
+    profile, modes = power_mode(*options)
+    if "performance" not in modes or profile not in ("balanced", "performance"):
+        return {}
+    if power_policy()["mode"] not in ("automatic", "performance"):
+        return {}
+    return discrete_graphics(game_cards())
+
+
+def local_game_environment():
+    return {"MONET_GAME": "1", **game_graphics()}
+
+
 def play_local_game(key):
     game = local_windows_games().get(key)
     if not game:
         return False
     if game["runner"] == "proton":
-        return program_here(str(game["path"]))
+        return program_here(str(game["path"]), game=True)
     wine = shutil.which("wine")
     if not wine:
         return False
     try:
         subprocess.Popen([wine, str(game["path"])], cwd=game["path"].parent,
-                         env=dict(os.environ, WINEPREFIX=str(game["prefix"])), start_new_session=True,
+                         env=dict(os.environ, WINEPREFIX=str(game["prefix"]), **local_game_environment()), start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         return False
@@ -12157,6 +12462,10 @@ def main(argv):
             emit(found)
     elif cmd == "gaming":
         emit(gaming_state())
+    elif cmd == "game-boost" and args in (["on"], ["off"]):
+        emit({"saved": set_game_boost(args[0] == "on"), "enabled": not GAME_BOOST_OFF.exists()})
+    elif cmd == "steam-battery-gpu" and args in (["on"], ["off"]):
+        emit({"saved": set_game_preference(STEAM_BATTERY_GPU_OFF, on), "enabled": not STEAM_BATTERY_GPU_OFF.exists()})
     elif cmd == "game-function-keys" and args and args[0] in ("on", "off"):
         game_function_keys(args[0])
         emit(gaming_state())
@@ -12375,6 +12684,12 @@ def main(argv):
         return 0 if native_run(*args) else 1
     elif cmd == "windows-files":
         windows_files_note()
+    elif cmd == "steam-client" and args:
+        try:
+            command, env = steam_command(args)
+            os.execvpe(command[0], command, os.environ if env is None else env)
+        except (OSError, ValueError):
+            return 1
     elif cmd == "played":
         emit(played())
     elif cmd == "play" and args and PLAYABLE.fullmatch(args[0]):

@@ -17,6 +17,7 @@ import stat
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import time
 from types import SimpleNamespace
 
@@ -31,7 +32,7 @@ LOCAL = {'monet-game-keys', 'monet-quick', 'monet-settings', 'monet-games', 'mon
 LOCAL |= {'monet-resume', 'monet-files-session', 'monet-browser-session', 'monet-editor-session', 'monet-pdf-session'}
 LOCAL |= {'monet-session', 'monet-passwords', 'monet-passwords-browser', 'monet-keep-awake', 'monet-brightness'}
 LOCAL |= {'monet-look', 'monet-fresh', 'monet-region', 'monet-files', 'monet-file-jobs'}
-LOCAL |= {'monet-priority', 'monet-rest'}
+LOCAL |= {'monet-priority', 'monet-rest', 'monet-steam-game'}
 
 
 def digest(path):
@@ -505,6 +506,10 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
                     data = data.replace(b'@LIBEXECDIR@/monet-quick', str(helpers / 'monet-quick').encode())
                     data = data.replace(b'@DATADIR@', str(private).encode()).replace(b'@LIBEXECDIR@', str(system_helpers).encode()).replace(b'@BINDIR@', b'/usr/bin')
                 put(private / 'monet' / folder / source.relative_to(ROOT / 'linux/share/monet' / folder), data)
+    # The display power protocol is compiled into the OS image.
+    library = Path('monet/monet_runtime/libmonetdisplaypower.so')
+    if (system_share / library).is_file() and private / library not in files:
+        put(private / library, system_share / library)
     # Other quick-helper resources continue to resolve to the installed OS.
     for source in (system_share / 'monet').iterdir():
         target = private / 'monet' / source.name
@@ -526,6 +531,8 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
     for name in ('monet-quick', 'monet-settings'):
         quick = quick.replace(('{LIBEXECDIR}/' + name).encode(), str(helpers / name).encode())
     put(helpers / 'monet-quick', quick, 0o755)
+    put(helpers / 'monet-game-keys', (ROOT / 'linux/libexec/monet-game-keys').read_bytes(), 0o755)
+    put(helpers / 'monet-steam-game', (ROOT / 'linux/libexec/monet-steam-game').read_bytes(), 0o755)
     launcher = (ROOT / 'linux/libexec/monet-settings').read_text().replace('@DATADIR@', str(private)).replace('@LIBEXECDIR@', '/usr/libexec')
     launcher = launcher.replace('_loader.exec_module(games)', '_loader.exec_module(games)\n'
                                 'games.WORDS = games.gettext.translation("monet", localedir=f"{DATADIR}/locale", fallback=True)\n'
@@ -537,6 +544,22 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
     put(HELPERS / 'monet-settings', helpers / 'monet-settings')
     # Existing taskbar/editor launchers can keep this URL across preview installs.
     put(HELPERS / 'layout-editor/monet-settings', helpers / 'monet-settings')
+    return files
+
+
+def steam_plan(helper):
+    """Stage the image's hybrid Steam launchers without taking over a personal shortcut."""
+    files = {}
+    if any(c in str(helper) for c in '"$%`\\\r\n'):
+        raise ValueError('Unsupported Steam preview path')
+    with tempfile.TemporaryDirectory() as stage:
+        subprocess.run(['bash', str(ROOT/'linux/libexec/monet-look'), '--preview-steam', str(helper), stage],
+                       check=True, timeout=15)
+        for source in Path(stage).glob('*.desktop'):
+            target = DATA / 'applications' / source.name
+            if target.is_symlink() or target.exists():
+                continue
+            files[target] = (source.read_bytes(), 0o644)
     return files
 
 
@@ -581,6 +604,28 @@ def window_placement_plan(system_helpers=Path('/usr/libexec'), system_config=Pat
     files[CONFIG / 'systemd/user/monet-work.service.d/monet-placement.conf'] = (
         f'[Service]\nExecStart=\nExecStart="{helpers / "monet-work"}"\n'.encode(), 0o644)
     return files
+
+
+def store_installers(launcher):
+    """Keep downloads using the preview even on an OS whose default was Bazaar."""
+    entries = {}
+    source = ROOT / 'linux/share/applications'
+    program = DATA / 'applications/monet-windows-program.desktop'
+    if not program.exists() or any(line.startswith(('Exec=/usr/libexec/monet-quick windows-program ',
+            'Exec=/usr/libexec/monet-store --windows-program ', f'Exec={launcher} --windows-program '))
+            for line in program.read_text().splitlines()):
+        entry = (source / program.name).read_text().replace('@LIBEXECDIR@/monet-store', str(launcher))
+        entries[program] = (entry.encode(), 0o644)
+    for name in ('io.github.kolunmi.Bazaar.desktop', 'org.kde.discover.desktop'):
+        alias = DATA / 'applications' / name
+        if not alias.is_file() or alias.is_symlink():
+            continue
+        lines = alias.read_text().splitlines()
+        if 'X-Monet=true' not in lines or 'Exec=/usr/libexec/monet-store %u' not in lines:
+            continue
+        lines[lines.index('Exec=/usr/libexec/monet-store %u')] = f'Exec={launcher} %u'
+        entries[alias] = (('\n'.join(lines) + '\n').encode(), 0o644)
+    return entries
 
 
 def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundles=None):
@@ -641,6 +686,9 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
     add(HELPERS / 'monet-secure', (ROOT / 'linux/libexec/monet-secure').read_bytes())
     for source in (ROOT / 'linux/share/monet/monet_runtime').glob('*.py'):
         add(PRIVATE / 'monet/monet_runtime' / source.name, source.read_bytes())
+    library = Path('/usr/share/monet/monet_runtime/libmonetdisplaypower.so')
+    if library.is_file():
+        add(PRIVATE / 'monet/monet_runtime' / library.name, library)
     add(HELPERS / 'monet_region.py', (ROOT / 'setup/monet_setup/region.py').read_bytes())
     add(BIN / 'monet-files', HELPERS / 'monet-files')
     for source in (ROOT / 'linux/share/monet/monet_files').glob('*.py'):
@@ -670,10 +718,11 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
         render(ROOT / 'linux/systemd/user/monet-keep-awake.service', local_helpers=True))
     add(CONFIG / 'systemd/user/monet-brightness.service',
         render(ROOT / 'linux/systemd/user/monet-brightness.service', local_helpers=True))
-    # Keep the system unit and the earlier 20-game-keys.conf intact on retirement.
-    # Both previews use the matching focus helper beside monet-priority.
-    add(CONFIG / 'systemd/user/monet-priority.service.d/30-desktop-preview.conf',
-        f'[Service]\nExecStart=\nExecStart="{HELPERS}/monet-priority"\n'.encode())
+    # Keep the timer and the earlier 20-game-keys.conf intact. The memory
+    # check and game priority service share the same process discovery code.
+    for service in ('monet-priority', 'monet-rest'):
+        add(CONFIG / f'systemd/user/{service}.service.d/30-desktop-preview.conf',
+            f'[Service]\nExecStart=\nExecStart="{HELPERS}/{service}"\n'.encode())
     add(CONFIG / 'systemd/user/graphical-session.target.wants/monet-brightness.service',
         CONFIG / 'systemd/user/monet-brightness.service')
     # Preserve the installed launch command and all existing desktop metadata.
@@ -819,6 +868,7 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
                         lines[i] = line.replace('Exec=' + command, 'Exec=' + str(HELPERS / 'monet-store'), 1)
         # Keep names, icons, arguments, actions and custom launch commands.
         add(target, ''.join(lines).encode())
+    files.update(store_installers(HELPERS / 'monet-store'))
     for name in ('monet-password-offers.service', 'monet-frames.path', 'monet-frames.service', 'monet-light.timer', 'monet-light.service', 'monet-light-sync.service', 'monet-listening.service',
                  'monet-game-names.path', 'monet-game-names.service'):
         text = render(ROOT / 'linux/systemd/user' / name).decode()
@@ -827,6 +877,7 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
         add(CONFIG / 'systemd/user' / name, text.encode())
     nvidia = Path(r'app-nvidia\x2dsettings\x2dload@autostart.service.d/monet-saved-settings.conf')
     add(CONFIG / 'systemd/user' / nvidia, (ROOT / 'linux/systemd/user/monet-nvidia-settings.conf').read_bytes())
+    files.update(steam_plan(HELPERS / 'monet-quick'))
     if native_bundles:
         spec = importlib.util.spec_from_file_location('desktop_preview_native', ROOT / 'tools/desktop-preview-native.py')
         native = importlib.util.module_from_spec(spec); spec.loader.exec_module(native)

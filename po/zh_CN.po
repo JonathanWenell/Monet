@@ -5658,14 +5658,19 @@ msgstr "你的手柄，以及游戏的存放位置。"
 msgid "Keyboard"
 msgstr "键盘"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:43
+#: linux/share/monet/settings-app/SettingsGames.qml:50
 msgid "F1–F12 while playing"
-msgstr ""
+msgstr "游戏时使用 F1–F12"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:45
+#: linux/share/monet/settings-app/SettingsGames.qml:54
 msgid ""
-"Use the function keys in games. Hold Fn for volume, brightness and the other top-row controls. Switching to another app restores your usual keys. Keep Fn Lock off."
-msgstr ""
+"Press F1–F12 directly in games. Hold Fn for volume and brightness. Keep Fn Lock off."
+msgstr "在游戏中直接按 F1–F12。按住 Fn 可调节音量和亮度。请保持 Fn 锁定关闭。"
+
+#: linux/share/monet/settings-app/SettingsGames.qml:55
+msgid ""
+"Hold Fn for F1–F12, even in games. Press the top row alone for volume and brightness. If reversed, press Fn+Esc to turn off Fn Lock."
+msgstr "在游戏中也要按住 Fn 才能使用 F1–F12。单按顶排按键可调节音量和亮度。如果功能相反，请按 Fn+Esc 关闭 Fn 锁定。"
 
 #: linux/share/monet/settings-app/SettingsGames.qml:46
 msgid ""
@@ -11187,7 +11192,7 @@ msgstr ""
 
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSettingsButton.qml:9 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:59
 msgid "Notch settings"
-msgstr ""
+msgstr "刘海设置"
 
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchTimer.qml:18
 msgid "Focus rounds finished"
@@ -14842,7 +14847,7 @@ msgstr "这次 Windows 拿不到这个程序。"
 
 #: linux/libexec/monet-quick:12289
 msgid "This PC"
-msgstr ""
+msgstr "此电脑"
 
 #: linux/libexec/monet-leave:48
 msgid "Switch to Windows"
@@ -22284,3 +22289,193 @@ msgstr "正在安装 %1"
 msgid ""
 "Its own installers open here, one after the other. Read their terms and accept them only if you agree: Monet never does that for you, and turns nothing off."
 msgstr "它自己的安装程序会在这里依次打开。请阅读条款，只有在你同意时才接受：Monet 绝不会替你接受，也不会关闭任何东西。"
+
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQuickSettings.qml:71
+msgid "Preview on hover"
+msgstr "悬停时预览"
+
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQuickSettings.qml:73
+msgid "Clock on the notch"
+msgstr "在刘海上显示时钟"
+
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQuickSettings.qml:74
+msgid "Playback buttons"
+msgstr "播放按钮"
+
+#: linux/share/monet/settings-app/SettingsGames.qml:118
+msgid "Game boost"
+msgstr "游戏加速"
+
+#: linux/share/monet/settings-app/SettingsGames.qml:119
+msgid "Could not save this setting. Try again."
+msgstr "无法保存设置，请重试。"
+
+#: linux/share/monet/settings-app/SettingsGames.qml:122
+msgid "In Automatic mode, use Performance and limit busy background apps while gaming on external power. Switch away or unplug to restore both."
+msgstr "在自动模式下，接通电源玩游戏时启用性能模式，并限制占用大量资源的后台应用。切换到其他应用或拔掉电源后，两项设置都会恢复。"
+
+#: linux/share/monet/settings-app/SettingsGames.qml:123
+msgid "Plug in before pressing Play to use %1. Steam can stay open."
+msgstr "点击“开始游戏”前接通电源即可使用 %1。Steam 可以保持打开。"
+
+#: linux/share/monet/settings-app/SettingsGames.qml:148
+msgid "Steam on battery"
+msgstr "使用电池时的 Steam"
+
+#: linux/share/monet/settings-app/SettingsGames.qml:150
+msgid "Use %1 for new games even if Steam starts on battery. This can shorten battery life. Changes apply when Steam starts."
+msgstr "即使在使用电池时启动 Steam，也为新游戏使用 %1。这可能会缩短电池续航时间。更改将在 Steam 启动时生效。"
+
+#: linux/share/monet/store-app/InstallerReview.qml:48 linux/share/monet/store-app/Store.qml:636
+msgid "Open installer"
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:62
+msgid ""
+"The Store has %1 for Monet. You can install it without running this Windows file. Only open the file if you trust its source."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:63
+msgid ""
+"Fusion is designed for Windows. Running it on Monet is experimental. Only open this installer if you got it from Autodesk."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:64
+msgid ""
+"This Windows program may make changes to your files. Only open it if you trust the publisher."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:65
+msgid ""
+"This app comes from outside Flathub. Review the source and permissions in Bazaar before installing."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:66
+msgid ""
+"This file contains an app. Review it in Bazaar and install only if you trust the source."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:67
+msgid ""
+"This version is missing from the Store catalog. Search for another version or check the publisher’s website."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:68
+msgid ""
+"The installer could not open. Check that the download is complete and try again."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:69
+msgid ""
+"The Store could not read this installer. Choose a Flatpak app, a Flatpak reference or a Windows installer."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:102
+msgid "Fusion options"
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:114
+msgid "Open Windows program"
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:115
+msgid "Review in Bazaar"
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:638
+msgid "App installers"
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:895
+msgid "Open installer…"
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1054
+msgid ""
+"Open the Windows download in Files to choose where to run it. You can also use Fusion in a browser with an eligible Autodesk account."
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1066
+msgid "Download Windows installer"
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1072
+msgid "Open in browser"
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1088
+msgid "View Bottles"
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1096
+msgid "Other CAD apps for Monet"
+msgstr ""
+
+#: linux/share/monet/store-app/AppPage.qml:242
+msgid "Repair"
+msgstr ""
+
+#: linux/share/monet/store-app/AppPage.qml:243
+msgid "Install missing components without removing the app or its data."
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1082
+msgid "Experimental setup in Bottles"
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:58
+msgid ""
+"Quit Bottles first. Monet will back up the Autodesk Fusion 360 bottle settings, disable bcp47langs for compatibility and add Fusion to Applications. Continue only if you installed Fusion from a trusted source."
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:59
+msgid "Setting up Fusion…"
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:60
+msgid "Quit Bottles and its running programs, then try again."
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:61
+msgid ""
+"Another app handles Autodesk sign-in. Clear the browser option to keep your current settings."
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:62
+msgid "The installation changed. Close this window and review it again."
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:63
+msgid ""
+"The shortcut was saved. Sign out of Monet and back in to refresh Applications."
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:64
+msgid "Fusion is ready to open. You can sign in with Autodesk when it starts."
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:65
+msgid ""
+"Setup could not finish. Check that the Fusion installation is complete and the bottle is writable."
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:74
+msgid "Return browser sign-in to Autodesk Identity Manager"
+msgstr ""
+
+#: linux/share/monet/store-app/FusionSetup.qml:102
+msgid "Finish setup"
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1072
+msgid "Finish Fusion setup…"
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1117
+msgid ""
+"In Bottles, create an Application bottle named Autodesk Fusion 360. Open it under Bottles and choose Install Programs… → Autodesk Fusion. When it finishes, quit Bottles and return here to finish setup."
+msgstr ""
+
+#: linux/share/monet/store-app/Store.qml:1102
+msgid "Open Bottles"
+msgstr ""

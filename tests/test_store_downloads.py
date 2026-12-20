@@ -225,7 +225,23 @@ class FlatpakTransaction(unittest.TestCase):
         self.assertEqual((result, seen["runs"], seen["installed"], progress),
                          ({"ok": True}, [("deploy", ("install", "flathub", APP["ref"]))], True, []))
         result, seen, _ = self.transaction("fetch", installed=True)
-        self.assertEqual((result, seen["runs"]), ({"ok": True, "installed": True}, []))
+        self.assertEqual((result, seen["runs"]), ({"ok": True, "installed": True},
+                         [("fetch", ("repair", "current", APP["ref"]))]))
+
+    def test_install_and_repair_deploy_all_fetched_extensions_without_pinning(self):
+        import io
+        refs = [("runtime/org.freedesktop.Platform.Compat.i386/x86_64/25.08", None),
+                ("runtime/org.example.Paint.Locale/x86_64/stable", ["/en"])]
+        for installed in (False, True):
+            for missing in (False, True):
+                modules, seen = fixture.fake_flatpak({"omit-runtime": True} if missing else {}, installed, refs)
+                said = io.StringIO()
+                with patch.dict(sys.modules, modules):
+                    store.install_worker(APP["ref"], "user", io.StringIO("deploy\n"), said)
+                self.assertEqual(seen["runtime_installs"], [("flathub", name, paths) for name, paths in refs])
+                self.assertEqual(json.loads(said.getvalue().splitlines()[-1]),
+                                 {"error": "failed"} if missing else {"ok": True})
+                self.assertTrue(seen["installed"])
 
     def test_what_went_wrong_keeps_its_name_in_either_phase(self):
         for phase, action, installed in (("fetch", "install", False), ("deploy", "install", False), ("", "remove", True)):

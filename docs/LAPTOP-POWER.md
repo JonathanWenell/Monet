@@ -1,13 +1,25 @@
 # Laptop keys, monitoring and battery readings
 
-Games & Controllers now has **F1–F12 while playing**. On supported Lenovo
-built-in keyboards, the focused game receives function keys; holding Fn uses
-the media/brightness keys. Switching to another app restores the normal layout.
-Keep Fn Lock off. Detection uses the focused game process, not a background game
-or the entire Steam process group. External keyboards and unsupported layouts
-are unchanged. A short lease and logind checks restore normal mapping if the
-session disappears or locks. The helper never records input. Verified layouts:
-ThinkPad P16s/T16 Gen 2 and P14s/T14 Gen 4.
+Games keep the desktop keyboard layout by default. With the Fn Lock light off,
+the top row controls volume and brightness. Hold **Fn** to use **F1–F12**,
+including **Fn+F1** and **Fn+F2** for game votes. If those actions are reversed,
+press **Fn+Esc** to turn off Fn Lock. See [Lenovo's keyboard guide](https://download.lenovo.com/pccbbs/pubs/t14_p14s_gen4_t16_p16s_gen2/ug/html_en/en/Use_the_keyboard_shortcuts.html).
+
+**Games & Controllers → F1–F12 while playing** swaps these actions only
+when the game has focus. This is opt-in. Existing explicit choices persist.
+The helper supports the built-in keyboards on ThinkPad P16s/T16 Gen 2 and
+P14s/T14 Gen 4. A short lease and logind checks restore normal mapping
+when the session disappears or locks. The helper never records input.
+
+On Wayland laptops, Monet's brightness service listens for lid opening
+and [logind resume signals](https://www.freedesktop.org/software/systemd/man/262/org.freedesktop.login1.html).
+For an active local session with the lid open, it asks KWin to power on
+a dark built-in panel. The check starts immediately and can retry every
+350 ms for up to 1.75 seconds while outputs return. It stops on lid closure
+or another suspend. It leaves external monitors, disabled connectors,
+brightness and screen locking alone. There is no display polling at idle.
+The [hardware wake sources](https://docs.kernel.org/driver-api/pm/devices.html)
+still determine which inputs can wake the sleeping machine.
 
 The System widget avoids NVIDIA telemetry on laptops by default, including on
 AC. Its persistent monitor can prevent runtime suspend even at zero load.

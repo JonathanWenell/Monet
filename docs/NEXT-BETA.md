@@ -1,3 +1,494 @@
+# Monet 0.9.9-4 beta development
+
+This is an account-local preview based on the [0.9.9-3 release](RELEASE-0.9.9-3.md).
+The version in the source tree is 0.9.9-4. The preview has no public beta
+number, downloads or update channel of its own yet.
+
+## Desktop checks
+
+- The notch gear opens four switches backed by the same preferences as the
+  full editor. Right-click settings and **More settings** open the editor.
+  The Wayland resize fixture covers 20 steps including rapid reversals, Back
+  and Escape. It passed at regular width, at 340 pixels with 125% scaling
+  and with animations disabled. The compact panel tests also passed at
+  190% scaling. The live editor now uses the session token to recognize
+  an active edit. In all three resize configurations, **Done** restored
+  the pinned page even before the first preview state arrived.
+- With a simulated compiler on the development laptop, the installed
+  scheduling code allowed 16 of 20 logical CPUs for background compilation
+  and 8 during play. Both the original process and a helper started during
+  play returned to 16. An unrelated process retained access to all 20.
+  These checks measure CPU affinity. CS2 frame times and shader reuse
+  still need a real game test.
+- The Files preview passed the paired binary and library checks. An isolated
+  desktop verified Up from Documents to Home and then This PC, Back through
+  the history and Alt+Home to the default start location. Native tests
+  cover custom start folders and remote URLs as well.
+
+The first preview passed 386 Python checks across 46 modules, 162 Rust
+tests and three native Files tests, including the rerun after fixing
+page readiness.
+
+## Laptop wake and function keys
+
+The development ThinkPad's lid and internal keyboard both had wake enabled.
+Two lid openings resumed the machine, but KWin logged display configuration
+errors on both resumes. The preview now checks the built-in panel after
+resume and lid opening. A private D-Bus session verified the two event
+orders, a missed first request, closed lid, lock screen, inactive session,
+remote session and timeout. The real Wayland session correctly left an
+already lit display alone. Physical key-to-screen and lid-to-screen times
+still need testing.
+
+Game-only top-row reversal now requires an explicit opt-in. With Fn Lock
+off, Fn+F1 and Fn+F2 send the voting keys while F1 and F2 alone keep
+their normal speaker controls.
+
+## Gaming and Files follow-up
+
+Game boost is on by default for supported PCs in Automatic power mode.
+While plugged in, a game in front or full screen can request Performance.
+The user can disable it under **Settings → Games & Controllers**. A switch
+to the Steam library now releases game priority even when a minimized game
+shares its process group. Switching power profiles runs asynchronously.
+
+On the development laptop, two synthetic processes competed on one
+logical CPU. The simulated game received 49.9% of their combined CPU time
+before focus, 83.1% in front and 49.9% after switching away. The other
+process's CPU weight went from 100 to 20 and back. The laptop switched
+from Balanced to Performance and back. Quitting during a pending power
+request also left no hold. This exercises the complete policy, including
+existing resource weights. It does not measure a gain over 0.9.9-3 or a
+game's frame rate. Physical unplugging remains untested.
+
+Files separates navigation from file actions. On an isolated desktop,
+the installed preview pinned the open folder once despite a selected
+child and repeated clicks. Filter narrowed the list and restored it.
+The tree, narrow toolbar, parent navigation and history were also checked.
+With a 1,000-file local listing, the median time until both the window
+and listing were ready was 1.04 seconds for the installed OS, 1.05 seconds
+for the new native pair and 1.18 seconds through the account preview
+launcher. These were three trials per variant on a private Wayland display.
+
+This follow-up passed 284 Python checks across 16 modules, using the
+latest run for each module, and all three native Files tests.
+
+## Graphics, Steam and pinned folders
+
+On 20 December, the account preview added GPU selection for Windows
+games launched directly from Games with Wine or Proton. On external
+power, Game boost uses the system's offload settings when there is one
+integrated default GPU and one discrete GPU. An explicit selector wins.
+Power Saver, manual Balanced mode, disabled boost and unknown power
+states leave the GPU choice alone. The process keeps its GPU until
+exit, even if the laptop is unplugged. The Games preview now uses the same
+helper as Settings. Steam support is described below.
+
+On this laptop, the installed helper selected the RTX A500 for OpenGL
+and Vulkan. A 1280 × 720 offscreen shader test took 3.46 ms on Iris Xe
+and 0.48 ms on the A500, using the median of three run medians per GPU
+with 12 warmup and 48 measured draws per run. A separate probe launched
+through the Proton launcher’s systemd unit also used NVIDIA and was
+recognized as a game. The probe replaced the game executable. These
+measurements cover a synthetic draw and launch policy only.
+
+With 553 processes at the median, the Steam shader scan used 4.82 ms
+of CPU time per pass, down from 11.05 ms across 60 interleaved pairs.
+The installed service recognized a simulated Flatpak Steam scope without
+a native Steam client. A stand-in compiler went from nice 0 to 5 and
+from 20 to 16 logical CPUs. An unrelated process retained all 20.
+
+The installed Files preview followed bookmark additions, renames and
+removals while running. Opening the pinned folder from This PC, jumping
+to an ancestor with the Up menu and returning with Back worked in a
+disposable profile. The 1,000-file check took 1.14 seconds through
+the preview launcher and 1.05 seconds for the native pair, compared with
+1.18 seconds for the installed OS (three trials each).
+
+The latest runs passed 297 targeted Python checks and three native Files
+tests. A disposable account also verified installation, launch and rollback
+with the current system activity module and file picker.
+
+## Steam graphics and game startup
+
+The Steam shortcut, Big Picture, the optional system startup entry and
+Games now use the same GPU policy. The client keeps its initial selection
+in the tray and may keep the GPU awake. Native Steam games with the
+Monet launch option check again at Play. The temporary Performance power
+profile still follows focus.
+
+On the development laptop, an isolated launch test used the installed
+desktop entry, the optional startup template and the Games request for
+app 730. It ran the image's
+Bazzite Steam launcher and Valve's `steam-launch-wrapper` with a stand-in
+client and no network access. All three paths rendered 120 Vulkan frames
+on the RTX A500 on a private Wayland display. The OpenGL workload also
+used the A500. With Game boost off or an explicit integrated graphics
+selection, the OpenGL workload stayed on Iris Xe.
+
+In a separate private session, a simulated game coming to the front
+reduced a new compiler worker's CPU allowance from 20 to 8, then back
+to its normal 16 when the game lost focus. The game and an unrelated
+process retained all 20. This test exercised the installed policy and
+real process affinity with simulated window events.
+
+## Frame timing during Steam shader work
+
+The local preview checks for late shader workers in Steam and the foreground
+game every 250 ms. It keeps the two-second system-wide scan as a fallback.
+Alt+Tab back to the last game and Game boost can request Performance again
+as soon as KWin reports focus. The original delay still applies to new games
+and to changing other apps' CPU and disk shares.
+
+On the RTX A500 laptop, a private session simulated CS2 focus and Steam
+process groups with real Linux processes and the laptop's power service.
+For workers started 40 ms after a scan, median time to the eight-CPU pool
+fell from 2.05 s to 0.20 s across four trials per version. From the return
+focus event to an active Performance hold took 2.35 s before and 0.50 s
+after, using three returns per version. Balanced mode returned after exit.
+
+A separate stress test compared the previous preview (`292c23a1`) with
+the installed change. It combined nine CPU threads, an offscreen 1280 × 720
+Vulkan compute dispatch and 16 concurrent GLSL-to-SPIR-V compiler threads.
+Each compiler burst deliberately began just after a scan, when the old
+delay was longest. We measured the first 1.75 s of six bursts per version
+in two blocks each, alternating which version ran first.
+
+| Median across bursts | Previous preview | Updated preview |
+| --- | ---: | ---: |
+| 95th percentile CPU + GPU iteration time | 21.6 ms | 6.7 ms |
+| Shaders compiled during the burst | 6,770 | 4,132 |
+
+This trades some background compilation throughput during that short
+window for steadier rendering. After detection both versions use the same
+CPU allowance. Restricting the game to performance cores helped some
+lighter workloads and hurt heavier ones, so games keep their full CPU
+selection. CS2 match performance and a Windows comparison remain unmeasured.
+
+## Gameplay with no shader compilation
+
+Game boost now gives a busy background app a temporary CPU budget on
+external power. On the development laptop an eligible app averaging more
+than five CPUs over two seconds can use four while the game stays in front.
+Heavy background work can take longer. Leaving the game, unplugging or
+turning off Game boost releases the budget. The game keeps all 20 CPUs.
+
+The test compared `6059d421` and the installed preview using the RTX A500,
+nine CPU threads and a 1280 × 720 offscreen Vulkan compute workload.
+Steam app ID 730, focus and the Steam scope were simulated. The GPU,
+power service and app CPU controls were real. We repeated the tests after
+restarting TuneD and checked both the laptop platform profile and the CPU
+energy preference on every run. Results are medians of six 1.7-second
+samples per version and condition, reversing the run order for the second
+pair. No shader compiler ran during sampling.
+
+| With a ten-thread background job | Previous preview | Updated preview |
+| --- | ---: | ---: |
+| Workload iterations per second | 98.7 | 104.8 |
+| 95th percentile iteration time | 12.4 ms | 10.6 ms |
+| 99th percentile iteration time | 14.3 ms | 11.3 ms |
+| Background CPU equivalents in use | 9.9 | 4.0 |
+
+With the background job idle, rates were similar at 159.2 and 159.8
+iterations per second. The 95th percentile increased from 6.8 to 7.2 ms.
+There was no clear gain on a quiet desktop. The load test varied between
+runs, and the laptop's package throttling counter increased during testing.
+
+These are short synthetic tests. They do not measure displayed frames,
+input latency or in-match CS2 FPS. Each run restored Balanced power,
+the original CPU weight and unlimited background CPU time.
+
+Monet also spreads the process checks across its existing timers. Across
+80 paired sweeps of the live process list (median 585 processes), median
+CPU time for the busiest check dropped from 4.68 ms to 1.21 ms. Total CPU
+time per two-second sweep rose from 4.70 ms to 5.17 ms. Main-thread CPU
+pinning and restricting simulated Steam web workers to efficiency cores
+gave mixed results, so neither change is enabled.
+
+## Quiet desktop and CS2 timing
+
+The native Steam helper requests tighter sleep timing for the CS2 client
+when Game boost automatically selects dedicated graphics on external power.
+It preserves the game's resolution, graphics options and frame limit.
+The installed helper and the version from `f701bc45` each launched a test
+program through Steam's `steam-launch-wrapper` four times. The runs used
+the order ABBA then BAAB, with app ID 730 and a stand-in game command.
+The parent kept its original timer slack. A new thread in the probe
+inherited the launch setting.
+
+A disposable Steam profile also exercised the installed shortcut and
+launch option with a stand-in client. Simulating battery, AC and battery
+again selected tighter timing only for the middle launch. Game boost off,
+a manual GPU selection, tools and dedicated servers kept the default.
+The profile stayed unchanged during play.
+
+| Quiet desktop test | Previous preview | Updated preview |
+| --- | ---: | ---: |
+| Short waits, median wake-up delay | 68 µs | 17 µs |
+| Short waits, 95th percentile delay | 92 µs | 40 µs |
+| Short waits, 99th percentile delay | 190 µs | 119 µs |
+| Paced CPU and GPU cycle, 95th percentile | 16.938 ms | 16.897 ms |
+| Paced CPU and GPU cycle, 99th percentile | 17.004 ms | 16.952 ms |
+
+The first three rows pool 4,800 sleeps per version, alternating 0.25,
+0.5 and 1 ms. The last two pool 512 cycles per version after warm-up.
+Each cycle ran nine CPU threads and a 3840 × 2400 offscreen Vulkan
+compute workload on the RTX A500, then waited for the rest of a 60 Hz
+interval. Only the test used that interval. Both previews ran on
+Performance and the laptop returned to Balanced. The CPU package
+throttling counter rose from 330 to 440 across the combined test.
+The cycle-time gain was small. CS2 was unavailable for a live match,
+so displayed frame times and any FPS change remain unverified.
+
+In a separate test, 32 paired checks of unchanged audio activity took
+a median 35.6 ms with two direct queries and 0.056 ms reusing the list.
+This measures time spent in the priority service. It does not translate
+directly into time saved per frame. Silent playback starting and ending
+invalidated the list. Simulated recording events did too. The installed
+listener stopped after each of 12 rapid returns to a game and stayed
+off through 48 brief focus changes.
+
+## Thermal checks during play
+
+Game boost now reacts to two signals. A new increase in CPU package
+throttling time halves the allowance of eligible busy background apps
+for 30 seconds, down to a minimum of two CPU equivalents. The ThinkPad's
+usual allowance is four. A restriction from the power service cancels
+Monet's Performance request, including a request still being processed.
+The installed helper was tested against a disposable ten-thread app
+with a simulated counter advance and power warning. The real CPU quota
+went from unlimited to four, two, four and back to unlimited. The test
+advanced the cooling deadline for the return to four. The foreground
+process retained all 20 logical CPUs.
+
+On this laptop, eight three-second samples alternated four and two CPU
+equivalents for that background workload, reversing the order halfway
+through. The foreground test used nine CPU threads and offscreen Vulkan
+compute at 3840 × 2400 on the RTX A500. These are medians across the
+four samples per setting. The test applied both budgets directly and saw
+no new thermal events during those samples.
+
+| With a busy background app | Four CPUs | Two CPUs |
+| --- | ---: | ---: |
+| Workload iterations per second | 93.1 | 96.3 |
+| 95th percentile iteration time | 11.62 ms | 11.16 ms |
+| 99th percentile iteration time | 12.16 ms | 11.90 ms |
+
+A separate temporary test compared stock boost to performance-core
+ceilings of 4.5 and 4.7 GHz on cores rated for 5.0 and 5.2 GHz. The
+efficiency cores stayed unchanged. Across four three-second samples per
+setting, the continuous workload ran at 97.7 and 97.1 iterations per
+second respectively. Neither setting recorded new throttling.
+
+Repeated launches through Steam's wrapper reproduced the spikes. Four
+launches at each setting, with an app 730 stand-in and a 60 Hz target,
+recorded 264 ms of package throttling at stock and 109 ms with lower
+ceilings. Across 512 paced cycles per setting, the 95th percentile was
+16.87 ms in both cases. The thermal counter includes launcher work
+outside the measured cycles. The test restored and verified the original
+CPU limits, Balanced profile and automatic fan control. No frequency
+ceiling or game CPU restriction ships. These checks do not establish
+an FPS change in CS2 or a temperature improvement in a live match.
+
+## Power profile reliability
+
+During repeated switches, TuneD's device subscription worker failed while
+the desktop still reported Performance. A separate local monitor reproduced
+a registration failure after 56 cycles of block, network and SCSI device
+subscriptions. The image fix installed just three filters across 1,000
+cycles in the same test. The installed package remained unchanged. A
+temporary read-only service mount applied the fix on the development laptop
+until reboot. A live test verified the Performance and Balanced transitions
+in the platform profile and CPU energy preference, with no remaining hold.
+
+During the thermal comparison, a second issue left Performance saved
+after a temporary request ended. The laptop was returned to Balanced.
+The image now filters matching ACPI notifications in the affected
+TuneD profile bridge. Replaying a matching notification against the
+vendor method cancelled 1,000 of 1,000 simulated holds. The patched
+method retained all 1,000 and respected subsequent power-saver requests.
+A separate read-only mount previews this change until reboot. The base
+profile stayed Balanced across subsequent live holds and releases.
+
+On this ThinkPad, `tuned-adm verify` still reports differences from the
+Balanced preset for the conservative governor module, SATA power management,
+the boost attribute and energy bias. These were also present before the
+temporary mount. Intel P-state reported `no_turbo=0`. The complete image
+still needs an upgrade and hotplug test.
+
+## Changing power while Steam stays open
+
+With Game boost enabled in Automatic mode, start Steam from Monet.
+You can install a game, plug in and press Play without editing launch
+options or restarting Steam. On supported hybrid laptops the client
+starts with a dedicated graphics preference, including on battery.
+New games inherit it immediately. This can shorten battery life.
+Turn off **Settings → Games & Controllers → Steam on battery** to limit
+that preference to clients started on external power. The switch takes
+effect the next time Steam starts. Flatpak uses this client preference
+throughout the session. A running game keeps its GPU.
+
+When native Steam starts, Monet adds a launch option for installed games
+with empty options in the last active local profile. It saves the original
+as `localconfig.vdf.before-monet-graphics` with owner-only permissions.
+It skips active clients, ambiguous profiles and custom options. These
+configured games recheck power at Play, so plugging in or unplugging
+before the next game launch can change GPUs with Steam still open.
+
+Offline tests started a stand-in client on simulated battery through
+both the installed Steam shortcut and Games. A new game manifest appeared
+after startup. With simulated external power, a test workload launched
+through Valve's wrapper without any per-game option used the RTX A500 for
+OpenGL and 120 Vulkan frames. The client PID and profile stayed unchanged.
+A configured game used Iris Xe on battery before and after that launch.
+A separate first-install test started with no profile or game manifests.
+On simulated battery the new workload used the RTX A500 for both APIs.
+
+With Steam on battery disabled, the new game's OpenGL test used Iris Xe
+when the client started on battery and the RTX A500 when it started on
+external power. Vulkan applications could still select their own device.
+Physical cable changes and the full signed-in Steam client with CS2 still
+need testing.
+
+### Steam Flatpak and foreground apps, 20 December
+
+The development laptop launched the Flathub Steam client through Monet
+in a disposable profile on external power. Steam kept the NVIDIA offload
+variables after its own update. Two separate Vulkan launches through
+the same Flatpak used the RTX A500 for 120 frames each on a private
+Wayland display. The client was signed out. Neither run launched CS2.
+
+On the same laptop, four launches through Valve's native wrapper used
+a 3840 × 2400 offscreen Vulkan and CPU workload paced at 60 Hz. The
+95th percentile cycle time was 16.77 ms without compilation and
+16.81 ms with concurrent shader compilation (256 cycles each).
+In a second comparison of 512 cycles per setting, reducing the compiler
+pool from eight to four logical CPUs cut the 95th percentile by 0.07 ms
+but completed about 43% fewer shader jobs. Package throttling varied
+between runs. The pool stays at eight on this CPU. Both trials restored
+Balanced power.
+
+Fusion's Wine server had triggered Game boost, lowering the scheduling
+weights of 17 other apps. The foreground check now recognizes Bottles
+Application profiles and still honors explicit game markers. The live
+Fusion process passed the new check and retained memory protection.
+
+## Drive navigation in Files
+
+With the default start location, Up returns to This PC from Home, the
+system drive and mounted drives listed in This PC. The parent menu shows
+the same drive labels as This PC, including suffixes for duplicate names.
+It stops at the nearest drive. The shortcut watcher publishes the labels
+in a private session file, so opening the menu requires no mount probes.
+Custom start folders keep normal parent navigation.
+
+The local address bar now decodes explicit `file:///` links once on
+Enter. Previously a link to `USB #1/Hämtningar` looked for a folder
+with literal escape codes in its name. The regression check also opens
+a folder literally named `100%20` using an ordinary path.
+
+The [desktop checks](TESTING.md#files-navigation-in-099-4) use a disposable
+profile with a simulated USB drive. They cover a folder named Hämtningar,
+an ampersand in the drive name, changing the drive list while Files is
+open, Back, Forward, middle-clicking Up into a new tab and Alt+Up with
+Up removed from the toolbar. A separate delayed WebDAV test covers
+navigation and cancellation during a remote request.
+
+All three native Files suites passed. The targeted Python run covered
+158 checks, including two transfer tests run separately in the local
+launcher test image. The What's New check also passed. Installation and
+rollback were exercised in a disposable account.
+
+## App downloads and installers
+
+Open a downloaded installer from Files or choose **Open installer…** in
+the Store. A Flathub reference opens the matching catalog entry for
+review. Only the catalog's own app and branch go into the existing
+download queue after an Install click. Monet ignores keys, suggested
+remotes and runtime URLs in the file. Other HTTPS repositories and
+standalone Flatpak bundles have a separate review step through Bazaar.
+Pasting a Flathub link or a simple Flatpak install command in search looks
+up the app without executing the text.
+
+Recognized Windows installer names can suggest a matching app. The name
+doesn't establish the publisher's identity. Other Windows programs keep
+the existing program chooser. Searching for Fusion 360 offers Autodesk's
+Windows installer, [browser access for eligible accounts](https://www.autodesk.com/support/technical/article/caas/tsarticles/ts/4GAYwrd9SV4MJlh68wUATv.html)
+and the [community installer in Bottles](https://github.com/bottlesdevs/programs/blob/main/Software/fusion.yml).
+
+On the development PC, the Store opened a VLC reference from Flathub
+through both the desktop file association and the file picker. In an
+isolated user installation, the installed Store worker installed and
+removed a test app from a temporary local repository. A temporary
+download of Autodesk's installer was identified as a Windows executable.
+
+The Store previously downloaded related Flatpak components but could skip
+them during offline installation. On this PC, Bottles 67.12 reported
+success while both Wine runners failed to create a bottle. The 32-bit
+loader was missing. The worker now carries the runtime references and
+language subpaths from the download plan into deployment and checks the
+result. **Repair** resolves missing components against the installed
+Flathub app commit. It leaves the app and its settings in place.
+
+The [isolated extension check](TESTING.md#store-installation-and-repair-in-099-4)
+reproduced the omission with the previous worker. The new worker passed
+both fresh installation and repair. On the laptop, Repair restored the
+Wine components, and Bottles created an Application bottle using
+Soda 11.0-10. The community installer under **Bottles → Autodesk
+Fusion 360 → Install Programs…** installed WebView2 and Fusion.
+
+On 20 December, the community shortcut exited during startup. The
+development PC reached **Welcome to Fusion → Sign In** using the
+`FusionLauncher.exe` next to `FusionLauncher.exe.ini` in
+`C:\Program Files\Autodesk\webdeploy\production`, with launch arguments
+cleared and **Settings → DLL Overrides → bcp47langs** set to **Disabled**
+in this bottle. The other copy of the launcher sits in the build
+directory alongside `Fusion360.exe`.
+
+The desktop portal timed out and the fallback shortcut stayed inside
+the Flatpak. The icon download contained an HTML redirect. This account
+has a local Applications shortcut using the bundled Fusion icon and a
+separate, hidden browser return handler for Autodesk Identity Manager.
+The experimental **Finish Fusion setup…** action offers the same changes
+after a review. It checks for the dedicated Application bottle, the
+launcher and its target again when the user confirms. It refuses to edit
+a running bottle or replace another browser handler. Browser return is
+off by default. Existing Fusion shortcuts are rechecked before launch.
+
+The installed Store completed the review in a disposable profile with
+the original bottle settings and a copy of the launcher layout. The
+test verified the backup byte for byte, the compatibility setting, the
+shortcut and its icon fallback. It left browser return disabled and did
+not start Wine. The real installation remains at Autodesk sign-in.
+
+Before calling this a complete setup, repeat the install on a fresh
+account. Verify the browser return after Autodesk sign-in, opening
+and saving a design, relaunching, and the shortcuts after a Fusion
+update. The identity manager path contains a build identifier.
+
+## Package checks
+
+The local Linux and Windows packages passed archive and checksum checks.
+An offline container installed the 0.9.9-3 Linux package and upgraded to
+the 0.9.9-4 candidate. The existing MIME preferences survived, the editor
+entry points resolved and 767 QML and JavaScript files compiled. This
+exercise covers the application packages only.
+
+## Before publishing a beta
+
+- Verify the signed draft, boot the installer and test a full OS upgrade
+  from 0.9.9-3. Check both image variants and the Windows tools.
+- Repeat rapid notch navigation with a touchpad and time lid and keyboard
+  wake on the laptop.
+- Launch CS2 twice through signed-in Flatpak Steam. Compare frame times
+  with and without concurrent compilation and with Windows at matching
+  settings. Test a local Wine or Proton game and change power sources
+  with Steam already running.
+- Repeat the Files checks with a real removable drive and the upgraded
+  account's own toolbar and language settings.
+
+---
+
 # Monet 0.9.9-3 development record
 
 This page records work in progress on 15 December 2026. Monet subsequently

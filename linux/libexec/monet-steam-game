@@ -1,0 +1,63 @@
+#!/usr/bin/python3 -I
+"""Apply game launch settings on the host before Steam starts its runtime."""
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+
+
+def cs2_client(argv):
+    # Steam can put reaper, steam-launch-wrapper and the Linux runtime
+    # ahead of the actual game. Match whole arguments without parsing a shell.
+    app = os.environ.get("SteamAppId") or os.environ.get("SteamGameId")
+    return (app == "730" and "-dedicated" not in argv and "-tools" not in argv
+            and any(os.path.basename(arg) in ("cs2.sh", "cs2") for arg in argv))
+
+
+def tighten_frame_timers():
+    # Only this launch and its descendants inherit the tighter sleep window.
+    # Leave custom timer policies alone. Zero would restore the default.
+    slack = Path("/proc/self/timerslack_ns")
+    try:
+        if slack.read_text(encoding="ascii").strip() == "50000":
+            slack.write_text("1", encoding="ascii")
+    except (OSError, UnicodeError):
+        pass  # Some runtimes hide /proc or make it read-only.
+
+
+def main(argv):
+    if not argv:
+        return 2
+    game = os.environ.copy()
+    game.pop("MONET_STEAM_GAME", None)
+    inherited = game.pop("MONET_STEAM_AUTO_GPU", "{}")
+    try:
+        # Keep Steam's overlay and runtime libraries for the game, but let
+        # the host's power and graphics queries use their own libraries.
+        for key in ("LD_PRELOAD", "LD_LIBRARY_PATH"):
+            os.environ.pop(key, None)
+        quick = runpy.run_path(str(Path(__file__).with_name("monet-quick")))
+        automatic = json.loads(inherited)
+        # Discard only selectors Monet supplied to the original client.
+        # An override applied since then takes precedence.
+        remove = {key for key, value in automatic.items()
+                  if key in quick["GPU_HINTS"] and value == game.get(key)}
+        for key in remove:
+            os.environ.pop(key, None)
+        selected = quick["game_graphics"]()
+        for key in remove:
+            game.pop(key, None)
+        game.update(selected)
+        # An automatic offload here already requires Game boost and AC
+        # power. An explicit GPU choice bypasses those checks.
+        if selected and cs2_client(argv) and not quick["GPU_CHOICES"].intersection(os.environ):
+            tighten_frame_timers()
+    except Exception as error:
+        # A broken preview or missing system service must not prevent Play.
+        print(f"Monet: keeping Steam's graphics selection ({error})", file=sys.stderr)
+    os.execvpe(argv[0], argv, game)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

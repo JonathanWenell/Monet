@@ -4487,7 +4487,7 @@ class WhichGraphics(unittest.TestCase):
     def run_look(self, call="games_gpu"):
         functions = re.search(r"\nentry\(\) \{.*?\n\}\n", self.LOOK, re.S).group(0)
         block = "# The PC's graphics." + self.LOOK.split("\n# The PC's graphics.", 1)[1].split('\nif [ "${1:-}" = --games-gpu ]; then', 1)[0]
-        script = (f'set -u\nfailed=0\nDATA="{self.data}"\nPROFILE="{ROOT / "linux/libexec/monet-profile"}"\n{functions}\n{block}\n'
+        script = (f'set -u\nfailed=0\nLIBEXECDIR=/usr/libexec\nDATA="{self.data}"\nPROFILE="{ROOT / "linux/libexec/monet-profile"}"\n{functions}\n{block}\n'
                   f'SYS="{self.sys}"\nMENUS=("{self.flathub}" "{self.data / "flatpak/applications"}" "{self.image}")\n'
                   f'{call}\nexit "$failed"\n')
         env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.data), XDG_STATE_HOME=str(self.home / ".local/state"),
@@ -4558,8 +4558,31 @@ class WhichGraphics(unittest.TestCase):
         self.assertEqual(self.run_look("card_first && echo card; hybrid_nvidia && echo laptop; true").stdout, "laptop\n")
         self.assertEqual(self.run_look().returncode, 0)
         copies = self.copies()
-        self.assertEqual(sorted(copies), ["org.prismlauncher.PrismLauncher"])  # Steam stays on the built-in graphics
+        self.assertEqual(sorted(copies), ["org.prismlauncher.PrismLauncher", "steam"])
+        self.assertIn('Exec="/usr/libexec/monet-quick" steam-client steam %U', copies["steam"])
+        self.assertIn('Exec="/usr/libexec/monet-quick" steam-client steam steam://open/games', copies["steam"])
+        self.assertNotIn("PrefersNonDefaultGPU", copies["steam"])
+        self.assertNotIn("X-KDE-RunOnDiscreteGpu", copies["steam"])
         self.assertIn("[Desktop Entry]\nX-Monet=true\nX-Monet-GPU=prefer\nPrefersNonDefaultGPU=true\n", copies["org.prismlauncher.PrismLauncher"])
+
+    def test_steam_shortcuts_follow_the_gpu_policy_without_taking_over_custom_launchers(self):
+        self.laptop()
+        self.gpu("0000:00:02.0", "0x8086", boot=1, parent="")
+        self.gpu("0000:03:00.0", "0x1002", kind="0x030200")
+        flatpak = "/usr/bin/flatpak run --branch=stable --file-forwarding com.valvesoftware.Steam @@u %U @@"
+        self.menu(self.flathub, "com.valvesoftware.Steam", "Name=Steam\nExec=" + flatpak + "\n")
+        self.menu(self.image, "bazzite-steam-bpm", "Name=Big Picture\nExec=/usr/bin/bazzite-steam-bpm %U\n")
+        self.menu(self.data / "applications", "steam", "Name=My Steam\nExec=my-steam %U\n")
+        self.assertEqual(self.run_look().returncode, 0)
+        copies = self.copies()
+        self.assertIn("Exec=my-steam %U", copies["steam"])
+        self.assertIn("steam-client " + flatpak, copies["com.valvesoftware.Steam"])
+        self.assertIn("steam-client /usr/bin/bazzite-steam-bpm %U", copies["bazzite-steam-bpm"])
+        self.assertEqual(self.run_look().returncode, 0)
+        self.assertEqual(self.copies(), copies)
+        (self.flathub / "com.valvesoftware.Steam.desktop").unlink()
+        self.assertEqual(self.run_look().returncode, 0)
+        self.assertNotIn("com.valvesoftware.Steam", self.copies())
 
     def test_desktops_and_single_graphics_leave_the_menu_alone(self):
         self.desktop()
@@ -8708,13 +8731,13 @@ class OurOwnStore(unittest.TestCase):
     def test_the_store_is_monets_store_everywhere(self):
         entry = (SHARE / "applications/monet-store.desktop").read_text(encoding="utf-8")
         for line in ("Name=Store\n", "Exec=@LIBEXECDIR@/monet-store %u\n", "Icon=monet-store\n",
-                     "MimeType=x-scheme-handler/appstream;\n", "SingleMainWindow=true\n"):
+                     "MimeType=x-scheme-handler/appstream;application/vnd.flatpak.ref;application/vnd.flatpak;\n", "SingleMainWindow=true\n"):
             self.assertIn(line, entry)
         self.assertTrue((SHARE / "icons/Monet/apps/scalable/monet-store.svg").is_file())
         install = (ROOT / "linux/install.sh").read_text(encoding="utf-8")
         self.assertIn('cp -r "$SRC/share/monet/store-app" "$DATADIR/monet/store-app"', install)
         self.assertIn('tree "$SRC/share/monet/store" "$DATADIR/monet/store"', install)
-        self.assertIn("monet-store.desktop x-scheme-handler/appstream\n", install)
+        self.assertIn("monet-store.desktop x-scheme-handler/appstream application/vnd.flatpak.ref application/vnd.flatpak\n", install)
         self.assertIn("org.kde.konsole.desktop;monet-store.desktop;monet-settings.desktop;", install)
         self.assertNotIn("io.github.kolunmi.Bazaar.desktop;", install)
         look = (ROOT / "linux/libexec/monet-look").read_text(encoding="utf-8")

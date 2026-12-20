@@ -337,9 +337,13 @@ ColumnLayout {
                 Title { text: desktopEdit.ready ? qsTr("Editing your notch") : editor.editPaused ? qsTr("Notch edit mode paused") : qsTr("Edit on your notch") }
                 ActionButton {
                     objectName: "notchEditToggle"
-                    text: desktopEdit.ready ? qsTr("Done") : qsTr("Show on notch")
+                    // The desktop can already be editing before its first state
+                    // reaches Settings. End that session instead of starting another.
+                    readonly property bool editing: desktopEdit.token !== ""
+                    enabled: !desktopEdit.pending
+                    text: editing ? qsTr("Done") : qsTr("Show on notch")
                     onClicked: {
-                        if (desktopEdit.ready) editor.editPaused = true
+                        if (editing) editor.editPaused = true
                         else if (editor.editPaused) editor.editPaused = false
                         else desktopEdit.start()
                     }

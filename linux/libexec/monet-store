@@ -2,7 +2,10 @@
 """Store: apps for Monet from Flathub, in Monet's own window, and the apps you have in Windows.
 
     monet-store [WHAT]            open the Store (or bring the open one forward) at WHAT: an
-                                  app's id (appstream://ID too), search:WORDS, or a section
+                                  app's id, installer file, Flathub link, search:WORDS, or a section
+    monet-store --windows-program PATH
+                                  offer matching Store apps for familiar installers, otherwise
+                                  pass the file straight to the existing Windows program sheet
     monet-store --worker          drain the saved download queue, outside the Store window
     monet-store --do install|remove REF
                                   one app in or out, saying how far it
@@ -17,12 +20,15 @@ in your Windows (monet-windows-drive lists them), and suggests apps for familiar
 other systems. Installing goes through Flatpak's own
 library, which asks polkit (an administrator installs without a password, as in any store).
 """
+import configparser
 import json
 import hashlib
+import functools
 import math
 import os
 import queue
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -30,6 +36,7 @@ import threading
 import tempfile
 import time
 import unicodedata
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from importlib.machinery import SourceFileLoader
@@ -118,7 +125,9 @@ FAMILIAR_APPS = [
     (("paint.net", "paintnet"), "Paint.NET", ["com.github.PintaProject.Pinta"]),
     (("notepad++",), "Notepad++", ["org.kde.kate", "org.gnome.TextEditor"]),
     (("autocad",), "AutoCAD", ["org.freecad.FreeCAD", "org.librecad.librecad"]),
-    (("solidworks", "fusion", "fusion 360"), "Fusion 360", ["org.freecad.FreeCAD"]),
+    (("solidworks",), "SolidWorks", ["org.freecad.FreeCAD"]),
+    (("fusion", "fusion360", "fusion 360", "autodesk fusion", "autodesk fusion 360", "autodesk fusion360"),
+     "Autodesk Fusion", ["org.freecad.FreeCAD"]),
     (("sketchup",), "SketchUp", ["org.freecad.FreeCAD", "org.blender.Blender"]),
     (("fl studio",), "FL Studio", ["io.lmms.LMMS", "org.ardour.Ardour"]),
     (("ableton", "ableton live"), "Ableton Live", ["io.lmms.LMMS", "org.ardour.Ardour"]),
@@ -484,11 +493,121 @@ def search(apps, query, popular, limit=60, *, texts=None):
 
 def instead(query, apps):
     """Suggestions for a familiar name, limited to apps in the available catalog."""
-    words = fold(query).strip()
+    words = " ".join(fold(query).split())
     for names, name, others in FAMILIAR_APPS:
         if any(words == n or (len(words) >= 4 and n.startswith(words)) for n in names):
             return {"name": name, "apps": [o for o in others if o in apps]}
     return None
+
+
+def catalog_query(text):
+    """Treat copied Flathub links and simple install commands as searches only."""
+    text = text.strip()
+    link = re.fullmatch(r"https://(?:www\.)?flathub\.org/(?:[a-zA-Z_-]+/)?apps/(?:details/)?([\w.-]+)/?(?:[?#].*)?", text)
+    if not link:
+        link = re.fullmatch(r"(?:https|flatpak\+https)://(?:dl\.)?flathub\.org/repo/appstream/([\w.-]+)\.flatpakref", text)
+    if not link:
+        link = re.fullmatch(r"appstream:(?://)?([\w.-]+)/?", text)
+    if not link:
+        link = re.fullmatch(r"flatpak\s+(?:--user\s+)?install\s+(?:(?:--user|-y)\s+)*(?:flathub\s+)?([\w.-]+)", text)
+    if link and APP_ID.fullmatch(link[1]):
+        return link[1].removesuffix(".desktop")
+    return text
+
+
+FLATHUB_REPOS = {"https://dl.flathub.org/repo", "https://flathub.org/repo"}
+
+# A filename is a hint for an alternative, never proof of a publisher.
+WINDOWS_INSTALLERS = (
+    (r"fusion (?:(?:360 )?client downloader|admin install)\.exe", "fusion"),
+    (r"spotify(?:full)?setup\.exe", "com.spotify.Client"),
+    (r"discordsetup\.exe", "com.discordapp.Discord"),
+    (r"steamsetup\.exe", "com.valvesoftware.Steam"),
+    (r"firefox (?:installer|setup [\d.]+)\.exe", "org.mozilla.firefox"),
+    (r"chromesetup\.exe", "com.google.Chrome"),
+    (r"vlc-[\d.]+-win(?:32|64)\.(?:exe|msi)", "org.videolan.VLC"),
+    (r"vscode(?:user)?setup-(?:x64|arm64)-[\d.]+\.exe", "com.visualstudio.code"),
+    (r"zoominstallerfull(?:\.msi|\.exe)", "us.zoom.Zoom"),
+)
+
+
+def windows_offer(path):
+    name = re.sub(r" \(\d+\)(?=\.[^.]+$)", "", path.name.lower())
+    return next((app_id for pattern, app_id in WINDOWS_INSTALLERS if re.fullmatch(pattern, name)), "")
+
+
+def installer_path(value):
+    if value.startswith("file:"):
+        url = urllib.parse.urlsplit(value)
+        if url.netloc or url.query or url.fragment:
+            raise ValueError("Non-local installer")
+        value = urllib.parse.unquote(url.path, errors="strict")
+    if not value.startswith("/") or value.startswith("//") or "\0" in value:
+        raise ValueError("Expected a local file")
+    return Path(value)
+
+
+def flatpak_reference(path):
+    # Read a bounded regular file. Treat the ref as a pointer, never as
+    # authority to add a remote, import keys, or change installation options.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Invalid installer")
+        content = stream.read(128 * 1024 + 1)
+    if len(content) > 128 * 1024 or b"\x00" in content:
+        raise ValueError("Invalid reference")
+    parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+    parser.read_string(content.decode("utf-8-sig"))
+    ref = parser["Flatpak Ref"]
+    app_id = ref["Name"]
+    branch = ref.get("Branch", "stable")
+    repo = ref["Url"].removesuffix("/")
+    source = urllib.parse.urlsplit(repo)
+    if (parser.defaults() or parser.sections() != ["Flatpak Ref"] or not APP_ID.fullmatch(app_id)
+            or not re.fullmatch(r"[a-zA-Z0-9._-]+", branch) or ref.getboolean("IsRuntime", False)
+            or source.scheme != "https" or not source.hostname or source.username is not None):
+        raise ValueError("Invalid app reference")
+    return app_id, branch, repo
+
+
+def installer(value, apps):
+    """Only an exact match can use Monet's existing catalog and download queue."""
+    try:
+        path = installer_path(value)
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+            return {"kind": "invalid"}
+        ext = path.suffix.lower()
+        if ext == ".flatpakref":
+            app_id, branch, repo = flatpak_reference(path)
+            if repo in FLATHUB_REPOS:
+                ref = apps.get(app_id, {}).get("ref", "").split("/")
+                if len(ref) == 4 and ref[:2] == ["app", app_id] and ref[3] == branch:
+                    return {"kind": "catalog", "id": app_id}
+                return {"kind": "unavailable", "id": app_id}
+            return {"kind": "external", "name": path.name, "source": repo}
+        if ext == ".flatpak":
+            return {"kind": "bundle", "name": path.name}
+        if ext in (".exe", ".msi"):
+            result = {"kind": "windows", "name": path.name}
+            offer = windows_offer(path)
+            if offer == "fusion":
+                result["fusion"] = True
+            elif offer and offer in apps:
+                result.update(offer=offer, title=apps[offer]["name"])
+            return result
+    except (OSError, ValueError, KeyError, configparser.Error):
+        pass
+    return {"kind": "invalid"}
+
+
+def installer_revision(value):
+    try:
+        info = installer_path(value).lstat()
+        return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size
+    except (ValueError, OSError):
+        return None
 
 
 def in_section(app, section):
@@ -594,6 +713,54 @@ def windows_apps(path=WINDOWS_APPS):
     return [{"id": a["id"], "name": str(a.get("name") or ""),
              "icon": "monet-windows-app-" + a["id"][4:] if a.get("icon") is True else "monet-windows"}
             for a in found if isinstance(a, dict) and re.fullmatch(r"app:[a-z0-9-]{1,64}", str(a.get("id")))]
+
+
+@functools.lru_cache(maxsize=1)
+def fusion_module():
+    import importlib.util
+    directory = (Path(__file__).resolve().parents[1] / "share" if DATADIR.startswith("@")
+                 else Path(DATADIR))
+    path = directory / "monet/store-app/fusion.py"
+    spec = importlib.util.spec_from_file_location("monet_fusion", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def account_apps():
+    return Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "applications"
+
+
+def fusion_launcher():
+    """Look up an existing Applications entry, never an installer or a Wine prefix."""
+    from gi.repository import GioUnix
+    directory = account_apps()
+    # Bottles uses a hashed name for portal shortcuts and a readable name
+    # for its fallback. Only check this account's Fusion and Bottles entries.
+    try:
+        names = sorted(name for name in os.listdir(directory) if re.fullmatch(
+            r"(?:monet-autodesk-fusion|bottles-[\w-]+-AutodeskFusion(?:360)?|"
+            r"com\.usebottles\.bottles\.App_[0-9a-f]{40})\.desktop", name))
+    except OSError:
+        return ""
+    for name in reversed(names):  # Prefer Monet's direct launcher over a Bottles fallback.
+        path = directory / name
+        try:
+            if not path.is_file() or path.stat().st_size > 65536:
+                continue
+            entry = GioUnix.DesktopAppInfo.new_from_filename(str(path))
+            if not entry or not entry.should_show() or entry.get_is_hidden():
+                continue
+            args = shlex.split(entry.get_commandline() or "")
+            if (entry.get_string("Name") in ("Autodesk Fusion", "Autodesk Fusion 360")
+                    and entry.get_executable() in ("flatpak", "/usr/bin/flatpak")
+                    and args[1:2] == ["run"] and "--command=bottles-cli" in args
+                    and "com.usebottles.bottles" in args and "-b" in args
+                    and ("-p" in args or "-e" in args)):
+                return name
+        except (OSError, TypeError, ValueError):
+            continue
+    return ""
 
 
 def popular(cache=CACHE / "popular.json", fetch=None, now=None):
@@ -798,19 +965,19 @@ def install_worker(ref, scope, commands=None, said=None):
         if commands.readline() != "deploy\n":
             return 0  # Cancelled: what was downloaded stays with Flatpak for a retry.
         say({"done": 1})
-        result = flatpak_transaction("install", ref, scope, lambda value: None, lambda: False, phase="deploy")
+        result = flatpak_transaction("install", ref, scope, lambda value: None, lambda: False,
+                                     phase="deploy", runtimes=result.get("runtimes", ()))
     say(result)
     return 0
 
 
-def flatpak_transaction(action, ref, scope, progress, cancelled, phase="", downloaded=lambda done: None):
+def flatpak_transaction(action, ref, scope, progress, cancelled, phase="", downloaded=lambda done: None, runtimes=()):
     """Cooperative cancellation through Gio; Flatpak owns partial downloads/deployments.
     phase "fetch" only downloads ({"ok": true, "installed": true} when the app is already
     in), "deploy" only installs what is already downloaded."""
     import gi
     gi.require_version("Flatpak", "1.0")
     from gi.repository import Flatpak, GLib, Gio
-    kind, name, arch, branch = ref.split("/")
     cancel = Gio.Cancellable()
     stopped = threading.Event()
 
@@ -820,19 +987,30 @@ def flatpak_transaction(action, ref, scope, progress, cancelled, phase="", downl
                 cancel.cancel()
                 return
 
-    def present(installation):
+    def installed(ref):
+        kind, name, arch, branch = ref.split("/")
         try:
-            installation.get_installed_ref(Flatpak.RefKind.APP, name, arch, branch, None)
-            return True
+            ref_kind = Flatpak.RefKind.APP if kind == "app" else Flatpak.RefKind.RUNTIME
+            return installation.get_installed_ref(ref_kind, name, arch, branch, None)
         except GLib.Error as error:
             if error.matches(Flatpak.error_quark(), Flatpak.Error.NOT_INSTALLED):
-                return False
+                return None
             raise
 
     state = {"ops": 1, "started": 0, "error": ""}
+    fetched = []
 
     def ready(t):
-        state["ops"] = max(1, len(t.get_operations()))
+        operations = t.get_operations()
+        state["ops"] = max(1, len(operations))
+        if phase == "fetch":
+            # An offline transaction does not rediscover all related refs.
+            # Retain exactly the new runtimes Flatpak resolved, including
+            # language subpaths. Never take this plan from the downloaded file.
+            for op in operations:
+                if (op.get_ref().startswith("runtime/") and not op.get_is_skipped()
+                        and op.get_operation_type() == Flatpak.TransactionOperationType.INSTALL):
+                    fetched.append((op.get_remote(), op.get_ref(), op.get_subpaths() or None))
         return not cancelled()
 
     def new_operation(t, operation, meter):
@@ -866,27 +1044,47 @@ def flatpak_transaction(action, ref, scope, progress, cancelled, phase="", downl
         if cancelled():
             return {"cancelled": True}
         installation = Flatpak.Installation.new_user(cancel) if scope == "user" else Flatpak.Installation.new_system(cancel)
-        if present(installation) == (action == "install"):
-            if phase == "fetch":
-                return {"ok": True, "installed": True}
-            return {"ok": True}  # Idempotent retry after a commit whose receipt was lost.
+        current = installed(ref)
+        if action == "remove" and current is None:
+            return {"ok": True}
+        if action == "install" and current is not None:
+            if current.get_origin() != "flathub":
+                return {"error": "failed"}
+            if phase != "fetch" and not runtimes:
+                return {"ok": True}
         transaction = Flatpak.Transaction.new_for_installation(installation, cancel)
         transaction.set_no_interaction(True)
         if phase == "fetch":
             transaction.set_no_deploy(True)
         if phase == "deploy":
             transaction.set_no_pull(True)
+            if runtimes:
+                transaction.set_disable_auto_pin(True)
+                for remote, runtime, paths in runtimes:
+                    if installed(runtime) is None:
+                        transaction.add_install(remote, runtime, paths)
         transaction.connect("ready", ready)
         if phase != "deploy":
             transaction.connect("new-operation", new_operation)
         transaction.connect("operation-error", operation_error)
-        if action == "install":
-            transaction.add_install("flathub", ref, None)
-        else:
+        if action == "remove":
             transaction.add_uninstall(ref)
+        elif current is None:
+            transaction.add_install("flathub", ref, None)
+        elif phase == "fetch":
+            # Resolve missing components against the currently installed
+            # app commit. Repair does not uninstall or upgrade the app.
+            transaction.add_update(ref, None, current.get_commit())
         if not transaction.run(cancel):
             return {"cancelled": True} if cancelled() else {"error": state["error"] or "failed"}
-        if phase != "fetch" and present(installation) != (action == "install"):
+        if phase == "fetch":
+            if fetched:
+                return {"ok": True, "runtimes": fetched}
+            if current is not None:
+                return {"ok": True, "installed": True}
+        elif (installed(ref) is not None) != (action == "install"):
+            return {"error": "failed"}
+        if any(installed(runtime) is None for _, runtime, _ in runtimes):
             return {"error": "failed"}
         return {"ok": True}
     except GLib.Error as e:
@@ -934,10 +1132,13 @@ def shop_type(games):
         wanted = Signal(str)
         jobsChanged = Signal("QVariant")
         queueProblem = Signal(str)
+        fusionFinished = Signal(str)
 
         def __init__(self, helper):
             super().__init__()
             self.helper = helper
+            self.setting_up_fusion = False
+            self.fusionFinished.connect(self.fusion_done)
             self.apps, self.popular, self.installed, self.ready = {}, {}, {}, False
             self.search_texts = {}
             self.jobs = jobs_module()
@@ -1093,14 +1294,58 @@ def shop_type(games):
 
         @Slot(str, result="QVariant")
         def find(self, query):
+            query = catalog_query(query)
             words = fold(query).split()
             mine = [w for w in windows_apps() if words and all(x in fold(w["name"]) for x in words)]
             other = instead(query, self.apps)
             shown = set(other["apps"]) if other else set()
             if other:
                 other = {"name": other["name"], "apps": [self.card(i) for i in other["apps"]]}
+                if other["name"] == "Autodesk Fusion":
+                    other["fusion"] = True
+                    bottles = "com.usebottles.bottles"
+                    if bottles in self.apps:
+                        other["bottles"] = self.state(bottles)
+                    if bottles in self.installed:
+                        other["fusionLauncher"] = fusion_launcher()
+                        other["fusionSetup"] = fusion_module().inspect(HOME, account_apps())
             return {"apps": [self.card(i) for i in search(self.apps, query, self.popular, texts=self.search_texts) if i not in shown],
                     "windows": mine, "instead": other}
+
+        @Slot(str, result=str)
+        def catalogLink(self, value):
+            app_id = catalog_query(value)
+            return app_id if APP_ID.fullmatch(app_id) else ""
+
+        @Slot(str, result="QVariant")
+        def reviewInstaller(self, value):
+            revision = installer_revision(value)
+            request = installer(value, self.apps)
+            self.review = (value, revision, request)
+            return request
+
+        @Slot(result=bool)
+        def continueInstaller(self):
+            if not getattr(self, "review", None):
+                return False
+            value, revision, request = self.review
+            self.review = None
+            if not revision or revision != installer_revision(value) or request != installer(value, self.apps):
+                return False
+            path = installer_path(value)
+            if request["kind"] == "windows":
+                command = [f"{LIBEXECDIR}/monet-quick", "windows-program", str(path)]
+            elif request["kind"] in ("bundle", "external"):
+                # The desktop aliases for Bazaar open Monet. Use the actual
+                # package reviewer directly to avoid recursively reopening us.
+                command = ["/usr/bin/bazaar-daemon", path.as_uri()]
+            else:
+                return False
+            try:
+                subprocess.Popen(command, start_new_session=True)
+            except OSError:
+                return False
+            return True
 
         @Slot(str, result="QVariant")
         def app(self, app_id):
@@ -1165,6 +1410,38 @@ def shop_type(games):
                 self.helper.run(["helper", "launch", entry.encode().hex()])
 
         @Slot(str)
+        def fusion_done(self, status):
+            self.setting_up_fusion = False
+
+        @Slot(str, bool)
+        def finishFusion(self, reviewed, browser):
+            if self.setting_up_fusion:
+                return
+            if not reviewed or "com.usebottles.bottles" not in self.installed:
+                self.fusionFinished.emit("changed")
+                return
+            self.setting_up_fusion = True
+
+            def work():
+                try:
+                    result = fusion_module().finish(HOME, account_apps(), reviewed, browser)
+                except Exception:
+                    result = "failed"
+                self.fusionFinished.emit(result)
+
+            # Closing the Store must let the profile and shortcut writes finish
+            # (including rollback) before the interpreter exits.
+            threading.Thread(target=work, daemon=False).start()
+
+        @Slot(str, result=bool)
+        def openFusion(self, entry):
+            # The shortcut may have been removed while the Store was open.
+            if not entry or "com.usebottles.bottles" not in self.installed or entry != fusion_launcher():
+                return False
+            self.helper.run(["helper", "launch", entry.encode().hex()])
+            return True
+
+        @Slot(str)
         def openWindows(self, app_id):
             self.helper.run(["helper", "windows-app", app_id])
 
@@ -1178,14 +1455,18 @@ def shop_type(games):
 
             def work():
                 import subprocess
-                here = app_id in self.installed
-                info = ["flatpak", "info", app_id] if here else ["flatpak", "remote-info", "flathub", app["ref"]]
+                scope = self.installed.get(app_id)
+                info = (["flatpak", "info", "--" + scope, app["ref"]] if scope in ("user", "system")
+                        else ["flatpak", "remote-info", "flathub", app["ref"]])
+                origin = ""
                 try:
+                    if scope in ("user", "system"):
+                        origin = subprocess.run(info + ["--show-origin"], capture_output=True, text=True, timeout=10).stdout.strip()
                     meta = subprocess.run(info + ["--show-metadata"], capture_output=True, text=True, timeout=40).stdout
                     sizes = subprocess.run(info, capture_output=True, text=True, timeout=40).stdout
                 except (OSError, subprocess.TimeoutExpired):
                     meta = sizes = ""
-                found = {"reach": reach(meta), "known": bool(meta)}
+                found = {"reach": reach(meta), "known": bool(meta), "canRepair": origin == "flathub"}
                 for line in sizes.splitlines():
                     key, _, value = line.strip().partition(":")
                     if key.strip().lower() in ("download", "installed", "installed size", "download size"):
@@ -1305,6 +1586,14 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--windows-program"]:
+        if len(sys.argv) != 3:
+            sys.exit(2)
+        path = Path(sys.argv[2]).absolute()
+        if not windows_offer(path):
+            quick = f"{LIBEXECDIR}/monet-quick"
+            os.execl(quick, quick, "windows-program", str(path))
+        sys.argv[1:] = [path.as_uri()]
     if sys.argv[1:2] == ["--install-worker"] and len(sys.argv) == 4:
         ref, scope = sys.argv[2:]
         if not REF.fullmatch(ref) or scope not in ("system", "user"):

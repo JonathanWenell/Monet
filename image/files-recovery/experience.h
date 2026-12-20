@@ -19,7 +19,51 @@
 #include <QVBoxLayout>
 #include <KIO/RenameDialog>
 #include <KLocalizedString>
+#include <KUrlComboBox>
+#include <KUrlNavigator>
 #include <functional>
+
+// The local location bar expects a path. Explicit file links copied from
+// other apps may instead contain UTF-8 percent escapes. Decode once on
+// submission, leaving plain paths and the user's editing state alone.
+class MonetLocalAddress final : public QObject {
+public:
+    explicit MonetLocalAddress(KUrlNavigator *bar) : QObject(bar), m_bar(bar)
+    {
+        // KUrlComboBox consumes Enter before its line edit receives it.
+        bar->editor()->installEventFilter(this);
+    }
+
+    static QString localPath(const QString &input)
+    {
+        if (!input.startsWith(QStringLiteral("file:///")) || !input.contains('%')) return {};
+        const auto url = QUrl::fromEncoded(input.toUtf8(), QUrl::StrictMode);
+        if (!url.isValid() || !url.authority().isEmpty() || url.hasQuery() || url.hasFragment()) return {};
+        const auto path = url.toLocalFile();
+        if (!path.startsWith('/') || path.startsWith(QStringLiteral("//")) || path.contains(QChar::Null)
+            || path.contains(QChar::ReplacementCharacter) || path.contains('\n') || path.contains('\r')
+            || input.contains(QStringLiteral("%2f"), Qt::CaseInsensitive)) return {};
+        return path;
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() != QEvent::KeyPress) return false;
+        const auto key = static_cast<QKeyEvent *>(event);
+        if ((key->key() != Qt::Key_Return && key->key() != Qt::Key_Enter) || key->isAutoRepeat()
+            || (key->modifiers() & ~Qt::KeypadModifier)) return false;
+        const auto current = m_bar->locationUrl();
+        if (!current.isLocalFile() || !current.authority().isEmpty()) return false;
+        auto *edit = m_bar->editor()->lineEdit();
+        const auto path = localPath(edit->text());
+        if (!path.isEmpty()) edit->setText(path);
+        return false; // Let the navigator handle history, completion and validation.
+    }
+
+private:
+    KUrlNavigator *const m_bar;
+};
 
 // One lightweight filter per Files process. Never stat or decode a file here.
 class MonetFilesExperience final : public QObject {

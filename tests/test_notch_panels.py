@@ -40,6 +40,36 @@ class Panels(unittest.TestCase):
         self.addCleanup(lambda: self.assertFalse(errors, errors))
         return view, view.rootObject()
 
+    def test_quick_settings_share_the_notch_preferences_and_open_the_full_editor(self):
+        view, page = self.scene('''Monet.NotchQuickSettings {
+            width: 308; height: 257
+            function i18n(s) { return s }
+            property int opened: 0
+            onMoreRequested: ++opened
+            configuration: Monet.NotchPreviewConfig { objectName: "options" }
+        }''')
+        prefs = page.findChild(QObject, "options")
+        for key in ("hoverControls", "autoHide", "closedClock", "compactControls"):
+            option = page.findChild(QObject, "notchOption-" + key)
+            self.assertTrue(option.isVisible())
+            before = prefs.property(key)
+            self.assertEqual(option.property("checked"), before)
+            center = option.mapToScene(QPointF(option.width()/2, option.height()/2)).toPoint()
+            self.assertTrue(0 < center.x() < view.width() and 0 < center.y() < view.height())
+            QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, center)
+            self.assertEqual(prefs.property(key), not before)
+            # Another editor can change the same switch while the page is open.
+            prefs.setProperty(key, before)
+            self.assertEqual(option.property("checked"), before)
+            option.forceActiveFocus(Qt.TabFocusReason)
+            QTest.keyClick(view, Qt.Key_Space)
+            self.assertEqual(prefs.property(key), not before)
+        more = page.findChild(QObject, "notchMoreSettings")
+        self.assertLessEqual(more.mapToScene(QPointF(0, more.height())).y(), page.height())
+        more.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(view, Qt.Key_Return)
+        self.assertEqual(page.property("opened"), 1)
+
     def test_controls_offer_real_shortcuts_without_audio_or_brightness_devices(self):
         view, page = self.scene('''Monet.IslandControls {
             width: 288; height: 264; soundAvailable: false; brightnessAvailable: false

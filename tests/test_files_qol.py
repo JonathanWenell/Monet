@@ -366,6 +366,122 @@ class NativeWidgets(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux Files')
 class ThisPC(unittest.TestCase):
+    def test_drive_index_tracks_visible_names_and_removal_without_accessing_targets(self):
+        from monet_files import computer
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+                'XDG_DATA_HOME': temp, 'XDG_RUNTIME_DIR': str(Path(temp) / 'runtime')}):
+            root = Path(temp)
+            index = root / 'runtime/monet/this-pc-drives.json'
+            landing = computer.location()
+            landing.mkdir(parents=True)
+            (landing / 'Bilder & musik').write_text('my document')
+            folders = [('Home', root, 'user-home'), ('Projects', root / 'Work', computer.PIN_ICON)]
+            disk = root / 'USB #1'
+            drives = [('System drive', Path('/'), 'preferences-system-disks'),
+                      ('Bilder & musik', disk, 'drive-removable-media'),
+                      ('Bilder & musik', root / 'USB #2', 'drive-harddisk')]
+            computer.refresh(items=folders + drives)
+            self.assertEqual(json.loads(index.read_text()), {
+                'page': str(landing), 'drives': {'/': 'System drive', str(disk): 'Bilder & musik (2)',
+                                                 str(root / 'USB #2'): 'Bilder & musik (3)'}})
+            self.assertEqual(index.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(disk.exists())
+            computer.refresh(items=folders + drives[:1])
+            self.assertEqual(json.loads(index.read_text())['drives'], {'/': 'System drive'})
+            self.assertEqual((landing / 'Bilder & musik').read_text(), 'my document')
+            self.assertFalse((landing / 'Bilder & musik (2)').exists())
+            computer.refresh(root / 'other', drives)
+            self.assertEqual(json.loads(index.read_text())['drives'], {'/': 'System drive'})
+
+    def test_drive_index_is_optional_and_respects_user_files(self):
+        from monet_files import computer
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+                'XDG_DATA_HOME': temp, 'XDG_RUNTIME_DIR': temp}):
+            root = Path(temp)
+            landing = computer.location()
+            index = root / 'monet/this-pc-drives.json'
+            disk = [('Disk', root / 'Offline', 'drive-harddisk')]
+            with patch.object(os, 'link', side_effect=FileExistsError):
+                computer.refresh(items=disk)
+            self.assertEqual(json.loads(index.read_text())['drives'], {})
+            index.unlink()
+            index.mkdir()
+            computer.refresh(items=disk)
+            self.assertTrue((landing / 'Disk').is_file())
+            self.assertFalse(list(index.parent.glob('.drives-*')))
+            del os.environ['XDG_RUNTIME_DIR']
+            computer.refresh(items=[])
+            self.assertFalse((landing / 'Disk').exists())
+
+    def test_pins_follow_places_without_duplicate_folders_or_device_probes(self):
+        from monet_files import computer
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+                'XDG_DATA_HOME': temp, 'XDG_RUNTIME_DIR': str(Path(temp) / 'runtime')}):
+            root = Path(temp)
+            landing = computer.location()
+            places = computer.places_file()
+            target = root / 'Mix #1'
+            def link(href, title, meta=''):
+                return (f'<bookmark href="{href}"><title>{title}</title>'
+                        f'<info><metadata>{meta}</metadata></info></bookmark>')
+            places.write_text('<xbel>' + ''.join((
+                link(target.as_uri(), 'Music &amp; mixes'),
+                link(target.as_uri() + '/', 'Same place'),
+                link((root / 'Disk').as_uri(), 'Mounted disk'),
+                link(landing.as_uri(), 'This PC'),
+                link((landing / 'Home').as_uri(), 'Loop'),
+                link('file:///downloads', 'Standard', '<isSystemItem>true</isSystemItem>'),
+                link('file:///private', 'Private', '<IsHidden>true</IsHidden>'),
+                link('file:///app', 'App', '<OnlyInApp>other</OnlyInApp>'),
+                link('file:///shared', 'Shared', '<ID>monet-shared-with-windows</ID>'),
+                link('file:///drive', 'Device', '<UDI>id</UDI>'),
+                link('file:///bad%00path', 'Bad'),
+                link('file://remote/path', 'Network'), link('smb://nas/share', 'SMB'),
+                link('file:///x/../home', 'Parent'), link('file:///', 'Root'),
+            )) + '</xbel>')
+            with patch.object(Path, 'stat', side_effect=AssertionError('probed a target')):
+                links = list(computer.pins(places, {root / 'Disk'}))
+            self.assertEqual(links, [('Music & mixes', target, computer.PIN_ICON)])
+            landing.mkdir(parents=True)
+            saved = landing / 'Music & mixes'
+            saved.write_text('mine')
+            computer.refresh(landing, links)
+            pin = landing / 'Music & mixes (2)'
+            self.assertIn('X-Monet-Group=pinned\n', pin.read_text())
+            self.assertIn('URL=' + target.as_uri(), pin.read_text())
+            places.write_text('<xbel/>')
+            computer.refresh(landing, computer.pins(places, set()))
+            self.assertFalse(pin.exists())
+            self.assertEqual(saved.read_text(), 'mine')
+
+    def test_places_reader_skips_unsafe_and_incomplete_inputs(self):
+        from monet_files import computer
+        with tempfile.TemporaryDirectory() as temp:
+            places = Path(temp) / 'user-places.xbel'
+            for content in ('<xbel>', '<xbel>' + ' ' * 1048576 + '</xbel>'):
+                places.write_text(content)
+                self.assertEqual(list(computer.pins(places, set())), [])
+            places.unlink()
+            places.symlink_to(places.parent)
+            self.assertEqual(list(computer.pins(places, set())), [])
+
+    def test_personal_home_is_a_single_folder_even_if_an_xdg_directory_points_to_it(self):
+        from monet_files import computer
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            glib = Mock()
+            glib.get_user_special_dir.return_value = str(home)
+            with patch.dict(sys.modules, {'gi.repository': Mock(GLib=glib)}), \
+                    patch.object(Path, 'home', return_value=home), \
+                    patch.object(computer, 'devices', return_value=[]):
+                items = list(computer.entries())
+            self.assertEqual([item for item in items if item[1] == home],
+                             [(computer.tr("Home"), home, "user-home")])
+            landing = computer.refresh(home / "This PC", items)
+            link = (landing / computer.tr("Home")).read_text()
+            self.assertIn("X-Monet-Group=folders\n", link)
+            self.assertIn("URL=" + home.as_uri() + "\n", link)
+
     def test_mount_icons_distinguish_drives_from_personal_folders(self):
         from monet_files.computer import drive_icon
         for name, icon in (('drive-harddisk-usb-symbolic', 'drive-removable-media-usb'),

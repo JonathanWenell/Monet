@@ -1,10 +1,15 @@
 """Files' This PC view. Dolphin follows these non-executable links in the current tab."""
 import fcntl
 import gettext
+import json
 import os
 from pathlib import Path
 import stat
 import tempfile
+from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
+
+from .navigation import read_places
 
 # Preview workers use the same translations without enumerating drives or
 # loading the desktop's mount backend on every page turn.
@@ -14,11 +19,44 @@ FOLDERS = (("DESKTOP", "user-desktop"), ("DOCUMENTS", "folder-documents"),
            ("DOWNLOAD", "folder-download"), ("MUSIC", "folder-music"),
            ("PICTURES", "folder-pictures"), ("VIDEOS", "folder-videos"))
 OWNED = b"[Desktop Entry]\nType=Link\nX-Monet-ThisPC=1\n"
-FOLDER_ICONS = frozenset(icon for _, icon in FOLDERS)
+FOLDER_ICONS = frozenset(icon for _, icon in FOLDERS) | {"user-home"}
+PIN_ICON = "folder-favorites"
 
 
 def location():
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "monet" / "This PC"
+
+
+def places_file():
+    return location().parent.parent / "user-places.xbel"
+
+
+def pins(places, seen):
+    """Mirror visible local Places without probing possibly disconnected disks."""
+    try:
+        data, _ = read_places(places)
+        root = ET.fromstring(data.decode("utf-8"))
+    except (OSError, ValueError, ET.ParseError):
+        return
+    landing = location()
+    seen = set(seen) | {landing, Path("/")}
+    for item in root.findall("bookmark"):
+        meta = {field.tag.lower(): (field.text or "").strip() for field in item.findall("info/metadata/*")}
+        if (any(meta.get(key, "").lower() in ("true", "1") for key in ("ishidden", "issystemitem"))
+                or meta.get("udi") or meta.get("onlyinapp") or meta.get("id", "").startswith("monet-")):
+            continue
+        try:
+            url = urlsplit(item.get("href", ""))
+            if url.scheme != "file" or url.netloc or url.query or url.fragment:
+                continue
+            path = Path(unquote(url.path, errors="strict"))
+        except ValueError:
+            continue
+        if (path.anchor != "/" or ".." in path.parts or "\0" in str(path)
+                or path in seen or landing in path.parents):
+            continue
+        seen.add(path)
+        yield item.findtext("title") or path.name, path, PIN_ICON
 
 
 def drive_icon(names):
@@ -62,6 +100,7 @@ def entries():
     from gi.repository import GLib
 
     seen = {Path.home()}
+    yield tr("Home"), Path.home(), "user-home"
     for kind, icon in FOLDERS:
         folder = GLib.get_user_special_dir(getattr(GLib.UserDirectory, "DIRECTORY_" + kind))
         if folder:
@@ -71,7 +110,9 @@ def entries():
                 yield path.name, path, icon
 
     yield tr("System drive"), Path("/"), "preferences-system-disks"
-    yield from devices()
+    disks = devices()
+    yield from disks
+    yield from pins(places_file(), seen | {path for _, path, _ in disks})
 
 
 def existing(path):
@@ -95,6 +136,27 @@ def existing(path):
     return b""
 
 
+def publish_drives(folder, drives):
+    """Share the displayed roots with Up without making Files query mounts."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime or not Path(runtime).is_absolute() or folder != location():
+        return
+    index = Path(runtime) / "monet/this-pc-drives.json"
+    data = json.dumps({"page": str(folder), "drives": drives}).encode()
+    try:
+        index.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stream = tempfile.NamedTemporaryFile(dir=index.parent, prefix=".drives-", delete=False)
+        temp = Path(stream.name)
+        try:
+            with stream:
+                stream.write(data)
+            temp.replace(index)
+        finally:
+            temp.unlink(missing_ok=True)
+    except OSError:
+        pass  # The shortcuts and ordinary navigation still work without it.
+
+
 def refresh(folder=None, items=None):
     folder = folder or location()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -103,6 +165,7 @@ def refresh(folder=None, items=None):
     with (folder.parent / ".this-pc.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         wanted = set()
+        drives = {}
         for name, target, icon in entries() if items is None else items:
             # The filename is also the label in Dolphin's local file view.
             label = "".join(" " if ord(c) < 32 or c in "/\\" else c for c in name).strip(" .")
@@ -113,27 +176,31 @@ def refresh(folder=None, items=None):
                 suffix += 1
                 dest = folder / f"{label} ({suffix})"
             wanted.add(dest)
-            group = "folders" if icon in FOLDER_ICONS else "drives"
+            group = "pinned" if icon == PIN_ICON else "folders" if icon in FOLDER_ICONS else "drives"
             data = OWNED + f"X-Monet-Group={group}\nName={dest.name}\nIcon={icon}\nURL={target.as_uri()}\n".encode()
             old = existing(dest)
-            if old == data:
-                continue
-            with tempfile.NamedTemporaryFile(dir=folder, prefix=".link-", delete=False) as stream:
-                stream.write(data)
-                temp = Path(stream.name)
-            try:
-                if old is None:
-                    try:
-                        os.link(temp, dest)
-                    except FileExistsError:
-                        pass  # An item placed by the user takes precedence.
-                elif old and existing(dest) == old:
-                    temp.replace(dest)
-            finally:
-                temp.unlink(missing_ok=True)
+            if old != data:
+                with tempfile.NamedTemporaryFile(dir=folder, prefix=".link-", delete=False) as stream:
+                    stream.write(data)
+                    temp = Path(stream.name)
+                try:
+                    if old is None:
+                        try:
+                            os.link(temp, dest)
+                        except FileExistsError:
+                            continue  # An item placed by the user takes precedence.
+                    elif old and existing(dest) == old:
+                        temp.replace(dest)
+                    else:
+                        continue
+                finally:
+                    temp.unlink(missing_ok=True)
+            if group == "drives":
+                drives[str(target)] = dest.name
         for path in folder.iterdir():
             if path not in wanted and not path.name.startswith(".") and existing(path):
                 path.unlink()
+        publish_drives(folder, drives)
     return folder
 
 
@@ -162,5 +229,7 @@ def watch():
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     settings = Gio.File.new_for_path(str(config / "user-dirs.dirs")).monitor_file(Gio.FileMonitorFlags.NONE, None)
     settings.connect("changed", changed)
+    places = Gio.File.new_for_path(str(places_file())).monitor_file(Gio.FileMonitorFlags.NONE, None)
+    places.connect("changed", changed)
     update()
     loop.run()

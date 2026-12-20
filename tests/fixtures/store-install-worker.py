@@ -27,12 +27,12 @@ import types
 REF = "app/org.example.Paint/x86_64/stable"
 
 
-def fake_flatpak(failures=None, installed=False):
+def fake_flatpak(failures=None, installed=False, related=()):
     """(sys.modules entries, what was asked of it). Each transaction has one operation, whose
     meter ticks in place as well as forward; the phase named in `failures` ("fetch",
     "deploy", or "" for a removal) fails with that message."""
     failures = failures or {}
-    seen = {"runs": [], "installed": installed}
+    seen = {"runs": [], "installed": installed, "runtime_installs": [], "deployed": set()}
 
     class Error(Exception):
         def __init__(self, message, domain="flatpak", code="aborted"):
@@ -59,8 +59,10 @@ def fake_flatpak(failures=None, installed=False):
         new_user = new_system
 
         def get_installed_ref(self, kind, name, arch, branch, cancel):
-            if not seen["installed"]:
+            present = seen["installed"] if kind == "app" else f"runtime/{name}/{arch}/{branch}" in seen["deployed"]
+            if not present:
                 raise Error(name + " not installed", code="not-installed")
+            return types.SimpleNamespace(get_origin=lambda: "flathub", get_commit=lambda: "current")
 
     class Progress:
         def __init__(self, transferred, percent):
@@ -96,17 +98,33 @@ def fake_flatpak(failures=None, installed=False):
         def set_no_pull(self, value):
             self.flags.add("no-pull")
 
+        def set_disable_auto_pin(self, value):
+            self.flags.add("no-pin")
+
         def connect(self, name, handler):
             self.handlers[name] = handler
 
         def add_install(self, remote, ref, subpaths):
+            if ref.startswith("runtime/"):
+                assert self.flags >= {"no-pull", "no-pin"}
+                seen["runtime_installs"].append((remote, ref, subpaths))
+                return
             self.work = ("install", remote, ref)
+
+        def add_update(self, ref, subpaths, commit):
+            self.work = ("repair", commit, ref)
 
         def add_uninstall(self, ref):
             self.work = ("uninstall", ref)
 
         def get_operations(self):
-            return ["app"]
+            ops = [types.SimpleNamespace(get_ref=lambda: "app/example")]
+            if "no-deploy" in self.flags:
+                for ref, paths in related:
+                    ops.append(types.SimpleNamespace(get_ref=lambda ref=ref: ref, get_remote=lambda: "flathub",
+                        get_operation_type=lambda: "install", get_is_skipped=lambda: False,
+                        get_subpaths=lambda paths=paths: paths))
+            return ops
 
         def run(self, cancel):
             phase = "fetch" if "no-deploy" in self.flags else "deploy" if "no-pull" in self.flags else ""
@@ -125,14 +143,18 @@ def fake_flatpak(failures=None, installed=False):
                     # All Flatpak itself says once a handler has stopped it.
                     raise Error("Aborted due to failure")
             if phase != "fetch":
-                seen["installed"] = self.work[0] == "install"
+                if self.work:
+                    seen["installed"] = self.work[0] == "install"
+                if "omit-runtime" not in failures:
+                    seen["deployed"].update(item[1] for item in seen["runtime_installs"])
             return True
 
     gi = types.ModuleType("gi")
     gi.require_version = lambda namespace, version: None
     repository = gi.repository = types.ModuleType("gi.repository")
     repository.Flatpak = types.SimpleNamespace(
-        Installation=Installation, Transaction=Transaction, RefKind=types.SimpleNamespace(APP="app"),
+        Installation=Installation, Transaction=Transaction, RefKind=types.SimpleNamespace(APP="app", RUNTIME="runtime"),
+        TransactionOperationType=types.SimpleNamespace(INSTALL="install"),
         Error=types.SimpleNamespace(NOT_INSTALLED="not-installed"), error_quark=lambda: "flatpak")
     repository.GLib = types.SimpleNamespace(Error=Error)
     repository.Gio = types.SimpleNamespace(Cancellable=Cancellable, io_error_quark=lambda: "gio",
@@ -153,7 +175,7 @@ def main(store_path, scenario, log):
     def logged(step):
         return any(json.loads(line)[1:] == step for line in log.read_text().splitlines())
 
-    def scripted(action, ref, scope, progress, cancelled, phase="", downloaded=lambda done: None):
+    def scripted(action, ref, scope, progress, cancelled, phase="", downloaded=lambda done: None, runtimes=()):
         record(phase, "start")
         if phase == "fetch":
             if scenario == "copying":

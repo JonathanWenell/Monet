@@ -9,11 +9,13 @@ niceness 5 or keeps its existing lower priority, and best-effort I/O priority 7.
 interactive work ahead while allowing compilation to make progress when other apps are busy.
 SCHED_IDLE and idle-class I/O can starve the compiler even when the person is waiting for a
 game to open. On larger PCs leave some CPUs free of compiler work, even when Steam
-starts a worker on every processor. New helpers inherit this limit.
+starts a worker on every processor. During play, reserve more of those cores
+for the game. New helpers inherit the limit until the game leaves the front.
 Only this account's own processes, and only Steam's
 shader tool: Linux lets anyone lower their own programs' priority, so nothing needs an
-administrator. While Steam runs it looks every two seconds. Otherwise it only checks
-whether Steam has started.
+administrator. While Steam runs it looks every two seconds. During play it also
+checks the game's and Steam's own groups between those looks, so a new compiler
+doesn't get two seconds on all CPUs. Otherwise it only checks whether Steam has started.
 
 Games first, as Windows' Game Mode does it. A browser with dozens of tabs could take most of the
 processors while a game ran, and the game stuttered. While a game's window is in front (the
@@ -28,7 +30,15 @@ noted in the runtime folder, a crash puts it back at the next start, and signing
 Which window is in front comes from the Monet Work KWin script as it changes (Front), never by
 asking KWin over and over; whether it's a game is monet-rest's test, the one that keeps games
 from resting.
+
+Game boost. On external power, an automatic power plan can temporarily use
+Performance while the game stays in front. The power service owns the hold.
+It goes away on unplug, switching away, a manual profile choice or service exit.
+While that hold is active, give a busy background app a temporary CPU budget.
+Weights alone don't help when each busy thread has a CPU to itself but all
+the cores share the laptop's power and cooling.
 """
+import configparser
 import ctypes
 from functools import lru_cache
 import importlib.machinery
@@ -47,6 +57,7 @@ import time
 PROC = "/proc"
 STEAM_PID = Path.home() / ".steam/steam.pid"
 LOOK = 2                    # seconds between looks while Steam runs
+PLAY_LOOK_MS = 250          # only Steam and the foreground game's groups during play
 REST = 5                    # catch a cold launch before the game starts
 NAME = "fossilize_repla"    # fossilize_replay as the kernel names a process (15 letters at most)
 TOOL = "fossilize_replay"
@@ -59,7 +70,13 @@ SHARE = 20                  # the other apps' CPUWeight and IOWeight while a gam
 WEIGHTS = ("CPUWeight", "IOWeight")
 SETTLE = 2                  # seconds a game is in front before the others give way (Alt+Tab passes by)
 RECHECK = 10                # while they do: apps started or ended, sound, the game quitting, this often
+SAMPLE = 2                  # seconds of CPU usage before limiting a busy app
+COOL_DOWN = 30              # don't toggle profiles on every brief thermal warning
+THROTTLE_TIME = Path("/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_total_time_ms")
+PERIOD_US = 5000            # short enough for background work to keep responding
+UNLIMITED = b"max 100000"   # only change the default cgroup v2 bandwidth setting
 SAVED = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "monet/priority.json"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 # The desktop's own services, some of which Plasma starts in app.slice too (from autostart).
 DESKTOP = ("plasma", "kwin", "kded", "ksmserver", "pipewire", "wireplumber", "pulseaudio", "xdg-", "dbus",
            "polkit", "xembedsniproxy", "gmenudbusmenuproxy", "kaccess", "at-spi", "ibus", "fcitx", "monet", "spectacle")
@@ -113,13 +130,32 @@ def steam_running(pid_file=STEAM_PID, proc=PROC, uid=None):
     return owners(pid, proc) == {uid} and any(b"steam" in os.path.basename(w).lower() for w in words)
 
 
-@lru_cache(maxsize=1)
-def shader_cpus(cpus, topology=Path("/sys/devices/system/cpu")):
+def flatpak_steam(apps):
+    """Flatpak's PID file can contain a sandbox PID. Check its live host scope
+    in this account's app.slice instead, including nested pressure-vessel groups."""
+    try:
+        for scope in apps.glob("app-flatpak-com.valvesoftware.Steam-*.scope"):
+            try:
+                if b"populated 1" in read(scope / "cgroup.events").splitlines():
+                    return True
+            except OSError:
+                continue  # This instance exited.
+    except OSError:
+        pass
+    return False
+
+
+@lru_cache(maxsize=4)
+def shader_cpus(cpus, topology=Path("/sys/devices/system/cpu"), *, gaming=False):
     """Leave roughly a fifth of the CPUs for other work. Prefer whole physical
     cores so busy compiler threads don't compete with the desktop on both siblings."""
     if len(cpus) < 3:
         return cpus
     free = max(1, (len(cpus) + 2) // 5)
+    if gaming:
+        # During play, keep about three fifths clear of compilation. Reserve
+        # whole SMT cores first, leaving single-thread cores for the compiler.
+        free = max(free, len(cpus) - max(2, (2 * len(cpus) + 2) // 5))
     cores = {}
     for cpu in sorted(cpus):
         try:
@@ -127,8 +163,11 @@ def shader_cpus(cpus, topology=Path("/sys/devices/system/cpu")):
         except OSError:
             group = str(cpu)
         cores.setdefault(group, set()).add(cpu)
-    reserved = set()
+    # Keep the original reservation even when the allowed affinity contains
+    # only one sibling of a core. Going into a game must never add a CPU.
+    reserved = set(cpus - shader_cpus(cpus, topology)) if gaming else set()
     for siblings in sorted(cores.values(), key=len, reverse=True):
+        siblings = siblings - reserved
         if len(reserved) + len(siblings) <= free:
             reserved.update(siblings)
         if len(reserved) == free:
@@ -178,6 +217,70 @@ class Shaders:
         self.processor, self.disk = processor, disk
         self.say = say or (lambda text: print(text, file=sys.stderr, flush=True))
         self.known = {}  # pid: (start, ids of its threads given background priority)
+        self.gaming = False
+        self.limited = {}  # (pid, tid): (thread start time, prior mask, temporary mask)
+        self.previous = set()
+        self.pending = []
+
+    def limit(self, pid, tid, *, new=False):
+        """Only narrow a compiler already using our normal background pool."""
+        try:
+            available = frozenset(os.sched_getaffinity(0))
+            normal = shader_cpus(available)
+            pool = shader_cpus(available, gaming=True)
+            if not pool < normal:
+                return
+            worker = process(tid, f"{self.proc}/{pid}/task")
+            if not worker:
+                return
+            current = os.sched_getaffinity(tid)
+            if current == normal:
+                os.sched_setaffinity(tid, pool)
+            elif new and current == pool:
+                # A new thread inherits from its process. A forked compiler
+                # inherits from its parent process, which may have another PID.
+                leader = pid if tid != pid else worker[1]
+                inherited = self.limited.get((leader, leader))
+                if not inherited or inherited[1:] != (normal, pool):
+                    return
+                seen = process(leader, self.proc)
+                if not seen or seen[2] != inherited[0] or not self.shader_tool(leader):
+                    return
+            else:
+                return  # Never take ownership of an existing custom mask.
+            self.limited[pid, tid] = (worker[2], normal, pool)
+        except OSError:
+            pass  # The worker ended, or its sandbox disallows affinity changes.
+
+    def restore_pool(self):
+        """A recycled thread ID or a new user mask must never be widened."""
+        for (pid, tid), (start, normal, pool) in self.limited.items():
+            worker = process(tid, f"{self.proc}/{pid}/task")
+            if not worker or worker[2] != start or not self.shader_tool(pid):
+                continue
+            try:
+                if os.sched_getaffinity(tid) == pool:
+                    os.sched_setaffinity(tid, normal & os.sched_getaffinity(0))
+            except OSError:
+                pass
+        self.limited.clear()
+
+    def set_gaming(self, active):
+        if self.gaming == active:
+            return
+        if not active and self.limited:
+            # Collect helpers forked between the last Steam poll and Alt+Tab.
+            self.look()
+        self.gaming = active
+        if not active:
+            self.reset_sweep()
+            self.restore_pool()
+            return
+        for pid, (start, threads) in self.known.items():
+            seen = process(pid, self.proc)
+            if seen and seen[2] == start and self.shader_tool(pid):
+                for tid in sorted(threads):
+                    self.limit(pid, tid)
 
     def shader_tool(self, pid):
         """Whether a process named like it is Steam's shader tool, and this account's."""
@@ -185,17 +288,37 @@ class Shaders:
             exe = os.readlink(f"{self.proc}/{pid}/exe")
         except OSError:
             return False  # gone, or not this account's
-        return os.path.basename(exe.removesuffix(" (deleted)")) == TOOL and owners(pid, self.proc) == {self.uid}
+        return exe.removesuffix(" (deleted)").endswith("/" + TOOL) and owners(pid, self.proc) == {self.uid}
 
-    def look(self):
-        """One look through /proc: each shader process new since the last one, and each thread new
-        in one already known, to background priority. Only a process's name is read, unless it's the tool's."""
-        try:
-            pids = sorted(int(name) for name in os.listdir(self.proc) if name.isdigit())  # parents first
-        except OSError:
-            return
+    def reset_sweep(self):
+        self.previous.clear()
+        self.pending.clear()
+
+    def look(self, pids=None, *, spread=False):
+        """Check new shader processes and threads. A partial look can't tell us
+        that a worker in another group has exited or lost its temporary mask."""
+        full = pids is None
+        if full:
+            try:
+                pids = {int(name) for name in os.listdir(self.proc) if name.isdigit()}
+            except OSError:
+                return
+            if spread:
+                # Check new processes, known compilers and any missed batch now.
+                # Recheck long-lived processes for exec() across the existing
+                # game timer ticks instead of doing hundreds of reads at once.
+                later = (pids & self.previous) - self.known.keys() - set(self.pending)
+                self.previous, pids = pids, pids - later
+                self.pending = sorted(later, reverse=True)
+                ticks = max(1, LOOK * 1000 // PLAY_LOOK_MS - 1)
+                self.batch = (len(later) + ticks - 1) // ticks
+        elif self.pending:
+            pids = set(pids).union(self.pending[-self.batch:])
+            del self.pending[-self.batch:]
         alive = set()
-        for pid in pids:
+        for pid in sorted(pids):  # parents first
+            if not self.shader_tool(pid):
+                continue
             seen = process(pid, self.proc)
             if seen is None:
                 continue  # gone
@@ -203,15 +326,20 @@ class Shaders:
             entry = self.known.get(pid)
             if entry is None or entry[0] != start:
                 self.known.pop(pid, None)  # Ended, and its number given to another.
-                if name not in (NAME, TOOL) or not self.shader_tool(pid):
+                if name not in (NAME, TOOL):
                     continue
                 entry = self.known[pid] = (start, set())
                 if parent not in self.known:  # One line for each run, not for each helper.
                     self.say(f"Steam's shader processing (process {pid}) runs at background priority")
             if self.lower(pid, entry[1]):
                 alive.add(pid)
+        if not full:
+            return
         for pid in set(self.known) - alive:
             del self.known[pid]
+        for pid, tid in list(self.limited):
+            if pid not in alive or tid not in self.known[pid][1]:
+                del self.limited[pid, tid]
 
     def lower(self, pid, done):
         """Lower each new thread's priority; False once the process is gone."""
@@ -223,6 +351,8 @@ class Shaders:
         for tid in sorted(threads - done):
             try:
                 self.processor(tid)
+                if self.gaming:
+                    self.limit(pid, tid, new=True)
                 self.disk(tid)
             except ProcessLookupError:
                 continue  # That thread just ended.
@@ -232,12 +362,14 @@ class Shaders:
         return True
 
 
-def turn(shaders, steam=steam_running):
+def turn(shaders, steam=steam_running, apps=None):
     """One look while Steam runs; the seconds until the next."""
-    if not steam():
+    if not steam() and (apps is None or not flatpak_steam(apps)):
+        shaders.reset_sweep()
+        shaders.restore_pool()
         shaders.known.clear()
         return REST
-    shaders.look()
+    shaders.look(spread=shaders.gaming)
     return LOOK
 
 
@@ -273,17 +405,248 @@ def desktop(name):
     return any(word in plain for word in DESKTOP)
 
 
+def boost_enabled(config=CONFIG):
+    """Monet's automatic policy may borrow Performance. A manual mode wins."""
+    if (config / "monet/game-boost-off").exists():
+        return False
+    settings = configparser.RawConfigParser(strict=False)
+    try:
+        with (config / "powerdevilrc").open(encoding="utf-8") as stream:
+            settings.read_file(stream)
+    except FileNotFoundError:
+        return True
+    except (OSError, UnicodeError, configparser.Error):
+        return False
+    return (settings.get("Monet", "PowerMode", fallback="automatic") == "automatic"
+            and settings.get("AC][Performance", "PowerProfile", fallback="balanced") == "balanced")
+
+
+class GamePower:
+    """Borrow a power profile only for an active game on external power.
+
+    The power service owns the original preference and releases the hold if
+    this client disappears. Never write ActiveProfile or PowerDevil settings.
+    """
+    def __init__(self, enabled=boost_enabled):
+        self.enabled = enabled
+        self.gaming = self.overridden = False
+        self.cool_until = 0
+        self.power = self.profiles = None
+        self.client = self.hold = None
+        self.on_hold_changed = None
+
+    def set_hold(self, hold):
+        if self.hold != hold:
+            self.hold = hold
+            if self.on_hold_changed:
+                self.on_hold_changed()
+
+    def connect(self):
+        from gi.repository import Gio
+
+        def proxy(name):
+            return Gio.DBusProxy.new_for_bus_sync(
+                Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None,
+                name, "/" + name.replace(".", "/"), name, None)
+
+        self.power = proxy("org.freedesktop.UPower")
+        for name in ("org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles"):
+            self.profiles = proxy(name)
+            if self.profiles.get_name_owner():
+                break
+        self.power.connect("g-properties-changed", self.power_changed)
+        self.power.connect("notify::g-name-owner", lambda *_: self.update(self.gaming))
+        self.profiles.connect("g-signal", self.profile_signal)
+        self.profiles.connect("g-properties-changed", self.restrictions_changed)
+        self.profiles.connect("notify::g-name-owner", self.owner_changed)
+
+    def power_changed(self, proxy, changed, invalidated):
+        if "OnBattery" in changed.unpack() or "OnBattery" in invalidated:
+            self.update(self.gaming)
+
+    def restrictions_changed(self, proxy, changed, invalidated):
+        names = {"PerformanceDegraded", "PerformanceInhibited"}
+        if self.gaming and (names.intersection(changed.unpack()) or names.intersection(invalidated)):
+            self.update(True)
+
+    def owner_changed(self, *_):
+        # A cookie belongs only to the daemon that issued it.
+        self.disconnect()
+        self.update(self.gaming)
+
+    def profile_signal(self, proxy, sender, name, args):
+        if name == "ProfileReleased" and self.hold and self.hold == (sender, args.unpack()[0]):
+            self.disconnect()
+            self.overridden = True  # Respect a manual switch for this game.
+
+    @staticmethod
+    def open_client():
+        # A separate bus identity lets us withdraw even if the power service
+        # is still applying the profile and hasn't replied with a cookie.
+        from gi.repository import Gio
+        return Gio.DBusConnection.new_for_address_sync(
+            Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, None),
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None, None)
+
+    def disconnect(self):
+        if self.client:
+            self.client.close()
+        self.client = None
+        self.set_hold(None)
+
+    def request(self, owner, method, args, callback):
+        from gi.repository import Gio
+        self.client.call(owner, self.profiles.get_object_path(), self.profiles.get_interface_name(),
+                         method, args, None, Gio.DBusCallFlags.NONE, 20000, None, callback, owner)
+
+    def acquired(self, client, result, owner):
+        from gi.repository import GLib
+        if self.client is not client:
+            return
+        try:
+            self.set_hold((owner, client.call_finish(result).unpack()[0]))
+        except GLib.Error as error:
+            self.disconnect()
+            self.overridden = True
+            say(f"Game power profile unavailable: {error.message}")
+
+    @staticmethod
+    def released(client, result, owner):
+        from gi.repository import GLib
+        try:
+            client.call_finish(result)
+        except GLib.Error:
+            pass  # The bus disconnect also releases any remaining hold.
+        client.close()
+
+    @staticmethod
+    def value(proxy, name):
+        value = proxy.get_cached_property(name)
+        return value.unpack() if value is not None else None
+
+    def update(self, gaming):
+        if not gaming:
+            self.overridden = False
+        self.gaming = gaming
+        if not gaming and not self.client:
+            return
+        from gi.repository import GLib
+        try:
+            requested = gaming and not self.overridden and self.enabled()
+            if requested and self.profiles is None:
+                self.connect()
+            if requested:
+                # Check even while holding Performance. A warning can arrive
+                # mid-match or before a pending request returns its cookie.
+                now = time.monotonic()
+                if self.value(self.profiles, "PerformanceDegraded") or self.value(self.profiles, "PerformanceInhibited"):
+                    self.cool_until = now + COOL_DOWN
+                requested = now >= self.cool_until
+            on_ac = (requested and self.power.get_name_owner()
+                     and self.value(self.power, "OnBattery") is False)
+            if not on_ac:
+                if self.hold:
+                    owner, cookie = self.hold
+                    self.request(owner, "ReleaseProfile", GLib.Variant("(u)", (cookie,)), self.released)
+                    self.client = None
+                    self.set_hold(None)
+                else:
+                    self.disconnect()
+                return
+            profiles = self.profiles
+            owner = profiles.get_name_owner()
+            if self.client or not owner or self.value(profiles, "ActiveProfile") != "balanced":
+                return
+            if not any(p.get("Profile") == "performance" for p in self.value(profiles, "Profiles") or []):
+                return
+            args = GLib.Variant("(sss)", ("performance", "Playing a game", "org.monet.Games"))
+            self.client = self.open_client()
+            self.request(owner, "HoldProfile", args, self.acquired)
+        except GLib.Error as error:
+            self.disconnect()
+            self.overridden = True
+            say(f"Game power profile unavailable: {error.message}")
+
+
+def budget_app(name):
+    """Only desktop apps. Keep launchers, voice chat and capture out of the budget."""
+    if not unit_name(name) or not name.startswith("app-") or name.endswith("@autostart.service") or desktop(name):
+        return False
+    return not any(word in name.lower() for word in (
+        "steam", "lutris", "heroic", "gamescope", "discord", "teamspeak", "mumble", "obsproject", "obs-studio",
+        "gpu-screen-recorder", "zoom", "teams-for-linux"))
+
+
+class GameAudio:
+    """Avoid launching two pactl queries every ten seconds in an unchanged match."""
+
+    def __init__(self):
+        from PySide6.QtCore import QProcess
+        self.watch = QProcess()
+        self.watch.setProgram("pactl")
+        self.watch.setArguments(["-f", "json", "subscribe"])
+        self.watch.setStandardErrorFile(QProcess.nullDevice())
+        self.watch.readyReadStandardOutput.connect(self.events)
+        self.watch.stateChanged.connect(self.reset)
+        self.reset()
+
+    def reset(self, *_):
+        self.ready = False
+        self.cached = None
+
+    def stop(self):
+        self.reset()
+        if self.watch.state() != self.watch.ProcessState.NotRunning:
+            self.watch.kill()
+
+    def events(self):
+        while self.watch.canReadLine():
+            try:
+                kind = json.loads(bytes(self.watch.readLine()))["on"]
+            except (ValueError, KeyError, TypeError):
+                self.reset()
+                continue
+            # Even our own list calls generate client events. They confirm
+            # subscription but don't change who is playing or recording.
+            self.ready = True
+            if kind in ("sink-input", "source-output", "server"):
+                self.cached = None
+
+    def current(self, query):
+        # Wait until focus settles. A dead listener (e.g. after a sound
+        # server restart) can reconnect at the next ordinary app check.
+        if self.watch.state() == self.watch.ProcessState.NotRunning:
+            self.watch.start()
+        if not self.ready or self.watch.state() != self.watch.ProcessState.Running:
+            return query()
+        now = time.monotonic()
+        if self.cached is None or now >= self.expires:
+            self.cached = query(require_complete=True)
+            self.expires = now + 60  # Bound stale state if an event is lost.
+        return self.cached
+
+
 class GamesFirst:
     """While a game's window is in front, the other apps' shares of the processors and the disk,
     lowered; and put back as they were."""
 
-    def __init__(self, rest, apps=None, proc=Path("/proc"), run=systemctl, playing=None, saved=SAVED, say=say):
+    def __init__(self, rest, apps=None, proc=Path("/proc"), run=systemctl, playing=None, saved=SAVED, say=say, audio=None):
         self.rest, self.proc, self.run, self.saved, self.say = rest, Path(proc), run, Path(saved), say
         self.apps = Path(apps) if apps is not None else rest.apps_slice()
         self.playing = playing or rest.sounding
+        self.audio = audio
         self.front = []      # the processes whose windows are in front
+        self.game_units = set()
         self.since = None    # when a game came to the front
+        self.gaming = False  # a game stayed in front past the Alt+Tab delay
+        self.boost = False   # on returning to that game, request power immediately
+        self.last_games = set()
         self.lowered = {}    # unit: {weight: as it was}; {} when it was as low already
+        self.samples = {}    # unit: (time, usage_usec, cgroup inode)
+        self.limits = {}     # unit: [cgroup inode, CPU equivalents]
+        self.throttle_time = None
+        self.hot_until = 0
         self.kept = None
 
     def report(self, text, now):
@@ -297,54 +660,82 @@ class GamesFirst:
         self.front = [pid for pid in pids if type(pid) is int and pid > 0]
         return self.step(now)
 
-    def units(self):
-        """Each unit of this account's apps, Monet's too: {name: folder}."""
-        found = {}
-        try:
-            for folder in self.apps.iterdir():
-                if folder.name.endswith((".scope", ".service")) and folder.is_dir():
-                    found[folder.name] = folder
-        except OSError:
-            pass
-        return found
-
     def in_front(self):
         """The units whose windows are in front."""
         return {self.rest.unit_of(pid, self.proc) for pid in self.front} - {""}
 
     def games(self):
-        """The units with a game in them whose window is in front."""
-        found = self.units()
-        return {name for name in self.in_front()
-                if name in found and self.rest.game_running(self.rest.pids_of(found[name]), self.proc)}
+        """Map each foreground game unit to the PID of its game window."""
+        games = {}
+        for pid in self.front:
+            name = self.rest.unit_of(pid, self.proc)
+            if not unit_name(name) or name in games:
+                continue
+            pids = self.rest.pids_of(self.apps / name)
+            if pid not in pids:
+                continue
+            # A minimized game often shares its unit with Steam's library.
+            # Test the actual window first. Fall back to the unit for Wine
+            # windows without launcher markers, but never for the launcher.
+            try:
+                window = (self.proc / str(pid) / "comm").read_text().strip().lower()
+            except OSError:
+                continue
+            if window in ("steam", "steamwebhelper", "lutris", "heroic", "bottles", NAME, TOOL):
+                continue
+            if (self.rest.game(pid, self.proc, for_play=True)
+                    or any(self.rest.game(other, self.proc, for_play=True) for other in pids - {pid})):
+                games[name] = pid
+        return games
 
     def step(self, now):
         """Lowers or puts back, as what's in front says. Returns the seconds until the next step,
         or None to wait for KWin's next word."""
         games = self.games()
+        self.game_units = set(games)
         if not games:
             self.since = None
             self.restore()
             return None
         if self.since is None:
             self.since = now
+        # A quick trip through the window switcher shouldn't change the power
+        # profile for a new game. Returning to a known match can skip the wait
+        # without touching the other apps' weights yet. Steam reuses its unit.
+        identities = {(pid, info[2]) for pid in games.values() if (info := process(pid, self.proc))}
         if now - self.since < SETTLE:
+            self.boost = bool(identities & self.last_games)
             return SETTLE - (now - self.since)
-        self.lower(games)
+        self.last_games = identities
+        self.boost = self.gaming = True
+        self.lower(self.game_units)
         return RECHECK
+
+    def shader_groups(self):
+        """Steam can run a game in a separate scope from its compiler."""
+        names = self.game_units.copy()
+        for name in self.rest.units(self.apps):
+            plain = name.lower().replace("\\x2d", "-")
+            if plain.startswith(("app-steam-", "app-steam@", "app-bazzite-steam-",
+                                 "app-flatpak-com.valvesoftware.steam-")):
+                names.add(name)
+        return [self.apps / name for name in names]
 
     def lower(self, games):
         found = self.rest.units(self.apps)  # Monet's own services left out
-        playing, front = self.playing(), games | self.in_front()
+        playing = self.audio.current(self.playing) if self.audio else self.playing()
+        front = games | self.in_front()
         wanted = set()
         for name, folder in found.items():
+            if playing is None or name in front or desktop(name) or not unit_name(name):
+                continue
             pids = self.rest.pids_of(folder)
-            if name in front or not pids or desktop(name) or not unit_name(name):
-                continue  # The game's, one you're using beside it, or the desktop's own.
-            if self.rest.heard(name, pids, playing):
+            if not pids or self.rest.heard(name, pids, playing):
                 continue  # A call, music: never cut up.
             wanted.add(name)
         for name in sorted(set(self.lowered) - wanted):
+            self.samples.pop(name, None)
+            self.release_limit(name)
             if name in found:
                 self.put_back(name)  # Playing sound now, or the game's.
             else:
@@ -366,6 +757,114 @@ class GamesFirst:
                      + ", ".join(sorted(games)))
         self.keep()
 
+    def change_limit(self, name, inode, cpus, *, restore=False):
+        """Only change the same live cgroup, and only if its limit still matches.
+        No unit overrides are written. A later custom setting always wins."""
+        limit = f"{cpus * PERIOD_US} {PERIOD_US}".encode()
+        expected, target = (limit, UNLIMITED) if restore else (UNLIMITED, limit)
+        folder = self.apps / name
+        try:
+            with (folder / "cpu.max").open("r+b", buffering=0) as control:
+                if folder.stat().st_ino != inode or control.read(80).strip() != expected:
+                    return False
+                control.seek(0)
+                control.write(target + b"\n")
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return None  # A failed restore can be retried from the recovery record.
+        return True
+
+    def release_limit(self, name):
+        if name in self.limits and self.change_limit(name, *self.limits[name], restore=True) is not None:
+            del self.limits[name]
+
+    def clear_limits(self):
+        self.samples.clear()
+        self.throttle_time = None
+        self.hot_until = 0
+        if self.limits:
+            for name in list(self.limits):
+                self.release_limit(name)
+            self.keep()
+
+    def background_allowance(self, cpus, now):
+        """A new package throttle during play leaves less CPU for busy apps.
+
+        This counter is cumulative and repeated on each sibling. Sample it
+        once on the existing budget timer. Old events, counter resets and
+        machines without the counter must not start a cooling period.
+        """
+        normal = max(2, cpus // 5)
+        if normal <= 2:
+            return normal
+        previous = self.throttle_time
+        self.throttle_time = self.rest.read_number(THROTTLE_TIME)
+        if previous is not None and self.throttle_time is not None and self.throttle_time > previous:
+            self.hot_until = now + COOL_DOWN
+        return max(2, normal // 2) if now < self.hot_until else normal
+
+    def sample(self, now):
+        """A lightweight check of apps already behind the game. A short spike or
+        a quiet app shouldn't trigger a change or an extra audio query."""
+        cpus = len(os.sched_getaffinity(0))
+        if not self.gaming or cpus < 8:
+            self.clear_limits()
+            return
+        allowance = self.background_allowance(cpus, now)
+        previous, self.samples = self.samples, {}
+        busy = {}
+        for name, old in self.lowered.items():
+            if old.get("CPUWeight") not in ("", "100") or not budget_app(name):
+                continue
+            folder = self.apps / name
+            try:
+                inode = folder.stat().st_ino
+            except OSError:
+                continue
+            usage = self.rest.read_number(folder / "cpu.stat", "usage_usec")
+            if usage is None:
+                continue
+            self.samples[name] = (now, usage, inode)
+            start, before, original = previous.get(name, self.samples[name])
+            if original != inode or now <= start:
+                continue
+            load = (usage - before) / ((now - start) * 1e6)
+            # Hysteresis: sustained activity at the cap is still busy.
+            threshold = self.limits[name][1] * 0.75 if name in self.limits else cpus / 4
+            if load > threshold:
+                busy[name] = inode
+        playing = None
+        for name, (inode, prior) in list(self.limits.items()):
+            if busy.get(name) != inode:
+                self.release_limit(name)
+            elif prior != allowance:
+                # Keep the old budget in force during the slower audio check.
+                # Reuse normal admission and crash recovery for its replacement.
+                if playing is None:
+                    playing = self.playing()
+                self.release_limit(name)
+        for name in busy.keys() - self.limits.keys():
+            folder = self.apps / name
+            try:
+                if (folder / "cpu.max").read_bytes().strip() != UNLIMITED:
+                    continue
+            except OSError:
+                continue
+            pids = self.rest.pids_of(folder)
+            if not pids or self.rest.game_running(pids, self.proc):
+                continue
+            if playing is None:
+                playing = self.playing()
+            if self.rest.heard(name, pids, playing):
+                continue
+            # Save before applying. If the service dies between these steps
+            # recovery still checks the inode and exact kernel setting.
+            self.limits[name] = [busy[name], allowance]
+            if not self.keep() or not self.change_limit(name, busy[name], allowance):
+                del self.limits[name]
+        self.keep()
+
     def weights(self, names):
         """{unit: {weight: value}}, as systemd has them now (one systemctl for all)."""
         out = self.run("show", "--property=Id," + ",".join(WEIGHTS), "--", *names) or ""
@@ -383,6 +882,10 @@ class GamesFirst:
 
     def restore(self):
         """Every app as it was."""
+        if self.audio:
+            self.audio.stop()
+        self.boost = self.gaming = False
+        self.clear_limits()
         if self.lowered:
             for name in sorted(self.lowered):
                 self.put_back(name)
@@ -391,9 +894,12 @@ class GamesFirst:
 
     def keep(self):
         """What's lowered, noted in the runtime folder, so a crash can still put it back."""
-        text = json.dumps(self.lowered, sort_keys=True) if self.lowered else ""
+        state = dict(self.lowered)
+        if self.limits:
+            state["cpu.max"] = self.limits
+        text = json.dumps(state, sort_keys=True) if state else ""
         if text == self.kept:
-            return
+            return True
         try:
             if not text:
                 self.saved.unlink(missing_ok=True)
@@ -405,7 +911,8 @@ class GamesFirst:
                 os.replace(name, self.saved)
             self.kept = text
         except OSError:
-            pass
+            return False
+        return True
 
     def recover(self):
         """What an earlier run left lowered (it crashed, say), put back."""
@@ -416,6 +923,11 @@ class GamesFirst:
         except ValueError:
             left = None
         if isinstance(left, dict):
+            limits = left.pop("cpu.max", None)
+            if isinstance(limits, dict):
+                self.limits = {name: pair for name, pair in limits.items()
+                               if budget_app(name) and isinstance(pair, list) and len(pair) == 2
+                               and all(type(n) is int and n > 0 for n in pair) and pair[1] >= 2}
             self.lowered = {name: {key: weight(before.get(key)) for key in WEIGHTS if key in before}
                             for name, before in left.items() if unit_name(name) and isinstance(before, dict)}
         self.kept = "?"
@@ -431,7 +943,7 @@ def load(name):
     return module
 
 
-def serve(shaders, first, bus=None, keys=None):
+def serve(shaders, first, bus=None, keys=None, power=None):
     """Looks after Steam's shaders, and listens for KWin's word on the session bus; None when one
     is listening already. Returns what must stay alive while the event loop runs."""
     from PySide6.QtCore import ClassInfo, QObject, QTimer, Slot
@@ -441,12 +953,62 @@ def serve(shaders, first, bus=None, keys=None):
     for timer in (looks, steps):
         timer.setSingleShot(True)
 
+    workers = QTimer()
+    workers.setInterval(PLAY_LOOK_MS)
+    groups = []
+    budget = QTimer()
+    budget.setInterval(SAMPLE * 1000)
+    budget.timeout.connect(lambda: first.sample(time.monotonic()))
+
+    def sync_budget():
+        if first.gaming and power.hold:
+            if not budget.isActive():
+                first.sample(time.monotonic())
+                budget.start()
+        elif budget.isActive():
+            budget.stop()
+            first.clear_limits()
+
+    if power is not None:
+        power.on_hold_changed = sync_budget
+
+    def check_groups():
+        # Include nested Steam runtimes. Only the complete look prunes workers
+        # outside these groups, including compilers moved by the launcher.
+        pids = set()
+        for group in groups:
+            pids.update(first.rest.pids_of(group))
+        shaders.look(pids)
+
+    def check_steam():
+        delay = turn(shaders, apps=first.apps)
+        if shaders.gaming and delay == LOOK:
+            groups[:] = first.shader_groups()
+            if not workers.isActive():
+                workers.start()
+        else:
+            workers.stop()
+        looks.start(int(delay * 1000))
+
     def schedule(delay):
+        # A first frame can arrive before Steam's next poll and before the
+        # Alt+Tab delay. Reserve the game cores immediately and bring the
+        # existing timer forward once to catch newly started workers.
+        playing = first.since is not None
+        if playing and not shaders.gaming:
+            looks.start(0)
+        if not playing:
+            workers.stop()
+        shaders.set_gaming(playing)
+        if power is not None:
+            power.update(first.boost)
+            sync_budget()
         if delay is None:
             steps.stop()
         else:
             steps.start(max(0, int(delay * 1000)))
-    looks.timeout.connect(lambda: looks.start(int(turn(shaders) * 1000)))
+    workers.timeout.connect(check_groups)
+    looks.timeout.connect(check_steam)
     steps.timeout.connect(lambda: schedule(first.step(time.monotonic())))
 
     # The top row follows only the focused process, not the full-screen games
@@ -463,6 +1025,11 @@ def serve(shaders, first, bus=None, keys=None):
 
     @ClassInfo(**{"D-Bus Interface": NAME_ON_BUS})
     class Service(QObject):
+        @Slot()
+        def RefreshPower(self):
+            if power is not None:
+                power.update(first.boost)
+
         @Slot(str)
         def Front(self, text):
             schedule(first.report(text, time.monotonic()))
@@ -480,16 +1047,18 @@ def serve(shaders, first, bus=None, keys=None):
         bus.unregisterService(NAME_ON_BUS)
         return None
     looks.start(0)
-    return {"looks": looks, "steps": steps, "keys": key_timer, "service": service}
+    return {"looks": looks, "workers": workers, "steps": steps, "budget": budget, "keys": key_timer, "service": service}
 
 
 def main():
     from PySide6.QtCore import QCoreApplication, QSocketNotifier
     app = QCoreApplication(sys.argv[:1])
-    shaders, first = Shaders(), GamesFirst(load("monet-rest"))
+    shaders, first = Shaders(), GamesFirst(load("monet-rest"), audio=GameAudio())
     game_keys = load("monet-game-keys")
-    keys = game_keys.Focus(first.rest.game, lambda pid: process(pid)) if game_keys.supported() else None
-    alive = serve(shaders, first, keys=keys)
+    keys = game_keys.Focus(lambda pid: first.rest.game(pid, for_play=True),
+                           lambda pid: process(pid)) if game_keys.supported() else None
+    power = GamePower()
+    alive = serve(shaders, first, keys=keys, power=power)
     if alive is None:
         return 0  # Already running in this sign-in.
     first.recover()
@@ -505,6 +1074,8 @@ def main():
     try:
         return app.exec()
     finally:
+        power.update(False)
+        shaders.restore_pool()
         if keys is not None:
             keys.close()
         first.restore()

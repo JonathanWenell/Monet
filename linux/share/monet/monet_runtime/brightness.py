@@ -60,6 +60,7 @@ class Memory:
 
 def main():
     import gi
+    from .panel_wake import observe
     gi.require_version('Gio', '2.0')
     from gi.repository import Gio, GLib
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -154,6 +155,7 @@ def main():
     root.connect('g-properties-changed', refresh)
     root.connect('g-signal', changed)
     refresh()
+    panel = observe(Gio, GLib)
 
     def quit_later():
         loop.quit()
@@ -163,5 +165,7 @@ def main():
     try:
         loop.run()
     finally:
+        if panel:
+            panel.stop()
         flush()
     return 0

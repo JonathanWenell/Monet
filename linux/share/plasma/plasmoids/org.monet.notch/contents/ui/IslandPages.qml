@@ -74,8 +74,8 @@ Item {
         const previousHeight = previous?.height ?? 0
         direction = reversing ? -direction : navigationDirection || (previous && slot.index < previous.index ? -1 : 1)
         const external = externalPages.includes(slot.modelData) || externalPages.includes(previous?.modelData)
-        outgoing = !external && duration > 1 && previous?.visible ? previous : null
         outgoingHeight = previousHeight
+        outgoing = !external && duration > 1 && previous?.visible ? previous : null
         current = slot
         // Swapping the two slots flips the target on the same moving coordinate.
         if (outgoing) endpoint = 1 - endpoint

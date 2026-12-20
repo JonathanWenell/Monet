@@ -273,6 +273,78 @@ def prepare_healthcheck(root, libexec="/usr/libexec", local=False):
     target.write_text(content)
 
 
+def tuned_inventory(source):
+    """Keep one udev filter per subsystem for the lifetime of TuneD's monitor.
+
+    TuneD 2.29 drops subscriptions on a profile switch but reuses the same
+    monitor and all its filters. Adding them again can eventually kill the
+    worker applying the next profile (pyudev issue 548). Keep the callbacks
+    per subscription and leave unfamiliar or fixed implementations alone.
+    """
+    monitor = 'self._udev_monitor = udev_monitor_cls.from_netlink(self._udev_context)'
+    subscribe = ('\t\t\tself._subscriptions[subsystem] = [callback_data, ]\n'
+                 '\t\t\tself._udev_monitor.filter_by(subsystem)')
+    if (source.count(monitor) != 1 or source.count('self._udev_monitor =') != 1
+            or source.count(subscribe) != 1 or 'remove_filter(' in source
+            or 'self._monet_filters' in source):
+        return source
+    return source.replace(monitor, monitor + '\n\t\tself._monet_filters = set()').replace(
+        subscribe, '\t\t\tif subsystem not in self._monet_filters:\n'
+                   '\t\t\t\tself._udev_monitor.filter_by(subsystem)\n'
+                   '\t\t\t\tself._monet_filters.add(subsystem)\n'
+                   '\t\t\tself._subscriptions[subsystem] = [callback_data, ]')
+
+
+def tuned_profile_holds(source):
+    """Keep a temporary profile temporary when ACPI echoes TuneD's write.
+
+    The platform monitor can receive a modify event while switch_profile is
+    still applying a hold. The active profile may still be the old one.
+    Compare against the requested hold, including power-saver precedence.
+    Explicit D-Bus profile changes and different firmware requests still win.
+    """
+    change = ('        new_profile = PLATFORM_PROFILE_MAPPING[platform_profile]\n'
+              '        self._profile_holds.clear()\n'
+              '        self.switch_profile(new_profile)\n'
+              '        self._base_profile = new_profile\n'
+              '        self._save_base_profile(new_profile)')
+    markers = ('def check_platform_profile(self):', 'def _effective_hold_profile(self):',
+               'self._holds = {}', 'self._profile_holds = ProfileHoldManager(self)', change)
+    if any(source.count(marker) != 1 for marker in markers):
+        return source
+    return source.replace(change, change.replace(
+        '        self._profile_holds.clear()',
+        '        # An ACPI echo of a temporary hold must not become the saved profile.\n'
+        '        holds = self._profile_holds\n'
+        '        if holds._holds and new_profile == holds._effective_hold_profile():\n'
+        '            return\n'
+        '        self._profile_holds.clear()'))
+
+
+def prepare_tuned(root):
+    for folder in root.glob('usr/lib*/python3.*/site-packages/tuned'):
+        for module, transform in (('hardware/inventory.py', tuned_inventory),
+                                  ('ppd/controller.py', tuned_profile_holds)):
+            patch_tuned_module(folder / module, transform)
+
+
+def patch_tuned_module(path, transform):
+    if path.is_symlink() or not path.is_file():
+        return
+    before = path.read_text()
+    after = transform(before)
+    if before == after:
+        return
+    directory = path.parent / '__pycache__'
+    if directory.is_symlink():
+        raise ValueError('Refusing a symlinked TuneD bytecode directory')
+    compile(after, str(path), 'exec')
+    path.write_text(after)
+    # Remove stale bytecode, including any unchecked hash caches.
+    for cache in directory.glob(f'{path.stem}.*.pyc'):
+        cache.unlink()
+
+
 def prepare(root):
     root = Path(root)
     # The NFS client gives its backing devices anonymous major:minor names.
@@ -288,6 +360,7 @@ def prepare(root):
     prepare_crypto_policy(root)
     prepare_wifi(root)
     prepare_hardware(root)
+    prepare_tuned(root)
     prepare_healthcheck(root)
     config = root / 'usr/lib/dracut/dracut.conf.d/99-nvidia.conf'
     if config.is_symlink():

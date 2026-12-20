@@ -11,8 +11,11 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
+import shutil
 import sqlite3
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -444,6 +447,296 @@ class TheWholeLibrary(Fixture):
         game = found[stand_alone]
         self.assertEqual((game["here"], game["plays"], game["state"]), (stand_alone, "monet", "ready"))
         self.assertEqual((game["last"], game["minutes"]), (12345, 6))
+
+
+class SteamGraphics(Fixture):
+    def test_game_installed_after_steam_started_inherits_gpu_without_live_profile_edits(self):
+        q = self.q
+        prepare = q.prepare_steam_games
+        login_users(self.steam, (ANNA, "Anna", True, 20))
+        config = self.profile('"620" { "LaunchOptions" "my-settings" }')
+        original = config.read_bytes()
+        cards = [{"Default": {"data": True}, "Discrete": {"data": False}},
+                 {"Default": {"data": False}, "Discrete": {"data": True},
+                  "Environment": {"data": ["DRI_PRIME", "pci-0000_03_00_0"]}}]
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}, clear=True), \
+                mock.patch.object(q, "GAME_BOOST_OFF", self.tmp / "boost-off"), \
+                mock.patch.object(q, "STEAM_BATTERY_GPU_OFF", self.tmp / "battery-off"), \
+                mock.patch.object(q, "game_cards", return_value=cards), \
+                mock.patch.object(q, "power_mode", return_value=("balanced", ["balanced", "performance"])), \
+                mock.patch.object(q, "power_policy", return_value={"mode": "automatic"}), \
+                mock.patch.object(q, "busjson", return_value=True) as battery, \
+                mock.patch.object(q, "steam_closed_for_setup", return_value=True) as closed, \
+                mock.patch.object(q, "prepare_steam_games", wraps=lambda: prepare(self.steam)):
+            _, client = q.steam_command(["/usr/bin/steam"])
+            closed.return_value = False
+            manifest(self.steam, "730", "Counter-Strike 2")
+            battery.return_value = False
+            # First Play from the library inherits the existing client. No
+            # per-game helper or second call to steam_command is involved.
+            request = [sys.executable, "-c", "import os; print(os.environ['DRI_PRIME'])"]
+            self.assertEqual(subprocess.check_output(request, text=True, env=client).strip(), "pci-0000_03_00_0")
+            self.assertFalse(prepare(self.steam))
+            self.assertEqual(config.read_bytes(), original)
+            self.assertEqual(list(config.parent.iterdir()), [config])
+            closed.return_value = True
+            self.assertTrue(prepare(self.steam))
+            self.assertEqual(config.read_text().count("MONET_STEAM_GAME"), 1)
+            self.assertIn('"LaunchOptions" "my-settings"', config.read_text())
+
+    def profile(self, games, user=ANNA):
+        config = self.steam / "userdata" / str(int(user) - 76561197960265728) / "config/localconfig.vdf"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "Apps" { '
+                          + games + ' } } } } "Unrelated" "unchanged" }')
+        return config
+
+    def test_closed_client_setup_is_private_preserves_options_and_remembers_removal(self):
+        login_users(self.steam, (ANNA, "Anna", True, 20), (BEN, "Ben", False, 10))
+        custom = '"620" { "LaunchOptions" "mangohud %command% -foo" }'
+        config = self.profile('"730" { "LastPlayed" "12" } ' + custom + ' "10" { "launchoptions" "" }')
+        other = self.profile('"730" {}', BEN)
+        previous, other_previous = config.read_bytes(), other.read_bytes()
+        for app in ("730", "620", "10", "20"):
+            manifest(self.steam, app, "Game " + app)
+        manifest(self.steam, "100", "Not installed", flags="2")
+        manifest(self.steam, "200", "Steam Linux Runtime")
+        with mock.patch.object(self.q, "steam_closed_for_setup", return_value=True):
+            self.assertTrue(self.q.prepare_steam_games(self.steam))
+            changed = config.read_text()
+            self.assertEqual(changed.count(self.q.vdf_quote(self.q.STEAM_GAME_OPTION)), 3)
+            for value in (custom, '"LastPlayed" "12"', '"Unrelated" "unchanged"', '"20"'):
+                self.assertIn(value, changed)
+            for ignored in ('"100"', '"200"'):
+                self.assertNotIn(ignored, changed)
+            self.assertEqual(other.read_bytes(), other_previous)
+            before = config.with_name("localconfig.vdf.before-monet-graphics")
+            self.assertEqual(before.read_bytes(), previous)
+            self.assertEqual(stat.S_IMODE(before.stat().st_mode), 0o600)
+            self.assertFalse(self.q.prepare_steam_games(self.steam))
+            config.write_bytes(previous)  # The player removed the generated options.
+            manifest(self.steam, "30", "A later install")
+            self.assertTrue(self.q.prepare_steam_games(self.steam))
+            self.assertEqual(config.read_text().count("MONET_STEAM_GAME"), 1)
+            self.assertIn('"30"', config.read_text())
+            self.assertEqual(before.read_bytes(), previous)
+
+    def test_never_write_a_running_ambiguous_or_replaced_profile(self):
+        q = self.q
+        login_users(self.steam, (ANNA, "Anna", True, 20))
+        manifest(self.steam, "730", "Counter-Strike 2")
+        path = self.profile('"730" {}')
+        original = path.read_text()
+        for invalid in (original[:-1], original + " unfinished", original.replace('"730" {}', '"730" {} "730" {}'),
+                        original.replace('"730" {}', '"730" {"LaunchOptions" "" "launchoptions" "mine"}')):
+            self.assertIsNone(q.steam_game_defaults(invalid, {"730"}))
+        with mock.patch.object(q, "steam_closed_for_setup", return_value=False):
+            self.assertFalse(q.prepare_steam_games(self.steam))
+        with mock.patch.object(q, "steam_closed_for_setup", side_effect=[True, False]):
+            self.assertFalse(q.prepare_steam_games(self.steam))
+        self.assertEqual(path.read_text(), original)
+        def race(text, ids):
+            path.write_text("Steam wrote a new version")
+            return "our version"
+        with mock.patch.object(q, "steam_closed_for_setup", return_value=True), mock.patch.object(q, "steam_game_defaults", race):
+            self.assertFalse(q.prepare_steam_games(self.steam))
+        self.assertEqual(path.read_text(), "Steam wrote a new version")
+        self.assertEqual(list(path.parent.iterdir()), [path])
+        target = self.tmp / "original"
+        target.write_text(original)
+        path.unlink()
+        path.symlink_to(target)
+        with mock.patch.object(q, "steam_closed_for_setup", return_value=True):
+            self.assertFalse(q.prepare_steam_games(self.steam))
+        self.assertEqual(target.read_text(), original)
+
+    def test_unknown_client_state_and_failed_publication_leave_the_profile_retryable(self):
+        q = self.q
+        login_users(self.steam, (ANNA, "Anna", True, 20))
+        manifest(self.steam, "730", "Counter-Strike 2")
+        config = self.profile('"730" {}')
+        original = config.read_bytes()
+        with mock.patch.object(q.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertFalse(q.prepare_steam_games(self.steam))
+        with mock.patch.object(q.subprocess, "run") as query:
+            query.return_value.returncode = 2
+            self.assertFalse(q.prepare_steam_games(self.steam))
+            query.return_value.returncode = 1
+            with mock.patch.object(q.os, "replace", side_effect=OSError("disk full")):
+                self.assertFalse(q.prepare_steam_games(self.steam))
+            self.assertEqual(config.read_bytes(), original)
+            self.assertEqual(list(config.parent.iterdir()), [config])
+            self.assertTrue(q.prepare_steam_games(self.steam))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Steam's Linux launch options")
+    def test_one_client_environment_rechecks_power_each_play_and_preserves_arguments(self):
+        q = self.q
+        base = self.tmp / "helper folder"
+        base.mkdir()
+        game = base / "monet-steam-game"
+        shutil.copy2(q.STEAM_GAME_HELPER, game)
+        (base / "monet-quick").write_text(
+            "import os\nfrom pathlib import Path\nGPU_HINTS = {'DRI_PRIME'}\n"
+            "def game_graphics():\n"
+            "    if 'DRI_PRIME' in os.environ: return {'DRI_PRIME': os.environ['DRI_PRIME']}\n"
+            "    return {'DRI_PRIME': '1'} if Path(os.environ['POWER']).exists() else {}\n")
+        power = self.tmp / "plugged"
+        env = {"PATH": "/usr/bin:/bin", "POWER": str(power), "SteamAppId": "730"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(q, "STEAM_GAME_HELPER", game), \
+                mock.patch.object(q, "game_graphics", return_value={}), \
+                mock.patch.object(q, "discrete_graphics", return_value={"DRI_PRIME": "1"}), \
+                mock.patch.object(q, "game_cards"), mock.patch.object(q, "GAME_BOOST_OFF", self.tmp / "off"), \
+                mock.patch.object(q, "prepare_steam_games") as setup:
+            _, client = q.steam_command(["/usr/bin/steam"])
+            setup.assert_called_once_with()
+        def play(environment):
+            script = q.STEAM_GAME_OPTION.replace("%command%", '"$@"')
+            command = ["/bin/sh", "-c", script, "steam", sys.executable, "-c",
+                       "import os,sys,json;print(json.dumps([os.getenv('DRI_PRIME'),os.getenv('SteamAppId'),sys.argv[1:]]))",
+                       "one two", "$HOME", "--", "a; b"]
+            return json.loads(subprocess.check_output(command, env=environment, timeout=5))
+        self.assertEqual(play(client), [None, "730", ["one two", "$HOME", "--", "a; b"]])
+        power.touch()
+        self.assertEqual(play(client)[0], "1")
+        self.assertEqual(play(dict(client, DRI_PRIME="0"))[0], "0")
+        self.assertNotIn("DRI_PRIME", client)
+        power.unlink()
+        self.assertIsNone(play(client)[0])
+        self.assertIsNone(play(dict(client, DRI_PRIME="1", MONET_STEAM_AUTO_GPU='{"DRI_PRIME":"1"}'))[0])
+        self.assertIsNone(play(env)[0])  # Stock Steam, outside Monet.
+
+    def test_frame_timers_only_follow_automatic_cs2_client_offload(self):
+        main = runpy.run_path(str(self.q.STEAM_GAME_HELPER))["main"]
+        slack = self.tmp / "timerslack_ns"
+        disabled = self.tmp / "game-boost-off"
+
+        def launch(*args, app="730", battery=False, boost=True, gpu="1", initial="50000", profile="balanced"):
+            if boost:
+                disabled.unlink(missing_ok=True)
+            else:
+                disabled.touch()
+            slack.write_text(initial + "\n")
+            env = {"SteamAppId": app, "DRI_PRIME": gpu, "MONET_STEAM_AUTO_GPU": '{"DRI_PRIME":"1"}'}
+            cards = [{"Default": {"data": True}, "Discrete": {"data": False}},
+                     {"Default": {"data": False}, "Discrete": {"data": True},
+                      "Environment": {"data": ["DRI_PRIME", "1"]}}]
+            command = ["steam-launch-wrapper", "--", *args]
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(runpy, "run_path", return_value=vars(self.q)), \
+                    mock.patch.object(self.q, "GAME_BOOST_OFF", disabled), \
+                    mock.patch.object(self.q, "busjson", return_value=battery), \
+                    mock.patch.object(self.q, "power_mode", return_value=(profile, ["balanced", "performance"])), \
+                    mock.patch.object(self.q, "power_policy", return_value={"mode": "automatic"}), \
+                    mock.patch.object(self.q, "game_cards", return_value=cards), \
+                    mock.patch.dict(main.__globals__, Path=lambda p: slack if p == "/proc/self/timerslack_ns" else Path(p)), \
+                    mock.patch.object(os, "execvpe") as execute:
+                main(command)
+                self.assertEqual(execute.call_args.args[:2], (command[0], command))
+            return slack.read_text().strip()
+
+        client = "/Steam Library/game/cs2.sh"
+        self.assertEqual(launch(client, "-steam", "-w", "1920", "-h", "1200"), "1")
+        self.assertEqual(launch("/game/bin/linuxsteamrt64/cs2"), "1")
+        self.assertEqual(launch(client, app="620"), "50000")
+        self.assertEqual(launch("other", "--file=cs2"), "50000")
+        self.assertEqual(launch("cs2.exe"), "50000")
+        self.assertEqual(launch(client, "-dedicated"), "50000")
+        self.assertEqual(launch(client, "-tools"), "50000")
+        self.assertEqual(launch(client, battery=True), "50000")
+        self.assertEqual(launch(client, battery=None), "50000")
+        self.assertEqual(launch(client, profile="power-saver"), "50000")
+        self.assertEqual(launch(client, boost=False), "50000")
+        self.assertEqual(launch(client, gpu="0"), "50000")
+        self.assertEqual(launch(client, initial="25000"), "25000")
+
+    def test_frame_timer_access_is_optional(self):
+        tighten = runpy.run_path(str(self.q.STEAM_GAME_HELPER))["tighten_frame_timers"]
+        with mock.patch.object(Path, "read_text", side_effect=FileNotFoundError):
+            tighten()
+        with mock.patch.object(Path, "read_text", return_value="50000\n"), \
+                mock.patch.object(Path, "write_text", side_effect=PermissionError) as write:
+            tighten()
+            write.assert_called_once()
+
+    def test_games_and_library_actions_start_the_same_native_client(self):
+        image = {"steam": "/usr/bin/steam", "bazzite-steam": "/usr/bin/bazzite-steam"}
+        hints = {"__NV_PRIME_RENDER_OFFLOAD": "1", "VK_LOADER_DRIVERS_SELECT": "*nvidia*"}
+        q = self.q
+        expected = {"DISPLAY": ":42", **hints, "MONET_STEAM_GAME": str(q.STEAM_GAME_HELPER),
+                    "MONET_STEAM_AUTO_GPU": json.dumps(hints)}
+        with mock.patch.dict(os.environ, {"DISPLAY": ":42"}, clear=True), \
+                mock.patch.object(q.shutil, "which", side_effect=image.get), \
+                mock.patch.object(q, "prepare_steam_games"), \
+                mock.patch.object(q, "game_graphics", return_value=hints), \
+                mock.patch.object(q.subprocess, "Popen") as launch:
+            q.play("steam:730")
+            q.play("730")
+            q.steam_page("730")
+            q.hand_to("steam", "steam://open/downloads")
+            self.assertEqual([call.args[0] for call in launch.call_args_list], [
+                ["/usr/bin/bazzite-steam", "-silent", "steam://rungameid/730"],
+                ["/usr/bin/bazzite-steam", "-silent", "steam://rungameid/730"],
+                ["/usr/bin/bazzite-steam", "steam://nav/games/details/730"],
+                ["/usr/bin/bazzite-steam", "steam://open/downloads"]])
+            for call in launch.call_args_list:
+                self.assertEqual(call.kwargs["env"], expected)
+                self.assertNotIn("MONET_GAME", call.kwargs["env"])
+            self.assertEqual(dict(os.environ), {"DISPLAY": ":42"})
+            with mock.patch.object(q.os, "execvpe") as replace:
+                q.main(["steam-client", "/usr/bin/bazzite-steam", "steam://open/games"])
+                replace.assert_called_once_with("/usr/bin/bazzite-steam",
+                    ["/usr/bin/bazzite-steam", "steam://open/games"], expected)
+
+    def test_explicit_graphics_and_other_launchers_are_preserved(self):
+        q = self.q
+        with mock.patch.dict(os.environ, {"DRI_PRIME": "0"}, clear=True), \
+                mock.patch.object(q.shutil, "which", side_effect=lambda name: "/local/bin/" + name), \
+                mock.patch.object(q.subprocess, "Popen") as launch, mock.patch.object(q, "busjson") as bus:
+            q.play("steam:730")
+            self.assertEqual(launch.call_args.args[0][0], "steam")
+            self.assertEqual(launch.call_args.kwargs["env"], {"DRI_PRIME": "0"})
+            q.play("lutris:42")
+            self.assertNotIn("env", launch.call_args.kwargs)
+            bus.assert_not_called()
+        with mock.patch.object(q.os, "execvpe") as replace:
+            self.assertEqual(q.main(["steam-client", "not-steam", "steam://open/games"]), 1)
+            self.assertEqual(q.main(["steam-client", "flatpak", "run", "another.app", q.STEAM_FLATPAK]), 1)
+            replace.assert_not_called()
+
+    def test_flatpak_gets_graphics_inside_steam_and_respects_user_overrides(self):
+        q = self.q
+        app = "com.valvesoftware.Steam"
+        command = ["/usr/bin/flatpak", "run", "--branch=stable", "--file-forwarding", app, "@@u", "%U", "@@"]
+        with mock.patch.object(q, "DATA_HOME", self.tmp), \
+                mock.patch.object(q, "game_graphics", return_value={"DRI_PRIME": "1"}) as select, \
+                mock.patch.object(q.shutil, "which", side_effect=lambda name: name == "flatpak"), \
+                mock.patch.object(q.subprocess, "Popen") as launch:
+            q.play("steam:730")
+            self.assertEqual(launch.call_args.args[0], ["flatpak", "run", "--env=DRI_PRIME=1", app,
+                                                        "-silent", "steam://rungameid/730"])
+            select.assert_called_once_with(steam_client=True)
+            self.assertEqual(q.steam_command(command), (command[:2] + ["--env=DRI_PRIME=1"] + command[2:], None))
+            select.reset_mock()
+            custom = command[:2] + ["--env=DRI_PRIME=0"] + command[2:]
+            self.assertEqual(q.steam_command(custom), (custom, None))
+            override = self.tmp / "flatpak/overrides" / app
+            override.parent.mkdir(parents=True)
+            override.write_text("[Environment]\nDRI_PRIME=0\n")
+            self.assertEqual(q.steam_command(command), (command, None))
+            select.assert_not_called()
+
+    def test_gpu_label_only_names_an_unambiguous_target(self):
+        cards = [{"Default": {"data": True}, "Discrete": {"data": False}, "Name": {"data": "Integrated"}},
+                 {"Default": {"data": False}, "Discrete": {"data": True}, "Name": {"data": "RTX A500"},
+                  "Environment": {"data": ["__NV_PRIME_RENDER_OFFLOAD", "1"]}}]
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(self.q, "game_cards", return_value=cards):
+            self.assertEqual(self.q.steam_gpu_name(), "RTX A500")
+            with mock.patch.dict(os.environ, {"DRI_PRIME": "0"}):
+                self.assertEqual(self.q.steam_gpu_name(), "")
+            cards.reverse()
+            self.assertEqual(self.q.steam_gpu_name(), "RTX A500")
+            del cards[0]["Environment"]
+            self.assertEqual(self.q.steam_gpu_name(), "")
 
 
 class Installing(Fixture):

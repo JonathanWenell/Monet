@@ -15,6 +15,13 @@ import "FocusNavigation.js" as FocusNavigation
 ColumnLayout {
     readonly property var pads: sheet.gameInfo.controllers || []
     readonly property var libraries: sheet.gameInfo.libraries || []
+    readonly property bool hasBoost: typeof sheet.gameInfo.boost === "boolean"
+    readonly property bool hasOverlay: typeof sheet.gameInfo.overlay === "boolean"
+    readonly property bool hasReplay: typeof sheet.gameInfo.replay === "boolean"
+    property bool savingBoost: false
+    property bool boostFailed: false
+    property bool savingSteamGpu: false
+    property bool steamGpuFailed: false
     id: gamesColumn
     spacing: 20
     SettingsControls.PageTitle {
@@ -41,9 +48,11 @@ ColumnLayout {
             tone: look
             divider: false
             title: i18n("F1–F12 while playing")
-            detail: (sheet.gameInfo.functionKeys || {}).ready === true
-                ? i18n("Use the function keys in games. Hold Fn for volume, brightness and the other top-row controls. Switching to another app restores your usual keys. Keep Fn Lock off.")
-                : i18n("The laptop keyboard helper needs to be installed before this can be used.")
+            detail: (sheet.gameInfo.functionKeys || {}).ready !== true
+                ? i18n("The laptop keyboard helper needs to be installed before this can be used.")
+                : checked
+                    ? i18n("Press F1–F12 directly in games. Hold Fn for volume and brightness. Keep Fn Lock off.")
+                    : i18n("Hold Fn for F1–F12, even in games. Press the top row alone for volume and brightness. If reversed, press Fn+Esc to turn off Fn Lock.")
             tappable: (sheet.gameInfo.functionKeys || {}).ready === true
             onTapped: sheet.ask("game-function-keys " + (sheet.gameInfo.functionKeys.enabled ? "off" : "on"),
                                out => sheet.gameInfo = sheet.json(out, sheet.gameInfo))
@@ -95,18 +104,74 @@ ColumnLayout {
     }
     SettingsControls.Caption {
         tone: look
-        visible: typeof sheet.gameInfo.overlay === "boolean"
+        visible: playCard.visible
         text: i18n("While you play")
     }
     SettingsControls.Card {
+        id: playCard
         tone: look
-        visible: typeof sheet.gameInfo.overlay === "boolean" || typeof sheet.gameInfo.replay === "boolean"
+        visible: gamesColumn.hasBoost || gamesColumn.hasOverlay || gamesColumn.hasReplay
+        SettingsControls.SettingRow {
+            objectName: "gameBoostSetting"
+            tone: look
+            visible: gamesColumn.hasBoost
+            checkable: true
+            checked: sheet.gameInfo.boost === true
+            tappable: !gamesColumn.savingBoost
+            divider: false
+            title: i18n("Game boost")
+            detail: gamesColumn.boostFailed ? i18n("Could not save this setting. Try again.")
+                : i18n("In Automatic mode, use Performance and limit busy background apps while gaming on external power. Switch away or unplug to restore both.")
+                  + (checked && sheet.gameInfo.steamGPU && sheet.gameInfo.steamPerGame
+                     ? "\n" + i18n("Plug in before pressing Play to use %1. Steam can stay open.", sheet.gameInfo.steamGPU) : "")
+            onTapped: {
+                if (gamesColumn.savingBoost) return
+                gamesColumn.savingBoost = true
+                sheet.ask("game-boost " + (sheet.gameInfo.boost ? "off" : "on"), out => {
+                    const result = sheet.json(out, {})
+                    gamesColumn.savingBoost = false
+                    gamesColumn.boostFailed = !result.saved
+                    if (typeof result.enabled === "boolean")
+                        sheet.gameInfo = sheet.changed(sheet.gameInfo, ["boost"], result.enabled)
+                })
+            }
+            SettingsControls.Switch {
+                tone: look
+                active: sheet.gameInfo.boost === true
+            }
+        }
+        SettingsControls.SettingRow {
+            objectName: "steamBatteryGpuSetting"
+            tone: look
+            visible: sheet.gameInfo.boost === true && typeof sheet.gameInfo.steamBatteryGpu === "boolean"
+            checkable: true
+            checked: sheet.gameInfo.steamBatteryGpu === true
+            tappable: !gamesColumn.savingSteamGpu
+            title: i18n("Steam on battery")
+            detail: gamesColumn.steamGpuFailed ? i18n("Could not save this setting. Try again.")
+                : i18n("Use %1 for new games even if Steam starts on battery. This can shorten battery life. Changes apply when Steam starts.", sheet.gameInfo.steamGPU || "")
+            onTapped: {
+                if (gamesColumn.savingSteamGpu) return
+                gamesColumn.savingSteamGpu = true
+                sheet.ask("steam-battery-gpu " + (checked ? "off" : "on"), out => {
+                    const result = sheet.json(out, {})
+                    gamesColumn.savingSteamGpu = false
+                    gamesColumn.steamGpuFailed = !result.saved
+                    if (typeof result.enabled === "boolean")
+                        sheet.gameInfo = sheet.changed(sheet.gameInfo, ["steamBatteryGpu"], result.enabled)
+                })
+            }
+            SettingsControls.Switch {
+                tone: look
+                active: sheet.gameInfo.steamBatteryGpu === true
+            }
+        }
         SettingsControls.SettingRow {
             checkable: true
             checked: sheet.gameInfo.overlay === true
             tone: look
-            divider: false
-            visible: typeof sheet.gameInfo.overlay === "boolean"
+            divider: gamesColumn.hasBoost
+            visible: gamesColumn.hasOverlay
             tappable: true
             title: i18n("Performance overlay")
             detail: i18n("Frames per second and what the PC is doing, over every game, from your next sign-in. Right Shift+F12 hides it while you play.")
@@ -121,8 +186,8 @@ ColumnLayout {
             checkable: true
             checked: sheet.gameInfo.replay === true
             tone: look
-            divider: typeof sheet.gameInfo.overlay === "boolean"
-            visible: typeof sheet.gameInfo.replay === "boolean"
+            divider: gamesColumn.hasBoost || gamesColumn.hasOverlay
+            visible: gamesColumn.hasReplay
             tappable: !sheet.replaying
             title: i18n("Save the last 30 seconds")
             detail: sheet.replaying ? i18n("Getting it ready…")

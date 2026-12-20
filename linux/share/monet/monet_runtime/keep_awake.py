@@ -233,7 +233,15 @@ def main():
             loop.quit()
         return False
 
+    idle_exit = None
+
+    def finish_toggle():
+        nonlocal idle_exit
+        idle_exit = None
+        return quit_if_idle()
+
     def method_call(bus, sender, path, interface, method, args, invocation):
+        nonlocal idle_exit
         if method == 'GetStatus':
             if monitor.power_deadline and controller.clock() >= monitor.power_deadline:
                 monitor.update()
@@ -252,10 +260,15 @@ def main():
             result = controller.status()
             GLib.idle_add(quit_if_idle)
         elif method in ('SetDuration', 'SetEnabled'):
+            if idle_exit is not None:
+                GLib.source_remove(idle_exit)
+                idle_exit = None
             result = (controller.set_duration if method == 'SetDuration' else controller.set_enabled)(args.unpack()[0])
             arm_expiry()
-            if not controller.duration:
-                GLib.idle_add(quit_if_idle)
+            if not controller.duration and not monitor.rules:
+                # The inhibitors are already gone. Keep the bus name briefly so a
+                # second click can't be delivered to a process that is exiting.
+                idle_exit = GLib.timeout_add(350, finish_toggle)
         else:
             invocation.return_dbus_error(INTERFACE+'.UnknownMethod', 'Unknown method')
             return

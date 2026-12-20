@@ -2,6 +2,7 @@
 #include "views/viewproperties.h"
 #include "kitemviews/kfileitemmodel.h"
 #include "dolphin_generalsettings.h"
+#include "this-pc.h"
 #include <QApplication>
 #include <QDir>
 #include <QDateTime>
@@ -13,6 +14,69 @@
 class DownloadsTest : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void upFromPersonalHomeOnlyUsesTheDefaultLandingPage() {
+        const auto start = QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/monet/This PC");
+        const auto home = QUrl::fromLocalFile(QDir::homePath() + "/");
+        QVERIFY(MonetComputer::upToLanding(home, start));
+        QVERIFY(!MonetComputer::upToLanding(home, home));
+        QVERIFY(!MonetComputer::upToLanding(start, start));
+        QVERIFY(!MonetComputer::upToLanding(QUrl::fromLocalFile(QDir::homePath() + "/Documents"), start));
+        QVERIFY(!MonetComputer::upToLanding(QUrl("sftp://example.org" + QDir::homePath()), start));
+    }
+
+    void parentMenuFollowsUpEvenPastBookmarks() {
+        const auto start = QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/monet/This PC");
+        const auto home = QUrl::fromLocalFile(QDir::homePath());
+        const auto folder = QUrl::fromLocalFile(QDir::homePath() + "/A & B/#1/");
+        const auto parent = QUrl::fromLocalFile(QDir::homePath() + "/A & B");
+        QCOMPARE(MonetComputer::parents(folder, start), QList<QUrl>({parent, home, start}));
+        QVERIFY(MonetComputer::parents(start, start).isEmpty());
+        QVERIFY(MonetComputer::parents(QUrl("sftp://host/folder"), start).isEmpty());
+        QVERIFY(MonetComputer::parents(QUrl("file://host/folder"), start).isEmpty());
+        QCOMPARE(MonetComputer::parents(folder, home).last(), QUrl::fromLocalFile("/"));
+        const auto root = QUrl::fromLocalFile("/");
+        QCOMPARE(MonetComputer::parents(QUrl::fromLocalFile("/opt"), start), QList<QUrl>({root, start}));
+        QVERIFY(MonetComputer::systemRoot(root, start));
+        QVERIFY(MonetComputer::upToLanding(root, start));
+        QVERIFY(!MonetComputer::systemRoot(root, home));
+        QVERIFY(!MonetComputer::upToLanding(root, home));
+    }
+
+    void upStopsAtNearestDisplayedDrive() {
+        const auto start = QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/monet/This PC");
+        const auto home = QUrl::fromLocalFile(QDir::homePath());
+        const auto drive = QUrl::fromLocalFile("/run/media/player/Disk #1");
+        const auto nested = QUrl::fromLocalFile(drive.toLocalFile() + "/USB");
+        const auto child = QUrl::fromLocalFile(nested.toLocalFile() + "/A & B");
+        const auto folder = QUrl::fromLocalFile(child.toLocalFile() + "/2026");
+        const auto runtime = qEnvironmentVariable("XDG_RUNTIME_DIR") + "/monet";
+        QVERIFY(QDir().mkpath(runtime));
+        QFile index(runtime + "/this-pc-drives.json");
+        const QJsonObject drives{{drive.toLocalFile(), "Foton & språk (2)"}, {nested.toLocalFile(), "Backup"},
+                                 {"/tmp/../opt", "Invalid"}, {"/usr", ""}};
+        const QJsonObject snapshot{{"page", start.toLocalFile()}, {"drives", drives}};
+        QVERIFY(index.open(QIODevice::WriteOnly));
+        index.write(QJsonDocument(snapshot).toJson());
+        index.close();
+        const auto labels = MonetComputer::driveLabels(folder, start);
+        QCOMPARE(labels.size(), 2);
+        QCOMPARE(labels.value(drive.toLocalFile()), QStringLiteral("Foton & språk (2)"));
+        QCOMPARE(MonetComputer::parents(folder, start, labels), QList<QUrl>({child, nested, start}));
+        QVERIFY(MonetComputer::upToLanding(drive, start));
+        QVERIFY(MonetComputer::upToLanding(QUrl::fromLocalFile(nested.toLocalFile() + "/"), start));
+        QVERIFY(!MonetComputer::upToLanding(QUrl::fromLocalFile(drive.toLocalFile() + "-copy"), start));
+        QVERIFY(!MonetComputer::upToLanding(drive, home));
+        QVERIFY(!MonetComputer::upToLanding(QUrl("file://host/run/media/player/Disk%20%231"), start));
+        QCOMPARE(MonetComputer::parents(folder, home).last(), QUrl::fromLocalFile("/"));
+        QVERIFY(index.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        index.write("{");
+        index.close();
+        QVERIFY(!MonetComputer::upToLanding(drive, start));
+        QVERIFY(index.remove());
+        QVERIFY(!MonetComputer::upToLanding(nested, start));
+        QCOMPARE(MonetComputer::parents(child, start).at(1), drive);
+    }
+
     void thisPcGroupsFoldersAndDrivesWithoutChangingDocuments() {
         GeneralSettings::setGlobalViewProps(true);
         const auto location = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/monet/This PC";
@@ -26,6 +90,7 @@ private Q_SLOTS:
         link("Archive disk", "drives");
         link("Pictures", "folders");
         link("Downloads", "folders");
+        link("Art", "pinned");
         QFile note(location + "/Keep.txt");
         QVERIFY(note.open(QIODevice::WriteOnly));
         note.write("Personal file");
@@ -40,21 +105,24 @@ private Q_SLOTS:
             listing.setSortRole("text");
             listing.setGroupedSorting(true);
             listing.loadDirectory(url);
-            QTRY_COMPARE_WITH_TIMEOUT(listing.count(), 4, 10000);
+            QTRY_COMPARE_WITH_TIMEOUT(listing.count(), 5, 10000);
             QCOMPARE(listing.fileItem(0).name(), QString("Downloads"));
             QCOMPARE(listing.fileItem(1).name(), QString("Pictures"));
-            QCOMPARE(listing.fileItem(2).name(), QString("Archive disk"));
-            QCOMPARE(listing.fileItem(3).name(), QString("Keep.txt"));
+            QCOMPARE(listing.fileItem(2).name(), QString("Art"));
+            QCOMPARE(listing.fileItem(3).name(), QString("Archive disk"));
+            QCOMPARE(listing.fileItem(4).name(), QString("Keep.txt"));
             QVERIFY(!listing.data(0).contains("monetUsed"));
-            QVERIFY(!listing.data(3).contains("monetUsed"));
-            QTRY_VERIFY_WITH_TIMEOUT(!listing.data(2).value("monetFree").toString().isEmpty(), 5000);
-            QVERIFY(listing.data(2).value("monetUsed").toDouble() >= 0);
-            QVERIFY(listing.data(2).value("monetUsed").toDouble() <= 1);
+            QVERIFY(!listing.data(2).contains("monetUsed"));
+            QVERIFY(!listing.data(4).contains("monetUsed"));
+            QTRY_VERIFY_WITH_TIMEOUT(!listing.data(3).value("monetFree").toString().isEmpty(), 5000);
+            QVERIFY(listing.data(3).value("monetUsed").toDouble() >= 0);
+            QVERIFY(listing.data(3).value("monetUsed").toDouble() <= 1);
             const auto groups = listing.groups();
-            QCOMPARE(groups.size(), 3);
+            QCOMPARE(groups.size(), 4);
             QCOMPARE(groups.at(0).first, 0);
             QCOMPARE(groups.at(1).first, 2);
             QCOMPARE(groups.at(2).first, 3);
+            QCOMPARE(groups.at(3).first, 4);
             computer.setGroupedSorting(false);
             computer.save();
         }
@@ -120,9 +188,10 @@ private Q_SLOTS:
 };
 int main(int argc,char **argv) {
     QTemporaryDir tmp;if(!tmp.isValid())return 2;
-    for(const auto &pair:{std::pair{"HOME","home"},{"XDG_CONFIG_HOME","config"},{"XDG_DATA_HOME","data"},{"XDG_CACHE_HOME","cache"}}) {
+    for(const auto &pair:{std::pair{"HOME","home"},{"XDG_CONFIG_HOME","config"},{"XDG_DATA_HOME","data"},{"XDG_CACHE_HOME","cache"},{"XDG_RUNTIME_DIR","runtime"}}) {
         auto path=tmp.path()+"/"+pair.second;QDir().mkpath(path);qputenv(pair.first,path.toUtf8());
     }
+    QFile::setPermissions(qEnvironmentVariable("XDG_RUNTIME_DIR"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     QFile dirs(qEnvironmentVariable("XDG_CONFIG_HOME")+"/user-dirs.dirs");
     if(!dirs.open(QIODevice::WriteOnly))return 2;
     dirs.write("XDG_DOWNLOAD_DIR=\"$HOME/Incoming photos\"\n");dirs.close();

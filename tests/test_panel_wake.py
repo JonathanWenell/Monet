@@ -1,0 +1,103 @@
+"""Resume and lid-open recovery with no real sleep, display or keyboard events."""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'linux/share/monet'))
+from monet_runtime.panel_wake import PanelWake
+
+
+class PanelRecovery(unittest.TestCase):
+    def setUp(self):
+        self.loop = Mock(PRIORITY_DEFAULT=0, IO_IN=1, IO_ERR=8, IO_HUP=16)
+        self.loop.timeout_add.return_value = 10
+        self.loop.io_add_watch.return_value = 11
+        self.allowed = Mock(return_value=True)
+        self.api = Mock()
+        self.api.visitor_type = lambda fn: fn
+        self.api.monet_power_flush.return_value = 1
+        self.api.monet_power_dispatch.return_value = 0
+        self.api.monet_power_set.return_value = 1
+        self.send = self.api.monet_power_set
+        self.outputs = []
+        self.api.monet_power_outputs.side_effect = lambda conn, fn: [fn(i, name, b'', on) for i, name, on in self.outputs]
+        self.panel = PanelWake(self.loop, self.allowed, lambda: self.api)
+
+    def test_dark_panel_after_a_late_output_is_retried_until_acknowledged(self):
+        self.panel.sleep_changed(True)
+        self.panel.lid_changed(False)
+        self.api.monet_power_open.assert_not_called()
+        self.panel.sleep_changed(False)
+        self.panel.lid_changed(False)
+        self.loop.timeout_add.assert_called_once()
+        self.send.assert_not_called()
+        self.outputs = [(2, b'HDMI-A-1', 0), (3, b'eDP-1', 0)]
+        self.panel.dispatch(1, 1)
+        self.send.assert_called_once_with(self.panel.connection, 3, b'eDP-1', 1)
+        self.panel.dispatch(1, 1)
+        self.assertEqual(self.send.call_count, 1)
+        self.panel.check()
+        self.assertEqual(self.send.call_count, 2)
+        self.outputs[1] = (3, b'eDP-1', 1)
+        self.assertFalse(self.panel.dispatch(1, 1))
+        self.assertIsNone(self.panel.timer)
+        self.api.monet_power_close.assert_called_once()
+
+    def test_already_on_panel_can_be_replaced_during_resume(self):
+        self.outputs = [(1, b'eDP-1', 1)]
+        self.panel.lid_changed(False)
+        self.send.assert_not_called()
+        self.outputs = [(4, b'eDP-1', 0)]
+        self.panel.dispatch(1, 1)
+        self.send.assert_called_once_with(self.panel.connection, 4, b'eDP-1', 1)
+        self.panel.lid_changed(True)
+        self.assertIsNone(self.panel.timer)
+        self.assertIsNone(self.panel.connection)
+
+    def test_lid_report_after_resume_does_not_wait_for_the_retry_timer(self):
+        self.allowed.return_value = False
+        self.panel.sleep_changed(False)
+        self.api.monet_power_open.assert_not_called()
+        self.outputs = [(2, b'eDP-1', 0)]
+        self.allowed.return_value = True
+        self.panel.lid_changed(False)
+        self.send.assert_called_once_with(self.panel.connection, 2, b'eDP-1', 1)
+
+    def test_no_external_wake_or_idle_polling(self):
+        for outputs in ([], [(1, b'DP-1', 0)], [(1, b'eDP-1', 0), (2, b'DSI-2', 0)], [(1, b'LVDS-1', 1)]):
+            self.outputs = outputs
+            self.panel.sleep_changed(False)
+            for _ in range(5):
+                if self.panel.timer is not None:
+                    self.panel.check()
+            self.assertIsNone(self.panel.timer)
+            self.assertIsNone(self.panel.watch)
+            self.assertIsNone(self.panel.connection)
+            self.send.assert_not_called()
+
+    def test_recheck_active_session_before_every_request_and_cancel_on_sleep(self):
+        self.allowed.return_value = False
+        self.panel.sleep_changed(False)
+        self.api.monet_power_open.assert_not_called()
+        self.allowed.return_value = True
+        self.panel.check()
+        self.outputs = [(1, b'eDP-1', 0)]
+        self.allowed.return_value = False
+        self.panel.dispatch(1, 1)
+        self.send.assert_not_called()
+        self.panel.sleep_changed(True)
+        self.assertIsNone(self.panel.timer)
+        self.assertIsNone(self.panel.connection)
+
+    def test_missing_library_and_lost_connection_are_optional(self):
+        self.panel.lid_changed(False)
+        self.assertFalse(self.panel.dispatch(1, self.loop.IO_HUP))
+        self.api.monet_power_close.assert_called_once()
+        self.panel.check()
+        self.assertEqual(self.api.monet_power_open.call_count, 2)
+        self.panel.stop()
+        missing = PanelWake(self.loop, self.allowed, Mock(side_effect=OSError))
+        missing.sleep_changed(False)
+        self.assertIsNone(missing.timer)
+        self.assertIsNone(missing.connection)

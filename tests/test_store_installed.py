@@ -159,6 +159,39 @@ class InstalledRefresh(unittest.TestCase):
             self.until(lambda: not self.shop.installed_running)
         self.assertEqual(self.shop.installed, {})
 
+    def test_fusion_requires_a_visible_launcher_and_rechecks_it_on_open(self):
+        data = Path(self.tmp.name)
+        apps = data / "applications"
+        apps.mkdir()
+        binary = data / "flatpak"
+        binary.write_text("#!/bin/sh\nexit 1\n")
+        binary.chmod(0o755)
+        entry = "[Desktop Entry]\nType=Application\nName=Autodesk Fusion\n" \
+                "Exec=flatpak run --command=bottles-cli com.usebottles.bottles run -p \"Autodesk Fusion\" -b CAD\n"
+        calls = []
+        self.shop.helper = SimpleNamespace(run=calls.append)
+        self.shop.installed = {"com.usebottles.bottles": "system"}
+        with patch.dict(os.environ, XDG_DATA_HOME=str(data), PATH=str(data) + os.pathsep + os.environ["PATH"]):
+            for name in ("bottles-CAD-AutodeskFusion.desktop",
+                         "com.usebottles.bottles.App_" + "a" * 40 + ".desktop", "monet-autodesk-fusion.desktop"):
+                with self.subTest(name=name):
+                    path = apps / name
+                    for invalid in ("", entry + "NoDisplay=true\n", entry + "Hidden=true\n",
+                                    entry.replace("Name=Autodesk Fusion", "Name=Autodesk Identity Manager"),
+                                    entry.replace("com.usebottles.bottles", "com.usebottles.bottles.Other"),
+                                    entry.replace("bottles-cli", "other-command")):
+                        path.write_text(invalid)
+                        self.assertFalse(store.fusion_launcher())
+                    path.write_text(entry)
+                    self.assertEqual(self.shop.find("Fusion 360")["instead"]["fusionLauncher"], name)
+                    self.assertFalse(self.shop.openFusion("other.desktop"))
+                    self.assertFalse(calls)
+                    self.assertTrue(self.shop.openFusion(name))
+                    self.assertEqual(calls.pop(), ["helper", "launch", name.encode().hex()])
+                    path.unlink()
+                    self.assertFalse(self.shop.openFusion(name))
+                    self.assertFalse(calls)
+
     def test_refreshed_catalog_replaces_the_searchable_names(self):
         folder = Path(self.tmp.name)
         (folder / "appstream.xml").touch()

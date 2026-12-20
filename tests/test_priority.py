@@ -59,6 +59,101 @@ class Fixture(unittest.TestCase):
 
 
 class Background(Fixture):
+    def test_in_game_fallback_spreads_only_old_processes_and_handles_missed_ticks(self):
+        for pid in range(100, 170):
+            self.process(pid, 'app', exe='/usr/bin/app')
+        folder = self.process(200, priority.NAME)
+        self.watch.set_gaming(True)
+        scan = lambda: priority.turn(self.watch, steam=lambda: True)
+        scan()
+        self.assertEqual(self.done(), [200])
+        self.process(300, priority.NAME)
+        (folder / 'task/201').mkdir()
+        with mock.patch.object(self.watch, 'shader_tool', wraps=self.watch.shader_tool) as tool:
+            scan()
+            self.assertEqual(self.done(), [201, 300])  # known compiler and new process
+            self.assertEqual([call.args[0] for call in tool.call_args_list], [200, 300])
+            # A long-lived PID can exec a compiler outside the Steam cgroup.
+            shutil.rmtree(self.proc / '169')
+            self.process(169, priority.NAME)
+            for _ in range(7):
+                tool.reset_mock()
+                self.watch.look({200})
+                self.assertLessEqual(tool.call_count, 11)
+                self.assertIn(mock.call(200), tool.call_args_list)
+            self.assertEqual(self.done(), [169])
+            self.assertFalse(self.watch.pending)
+            scan()
+            self.assertTrue(self.watch.pending)
+            tool.reset_mock()
+            scan()  # Delayed event loop. Finish any unchecked PIDs.
+            self.assertIn(mock.call(100), tool.call_args_list)
+        self.watch.set_gaming(False)
+        self.assertFalse(self.watch.previous)
+        self.assertFalse(self.watch.pending)
+
+    def test_partial_look_catches_late_workers_without_forgetting_other_groups(self):
+        self.process(500, priority.NAME)
+        self.watch.look()
+        self.assertEqual(self.done(), [500])
+        self.watch.limited[500, 500] = (1000, {1, 2}, {2})
+        worker = self.process(601, priority.NAME, threads=(601, 602))
+        self.process(610, priority.NAME, uid=SOMEONE)
+        self.process(620, 'cs2', exe='/games/cs2')
+        with mock.patch.object(self.watch, 'shader_tool', wraps=self.watch.shader_tool) as tool:
+            self.watch.look({620, 610, 601})
+            self.assertEqual([call.args[0] for call in tool.call_args_list], [601, 610, 620])
+        self.assertEqual(self.done(), [601, 602])
+        (worker / 'task/603').mkdir()
+        self.watch.look({601})
+        self.assertEqual(self.done(), [603])
+        self.assertIn((500, 500), self.watch.limited)
+        self.assertIn(500, self.watch.known)
+        shutil.rmtree(self.proc / '500')
+        self.watch.look()
+        self.assertFalse(self.watch.limited)
+        self.assertEqual(set(self.watch.known), {601})
+
+    def test_only_managed_workers_narrow_for_play_and_restore_with_same_identity(self):
+        folder = self.process(500, priority.NAME, threads=(500, 501, 502))
+        def thread(tid):
+            stat = folder / 'task' / str(tid) / 'stat'
+            stat.parent.mkdir(exist_ok=True)
+            stat.write_text((folder / 'stat').read_text())
+            return stat
+        for tid in (500, 501, 502, 505):
+            thread(tid)
+        normal, small = frozenset(range(4, 20)), frozenset(range(12, 20))
+        masks = {0: set(range(20)), 500: normal, 501: normal, 502: {2, 5}, 505: small}
+        def pools(available, *, gaming=False):
+            return small if gaming else normal
+        with mock.patch.object(priority.os, 'sched_getaffinity', side_effect=masks.__getitem__), \
+                mock.patch.object(priority.os, 'sched_setaffinity', side_effect=masks.__setitem__), \
+                mock.patch.object(priority, 'shader_cpus', side_effect=pools):
+            self.watch.look()
+            self.watch.set_gaming(True)
+            self.assertEqual((masks[500], masks[501], masks[502]), (small, small, {2, 5}))
+            # A helper inherits the limit. One thread is reused and one mask is
+            # changed by the user before the game loses focus.
+            masks.update({503: small, 504: normal})
+            thread(503)
+            recycled = thread(504)
+            self.watch.look()
+            self.assertEqual(masks[504], small)
+            recycled.write_text(recycled.read_text().replace('1000', '2000'))
+            masks[501] = {17}
+            # A second compiler process starts just before Alt+Tab. Another
+            # one with a matching custom mask has no managed parent.
+            for pid, parent in ((510, 500), (520, 400)):
+                child = self.process(pid, priority.NAME, parent=parent, start=1500)
+                (child / 'task' / str(pid) / 'stat').write_text((child / 'stat').read_text())
+                masks[pid] = small
+            self.watch.set_gaming(False)
+            self.assertEqual((masks[500], masks[501], masks[502], masks[503], masks[504]),
+                             (normal, {17}, {2, 5}, normal, small))
+            self.assertEqual((masks[505], masks[510], masks[520]), (small, normal, small))
+            self.assertFalse(self.watch.limited)
+
     def test_every_thread_of_steams_shader_processes_and_nothing_else(self):
         self.process(400, 'steam', [400, 401], exe=f'{STEAM}/ubuntu12_32/steam')
         self.process(500, 'fossilize_repla', [500, 501, 502], parent=400)
@@ -79,6 +174,9 @@ class Background(Fixture):
         self.assertEqual(self.done(), [500, 501])
         self.watch.look()
         self.assertEqual(self.done(), [])
+        # A compiler can rename its main thread without changing executable.
+        info = self.proc / '500/stat'
+        info.write_text(info.read_text().replace('fossilize_repla', 'compiler'))
         (self.proc / '500/task/503').mkdir()   # A new thread,
         self.process(510, 'fossilize_repla', [510], parent=500)  # and a new helper.
         self.watch.look()
@@ -202,9 +300,49 @@ class OnlyWhileSteamRuns(Fixture):
         self.assertEqual(self.done(), [500])
         self.assertEqual((priority.LOOK, priority.REST), (2, 5))
 
+    def test_flatpak_steam_uses_the_host_scope_and_only_reads_matching_process_stats(self):
+        apps = Path(self.temp.name) / "app.slice"
+        def scope(app, instance):
+            folder = apps / f"app-flatpak-{app}-{instance}.scope"
+            folder.mkdir(parents=True)
+            events = folder / "cgroup.events"
+            events.write_text("populated 1\nfrozen 0\n")
+            return events
+        scope("com.valvesoftware.SteamLink", 1)
+        steam = scope("com.valvesoftware.Steam", 2)
+        steam.unlink()
+        self.assertFalse(priority.flatpak_steam(apps))
+        live = scope("com.valvesoftware.Steam", 3)
+        self.process(100, 'steam', exe='/app/bin/steam')
+        self.process(200, 'fossilize_repla', exe='/app/bin/not_fossilize_replay')
+        self.process(300, 'fossilize_repla', exe='/app/bin/fossilize_replay (deleted)')
+        with mock.patch.object(priority, "process", wraps=priority.process) as stats:
+            self.assertEqual(priority.turn(self.watch, steam=lambda: False, apps=apps), priority.LOOK)
+            self.assertEqual([call.args[0] for call in stats.call_args_list], [300])
+        self.assertEqual(self.done(), [300])
+        live.write_text("populated 0\nfrozen 0\n")
+        self.assertEqual(priority.turn(self.watch, steam=lambda: False, apps=apps), priority.REST)
+        self.assertFalse(self.watch.known)
+
 
 
 class Kernel(unittest.TestCase):
+    def test_playing_reserves_whole_sibling_pairs_on_a_hybrid_cpu(self):
+        with tempfile.TemporaryDirectory() as folder:
+            topology = Path(folder)
+            for cpu in range(20):
+                group = topology / f'cpu{cpu}/topology'
+                group.mkdir(parents=True)
+                (group / 'thread_siblings_list').write_text(str(cpu // 2 if cpu < 12 else cpu))
+            cpus = frozenset(range(20))
+            self.assertEqual(priority.shader_cpus(cpus, topology), set(range(4, 20)))
+            self.assertEqual(priority.shader_cpus(cpus, topology, gaming=True), set(range(12, 20)))
+            for n in range(1, 21):
+                pool = frozenset(range(n))
+                self.assertTrue(priority.shader_cpus(pool, topology, gaming=True))
+                self.assertLessEqual(priority.shader_cpus(pool, topology, gaming=True),
+                                     priority.shader_cpus(pool, topology))
+
     def test_shader_workers_leave_whole_cores_free_on_smt_and_hybrid_cpus(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -319,15 +457,77 @@ class GamesFirstFixture(unittest.TestCase):
 
 
 class GamesFirst(GamesFirstFixture):
+    def test_audio_watch_follows_focus_and_does_not_lower_on_an_incomplete_read(self):
+        audio = self.first.audio = mock.Mock()
+        audio.current.return_value = ({10}, set())
+        self.front(0, active=42)
+        audio.current.assert_not_called()
+        self.first.step(priority.SETTLE)
+        audio.current.assert_called_once_with(self.first.playing)
+        self.assertEqual(self.systemd.sets(), self.lowered(ZEN))
+        audio.current.return_value = None
+        self.first.step(12)
+        self.assertEqual(self.systemd.sets(), [(ZEN, 'CPUWeight=', 'IOWeight=')])
+        self.front(13, active=40)
+        audio.stop.assert_called_once()
+        self.assertFalse(self.first.lowered)
+
+    def test_only_the_same_game_can_request_power_early_on_return(self):
+        def cs2(start):
+            fields = ['S', '40'] + ['0'] * 17 + [str(start)] + ['0'] * 30
+            (self.proc / '42/stat').write_text(f'42 (cs2) {" ".join(fields)}\n')
+            (self.proc / '42/comm').write_text('cs2\n')
+            (self.proc / '42/environ').write_bytes(b'SteamAppId=730\0')
+        cs2(123)
+        self.front(0, active=42)
+        self.assertFalse(self.first.boost)
+        self.front(1, active=30)
+        self.front(2, active=42)
+        self.assertFalse(self.first.boost)  # Passing through never qualifies.
+        self.first.step(2 + priority.SETTLE)
+        self.assertTrue(self.first.boost)
+        self.front(5, active=40)
+        self.assertFalse(self.first.boost)  # Steam's library.
+        self.assertEqual(self.front(6, active=42), priority.SETTLE)
+        self.assertTrue(self.first.boost)
+        self.assertFalse(self.first.gaming)
+        self.assertFalse(self.first.lowered)
+        self.front(7, active=30)
+        self.assertFalse(self.first.boost)
+        cs2(456)  # Same scope, recycled PID.
+        self.front(8, active=42)
+        self.assertFalse(self.first.boost)
+        self.front(9, active=30)
+        (self.proc / '42/stat').unlink()
+        self.front(10, active=42)
+        self.assertFalse(self.first.boost)
+
+    def test_fast_shader_checks_cover_separate_steam_scopes_and_nested_games(self):
+        client = 'app-flatpak-com.valvesoftware.Steam-123.scope'
+        title = 'app-game-730.scope'
+        self.unit(client, {60: 'steam'})
+        self.unit('app-flatpak-com.valvesoftware.SteamLink-42.scope', {61: 'steamlink'})
+        self.unit(title, {70: 'cs2'}, game=(70,))
+        nested = self.apps / client / 'runtime'
+        nested.mkdir()
+        (nested / 'cgroup.procs').write_text('71\n72\n')
+        self.front(0, active=70)
+        groups = self.first.shader_groups()
+        self.assertEqual({group.name for group in groups}, {STEAM_UNIT, client, title})
+        self.assertEqual(set().union(*(rest.pids_of(group) for group in groups)), {40, 41, 42, 60, 70, 71, 72})
+
     def test_a_game_in_front_has_the_others_give_way_after_a_moment_and_back_after(self):
         self.assertEqual(self.front(0, active=42), priority.SETTLE)  # Alt+Tab may only pass by.
+        self.assertFalse(self.first.gaming)
         self.assertEqual(self.systemd.calls, [])
         self.assertEqual(self.first.step(priority.SETTLE), priority.RECHECK)
+        self.assertTrue(self.first.gaming)
         self.assertEqual(self.systemd.sets(), self.lowered(CHROMIUM, ZEN))  # Never Steam's: the game is in it.
         self.assertEqual(self.systemd.units[CHROMIUM], {'CPUWeight': '20', 'IOWeight': '20'})
         self.assertTrue(self.saved.exists())
         # Zen to the front: everything back at once, as it was.
         self.assertIsNone(self.front(5, active=30))
+        self.assertFalse(self.first.gaming)
         self.assertEqual(sorted(self.systemd.sets()), [(CHROMIUM, 'CPUWeight=', 'IOWeight='), (ZEN, 'CPUWeight=', 'IOWeight=')])
         self.assertEqual(self.systemd.units[ZEN], {'CPUWeight': '[not set]', 'IOWeight': '[not set]'})
         self.assertFalse(self.saved.exists())
@@ -388,9 +588,54 @@ class GamesFirst(GamesFirstFixture):
         self.front(0, active=92)
         self.first.step(priority.SETTLE)
         self.assertIn(self.lowered(STEAM_UNIT)[0], self.systemd.sets())  # Steam's, with no game in front in it.
-        # Steam's own window in front while its game runs: still the game's unit.
+        # Returning to the library must release the boost, even if the
+        # minimized game is still in Steam's unit.
         self.front(5, active=40, full=[])
-        self.assertEqual(self.first.games(), {STEAM_UNIT})
+        self.assertFalse(self.first.gaming)
+        self.assertFalse(self.first.games())
+
+    def test_library_and_compiler_never_borrow_a_minimized_games_priority(self):
+        for launcher in ('steam', 'steamwebhelper', 'fossilize_repla', 'lutris', 'heroic', 'bottles'):
+            (self.proc / '40/comm').write_text(launcher)
+            self.assertIsNone(self.front(0, active=40))
+            self.assertFalse(self.first.gaming)
+            self.assertEqual(self.front(1, active=40, full=[42]), priority.SETTLE)
+            self.first.step(1 + priority.SETTLE)
+            self.assertTrue(self.first.gaming)
+            self.assertIsNone(self.front(5, active=40))
+            self.assertFalse(self.first.gaming)
+
+    def test_application_bottle_releases_game_boost_but_keeps_memory_protection(self):
+        unit = 'app-flatpak-com.usebottles.bottles-42.scope'
+        self.unit(unit, {90: 'bottles-cli', 91: 'wineserver', 92: 'CrBrowserMain'})
+        home = self.proc.parent
+        prefix = home / '.var/app/com.usebottles.bottles/data/bottles/bottles/CAD'
+        prefix.mkdir(parents=True)
+        config = prefix / 'bottle.yml'
+        config.write_text('Environment: Application\n')
+        (self.proc / '91/environ').write_bytes(b'BOTTLE=CAD\0WINEPREFIX=' + os.fsencode(prefix) + b'\0')
+        with mock.patch.object(Path, 'home', return_value=home):
+            self.front(0, active=42)
+            self.first.step(priority.SETTLE)
+            self.assertTrue(self.first.boost)
+            self.assertIsNone(self.front(4, active=92))
+            self.assertFalse(self.first.boost)
+            self.assertFalse(self.first.lowered)
+            self.assertTrue(rest.game_running([91], self.proc))
+            (self.proc / '92/environ').write_bytes(b'MONET_GAME=1\0')
+            self.assertEqual(self.front(6, active=92), priority.SETTLE)
+            (self.proc / '92/environ').write_bytes(b'')
+            config.write_text('Environment: Gaming\n')
+            self.assertEqual(self.first.games(), {unit: 92})
+            config.unlink()
+            os.mkfifo(config)
+            self.assertEqual(self.first.games(), {unit: 92})
+
+    def test_direct_game_does_not_read_other_process_environments(self):
+        with mock.patch.object(rest, 'game_running', side_effect=AssertionError('unnecessary unit scan')):
+            self.assertEqual(self.front(0, active=42), priority.SETTLE)
+            self.first.step(priority.SETTLE)
+        self.assertTrue(self.first.gaming)
 
     def test_a_stop_or_a_crash_puts_everything_back(self):
         self.systemd.units[ZEN] = {'CPUWeight': '50'}
@@ -425,6 +670,307 @@ class GamesFirst(GamesFirstFixture):
             self.assertFalse(priority.unit_name(bad), bad)
 
 
+class BackgroundBudget(GamesFirstFixture):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(priority.os, 'sched_getaffinity', return_value=set(range(20)))
+        self.affinity = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.max = self.apps / CHROMIUM / 'cpu.max'
+        self.max.write_text('max 100000\n')
+        self.thermal = self.proc / 'package_throttle_total_time_ms'
+        sensor = mock.patch.object(priority, 'THROTTLE_TIME', self.thermal)
+        sensor.start()
+        self.addCleanup(sensor.stop)
+        self.usage(0)
+
+    def usage(self, seconds, name=CHROMIUM):
+        (self.apps / name / 'cpu.stat').write_text(f'usage_usec {int(seconds * 1e6)}\n')
+
+    def start(self):
+        self.front(0, active=42)
+        self.first.step(priority.SETTLE)
+        self.first.sample(2)
+
+    def busy(self):
+        self.start()
+        self.usage(16)
+        self.first.sample(4)
+        self.assertEqual(self.max.read_text().strip(), '20000 5000')
+
+    def test_only_new_package_throttling_reduces_the_background_limit_temporarily(self):
+        self.thermal.write_text('2711\n')
+        self.busy()
+        self.thermal.write_text('2726\n')
+        self.usage(24)
+        self.first.sample(6)
+        self.assertEqual(self.max.read_text().strip(), '10000 5000')
+        self.assertEqual(json.loads(self.saved.read_text())['cpu.max'][CHROMIUM][1], 2)
+        self.thermal.write_text('2730\n')
+        self.usage(28)
+        self.first.sample(8)
+        self.usage(28 + 2 * (priority.COOL_DOWN - 1))
+        self.first.sample(8 + priority.COOL_DOWN - 1)
+        self.assertEqual(self.max.read_text().strip(), '10000 5000')
+        self.usage(28 + 2 * priority.COOL_DOWN)
+        self.first.sample(8 + priority.COOL_DOWN)
+        self.assertEqual(self.max.read_text().strip(), '20000 5000')
+        self.first.clear_limits()
+        self.assertEqual(self.max.read_text().strip(), 'max 100000')
+        self.assertIsNone(self.first.throttle_time)
+        self.assertEqual(self.first.hot_until, 0)
+
+    def test_missing_and_reset_counters_and_custom_limits_survive_heat(self):
+        self.busy()
+        for i, reading in enumerate(('180', '0', 'unavailable', '500'), 1):
+            self.thermal.write_text(reading)
+            self.usage(16 + 8 * i)
+            self.first.sample(4 + 2 * i)
+            self.assertEqual(self.max.read_text().strip(), '20000 5000')
+        self.max.write_text('75000 100000\n')
+        self.thermal.write_text('510')
+        self.usage(56)
+        self.first.sample(14)
+        self.first.restore()
+        self.assertEqual(self.max.read_text().strip(), '75000 100000')
+
+    def test_new_call_is_exempt_even_when_the_thermal_budget_changes(self):
+        self.thermal.write_text('0')
+        self.busy()
+        def call_started():
+            self.assertEqual(self.max.read_text().strip(), '20000 5000')
+            return {11}, set()
+        self.first.playing = call_started
+        self.thermal.write_text('10')
+        self.usage(24)
+        self.first.sample(6)
+        self.assertEqual(self.max.read_text().strip(), 'max 100000')
+        self.assertFalse(self.first.limits)
+
+    def test_only_sustained_heavy_use_then_release_when_quiet(self):
+        self.start()
+        self.usage(10)  # Five CPUs over two seconds is still within the threshold.
+        with mock.patch.object(self.first, 'playing', side_effect=AssertionError('idle audio query')):
+            self.first.sample(4)
+        self.assertFalse(self.first.limits)
+        self.usage(22)
+        self.first.sample(6)
+        self.assertEqual(self.max.read_text().strip(), '20000 5000')
+        self.usage(30)
+        self.first.sample(8)
+        self.assertIn(CHROMIUM, self.first.limits)
+        self.usage(31)
+        self.first.sample(10)
+        self.assertEqual(self.max.read_text().strip(), 'max 100000')
+        self.assertFalse(self.first.limits)
+        self.assertNotIn('cpu.max', json.loads(self.saved.read_text()))
+
+    def test_switching_windows_and_a_new_call_release_the_limit(self):
+        self.busy()
+        self.front(5, active=10, full=[42])
+        self.assertTrue(self.first.gaming)
+        self.assertEqual(self.max.read_text().strip(), 'max 100000')
+        self.front(6, active=42)
+        self.first.sample(6)
+        self.usage(32)
+        self.first.sample(8)
+        self.assertIn(CHROMIUM, self.first.limits)
+        self.playing = ({11}, set())
+        self.first.step(10)
+        self.assertEqual(self.max.read_text().strip(), 'max 100000')
+        self.front(11, active=30)
+        self.assertFalse(self.first.samples)
+        self.assertFalse(self.saved.exists())
+
+    def test_other_games_audio_custom_limits_and_services_are_exempt(self):
+        cases = ['app-discord-3.scope', 'app-obsproject-3.scope', 'app-steam-1.scope',
+                 'app-settings@autostart.service', 'helper.service', 'app-game-51.scope',
+                 'app-record-1.scope', 'app-personal-1.scope', 'app-custom-2.scope']
+        for i, name in enumerate(cases, 100):
+            self.unit(name, {i: 'app'}, game=(i,) if 'game' in name else (),
+                      weights={'CPUWeight': '45'} if 'personal' in name else None)
+            self.usage(0, name)
+            (self.apps / name / 'cpu.max').write_text('max 100000\n')
+        custom = self.apps / cases[-1] / 'cpu.max'
+        custom.write_text('75000 100000\n')
+        self.start()
+        self.playing = ({106}, set())  # A recording started after the first sample.
+        for name in cases:
+            self.usage(20, name)
+        self.first.sample(4)
+        self.assertFalse(self.first.limits)
+        self.assertEqual(custom.read_text().strip(), '75000 100000')
+
+    def test_small_pc_and_missing_recovery_storage_leave_apps_unlimited(self):
+        self.affinity.return_value = set(range(6))
+        self.start()
+        self.usage(10)
+        self.first.sample(4)
+        self.assertFalse(self.first.limits)
+        self.affinity.return_value = set(range(20))
+        self.first.sample(5)
+        self.usage(30)
+        with mock.patch.object(self.first, 'keep', return_value=False):
+            self.first.sample(7)
+        self.assertFalse(self.first.limits)
+        self.assertEqual(self.max.read_text().strip(), 'max 100000')
+
+    def test_restart_recovers_only_the_unchanged_limit_in_the_same_cgroup(self):
+        self.busy()
+        saved = self.saved.read_text()
+        self.games_first().recover()
+        self.assertEqual(self.max.read_text().strip(), 'max 100000')
+        self.assertFalse(self.saved.exists())
+        self.saved.write_text(saved)
+        self.max.write_text('30000 10000\n')
+        self.games_first().recover()
+        self.assertEqual(self.max.read_text().strip(), '30000 10000')
+        self.max.parent.rename(self.apps / 'expired.scope')
+        self.max.parent.mkdir()
+        self.max.write_text('20000 5000\n')
+        self.saved.write_text(saved)
+        self.games_first().recover()
+        self.assertEqual(self.max.read_text().strip(), '20000 5000')
+
+
+class GamePower(unittest.TestCase):
+    def setUp(self):
+        try:
+            from gi.repository import GLib
+        except ImportError:
+            self.skipTest("GIO power service runtime")
+        self.enabled = True
+        self.control = priority.GamePower(lambda: self.enabled)
+        self.control.power = mock.Mock()
+        self.control.profiles = mock.Mock()
+        self.control.power.get_name_owner.return_value = ':1.1'
+        self.control.profiles.get_name_owner.return_value = ':1.2'
+        self.values = dict(OnBattery=False, ActiveProfile='balanced', Profiles=[{'Profile': 'performance'}])
+        self.control.value = lambda proxy, key: self.values.get(key)
+        self.calls = []
+        self.cookie = GLib.Variant('(u)', (3456789012,))
+
+        def client():
+            connection = mock.Mock()
+            connection.call_finish.return_value = self.cookie
+            def call(owner, path, iface, name, args, reply, flags, timeout, cancel, callback, data):
+                self.calls.append((name, args.unpack()))
+                callback(connection, None, data)
+            connection.call.side_effect = call
+            return connection
+        self.control.open_client = client
+
+    def test_leaving_before_a_slow_reply_drops_only_the_old_request(self):
+        slow = mock.Mock()
+        with mock.patch.object(self.control, 'open_client', return_value=slow):
+            self.control.update(True)
+            self.control.update(True)
+            slow.call.assert_called_once()
+            self.assertIsNone(self.control.hold)
+            self.control.update(False)
+            slow.close.assert_called_once()
+        self.control.update(True)
+        current = self.control.hold
+        self.control.acquired(slow, None, ':1.2')
+        slow.call_finish.assert_not_called()
+        self.assertEqual(self.control.hold, current)
+        self.control.update(False)
+
+    def test_only_automatic_mode_and_enabled_accounts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp)
+            self.assertTrue(priority.boost_enabled(config))
+            for mode in ('balanced', 'power-saver', 'performance'):
+                (config / 'powerdevilrc').write_text('[Monet]\nPowerMode=' + mode)
+                self.assertFalse(priority.boost_enabled(config))
+            (config / 'powerdevilrc').write_text('[AC][Performance]\nPowerProfile=power-saver')
+            self.assertFalse(priority.boost_enabled(config))
+            (config / 'powerdevilrc').write_text('[AC][Performance]\nPowerProfile=balanced\n[Monet]\nPowerMode=automatic')
+            self.assertTrue(priority.boost_enabled(config))
+            (config / 'monet').mkdir()
+            (config / 'monet/game-boost-off').touch()
+            self.assertFalse(priority.boost_enabled(config))
+
+    def test_one_hold_per_game_unplug_replug_and_disable(self):
+        changes = []
+        self.control.on_hold_changed = lambda: changes.append(bool(self.control.hold))
+        self.control.update(True)
+        self.control.update(True)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][1][0], 'performance')
+        self.values['OnBattery'] = True
+        self.control.power_changed(None, mock.Mock(unpack=lambda: {'OnBattery': True}), [])
+        self.assertEqual(changes, [True, False])
+        self.assertEqual(self.calls[-1], ('ReleaseProfile', self.cookie.unpack()))
+        self.values['OnBattery'] = False
+        self.control.power_changed(None, mock.Mock(unpack=lambda: {}), ['OnBattery'])
+        self.enabled = False
+        self.control.update(True)
+        self.control.update(False)
+        self.assertEqual([c[0] for c in self.calls], ['HoldProfile', 'ReleaseProfile'] * 2)
+
+    def test_manual_profile_switch_wins_until_next_game(self):
+        self.control.update(True)
+        self.control.profile_signal(None, ':1.3', 'ProfileReleased', self.cookie)
+        self.assertIsNotNone(self.control.hold)
+        self.control.profile_signal(None, ':1.2', 'ProfileReleased', self.cookie)
+        self.control.update(True)
+        self.control.update(False)
+        self.assertEqual(len(self.calls), 1)
+        self.control.update(True)
+        self.control.update(False)
+        self.assertEqual([c[0] for c in self.calls], ['HoldProfile', 'HoldProfile', 'ReleaseProfile'])
+
+    def test_mid_match_warning_drops_only_our_hold_and_delays_reboost(self):
+        changes = []
+        self.control.on_hold_changed = lambda: changes.append(bool(self.control.hold))
+        with mock.patch.object(priority.time, 'monotonic', return_value=100) as clock:
+            self.control.update(True)
+            self.values.update(ActiveProfile='performance', PerformanceDegraded='high-operating-temperature')
+            self.control.restrictions_changed(None, mock.Mock(unpack=lambda: self.values), [])
+            self.assertEqual(changes, [True, False])
+            self.assertEqual(self.calls[-1], ('ReleaseProfile', self.cookie.unpack()))
+            self.values.update(ActiveProfile='balanced', PerformanceDegraded='')
+            self.control.restrictions_changed(None, mock.Mock(unpack=lambda: self.values), [])
+            self.control.update(False)
+            clock.return_value += priority.COOL_DOWN - 1
+            self.control.update(True)  # Alt+Tab must not bypass cooling.
+            self.assertEqual(len(self.calls), 2)
+            clock.return_value += 1
+            self.control.update(True)
+            self.assertEqual(changes, [True, False, True])
+            self.assertEqual([c[0] for c in self.calls], ['HoldProfile', 'ReleaseProfile', 'HoldProfile'])
+
+    def test_restriction_cancels_pending_boost_and_does_not_override_battery_policy(self):
+        slow = mock.Mock()
+        with mock.patch.object(priority.time, 'monotonic', return_value=200) as clock:
+            with mock.patch.object(self.control, 'open_client', return_value=slow):
+                self.control.update(True)
+                self.values['PerformanceInhibited'] = 'lap-detected'
+                self.control.restrictions_changed(None, mock.Mock(unpack=lambda: {}), ['PerformanceInhibited'])
+            slow.close.assert_called_once()
+            self.control.acquired(slow, None, ':1.2')
+            self.assertIsNone(self.control.hold)
+            clock.return_value += priority.COOL_DOWN + 1
+            self.values.update(OnBattery=True, PerformanceInhibited='')
+            self.control.update(True)
+            self.values.update(OnBattery=False, ActiveProfile='power-saver')
+            self.control.update(True)
+            self.assertFalse(self.calls)
+
+    def test_no_boost_on_battery_saver_unsupported_or_degraded_hardware(self):
+        for key, value in [('OnBattery', True), ('OnBattery', None), ('ActiveProfile', 'power-saver'),
+                           ('ActiveProfile', 'performance'), ('PerformanceDegraded', 'high-operating-temperature'),
+                           ('PerformanceInhibited', 'lap-detected'), ('Profiles', [])]:
+            with mock.patch.dict(self.values, {key: value}):
+                self.control.update(True)
+                self.control.update(False)
+                self.assertEqual(self.calls, [], (key, value))
+        self.control.power.get_name_owner.return_value = None
+        self.control.update(True)
+        self.assertFalse(self.calls)
+
+
 @unittest.skipIf(os.name == 'nt' or not os.environ.get('DBUS_SESSION_BUS_ADDRESS'), 'a private session bus')
 class OnTheBus(unittest.TestCase):
     """KWin's word reaches games first through the session bus; and the service, stopped, puts
@@ -448,16 +994,61 @@ class OnTheBus(unittest.TestCase):
             time.sleep(0.01)
         return condition()
 
+    def test_audio_queries_follow_playback_and_recording_events(self):
+        audio = priority.GameAudio()
+        # Send the same JSON lines as pactl without using the desktop's audio.
+        audio.watch.setProgram('/usr/bin/cat')
+        audio.watch.setArguments([])
+        self.addCleanup(audio.watch.close)
+        query = mock.Mock(return_value=({42}, set()))
+        audio.current(query)
+        self.assertTrue(audio.watch.waitForStarted(2000))
+        self.assertIsNone(audio.cached)  # No subscription event yet.
+
+        def event(kind):
+            audio.watch.write((json.dumps({'on': kind}) + '\n').encode())
+            self.assertTrue(audio.watch.waitForReadyRead(2000))
+
+        event('client')
+        self.assertEqual(audio.current(query), ({42}, set()))
+        query.reset_mock()
+        for kind in ('client', 'sink', 'client'):
+            event(kind)
+            audio.current(query)
+        query.assert_not_called()
+        for kind in ('sink-input', 'source-output', 'server'):
+            event(kind)
+            self.assertIsNone(audio.cached)
+            audio.current(query)
+            query.assert_called_once_with(require_complete=True)
+            query.reset_mock()
+        audio.expires = 0
+        query.side_effect = [None, ({12}, set())]
+        self.assertIsNone(audio.current(query))
+        self.assertEqual(audio.current(query), ({12}, set()))
+        audio.watch.kill()
+        self.assertTrue(audio.watch.waitForFinished(2000))
+        self.assertFalse(audio.ready)
+        self.assertIsNone(audio.cached)
+        query.side_effect = None
+        audio.current(query)
+        query.assert_called_with()
+        self.assertTrue(audio.watch.waitForStarted(2000))
+        audio.stop()
+        self.assertTrue(audio.watch.waitForFinished(2000))
+
     def test_front_on_the_bus(self):
         from PySide6.QtDBus import QDBusMessage
         address = os.environ['DBUS_SESSION_BUS_ADDRESS']
         bus, kwin = (self.Bus.connectToBus(address, name) for name in ('priority-under-test', 'pretend-kwin-priority'))
         self.addCleanup(lambda: [self.Bus.disconnectFromBus(n) for n in ('priority-under-test', 'pretend-kwin-priority')])
         first = mock.Mock()
+        first.since = 0.0
+        first.gaming = False
         first.report.return_value = 0.1
         first.step.return_value = None
         shaders, turns = priority.Shaders('/nonexistent', processor=lambda tid: None, disk=lambda tid: None), []
-        with mock.patch.object(priority, 'turn', side_effect=lambda s: turns.append(s) or 0.05):
+        with mock.patch.object(priority, 'turn', side_effect=lambda s, apps: turns.append(s) or 0.05):
             alive = priority.serve(shaders, first, bus=bus)
             self.assertIsNotNone(alive)
             self.assertTrue(self.wait(lambda: len(turns) >= 3))  # Each look after the time the last one said.
@@ -465,14 +1056,75 @@ class OnTheBus(unittest.TestCase):
         alive['looks'].stop()
         message = QDBusMessage.createMethodCall(priority.NAME_ON_BUS, priority.PATH_ON_BUS, priority.NAME_ON_BUS, 'Front')
         message.setArguments(['{"active": 42, "full": []}'])
-        pending = kwin.asyncCall(message, 2000)
+        with mock.patch.object(priority, 'turn', return_value=priority.REST) as scan:
+            pending = kwin.asyncCall(message, 2000)
+            self.assertTrue(self.wait(lambda: scan.called))
+            self.assertTrue(shaders.gaming)
+            self.assertFalse(first.gaming)
+            self.assertEqual(scan.call_count, 1)
+            first.since = None
         self.assertTrue(self.wait(pending.isFinished))
         self.assertFalse(pending.isError(), pending.error().message())
         self.assertEqual(first.report.call_args.args[0], '{"active": 42, "full": []}')
         self.assertTrue(self.wait(lambda: first.step.called))  # As report asked, a moment later.
+        self.assertFalse(shaders.gaming)
+        alive['looks'].stop()
         again = self.Bus.connectToBus(address, 'second-priority')
         self.addCleanup(lambda: self.Bus.disconnectFromBus('second-priority'))
         self.assertIsNone(priority.serve(shaders, first, bus=again))  # One per sign-in.
+
+    def test_only_during_play_check_for_compilers_between_full_looks(self):
+        bus = self.Bus.connectToBus(os.environ['DBUS_SESSION_BUS_ADDRESS'], 'shader-windows')
+        self.addCleanup(lambda: self.Bus.disconnectFromBus('shader-windows'))
+        first, power = mock.Mock(), mock.Mock()
+        first.since = 1.0
+        first.gaming = False
+        first.boost = True  # A returning game, before the general weight delay.
+        first.report.return_value = None
+        first.shader_groups.return_value = ['game', 'steam']
+        first.rest.pids_of.side_effect = lambda name: {42} if name == 'game' else {45, 50}
+        shaders = priority.Shaders('/nonexistent')
+        with mock.patch.object(priority, 'turn', return_value=priority.LOOK) as full, \
+                mock.patch.object(shaders, 'look') as partial:
+            timers = priority.serve(shaders, first, bus=bus, power=power)
+            for name in ('looks', 'workers', 'steps'):
+                self.addCleanup(timers[name].stop)
+            timers['service'].Front('{"active":42}')
+            power.update.assert_called_once_with(True)
+            self.assertTrue(self.wait(lambda: partial.called, seconds=1.5))
+            self.assertEqual(full.call_count, 1)
+            partial.assert_called_with({42, 45, 50})
+            first.since, first.boost = None, False
+            timers['service'].Front('{"active":0}')
+            self.assertFalse(timers['workers'].isActive())
+            power.update.assert_called_with(False)
+            full.return_value = priority.REST
+            first.since = 2.0
+            timers['service'].Front('{"active":42}')
+            self.assertTrue(self.wait(lambda: full.call_count == 2))
+            self.assertFalse(timers['workers'].isActive())
+
+    def test_budget_follows_a_confirmed_hold_and_settled_game_only(self):
+        bus = self.Bus.connectToBus(os.environ['DBUS_SESSION_BUS_ADDRESS'], 'budget-hold')
+        self.addCleanup(lambda: self.Bus.disconnectFromBus('budget-hold'))
+        first = mock.Mock(gaming=False, since=1.0, boost=True)
+        first.report.return_value = None
+        power = priority.GamePower()
+        power.update = mock.Mock()
+        timers = priority.serve(priority.Shaders('/nonexistent'), first, bus=bus, power=power)
+        for name in ('looks', 'workers', 'budget', 'steps'):
+            self.addCleanup(timers[name].stop)
+        power.set_hold(('power', 1))
+        self.assertFalse(timers['budget'].isActive())
+        first.gaming = True
+        timers['service'].Front('{"active":42}')
+        self.assertTrue(timers['budget'].isActive())
+        first.sample.assert_called_once()
+        power.disconnect()
+        first.clear_limits.assert_called_once_with()
+        self.assertFalse(timers['budget'].isActive())
+        timers['service'].Front('{"active":42}')
+        self.assertFalse(timers['budget'].isActive())
 
     def test_stopped_it_puts_back_what_was_left_lowered(self):
         folder = Path(tempfile.mkdtemp())
@@ -489,6 +1141,7 @@ class OnTheBus(unittest.TestCase):
         env = dict(os.environ, PATH=f'{folder / "bin"}:{os.environ.get("PATH", "")}')
         process = subprocess.Popen([sys.executable, str(ROOT / 'linux/libexec/monet-priority')], env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(process.stdout.close)
         self.addCleanup(lambda: process.poll() is None and process.kill())
         self.assertTrue(self.wait(lambda: log.exists() and not saved.exists() or process.poll() is not None, 15),
                         'the service never started')

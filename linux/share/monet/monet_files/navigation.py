@@ -39,6 +39,18 @@ def downloads_bookmarks(text, target):
     return text
 
 
+def read_places(places):
+    """Read one bounded snapshot, including during KDE's atomic replacements."""
+    with os.fdopen(os.open(places, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+            raise ValueError('Unsupported Places file')
+        data = stream.read(1024 * 1024 + 1)
+        if len(data) > 1024 * 1024:
+            raise ValueError('Unsupported Places file')
+        return data, info
+
+
 def repair_downloads(places, target):
     places, target = Path(places), Path(target)
     if not places.exists():
@@ -46,11 +58,7 @@ def repair_downloads(places, target):
     if not target.is_absolute() or places.is_symlink():
         raise ValueError('Invalid Places path')
     for _ in range(3):
-        with os.fdopen(os.open(places, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
-                raise ValueError('Unsupported Places file')
-            original = stream.read(1024 * 1024 + 1)
+        original, info = read_places(places)
         updated = downloads_bookmarks(original.decode('utf-8'), target).encode('utf-8')
         if updated == original:
             return False

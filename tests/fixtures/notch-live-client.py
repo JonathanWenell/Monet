@@ -116,7 +116,12 @@ try:
     dialog.select_route('behavior');until(lambda:not state()['editing'],'Edit mode did not end')
     command('wide')
     until(lambda:state()['opened'] and state()['route']=='music' and state()['pinned'],'Pinned fixture did not open')
-    dialog.select_route('content');until(lambda:state()['editing'] and state()['route']=='sections','Edit did not replace pinned page')
+    dialog.select_route('content');until(lambda:state()['editing'] and state()['route']=='sections'
+                                        and root.property('token'),'Edit did not replace pinned page')
+    # Reproduce the window between the start reply and the first state signal.
+    # Done must release this session even if the preview isn't ready to paint.
+    assert root.setProperty('ready', False)
+    assert lookup('notchEditToggle').property('editing')
     click_named('notchEditToggle')
     until(lambda:not state()['editing'] and state()['opened'] and state()['route']=='music' and state()['pinned'],'Prior pinned page was not restored')
     command('compact');until(lambda:not state()['opened'],'Pinned fixture did not close')

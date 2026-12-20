@@ -276,7 +276,12 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                         open_again()
                     # Content controls must remain usable beneath the dismiss areas.
                     open_click('island-section-time')
-                    until(lambda:state()['route']=='time' and state()['pageReady'] and 'notchTimerPreset-45' in state()['openControls'],'Time page did not finish opening',3)
+                    def time_ready():
+                        # The route, transition and control position must come
+                        # from a single frame when the page loads asynchronously.
+                        frame = state()
+                        return frame['route']=='time' and frame['pageReady'] and 'notchTimerPreset-45' in frame['openControls']
+                    until(time_ready,'Time page did not finish opening',3)
                     assert state()['opened']
                     open_click('notchTimerPreset-45')
                     until(lambda:state()['timerMinutes']==45,'Timer preset click was intercepted',3)

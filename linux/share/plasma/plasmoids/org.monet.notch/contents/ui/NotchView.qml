@@ -25,7 +25,10 @@ Item {
     signal timerRequested(string operation, bool focus)
     readonly property real previewWidth: pages.width
     readonly property real previewHeight: pages.contentHeight
-    readonly property bool previewReady: !!body.item && body.progress === 1
+    // The old page can still be fully visible while a new Loader is pending.
+    // Only the requested page at its final size is ready for interaction.
+    readonly property bool previewReady: !!body.item && body.current?.modelData === body.requested
+        && !body.outgoing && !resizeMotion.running && pages.contentHeight === pages.wantedHeight
     implicitWidth: pages.width
     implicitHeight: pages.contentHeight
     function selectPreview(key) {
@@ -209,7 +212,7 @@ Item {
             const tool = key.slice(5)
             return tools.offers(tool) && (visibleTabs.includes(7) || (tool === "calendars" && offerAgenda) || (tool === "downloads" && offerDownloads))
         }
-        if (key === "sections") return true
+        if (key === "sections" || key === "quick-settings") return true
         if (key === "agenda") return offerAgenda && visibleTabs.includes(3)
         if (key === "awake") return offerAwake
         if (key === "watch") return watch.registered
@@ -236,7 +239,7 @@ Item {
     function finishDisplayRoute(key, backwards) {
         slideDirection = backwards ? -1 : 1
         overview = key === "sections"
-        utilityPage = key.startsWith("agent-") || key.startsWith("tool-") || ["controls","system","together","captures"].includes(key) ? key : ""
+        utilityPage = key.startsWith("agent-") || key.startsWith("tool-") || ["controls","system","together","captures","quick-settings"].includes(key) ? key : ""
         viewingShelf = key === "files"
         viewingWatch = key === "watch"
         viewingDownloads = key === "downloads"
@@ -288,6 +291,7 @@ Item {
         utilityPage = ""; overview = true
     }
     readonly property string pageTitle: overview ? i18n("Home") : utilityPage === "controls" ? i18n("Controls")
+        : utilityPage === "quick-settings" ? i18n("Notch settings")
         : utilityPage.startsWith("agent-") ? (utilityPage === "agent-claude" ? "Claude Code" : utilityPage === "agent-codex" ? "Codex" : i18n("Session file"))
         : utilityPage.startsWith("tool-") ? (toolRows.find(entry => entry.key === utilityPage.slice(5))?.label || (utilityPage === "tool-calendars" ? i18n("Link a calendar…") : utilityPage === "tool-downloads" ? i18n("Watch downloads") : i18n("Tools")))
         : utilityPage === "captures" ? i18n("Recent captures") : utilityPage === "system" ? i18n("System") : utilityPage === "together" ? i18n("Music and timer") : displayShelf ? i18n("File shelf") : showingWatch ? i18n("Watch")
@@ -703,7 +707,7 @@ Item {
     Component.onCompleted: { selectVisibleTab(); refreshTime() }
     onIslandOpenChanged: {
         if (!islandOpen) {
-            if (rememberRoute) lastRoute = currentRoute
+            if (rememberRoute && currentRoute !== "quick-settings") lastRoute = currentRoute
             folding = false; pinned = false; navigation.dismiss(); pages.resetReveal(); overview = true; utilityPage = ""
             viewingAwake = false; searching = false; requestedNotice = 0; viewingDownloads = false; viewingShelf = false
             if (hideAfterCollapse) { hideAfterCollapse = false; temporary.hide() }
@@ -1153,7 +1157,9 @@ Item {
         property real visualHeight: 1
         readonly property int contentHeight: Math.max(1, Math.round(visualHeight))
         property real reservedHeight: 0
-        readonly property int bufferHeight: root.editLayout ? Math.min(640,Math.max(1,(root.Screen.height || 800)-48)) : Math.max(wantedHeight, reservedHeight)
+        // A route request can precede its Loader by several frames. Reserve space
+        // for the animation only once the destination can actually be shown.
+        readonly property int bufferHeight: root.editLayout ? Math.min(640,Math.max(1,(root.Screen.height || 800)-48)) : Math.max(contentHeight, reservedHeight)
         height: bufferHeight
         // Plasma can replay an older native size after an external tool closes.
         // Reattach the page's binding after that configure has been delivered.
@@ -1162,8 +1168,23 @@ Item {
             if (height !== bufferHeight) height = Qt.binding(() => pages.bufferHeight)
         }
         focus: true
+        function settleBuffer() {
+            if (!resizeMotion.running && !body.outgoing && visualHeight === wantedHeight)
+                reservedHeight = 0
+        }
+        function syncPageSize() {
+            if (root.folding) return
+            if (popup.visible && body.presented && body.current && !body.failed
+                    && body.current.modelData !== body.requested) return
+            if (resizeMotion.running && resizeMotion.to === wantedHeight && root.motion) return
+            resizePage()
+        }
         function resizePage() {
             resizeMotion.stop()
+            if (visualHeight === wantedHeight) {
+                settleBuffer()
+                return
+            }
             // A rapid reversal must retain the existing buffer until it settles.
             reservedHeight = Math.max(height, visualHeight, wantedHeight)
             if (root.editLayout || !root.motion || !popup.visible || revealProgress < 1 || !visualHeight
@@ -1176,17 +1197,29 @@ Item {
             resizeMotion.to = wantedHeight
             resizeMotion.start()
         }
-        onWantedHeightChanged: resizePage()
+        // Several route bindings change on Back. Never resize for an intermediate
+        // route, or for a third page queued behind two pages still sliding.
+        onWantedHeightChanged: {
+            if (root.editLayout || root.embedded || !popup.visible) resizePage()
+            else Qt.callLater(syncPageSize)
+        }
+        Connections {
+            target: root
+            function onMotionChanged() { if (!root.motion) pages.resizePage() }
+        }
         NumberAnimation {
             id: resizeMotion; target: pages; property: "visualHeight"
             duration: Kirigami.Units.longDuration; easing.type: Easing.InOutCubic
-            onFinished: pages.reservedHeight = 0
+            onFinished: pages.settleBuffer()
         }
         property real revealProgress: 0
         property bool awaitingFrame: false
         function resetReveal() {
             awaitingFrame = false
             morph.stop()
+            resizeMotion.stop()
+            reservedHeight = 0
+            returnToGear = false
             revealProgress = 0
         }
         function animateTo(goal) {
@@ -1361,7 +1394,15 @@ Item {
                             IslandButton { id: searchButton; plain: true; visible: root.offerSearch; icon.name: "system-search"; text: i18n("Command Bar"); onClicked: root.searching = true }
                             IslandButton { plain: true; icon.name: "pin-symbolic"; visible: !root.editPreview; text: root.pinned ? i18n("Unpin") : i18n("Keep open"); checked: root.pinned; onClicked: root.pinned = !root.pinned }
                             IslandButton { plain: true; icon.name: "application-menu"; text: i18n("Tools"); visible: root.visibleTabs.includes(7); onClicked: navigation.openTab("tools") }
-                            NotchSettingsButton { showLabel: root.surfaceWidth >= 440; visible: root.overview; onClicked: root.openNotchSettings() }
+                            NotchSettingsButton {
+                                id: settingsButton
+                                showLabel: root.surfaceWidth >= 440
+                                visible: root.overview
+                                onClicked: {
+                                    if (root.editPreview || root.embedded) root.openNotchSettings()
+                                    else root.displayRoute("quick-settings", false)
+                                }
+                            }
                             IslandButton { plain: true; visible: root.overview && navigation.canGoBack
                                 icon.name: "window-close"; text: i18n("Close"); onClicked: root.collapse() }
                         }
@@ -1371,7 +1412,7 @@ Item {
                             presented: root.islandOpen && !root.searching
                             duration: root.motion && pages.revealProgress === 1 ? IslandLayout.slideDuration(Kirigami.Units.longDuration) : 0
                             prewarm: root.prepareSections ? sectionPage : null
-                            components: [sectionPage, musicPage, activityPage, timerPage, calendarPage, padPage,
+                            components: [sectionPage, quickSettingsPage, musicPage, activityPage, timerPage, calendarPage, padPage,
                                 clipboardPage, cameraPage, shelfPage, downloadsPage, watchPage, agendaPage,
                                 awakePage, mixerPage, controlsPage, systemPage, capturesPage, pairedPage, toolPage, agentsPage, notificationsPage, sessionDetails, codexDetails, claudeDetails, toolDetails]
                             reusable: [musicPage, timerPage, mixerPage, toolPage, controlsPage, systemPage]
@@ -1379,6 +1420,7 @@ Item {
                             externalPages: [toolDetails]
                             navigationDirection: root.slideDirection
                             requested: root.overview ? sectionPage : root.utilityPage === "agent-session" ? sessionDetails
+                                : root.utilityPage === "quick-settings" ? quickSettingsPage
                                 : root.utilityPage === "agent-codex" ? codexDetails : root.utilityPage === "agent-claude" ? claudeDetails
                                 : root.utilityPage.startsWith("tool-") ? toolDetails : root.utilityPage === "controls" ? controlsPage
                                 : root.utilityPage === "system" ? systemPage : root.utilityPage === "captures" ? capturesPage : root.utilityPage === "together" ? pairedPage :
@@ -1392,9 +1434,16 @@ Item {
                                 : root.tab === 4 ? (padController.item ? padPage : null)
                                 : [musicPage, activityPage, timerPage, calendarPage][root.tab] ?? null
                             onPageShown: {
+                                pages.syncPageSize()
                                 heading.sync()
-                                if (root.overview && popup.active) item?.focusFirst?.()
+                                if (root.overview && popup.active) {
+                                    if (pages.returnToGear) settingsButton.forceActiveFocus(Qt.TabFocusReason)
+                                    else item?.focusFirst?.()
+                                }
+                                pages.returnToGear = false
                             }
+                            onOutgoingChanged: if (!outgoing) Qt.callLater(pages.settleBuffer)
+                            onFailedChanged: if (failed) Qt.callLater(pages.syncPageSize)
                         }
                     }
                 }
@@ -1409,8 +1458,15 @@ Item {
         readonly property bool canNavigate: (!root.embedded || pages.activeFocus) && root.islandOpen && !root.searching && !root.draggingShelf && !body.item?.menuOpen
         readonly property bool editingEvent: body.current?.modelData === body.requested && !!body.item?.editingEvent
         readonly property bool notificationOpen: body.current?.modelData === body.requested && !!body.item?.notificationOpen
-        readonly property bool backShowsSections: !root.overview && !navigation.inDetail && !editingEvent && !notificationOpen
+        property bool returnToGear: false
+        readonly property bool backShowsSections: !root.overview && root.utilityPage !== "quick-settings" && !navigation.inDetail && !editingEvent && !notificationOpen
         function back(escape = false) {
+            // The gear is a detour from Home. Keep the existing page stack intact.
+            if (root.utilityPage === "quick-settings") {
+                returnToGear = true
+                root.displayRoute("sections", true)
+                return
+            }
             if (editingEvent) { body.item.closeEditor(); return }
             if (notificationOpen) { body.item.backFromNotification(); return }
             if (escape && !navigation.inDetail) root.collapse()
@@ -1469,6 +1525,13 @@ Item {
                         iface: "org.kde.krunner.App", member: "display"})
                 }
             }
+        }
+    }
+    Component {
+        id: quickSettingsPage
+        NotchQuickSettings {
+            configuration: root.configuration
+            onMoreRequested: root.openNotchSettings()
         }
     }
     Component {

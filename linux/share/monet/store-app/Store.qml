@@ -12,6 +12,7 @@
 import QtCore
 import QtQuick
 import QtQuick.Controls as QQC2
+import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
@@ -272,11 +273,18 @@ MonetWindow {
             pending = what
             return
         }
-        if (what.startsWith("appstream://") || what.startsWith("appstream:"))
-            openApp(what.replace(/^appstream:(\/\/)?/, "").replace(/\/$/, "").replace(/\.desktop$/, ""))
-        else if (what.startsWith("search:"))
+        if (root.picture) root.picture = ""
+        if (installer.visible) installer.close()
+        if (what.startsWith("/") || what.startsWith("file:")) {
+            installer.review(what)
+        } else if (what.startsWith("appstream:") || what.startsWith("flatpak+https:") || what.startsWith("https:")) {
+            const id = shop.catalogLink(what)
+            if (id && shop.app(id)) openApp(id)
+            else installer.explain(id)
+        } else if (what.startsWith("search:")) {
+            pageId = ""
             query = what.slice(7)
-        else if (entries.some(e => e.id === what))
+        } else if (entries.some(e => e.id === what))
             chooseSection(what)
         else
             openApp(what)
@@ -586,6 +594,10 @@ MonetWindow {
     onOrderChanged: relist()
     onKindChanged: relist()
     onCheckedOnlyChanged: relist()
+    onActiveChanged: {
+        if (active && loaded && found.instead?.fusion)
+            found = shop.find(query)
+    }
     onQueryChanged: {
         if (query !== "") {
             navigationRevision++
@@ -619,8 +631,16 @@ MonetWindow {
 
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: root.picture === ""
+        enabled: root.picture === "" && !installer.visible
         onActivated: search.forceActiveFocus()
+    }
+
+    Dialogs.FileDialog {
+        id: openFile
+        title: i18n("Open installer")
+        currentFolder: StandardPaths.writableLocation(StandardPaths.DownloadLocation)
+        nameFilters: [i18n("App installers") + " (*.flatpakref *.flatpak *.exe *.msi *.FLATPAKREF *.FLATPAK *.EXE *.MSI)"]
+        onAccepted: root.show(selectedFile.toString())
     }
 
     // A canvas under the side, as faint as paper's grain.
@@ -870,6 +890,15 @@ MonetWindow {
                         }
                     }
                 }
+                Pill {
+                    objectName: "storeOpenInstaller"
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    tone: look
+                    iconName: "document-open"
+                    text: i18n("Open installer…")
+                    onClicked: openFile.open()
+                }
             }
         }
 
@@ -1006,23 +1035,112 @@ MonetWindow {
                         border.color: look.line
                         ColumnLayout {
                             id: insteadColumn
+                            readonly property bool fusion: !!root.found.instead?.fusion
+                            readonly property string fusionLauncher: root.found.instead?.fusionLauncher || ""
+                            readonly property string fusionSetup: root.found.instead?.fusionSetup || ""
                             anchors.fill: parent
                             anchors.margins: 16
                             spacing: 10
                             Text {
                                 horizontalAlignment: Text.AlignLeft
                                 Layout.fillWidth: true
-                                text: root.found.instead ? i18n("Looking for %1?", root.found.instead.name) : ""
+                                text: insteadColumn.fusion ? "Autodesk Fusion"
+                                    : root.found.instead ? i18n("Looking for %1?", root.found.instead.name) : ""
                                 color: look.ink
                                 font.pixelSize: 18
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                             }
                             Text {
+                                Layout.fillWidth: true
+                                visible: insteadColumn.fusion && !insteadColumn.fusionLauncher && !insteadColumn.fusionSetup
+                                color: look.ink
+                                font.pixelSize: 14
+                                wrapMode: Text.Wrap
+                                text: i18n("Open the Windows download in Files to choose where to run it. You can also use Fusion in a browser with an eligible Autodesk account.")
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: implicitHeight
+                                visible: insteadColumn.fusion
+                                spacing: 8
+                                Pill {
+                                    objectName: "fusionFinish"
+                                    tone: look
+                                    kind: "lily"
+                                    visible: !!insteadColumn.fusionSetup
+                                    text: i18n("Finish Fusion setup…")
+                                    onClicked: setupFusion.review(insteadColumn.fusionSetup)
+                                }
+                                Pill {
+                                    objectName: "fusionLaunch"
+                                    tone: look
+                                    kind: insteadColumn.fusionSetup ? "plain" : "lily"
+                                    visible: !!insteadColumn.fusionLauncher
+                                    text: i18n("Open %1", "Autodesk Fusion")
+                                    onClicked: {
+                                        if (!shop.openFusion(insteadColumn.fusionLauncher))
+                                            root.found = shop.find(root.query)
+                                    }
+                                }
+                                Pill {
+                                    objectName: "fusionDownload"
+                                    tone: look
+                                    kind: "lily"
+                                    visible: !insteadColumn.fusionLauncher && !insteadColumn.fusionSetup
+                                    iconName: "download"
+                                    text: i18n("Download Windows installer")
+                                    onClicked: Qt.openUrlExternally("https://dl.appstreaming.autodesk.com/production/installers/Fusion%20Client%20Downloader.exe")
+                                }
+                                Pill {
+                                    objectName: "fusionOnline"
+                                    tone: look
+                                    text: i18n("Open in browser")
+                                    onClicked: Qt.openUrlExternally("https://fusion.online.autodesk.com/")
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: !!root.found.instead?.bottles && !insteadColumn.fusionLauncher && !insteadColumn.fusionSetup
+                                color: look.ink
+                                font.pixelSize: 14
+                                wrapMode: Text.Wrap
+                                text: i18n("Experimental setup in Bottles")
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: !!root.found.instead?.bottles && !insteadColumn.fusionLauncher && !insteadColumn.fusionSetup
+                                color: look.ink
+                                font.pixelSize: 14
+                                wrapMode: Text.Wrap
+                                text: i18n("In Bottles, create an Application bottle named Autodesk Fusion 360. Open it under Bottles and choose Install Programs… → Autodesk Fusion. When it finishes, quit Bottles and return here to finish setup.")
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                visible: !!root.found.instead?.bottles
+                                spacing: 8
+                                Pill {
+                                    objectName: "fusionOpenBottles"
+                                    tone: look
+                                    kind: insteadColumn.fusionLauncher || insteadColumn.fusionSetup ? "plain" : "lily"
+                                    visible: root.found.instead?.bottles === "installed"
+                                    text: i18n("Open Bottles")
+                                    onClicked: shop.open("com.usebottles.bottles")
+                                }
+                                Pill {
+                                    objectName: "fusionBottles"
+                                    tone: look
+                                    text: i18n("View Bottles")
+                                    onClicked: root.openApp("com.usebottles.bottles")
+                                }
+                            }
+                            Text {
                                 objectName: "familiarAppExplanation"
                                 horizontalAlignment: Text.AlignLeft
                                 Layout.fillWidth: true
-                                text: !root.found.instead ? ""
+                                visible: !insteadColumn.fusion || root.found.instead.apps.length > 0
+                                text: insteadColumn.fusion ? i18n("Other CAD apps for Monet") : !root.found.instead ? ""
                                     : root.found.instead.apps.length > 0
                                         ? i18n("These apps cover similar tasks on Monet. Features and file formats differ; try a copy of your work first.")
                                         : i18n("No suggestions are available in this catalog. Check the publisher's website for a web version or supported systems.")
@@ -1144,6 +1262,24 @@ MonetWindow {
                 installing: root.installing(job)
                 problem: job.state === "failed" || job.state === "interrupted" || job.state === "cancelled" ? jobStatus : ""
                 onBack: root.closePage()
+            }
+        }
+
+        FusionSetup {
+            id: setupFusion
+            parent: body
+            tone: look
+            onRefresh: root.found = shop.find(root.query)
+        }
+        InstallerReview {
+            id: installer
+            parent: body
+            tone: look
+            onShowApp: id => root.openApp(id)
+            onSearchFor: name => {
+                root.pageId = ""
+                root.query = name
+                search.forceActiveFocus()
             }
         }
 

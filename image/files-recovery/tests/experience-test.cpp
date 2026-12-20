@@ -13,6 +13,36 @@ class ExperienceTest : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void addressBarDecodesOnlyExplicitLocalLinksOnce()
+    {
+        QCOMPARE(MonetLocalAddress::localPath("file:///media/USB%20%231/H%C3%A4mtningar"),
+                 QStringLiteral("/media/USB #1/Hämtningar"));
+        QCOMPARE(MonetLocalAddress::localPath("file:///home/100%2520"),
+                 QStringLiteral("/home/100%20"));
+        for (const auto input : {"/home/100%20", "file:///tmp/normal", "file:///tmp/100%",
+                                 "file://host/share/a%20b", "sftp://host/share/a%20b", "file:////server/a%20b",
+                                 "file:///tmp/a%20b#test", "file:///tmp/a%20b?x", "file:///tmp/a%00b",
+                                 "file:///tmp/%2Fchild", "file:///tmp/a%0Ab", "file:///tmp/%ff"}) {
+            QVERIFY2(MonetLocalAddress::localPath(input).isEmpty(), input);
+        }
+    }
+
+    void returnSubmitsTheDecodedLocationThroughTheNativeEditor()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto path = root.filePath(QStringLiteral("USB #1/Hämtningar"));
+        QVERIFY(QDir().mkpath(path));
+        KUrlNavigator bar(nullptr, QUrl::fromLocalFile(root.path()), nullptr);
+        MonetLocalAddress filter(&bar);
+        bar.setUrlEditable(true);
+        bar.show();
+        const auto link = QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
+        bar.editor()->lineEdit()->setText(link);
+        QTest::keyClick(bar.editor(), Qt::Key_Return);
+        QTRY_COMPARE(bar.locationUrl().adjusted(QUrl::StripTrailingSlash).toLocalFile(), path);
+    }
+
     void keepBothUsesNativeNamingAndPreservesFiles()
     {
         QTemporaryDir folder;

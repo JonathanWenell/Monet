@@ -13,13 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 QT = navigation.QT
 if QT:
     from PySide6.QtCore import QObject, QMetaObject, QSettings, QUrl, Qt, Q_ARG, Signal, Slot
-    from PySide6.QtGui import QAccessible, QFontDatabase, QImage
+    from PySide6.QtGui import QAccessible, QDesktopServices, QFontDatabase, QImage
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtTest import QTest
 
     class Shop(QObject):
         loaded = Signal(); changed = Signal(str, bool, str); progress = Signal(str, float)
         installedChanged = Signal()
+        fusionFinished = Signal(str)
         facts = Signal(str, "QVariant"); wanted = Signal(str)
         jobsChanged = Signal("QVariant"); queueProblem = Signal(str)
 
@@ -45,13 +46,35 @@ if QT:
         @Slot(str, result="QVariant")
         def app(self, ident): return next((app for app in self.apps if app["id"] == ident), None)
         @Slot(str, result="QVariant")
-        def find(self, query): return dict(apps=self.apps, windows=[], instead=None)
+        def find(self, query):
+            if query == "Autodesk Fusion":
+                return dict(apps=[], windows=[], instead=dict(name=query, apps=self.apps[:1], fusion=True,
+                            bottles=self.apps[0]["state"], fusionLauncher=getattr(self, "launcher", ""),
+                            fusionSetup=getattr(self, "review", "")))
+            return dict(apps=self.apps, windows=[], instead=None)
+        @Slot(str, result="QVariant")
+        def reviewInstaller(self, value):
+            from tests.test_store_downloads import store
+            return store.installer(value, {a["id"]: dict(a, ref="app/" + a["id"] + "/x86_64/stable") for a in self.apps})
+        @Slot(result=bool)
+        def continueInstaller(self):
+            self.actions.append(("continue", "installer"))
+            return True
         @Slot(str)
         def learn(self, ident): pass
         @Slot(str)
         def install(self, ident): self.actions.append((ident, "install"))
         @Slot(str)
         def open(self, ident): self.actions.append((ident, "open"))
+        @Slot(str, bool)
+        def finishFusion(self, reviewed, browser):
+            self.actions.append((reviewed, browser))
+        @Slot(str, result=bool)
+        def openFusion(self, entry):
+            if entry != self.launcher:
+                return False
+            self.actions.append((entry, "open"))
+            return True
         @Slot(str)
         def remove(self, ident): self.actions.append((ident, "remove"))
         @Slot(str, str)
@@ -172,6 +195,112 @@ class StoreNavigation(unittest.TestCase):
         self.assertTrue(self.item("storeSearch").hasActiveFocus())
         QTest.keyClick(self.window, Qt.Key_Tab)
         self.assertTrue(first_section.hasActiveFocus())
+
+    def test_installer_review_fusion_options_and_escape(self):
+        self.assertTrue(self.item("storeOpenInstaller").isVisible())
+        file = Path(self.temporary.name) / "Fusion Client Downloader.exe"
+        file.write_bytes(b"fixture")
+        self.shop.wanted.emit(file.as_uri())
+        self.wait_for(lambda: self.item("installerCancel").hasActiveFocus())
+        self.capture("fusion-installer")
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(lambda: not self.item("installerCancel").isVisible())
+        self.assertFalse(self.shop.actions)
+        self.shop.wanted.emit(str(file))
+        self.wait_for(lambda: self.item("installerAlternative").isVisible())
+        self.item("installerAlternative").forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.window.property("query") == "Autodesk Fusion")
+        self.wait_for(lambda: self.item("fusionDownload").isVisible())
+        QTest.qWait(150)
+        self.capture("fusion-options")
+        for name in ("fusionDownload", "fusionOnline", "fusionBottles"):
+            self.assertTrue(self.item(name).isVisible())
+        urls = []
+        class Browser(QObject):
+            @Slot(QUrl)
+            def receive(self, url):
+                urls.append(bytes(url.toEncoded()).decode())
+        browser = Browser()
+        QDesktopServices.setUrlHandler("https", browser, "receive")
+        try:
+            for name in ("fusionDownload", "fusionOnline"):
+                self.item(name).forceActiveFocus()
+                QTest.keyClick(self.window, Qt.Key_Return)
+            self.assertEqual(urls, [
+                "https://dl.appstreaming.autodesk.com/production/installers/Fusion%20Client%20Downloader.exe",
+                "https://fusion.online.autodesk.com/"])
+        finally:
+            QDesktopServices.unsetUrlHandler("https")
+        self.assertFalse(self.shop.actions)
+
+    def test_open_ref_in_running_store_requires_install_click(self):
+        ident = self.shop.apps[0]["id"]
+        ref = Path(self.temporary.name) / "Hämtat #1.flatpakref"
+        ref.write_text(f"[Flatpak Ref]\nName={ident}\nBranch=stable\nUrl=https://dl.flathub.org/repo/\n")
+        self.shop.wanted.emit(ref.as_uri())
+        self.wait_for(lambda: self.window.property("pageId") == ident)
+        self.assertFalse(self.shop.actions)
+
+    def test_fusion_can_open_bottles_as_soon_as_it_is_installed(self):
+        self.window.setProperty("query", "Autodesk Fusion")
+        QTest.qWait(100)
+        self.assertFalse(self.item("fusionOpenBottles").isVisible())
+        self.shop.apps[0]["state"] = "installed"
+        self.shop.installedChanged.emit()
+        self.wait_for(lambda: self.item("fusionOpenBottles").isVisible())
+        self.item("fusionOpenBottles").forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertEqual(self.shop.actions, [("com.usebottles.bottles", "open")])
+
+    def test_finish_fusion_requires_review_and_a_separate_browser_choice(self):
+        self.shop.apps[0]["state"] = "installed"
+        self.shop.review = "reviewed"
+        self.window.setProperty("query", "Autodesk Fusion")
+        self.wait_for(lambda: self.item("fusionFinish").isVisible())
+        self.assertFalse(self.item("fusionDownload").isVisible())
+        def click(name):
+            self.item(name).forceActiveFocus()
+            QTest.keyClick(self.window, Qt.Key_Return)
+            QTest.qWait(20)
+        click("fusionFinish")
+        self.wait_for(lambda: self.item("fusionSetupClose").hasActiveFocus())
+        self.assertFalse(self.item("fusionBrowserReturn").property("checked"))
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(lambda: not self.item("fusionSetupClose").isVisible())
+        self.assertFalse(self.shop.actions)
+        click("fusionFinish")
+        self.wait_for(lambda: self.item("fusionSetupConfirm").isVisible())
+        click("fusionSetupConfirm")
+        self.assertEqual(self.shop.actions, [("reviewed", False)])
+        self.shop.fusionFinished.emit("busy")
+        self.wait_for(lambda: self.item("fusionSetupConfirm").isVisible())
+        self.item("fusionBrowserReturn").forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Space)
+        click("fusionSetupConfirm")
+        self.assertEqual(self.shop.actions[-1], ("reviewed", True))
+        self.shop.review = ""
+        self.shop.launcher = "monet-autodesk-fusion.desktop"
+        self.shop.fusionFinished.emit("ready")
+        self.wait_for(lambda: self.item("fusionLaunch").isVisible())
+        self.assertFalse(self.item("fusionFinish").isVisible())
+
+    def test_installed_fusion_opens_from_search_and_recovers_if_removed(self):
+        self.shop.apps[0]["state"] = "installed"
+        self.shop.launcher = "bottles-CAD-AutodeskFusion.desktop"
+        self.window.setProperty("query", "Autodesk Fusion")
+        self.wait_for(lambda: self.item("fusionLaunch").isVisible())
+        self.assertFalse(self.item("fusionDownload").isVisible())
+        self.assertTrue(self.item("fusionOnline").isVisible())
+        self.assertFalse(self.shop.actions)
+        self.item("fusionLaunch").forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertEqual(self.shop.actions, [(self.shop.launcher, "open")])
+        self.shop.launcher = ""
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.item("fusionDownload").isVisible())
+        self.assertFalse(self.item("fusionLaunch").isVisible())
+        self.assertEqual(len(self.shop.actions), 1)
 
     def test_image_escape_closes_only_the_image_and_restores_gallery_focus(self):
         ident = self.open_app(); gallery = self.item("storeScreenshotGallery")
@@ -296,6 +425,19 @@ class StoreNavigation(unittest.TestCase):
         QTest.qWait(50)
         self.assertAlmostEqual(page.property("contentY"), where, delta=1)
         self.assert_visible_in(self.window.activeFocusItem(), page)
+
+    def test_repair_is_only_offered_for_a_matching_install_and_never_removes_it(self):
+        self.shop.apps[0]["state"] = "installed"
+        ident = self.open_app()
+        repair = self.item("appRepair")
+        self.assertFalse(repair.isVisible())
+        self.shop.facts.emit(ident, {"canRepair": True, "known": True, "reach": []})
+        self.wait_for(repair.isVisible)
+        repair.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertEqual(self.shop.actions, [(ident, "install")])
+        self.shop.facts.emit(ident, {"canRepair": False, "known": True, "reach": []})
+        self.wait_for(lambda: not repair.isVisible())
 
     def test_installed_refresh_updates_the_open_page_without_losing_position_or_keys(self):
         ident = self.open_app()

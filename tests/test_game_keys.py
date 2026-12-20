@@ -14,6 +14,25 @@ loader.exec_module(keys)
 
 
 class Routing(unittest.TestCase):
+    def test_only_explicit_opt_in_reverses_the_top_row(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(keys, 'PREFERENCE', Path(folder) / 'keys'):
+            self.assertFalse(keys.enabled())
+            for content in (b'off\n', b'', b'unknown', b'\xff', b'on\n'):
+                keys.PREFERENCE.write_bytes(content)
+                self.assertEqual(keys.enabled(), content == b'on\n')
+
+    def test_default_game_focus_keeps_both_voting_keys_and_media_keys(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(keys, 'PREFERENCE', Path(folder) / 'keys'):
+            events = []
+            focus = keys.Focus(lambda pid: True, lambda pid: pid, events.append)
+            focus.report('{"active": 730}')
+            self.assertFalse(focus.active)
+            self.assertEqual(events, [])
+            mapper = keys.Keys()
+            for code in (59, 60, 113, 114):
+                for value in (1, 0):
+                    self.assertEqual(mapper.event(code, value, focus.active), [(code, value)])
+
     def test_all_twelve_keys_and_fn_reverse_only_in_games(self):
         for standard, special in zip(keys.FUNCTION, keys.SPECIAL):
             for active in (False, True):

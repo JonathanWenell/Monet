@@ -1,5 +1,60 @@
 # Testing Monet on real hardware
 
+## Store installation and repair in 0.9.9-4
+
+Run `python3 tests/fixtures/store-extensions-flatpak.py` as an ordinary
+user with Flatpak installed. Use `--store PATH` to test an installed
+worker. The fixture uses a temporary profile, Flatpak installation and
+loopback repository. It installs a test app with an extension, removes
+the extension and repeats the Store request. Both jobs must deploy the
+extension. The app commit must remain unchanged.
+
+For the desktop check, open an installed Flathub app's page, choose
+**Repair**, then wait for the job to complete. Quit and reopen the app
+to load the restored components. In Bottles, check that creating an
+Application bottle now completes. Keep license acceptance and account
+sign-in separate from the automated test.
+
+For the optional Fusion check, search for **Fusion 360** and open
+**View Bottles**. Install Bottles if needed. Create an Application bottle
+named **Autodesk Fusion 360** and select **Install Programs… → Autodesk
+Fusion**. Allow time for WebView2 and the Autodesk packages to finish.
+
+1. Return to the Store, search for Fusion and choose **Finish Fusion
+   setup…**. Check that browser return starts unchecked. Press Escape
+   and confirm that the bottle and shortcuts are unchanged.
+2. With Bottles still open, confirm the review. The Store should ask
+   you to quit Bottles. Close Bottles and its programs, then retry.
+3. Check for the **Autodesk Fusion** shortcut and the original settings
+   in `bottle.yml.before-monet-fusion` when a new override was needed.
+   Verify that the previous browser association is unchanged.
+4. Open Fusion from Applications and from the Store. Verify a cold start
+   reaches the Autodesk sign-in screen. In a separate fresh profile,
+   test opting in to browser return. Record sign-in, opening and saving a
+   design, reopening it after a restart and relaunching after a Fusion
+   update as separate checks.
+
+Open `Fusion Client Downloader.exe` and `Fusion Admin Install.exe`
+from Files. Both should offer **Fusion options**. Verify that Escape
+closes the review without starting the installer.
+
+## Files navigation in 0.9.9-4
+
+Run these checks with the paired Files preview first on `PATH`. Each
+command opens a disposable desktop with its own home, settings and bus.
+
+```sh
+python3 tests/fixtures/files-navigation-native.py target/files-drives --toolbar --drives
+python3 tests/fixtures/files-navigation-native.py target/files-custom --custom-toolbar
+```
+
+The fixture uses a folder as a removable drive. On an upgraded machine,
+repeat the check with a physical USB drive. Open a nested folder and use
+the arrow next to **Up**. Verify that the drive name matches This PC.
+Choose the drive, press **Alt+Up** to reach This PC, then use **Back**
+and **Forward**. Eject the drive safely and check that its shortcut
+disappears. Repeat with the user's own toolbar and language settings.
+
 ## Full 0.9.9-2 release qualification
 
 The new exact-source images passed automated and installed-VM qualification,
@@ -3748,13 +3803,28 @@ still a release step. Local evidence is in `target/098-security-vm/`.
 ### Games and Monet's background work (after 0.9.8-7)
 
 - [ ] `systemctl --user status monet-priority` is active. With Steam closed at sign-in, verify that an existing choice in Steam → Settings → Downloads survives. A native installation with no choice and pre-caching enabled should offer background processing by default. Launch CS2 while Steam processes shaders. Check compiler threads with `ps -eLo pid,tid,cls,ni,comm`, `ionice -p PID` and `taskset -pc TID`. Niceness is at least 5 and I/O is best-effort priority 7. On three or more logical CPUs the compiler leaves some CPUs free. The game keeps its own CPU mask. Check moving windows, scrolling and compiler progress under load. Repeat a launch after processing finishes and record the time and cache reuse with the same game and driver versions.
-- [ ] Steam quit: `monet-priority` uses no processor time between its half-minute looks (`top -p $(pgrep -f monet-priority)`)
+- [ ] With CS2 in front on external power in Automatic mode, start a shader download for another title. Check that new Steam workers in the same or a nested group receive background priority within a few hundred milliseconds. Check the game still has all its original CPUs. After switching away, confirm the normal compiler pool is restored.
+- [ ] With Fn Lock off, check that mute and volume work in CS2 and that Fn+F1 and Fn+F2 vote. Turn on **F1–F12 while playing** and check the reverse mapping. Alt+Tab while holding a key, release it and verify that the desktop controls work.
+- [ ] On AC and battery, suspend with the lid open and press one built-in key. Then sleep by closing the lid and open it again. Time each action to the first visible lock screen, confirm brightness and lock behavior, and repeat with a dock. Confirm the internal panel stays dark when waking with the lid closed.
+- [ ] After a match has been in front for two seconds, Alt+Tab to Steam and back. Verify the Performance hold drops on leaving, then returns without another two-second wait. Repeat on battery and with Game boost disabled. Neither case should request Performance. Check that a new game in the same Steam session still waits for focus to settle.
+- [ ] With shaders already cached, repeat a CS2 demo on external power in Automatic mode. Compare the same camera path, resolution and graphics settings on both previews. Record average FPS and 95th and 99th percentile frame times, first with a quiet desktop and then with a CPU-heavy background app.
+- [ ] Record the change in CPU package throttling time over each demo. With a simulated counter advance on a 20-thread machine, confirm the busy background app moves from four CPU equivalents to two, then back after 30 seconds without a new event. Unplugging or leaving the match should restore the original quota. Confirm audio and capture exemptions throughout.
+- [ ] Simulate a power service thermal warning while Performance is active and while a request is pending. Verify release or cancellation, no early retry after Alt+Tab, and no new request until the warning clears and Automatic mode permits it. With TuneD, check that the saved base profile survives a temporary hold and that a real hardware profile change still works.
+- [ ] With a disposable Steam profile, launch an app 730 probe named `cs2.sh` through the native game helper and Steam's wrapper. Check that the normal 50,000 ns timer slack becomes 1 ns in the probe and a new thread only on automatic dedicated GPU selection. Verify the parent stays unchanged. Repeat on battery, in power saver, with Game boost off, with custom timer slack and with another app ID. Check that the game arguments pass through unchanged.
+- [ ] During a quiet match, verify that one audio listener starts after focus settles. Start and stop a call. At each app review, check that playback and recording apps keep their CPU share. Interrupt the listener and verify that the next review checks the audio server again. Alt+Tab rapidly, then close the game and check for leftover listeners.
+- [ ] On a 20-thread machine, sustain more than five CPUs in a disposable background app. Confirm that only this app's `cpu.max` changes to `20000 5000` with Game boost active. Check recovery on Alt+Tab, game exit, unplug, disabling Game boost and restarting the priority service. Repeat with a custom quota and verify it remains unchanged. Check that calls, capture and a second game stay responsive.
+- [ ] After a long session of game and desktop switches, verify that TuneD still applies each requested profile. On the development ThinkPad check `/sys/firmware/acpi/platform_profile` and CPU `energy_performance_preference` during play and after leaving. Check the TuneD journal for worker exceptions. Confirm network and storage hotplug callbacks still work on the built image.
+- [ ] Quit Steam and verify that the fast shader checks stop. With Steam closed, `monet-priority` checks for the client every five seconds.
 - [ ] Play a fullscreen game (Proton and native), Alt+Tab out to Zen and back a dozen times: no hitch a few seconds after each; `~/.local/state/monet/work.json`'s time stays as it was until the game quits (or five minutes pass), then updates within twenty seconds
 - [ ] Close Kate while the game runs, then hold the power button within a minute: Kate stays closed at the next start
 - [ ] With memory near full (a big game and many Zen tabs), minimize the game for over ten minutes: `~/.local/state/monet/rest.json` never gives Steam's unit an `idle_since`, and the game comes back without stutter
 - [ ] Games first: with Chromium or Zen busy (a heavy page in many tabs), start a game from Steam and play: two seconds later `journalctl --user -u monet-priority` says the other apps give way, `systemctl --user show -p CPUWeight,IOWeight <the browser's app-*.scope>` says 20, and Steam's own unit and a Discord call's are untouched. Alt+Tab to the browser: back to what they were at once (`[not set]`, or your own). Quit the game, or `systemctl --user stop monet-priority` while it runs: back again, and `$XDG_RUNTIME_DIR/monet/priority.json` is gone
 - [ ] A desktop with a graphics card and the processor's graphics on (BIOS: integrated graphics enabled): after sign-in `~/.local/share/applications/steam.desktop` is Monet's copy (`X-Monet-GPU=default`) without `PrefersNonDefaultGPU`; Steam started from the menu, and a game from it, show on the card in `nvidia-smi` (or MangoHud). Turn the processor's graphics off in the BIOS: the copy is gone after the next sign-in
-- [ ] A hybrid laptop: Steam's entry has no Monet copy; Prism Launcher's has `X-Monet-GPU=prefer`, and a game started from it runs on the NVIDIA chip
+- [ ] On a hybrid NVIDIA laptop, check that Prism Launcher's copy has `X-Monet-GPU=prefer` and Steam's has `X-Monet-GPU=steam`. Personal shortcuts stay unchanged.
+- [ ] With Automatic power, Game boost and external power, exit Steam completely. Start Steam, play CS2 from its library and verify the game's GPU in MangoHud. Repeat from Games with Steam closed. Record frame times for the same scene twice, including a run during background shader processing.
+- [ ] Start native Steam on battery, plug in, then play CS2 without closing Steam. Verify the dedicated GPU. Quit only the game, unplug and launch again. Check the same Steam PID throughout. Repeat with Game boost disabled and a custom GPU selector. Verify existing launch options, saved games and caches survive.
+- [ ] With Game boost and Steam on battery enabled, start Steam on battery. Install a new game, plug in and play it with empty launch options. Verify the dedicated GPU and unchanged Steam PID. Repeat with Flatpak Steam. Test first Play on battery too.
+- [ ] Disable Steam on battery and restart Steam on battery. A fresh install should get the usual system GPU. Restart Steam on external power and check a different new game gets the dedicated GPU. Check Game boost still works. For native Steam, verify later starts configure previously installed games once and preserve manual edits and removals.
 
 ### A guest (after 0.9.3)
 

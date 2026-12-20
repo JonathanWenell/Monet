@@ -14,6 +14,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PowerProfiles(unittest.TestCase):
+    def test_steam_battery_preference_is_independent_of_game_boost_and_power_mode(self):
+        q = quick_helper()
+        with tempfile.TemporaryDirectory() as temp, patch.object(q, "busctl") as notify, patch.object(q, "emit") as emit:
+            q.STEAM_BATTERY_GPU_OFF = Path(temp) / "monet/steam-battery-gpu-off"
+            q.GAME_BOOST_OFF = Path(temp) / "monet/game-boost-off"
+            for choice in ("off", "off", "on"):
+                q.main(["steam-battery-gpu", choice])
+                emit.assert_called_with({"saved": True, "enabled": choice == "on"})
+                self.assertEqual(q.STEAM_BATTERY_GPU_OFF.is_file(), choice == "off")
+                self.assertFalse(q.GAME_BOOST_OFF.exists())
+            q.STEAM_BATTERY_GPU_OFF.mkdir()
+            q.main(["steam-battery-gpu", "on"])
+            emit.assert_called_with({"saved": False, "enabled": False})
+            notify.assert_not_called()
+
+    def test_game_boost_is_a_user_preference_and_never_changes_the_saved_power_plan(self):
+        q = quick_helper()
+        with tempfile.TemporaryDirectory() as temp, patch.object(q, 'busctl') as notify:
+            q.GAME_BOOST_OFF = Path(temp) / 'monet/game-boost-off'
+            self.assertTrue(q.set_game_boost(False))
+            self.assertTrue(q.GAME_BOOST_OFF.is_file())
+            self.assertTrue(q.set_game_boost(False))
+            self.assertTrue(q.set_game_boost(True))
+            self.assertFalse(q.GAME_BOOST_OFF.exists())
+            self.assertEqual(notify.call_count, 3)
+            for call in notify.call_args_list:
+                self.assertEqual(call.args, ('--expect-reply=no', 'call', 'org.monet.Priority',
+                                             '/org/monet/Priority', 'org.monet.Priority', 'RefreshPower'))
+            q.GAME_BOOST_OFF.mkdir()
+            self.assertFalse(q.set_game_boost(True))
+            self.assertEqual(notify.call_count, 3)
+
     def test_real_busctl_variants_are_unwrapped_in_one_snapshot(self):
         q = quick_helper()
         reply = [{"ActiveProfile": {"type": "s", "data": "balanced"}, "Profiles": {"type": "aa{sv}", "data": [

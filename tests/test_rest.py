@@ -203,7 +203,8 @@ class Games(Fixture):
         self.process(6, 'steam', SteamAppId='0', SteamGameId='', STEAM_COMPAT_APP_ID='0')  # Steam itself
         self.process(7, 'fossilize_repla', SteamAppId='1091500')      # Steam processing shaders: not playing
         self.process(8, 'zen', MY_SteamAppId='5', NOT='SteamAppId=5')
-        for pid in (1, 2, 3, 4, 5):
+        self.process(10, 'LocalGame.exe', MONET_GAME='1')
+        for pid in (1, 2, 3, 4, 5, 10):
             self.assertTrue(rest.game(pid, self.proc), pid)
         for pid in (6, 7, 8, 99):  # 99: gone
             self.assertFalse(rest.game(pid, self.proc), pid)
@@ -282,6 +283,18 @@ class Kernel(Fixture):
         self.assertFalse((folder / 'memory.reclaim').exists())
         self.assertIsNone(rest.ask(self.apps / 'gone.scope', 1))
 
+    def test_game_and_nested_workers_are_each_read_once(self):
+        self.unit('app-steam.scope', [40], 1)
+        unit = self.apps / 'app-steam.scope'
+        worker = unit / 'game' / 'helpers'
+        worker.mkdir(parents=True)
+        (worker / 'cgroup.procs').write_text('41\n42\n')
+        read = Path.read_text
+        with mock.patch.object(Path, 'read_text', autospec=True, side_effect=read) as files:
+            self.assertEqual(rest.pids_of(unit), {40, 41, 42})
+        self.assertCountEqual([c.args[0] for c in files.call_args_list],
+                              [unit / 'cgroup.procs', worker / 'cgroup.procs'])
+
     def test_room_older_pcs_keep_more_free(self):
         self.assertEqual(rest.room_wanted(memory(32, 0), False), int(32 * GIB * 0.20))
         self.assertEqual(rest.room_wanted(memory(8, 0), True), int(8 * GIB * 0.30))
@@ -294,6 +307,15 @@ class Kernel(Fixture):
         self.assertEqual(sorted(rest.units(self.apps)), ['app-a-1.scope'])
         self.assertEqual(rest.unit_of(10, self.proc), 'app-a-1.scope')
         self.assertEqual(rest.unit_of(12345, self.proc), '')
+
+    def test_partial_audio_reads_are_not_reusable_snapshots(self):
+        output = mock.Mock(returncode=0, stdout='[{"properties":{"application.process.id":"42"}}]')
+        for missing in (mock.Mock(returncode=1, stdout="[]"), mock.Mock(returncode=0, stdout="{}"),
+                        mock.Mock(returncode=0, stdout=""), OSError()):
+            with mock.patch.object(rest.shutil, 'which', return_value='/usr/bin/pactl'), \
+                    mock.patch.object(rest.subprocess, 'run', side_effect=[output, missing] * 2):
+                self.assertIsNone(rest.sounding(require_complete=True))
+                self.assertEqual(rest.sounding(), ({42}, set()))
 
     def test_sound_streams_from_pactl(self):
         streams = [{'corked': False, 'properties': {'application.process.id': '42', 'application.id': 'org.example.App'}},

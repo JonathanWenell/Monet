@@ -306,12 +306,16 @@ bundle built by `tools/prepare-windows-repair.py` on a USB drive, then restart
 Windows. Pair Bluetooth devices once in each OS and use **Back to Monet** so
 Monet can read Windows' saved pairing after a full restart.
 
-**A Linux game runs slowly on a laptop.** It may be using the built-in
-graphics. In Steam: right-click the game → **Properties** → **Launch Options**:
+**A Steam game runs slowly on a laptop.** Plug in before pressing Play.
+In Monet 0.9.9-4, use Automatic power and check **Settings → Games &
+Controllers → Game boost**. On supported hybrid laptops, open Steam from
+Monet and leave the game's launch options empty. Newly installed games
+can use the dedicated GPU right away. Existing custom options are preserved.
 
-```
-__NV_PRIME_RENDER_OFFLOAD=1 __VK_LAYER_NV_optimus=NVIDIA_only __GLX_VENDOR_LIBRARY_NAME=nvidia %command%
-```
+**Steam on battery** lets new games use the dedicated GPU even if Steam
+started before you plugged in. This can shorten battery life. If you turn
+it off, start Steam while plugged in to get that default. Changes take
+effect when Steam starts. A running game keeps its GPU until it closes.
 
 **A game is missing.** Monet finds Steam, Epic, and Riot games. Add others in
 `C:\ProgramData\Monet\custom-games.json` in Windows:

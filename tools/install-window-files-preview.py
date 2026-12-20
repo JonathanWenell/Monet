@@ -89,6 +89,8 @@ def plan(bundles,p=None,*,files_only=False):
     # Earlier previews linked store-app directly into /usr/share. Stage
     # the updated QML beside Games and swap just the link on this account.
     store = share/'monet/store-ui'
+    for source in (ROOT/'linux/share/locale').glob('*/LC_MESSAGES/monet.mo'):
+        put(share/source.relative_to(ROOT/'linux/share'),source.read_bytes())
     for source in (ROOT/'linux/share/monet/store-app').rglob('*'):
         if source.is_file() and source.suffix not in ('.qmlc', '.jsc', '.pyc'):
             put(store/source.relative_to(ROOT/'linux/share/monet/store-app'), source.read_bytes())
@@ -104,6 +106,7 @@ def plan(bundles,p=None,*,files_only=False):
             ('import sys\nsys.path.insert(0, '+repr(str(p.HELPERS))+')\nimport monet_native_preview\n').encode(),1
             ).replace(b'monet_native_preview.prepare()\n',b'monet_native_preview.prepare_process()\n',1)
     settings=p.PRIVATE/'settings-preview/libexec/monet-settings'
+    files.update(p.steam_plan(settings.with_name('monet-quick')))
     put(settings,bootstrap(files[settings][0]),0o755)
     utilities=p.HELPERS/'monet-notch-utilities'
     put(utilities,bootstrap(files[utilities][0]),0o755)
@@ -113,13 +116,16 @@ def plan(bundles,p=None,*,files_only=False):
             put(root/'libexec'/source.name,source)
     for name in ('monet-games','monet-store'):
         launcher=root/'libexec'/name
-        data=(ROOT/'linux/libexec'/name).read_bytes().replace(b'@DATADIR@',str(share).encode()).replace(b'@LIBEXECDIR@',b'/usr/libexec').replace(b'@BINDIR@',b'/usr/bin')
+        # Games and Settings must use the same preview of the launch policy.
+        helpers = settings.parent if name == 'monet-games' else root/'libexec'
+        data=(ROOT/'linux/libexec'/name).read_bytes().replace(b'@DATADIR@',str(share).encode()).replace(b'@LIBEXECDIR@',str(helpers).encode()).replace(b'@BINDIR@',b'/usr/bin')
         put(launcher,bootstrap(data),0o755)
         put(p.HELPERS/name,launcher)
         for desktop in (ROOT/'linux/share/applications').glob('*.desktop'):
             text=desktop.read_text()
-            if '@LIBEXECDIR@/'+name in text:
+            if '@LIBEXECDIR@/'+name in text and desktop.name != 'monet-windows-program.desktop':
                 put(p.DATA/'applications'/desktop.name,text.replace('@LIBEXECDIR@/'+name,str(launcher)).encode())
+    files.update(p.store_installers(root/'libexec/monet-store'))
     portal=p.HELPERS/'monet-file-dialog-portal'
     put(portal,wrapper('file-dialogs','/usr/libexec/xdg-desktop-portal-kde'),0o755)
     put(p.CONFIG/'systemd/user/plasma-xdg-desktop-portal-kde.service.d/monet-file-dialogs.conf',

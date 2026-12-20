@@ -593,8 +593,49 @@ processor's graphics present, every entry that asks for the other graphics
 without it (`X-Monet-GPU=default`). The copies are marked `X-Monet=true`,
 made again when the original changes, and taken back (`monet-profile
 remove`, only while they're as Monet made them) when the PC no longer needs
-them; a person's own copy is left alone. Steam starting with the PC needs
-none: systemd's autostart doesn't read the key. Before the sign-in screen, `monet-ready-boot` only starts after a
+them. A person's own copy is left alone.
+
+On hybrid laptops, Monet starts Steam through `monet-quick steam-client`.
+This includes the desktop shortcut and its actions, Big Picture and the
+optional system startup entry. Games uses the same policy for Play, Install
+and opening the library. Game boost asks SwitcherooControl for one discrete
+offload target in Automatic or Performance mode. It keeps explicit GPU
+selectors and skips ambiguous configurations. Steam inherits the selection
+without a game marker, so the library itself stays at normal priority.
+
+New installs, games with custom options and Flatpak Steam can inherit only
+the client's startup selection. **Steam on battery** defaults to on so
+these games can use the dedicated GPU on first Play even after a change
+of power source. This can keep the card awake while Steam is in the tray.
+The per-user `monet/steam-battery-gpu-off` preference limits this default
+to external power at the next Steam start. An unknown power source or an
+active power saver disables automatic selection. Direct game launches
+and games using the native helper still require external power for offload.
+
+When native Steam is closed, Game boost can add a launch option to installed
+games in the last active player's local profile. Monet validates the file,
+saves a private original and records which games it has considered. It
+leaves nonempty options, later removals, other players and game files alone.
+Games installed during a session become eligible at the next normal start.
+The option passes the original argument list to `monet-steam-game` before
+Steam's Linux runtime starts. The helper drops only inherited GPU hints
+that still match Monet's choices, reads the current power policy and
+replaces itself with the game command. Outside a Monet launch the option
+defaults to `/usr/bin/env` to run the original command.
+
+For native CS2, this helper also requests tighter wake-up timing when
+Game boost automatically selects a dedicated GPU on external power.
+It checks for Steam app 730 and a `cs2.sh` or `cs2` argument, skipping
+tools and dedicated servers. When the launcher's timer slack is the
+standard 50,000 ns, the helper writes 1 ns to `/proc/self/timerslack_ns`.
+The [Linux timer slack setting](https://man7.org/linux/man-pages/man2/pr_set_timerslack.2const.html)
+passes through exec and to new threads. It limits intentional timer
+coalescing but cannot guarantee a deadline. An inaccessible control or
+a custom value leaves timing unchanged. Steam and the desktop keep
+their own settings. The game can override the request and otherwise
+keeps it until exit, including if unplugged mid-game.
+
+Before the sign-in screen, `monet-ready-boot` only starts after a
 trip to Windows, and `monet-keep-prepare` stops starting once
 `/var/lib/monet/home-subvolume` says the homes need nothing more.
 
@@ -616,13 +657,102 @@ existing lower CPU priority, and best-effort I/O priority 7. This lets compilati
 make progress under load while interactive apps keep a larger CPU share.
 On three or more logical CPUs the compiler also leaves roughly a fifth free,
 preferring whole physical cores. The helper respects custom affinity masks.
-It changes only compiler threads, leaving the game and Steam client alone.
-Its helpers and threads inherit the priority. It reads only
-`/proc/PID/stat` of each process (the tool's own `exe` and `status` too),
-remembers what it has done by process number and start time, and looks
-every two seconds while `~/.steam/steam.pid` names a running Steam,
-otherwise every five seconds for Steam alone. And games come first, as in
-Windows' Game Mode: the Monet Work KWin script tells it (`org.monet.Priority`
+The first game window brings the shader timer forward once and reserves
+cores immediately, before the two-second delay for general app weights.
+While a game and Steam are running, a 250 ms timer checks for new workers
+in the foreground game and Steam units, including nested runtime groups.
+It uses the same executable and owner checks as the two-second scan of
+all processes. During play the two-second scan checks new processes and
+known workers immediately. It splits repeat checks of long-lived processes
+across the existing 250 ms timer ticks. This spreads the work even when no
+shaders are compiling. A late timer leaves any unfinished checks for the
+next scan. Only a full scan can retire workers missing from the selected
+groups. Leaving the game stops the extra timer.
+While a game stays in front or full screen, the compiler uses about two
+fifths of the logical CPUs where the core layout allows. Leaving the game
+restores the usual compiler pool for workers and their new helpers. Monet
+checks thread start times and the current mask before restoring affinity.
+The game's CPU affinity and the Steam client's CPU affinity stay unchanged.
+
+Game boost uses the power service’s temporary Performance hold while
+UPower reports external power and the current mode is automatic and
+balanced. A manual choice, an unavailable profile or a thermal restriction
+prevents the request. A game must first stay in front for the same two
+seconds as resource prioritization. Returning to the last settled game
+requests power immediately when its window PID and process start time
+both match. Other app weights still wait for focus to settle. The
+Steam, Heroic and Lutris launchers do not
+count as game windows when sharing a unit with a minimized game.
+The request uses a dedicated D-Bus connection so focus changes and power
+events can cancel a pending switch. Leaving the game releases the hold.
+An explicit release by the power service takes precedence for that game.
+If the power service reports that Performance is degraded or inhibited
+during play, Monet cancels its pending request or releases its own hold.
+It waits at least 30 seconds from the last observed restriction and
+checks the user's policy, charger and power service again before retrying.
+Switching away and back does not bypass this delay.
+Settings → Games & Controllers stores an opt-out in
+`~/.config/monet/game-boost-off`. The user’s saved power plan is unchanged.
+
+On the TuneD 2.29 base, the device monitor survives power-profile
+changes. Its subscriptions are removed and recreated, but the filters
+remain. Repeated changes can eventually stop the tuning worker while
+the power-profile interface still reports a successful switch. See
+[pyudev issue 548](https://github.com/pyudev/pyudev/issues/548).
+During image preparation, `prepare_tuned` recognizes the affected
+subscription code and registers each subsystem filter once per monitor.
+It preserves device callbacks, retries failed registrations and skips
+unrecognized vendor implementations.
+
+The TuneD power profile bridge can also see its own ACPI write as a
+hardware request and save a temporary profile permanently. On the affected
+implementation, the image skips a platform notification that matches the
+effective hold, even if the previous profile is still active. Power saver
+takes precedence over Performance. A different hardware request or an
+explicit profile selection over D-Bus still cancels the holds.
+
+On PCs with at least eight available logical CPUs, a confirmed Performance
+hold also enables a CPU budget for busy background apps. Every two seconds,
+Monet reads CPU time for eligible app units already at reduced priority.
+An app averaging more than a quarter of the available CPUs gets a budget
+of one fifth rounded down, with a minimum of two CPU equivalents. The
+five-millisecond period lets the app make frequent progress. The budget
+ends when its usage falls to three quarters of its allowance, it returns
+to the foreground, or the hold ends. The ordinary app review also releases
+newly audible apps. Only desktop app units with standard CPU weights and
+no existing bandwidth limit qualify. The foreground game, other detected
+games, Steam, desktop services, calls and recording apps are exempt.
+
+On systems exposing the [Intel package throttling counter](https://docs.kernel.org/admin-guide/thermal/intel_thermal_throttle.html),
+the same timer samples CPU 0's package once per interval. Any increase in
+`package_throttle_total_time_ms` halves the normal background allowance
+for 30 seconds, rounded down with a floor of two CPU equivalents. The
+game keeps its original CPU selection. An old reading at the start of
+play, a missing counter or a counter reset cannot trigger the reduction.
+Changing the allowance rechecks each app's eligibility and saved quota.
+
+After game focus settles, the priority service listens for playback
+and recording changes with `pactl`. Once the listener has delivered an
+event, the ten-second app review can reuse a complete stream list for
+up to one minute. Playback, capture and server events invalidate it.
+An incomplete refresh releases background limits and the next review
+tries again. Without a working subscription each review queries the
+audio server directly. A new CPU budget always needs a fresh check.
+Leaving the game stops the listener and clears the saved list.
+
+The priority service records the cgroup inode and allowance in its
+runtime recovery file before changing
+[`cpu.max`](https://docs.kernel.org/admin-guide/cgroup-v2.html#cpu)
+in the account's app slice. It restores the default only if both the group
+identity and the actual limit still match. If no writable controller or
+recovery file is available, the usual background weights still apply.
+
+The shader compiler's helpers and threads inherit its priority. To find
+them, the service checks `/proc/PID/stat` and verifies the compiler's
+`exe` and `status`. It tracks process numbers and start times and checks
+every two seconds while `~/.steam/steam.pid` names a running Steam.
+Otherwise it checks for Steam alone every five seconds.
+The Monet Work KWin script tells it (`org.monet.Priority`
 `Front`, a quarter second after a change, only when it differs) the process
 of the active window and of any window full screen on another screen. When
 one of their units has a game in it (`monet-rest`'s test) for two seconds,

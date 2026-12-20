@@ -368,9 +368,27 @@ gpu_mine() { # gpu_mine <copy> <id>
     case " $GAMES " in *[[:space:]]"$2"[[:space:]]*) grep -q '^PrefersNonDefaultGPU=true$' "$1" ;; *) return 1 ;; esac
 }
 
-# Monet's copy of an app's menu entry: "prefer" asks for the other graphics, "default" takes that
-# away (and KDE's older word for it), so the app starts on the graphics the PC starts on.
-gpu_copy() { # gpu_copy <id> <entry> <prefer|default>
+STEAM_EXEC='^Exec=(steam|/usr/bin/(steam|bazzite-steam|bazzite-steam-bpm)|(/usr/bin/)?flatpak run (--[^[:space:]]+ )*com[.]valvesoftware[.]Steam)([[:space:]]|$)'
+
+# A Steam game inherits the already running client's graphics selection.
+# Keep each original command and field code, including Library and Big Picture.
+# Let the helper check power and the actual offload target at launch, rather
+# than having KDE set unconditional GPU variables before the check.
+steam_entry() { # steam_entry <desktop file> <monet-quick>
+    awk -v helper="$2" -v command="$STEAM_EXEC" '
+        /^(PrefersNonDefaultGPU|X-KDE-RunOnDiscreteGpu|X-Monet-GPU)=/ {next}
+        /^\[Desktop Entry\]$/ {print; print "X-Monet=true"; print "X-Monet-GPU=steam"; next}
+        $0 ~ command {
+            print "Exec=\"" helper "\" steam-client " substr($0, 6)
+            next
+        }
+        {print}
+    ' "$1"
+}
+
+# Monet's copy of an app's menu entry. Steam checks at launch, while other
+# apps ask for either the default or the non-default GPU.
+gpu_copy() { # gpu_copy <id> <entry> <prefer|default|steam>
     local mine="$DATA/applications/$1.desktop" work
     if [ -e "$mine" ]; then
         # Your own copy stays yours; Monet's is made again when the app's changes, or the PC's graphics.
@@ -379,7 +397,9 @@ gpu_copy() { # gpu_copy <id> <entry> <prefer|default>
     fi
     mkdir -p "$DATA/applications"
     work="$(mktemp "$DATA/applications/.monet-gpu-XXXXXX")" || { failed=1; return 1; }
-    if [ "$3" = prefer ]; then
+    if [ "$3" = steam ]; then
+        steam_entry "$2" "$LIBEXECDIR/monet-quick"
+    elif [ "$3" = prefer ]; then
         sed -e '/^PrefersNonDefaultGPU=/d' -e '/^X-Monet-GPU=/d' \
             -e '0,/^\[Desktop Entry\]$/s//[Desktop Entry]\nX-Monet=true\nX-Monet-GPU=prefer\nPrefersNonDefaultGPU=true/' "$2"
     else
@@ -390,15 +410,32 @@ gpu_copy() { # gpu_copy <id> <entry> <prefer|default>
     rm -f "$work"
 }
 
-# Which graphics games start on, at sign-in and as apps arrive. On a laptop with NVIDIA beside its
-# built-in graphics, games and the emulators that are games start on the NVIDIA chip; everything
-# else keeps to the built-in graphics, Steam and the launchers that stay open in the tray too,
-# which saves the battery, and Proton's games choose the NVIDIA chip by themselves. On a PC that
-# starts on a card of its own with the processor's graphics on too, every app whose menu entry
-# asks for the other graphics (Steam's, Heroic's, Lutris's...) gets a copy that doesn't, so it
-# and its games stay on the card. Anywhere else, or once the PC changes (the processor's graphics
-# turned off), Monet's copies go. Steam starting with the PC needs none: systemd starts the
-# apps that start by themselves, and doesn't read the key.
+# Only install the launch policy on hybrid laptops that start on the built-in
+# graphics. SwitcherooControl makes the final decision, including AMD systems.
+steam_laptop() {
+    local address vendor boot builtin integrated=0 discrete=0
+    laptop || return 1
+    while read -r address vendor boot builtin; do
+        if [ "$builtin" = 1 ] && [ "$boot" = 1 ]; then integrated=1; fi
+        if [ "$builtin" = 0 ] && [ "$boot" = 0 ]; then discrete=1; fi
+    done < <(graphics)
+    [ "$integrated" = 1 ] && [ "$discrete" = 1 ]
+}
+
+steam_menu() {
+    local app file
+    for app in steam bazzite-steam-bpm com.valvesoftware.Steam; do
+        file="$(entry "$app")" || continue
+        # A nonstandard wrapper or a D-Bus-activated app owns its own launch.
+        grep -qx 'DBusActivatable=true' "$file" && continue
+        grep -m1 '^Exec=' "$file" | grep -Eq "$STEAM_EXEC" || continue
+        echo "$app"
+    done
+}
+
+# On a PC that boots on its dedicated card, keep apps on that card even when
+# the processor also has graphics. On hybrid laptops, Steam checks the power
+# policy when it starts. Retire only Monet's own copies after hardware changes.
 games_gpu() {
     local app d f id
     local -A want=()
@@ -409,10 +446,15 @@ games_gpu() {
                 f="$(entry "$id")" && grep -qE '^(PrefersNonDefaultGPU|X-KDE-RunOnDiscreteGpu)=true$' "$f" && want[$id]=default
             done < <(grep -lE '^(PrefersNonDefaultGPU|X-KDE-RunOnDiscreteGpu)=true$' "$d"/*.desktop 2>/dev/null)
         done
-    elif hybrid_nvidia; then
-        for app in $GAMES; do
-            entry "$app" >/dev/null && want[$app]=prefer
-        done
+    else
+        if hybrid_nvidia; then
+            for app in $GAMES; do
+                entry "$app" >/dev/null && want[$app]=prefer
+            done
+        fi
+        if steam_laptop; then
+            while read -r app; do want[$app]=steam; done < <(steam_menu)
+        fi
     fi
     for f in "$DATA"/applications/*.desktop; do
         id="$(basename "$f" .desktop)"
@@ -423,6 +465,18 @@ games_gpu() {
         gpu_copy "$id" "$(entry "$id")" "${want[$id]}"
     done
 }
+
+# The account preview stages just Steam in a private folder for receipt-based
+# installation. Keep it separate from the installed image's launcher ownership.
+if [ "${1:-}" = --preview-steam ] && [ "$#" = 3 ]; then
+    if ! card_first && steam_laptop; then
+        while read -r app; do
+            steam_entry "$(entry "$app")" "$2" | sed -e '/^X-Monet=true$/d' \
+                -e 's/^X-Monet-GPU=steam$/X-Monet-SteamPreview=true/' > "$3/$app.desktop" || exit 1
+        done < <(steam_menu)
+    fi
+    exit 0
+fi
 
 if [ "${1:-}" = --games-gpu ]; then
     games_gpu

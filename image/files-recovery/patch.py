@@ -14,31 +14,82 @@ def patch(name, before, after):
     path.write_text(text.replace(before,after))
 
 patch('src/dolphinmainwindow.h','    bool isUrlOpen(const QString &url);',
-      '    bool isUrlOpen(const QString &url);\n    QString monetFilesState() const;\n    QString monetFilesWindows() const;\n    void setupMonetFiles();')
+      '    bool isUrlOpen(const QString &url);\n    QString monetFilesState() const;\n    QString monetFilesWindows() const;\n    void setupMonetFiles();\n    void setupMonetParents();')
 patch('src/dolphinmainwindow.cpp', '    setupActions();', '    setupActions();\n    setupMonetFiles();')
 patch('src/dolphinui.rc', '<Action name="manage_disk_space" />',
       '<Action name="monet_preview" />\n            <Action name="monet_transfers" />\n            <Action name="manage_disk_space" />')
-# The desktop toolbar uses Dolphin's existing actions and native breadcrumbs.
-# Keep phone UI, menu bindings and personal toolbar overrides independent.
-patch('src/dolphinui.rc', '        <Action name="view_settings" />\n        <Action name="url_navigators" />',
-      '        <Action name="go_up" />\n        <Action name="go_home" />\n'
-      '        <Action name="url_navigators" />\n        <Action name="create_dir" />\n'
-      '        <Action name="show_folders_panel" />\n        <Action name="show_information_panel" />\n'
-      '        <Action name="view_settings" />')
+# Keep the native path and search on the navigation row. File actions have
+# their own hideable, customizable toolbar and native overflow menu.
+patch('src/dolphinui.rc', '''        <Action name="view_settings" />
+        <Action name="url_navigators" />
+        <Action name="split_view" />
+        <Action name="split_stash" />
+        <Action name="toggle_search" />
+        <Action name="hamburger_menu" />''', '''        <Action name="go_up" />
+        <Action name="go_home" />
+        <Action name="url_navigators" />
+        <Action name="toggle_search" />
+        <Action name="hamburger_menu" />
+    </ToolBar>
+    <ToolBar noMerge="1" name="monetFileActions">
+        <text>Files</text>
+        <Action name="create_dir" />
+        <Action name="monet_pin_folder" />
+        <Separator/>
+        <Action name="show_folders_panel" />
+        <Action name="toggle_filter" />
+        <Separator/>
+        <Action name="edit_cut" />
+        <Action name="edit_copy" />
+        <Action name="edit_paste" />
+        <Action name="renamefile" />
+        <Separator/>
+        <Action name="view_settings" />
+        <Action name="show_information_panel" />
+        <Action name="split_view" />
+        <Action name="split_stash" />''')
 patch('src/dolphinui.rc', '<Action priority="0" name="go_home"/>',
-      '<Action priority="0" name="go_home"/>\n        <Action priority="0" name="create_dir"/>\n'
-      '        <Action priority="0" name="show_folders_panel"/>\n        <Action priority="0" name="show_information_panel"/>')
+      '<Action priority="128" name="go_home"/>\n        <Action priority="128" name="create_dir"/>\n'
+      '        <Action priority="128" name="show_folders_panel"/>\n        <Action priority="0" name="show_information_panel"/>\n'
+      '        <Action priority="0" name="renamefile"/>\n        <Action priority="0" name="split_view"/>')
+for action in ('toggle_search', 'toggle_filter'):
+    patch('src/dolphinui.rc', f'<Action priority="0" name="{action}"/>', f'<Action priority="128" name="{action}"/>')
+patch('src/dolphinmainwindow.cpp', '    hamburgerMenu->setMenuBar(menuBar());', '''    if (auto *files = findChild<KToolBar *>(QStringLiteral("monetFileActions"))) {
+        files->setWindowTitle(i18nd("monet", "Files"));
+        if (toolBarArea(files) == Qt::TopToolBarArea && !toolBarBreak(files)) {
+            insertToolBarBreak(files);
+        }
+    }
+    setupMonetParents();
+    hamburgerMenu->setMenuBar(menuBar());''')
 # This PC is a navigation root. Its physical parent contains private app
 # data and is never the destination of Up, including keyboard requests.
 patch('src/dolphinmainwindow.cpp', '#include "dolphinmainwindow.h"',
       '#include "dolphinmainwindow.h"\n#include "this-pc.h"')
+patch('src/dolphinmainwindow.cpp', "    // setup 'Tools' menu", '''    if (MonetComputer::isLanding(Dolphin::homeUrl())) {
+        const auto label = i18nd("monet", "This PC");
+        homeAction->setText(label);
+        homeAction->setIconText(label);
+        homeAction->setToolTip(label);
+        homeAction->setWhatsThis(label);
+        homeAction->setIcon(QIcon::fromTheme(QStringLiteral("computer")));
+    }
+
+    // setup 'Tools' menu''')
 patch('src/dolphinmainwindow.cpp', 'goUpAction->setEnabled(KIO::upUrl(currentUrl) != currentUrl);',
-      'goUpAction->setEnabled(!MonetComputer::isLanding(currentUrl) && KIO::upUrl(currentUrl) != currentUrl);')
+      'goUpAction->setEnabled(!MonetComputer::isLanding(currentUrl)\n'
+      '                           && (KIO::upUrl(currentUrl) != currentUrl || MonetComputer::systemRoot(currentUrl, Dolphin::homeUrl())));')
 patch('src/dolphinmainwindow.cpp', '    m_activeViewContainer->urlNavigatorInternalWithHistory()->goUp();',
       '    if (MonetComputer::isLanding(m_activeViewContainer->url())) return;\n'
+      '    if (MonetComputer::upToLanding(m_activeViewContainer->url(), Dolphin::homeUrl())) {\n'
+      '        goHome();\n'
+      '        return;\n'
+      '    }\n'
       '    m_activeViewContainer->urlNavigatorInternalWithHistory()->goUp();')
 patch('src/dolphinmainwindow.cpp', '    openNewTab(KIO::upUrl(currentUrl));',
-      '    if (!MonetComputer::isLanding(currentUrl)) openNewTab(KIO::upUrl(currentUrl));')
+      '    if (MonetComputer::isLanding(currentUrl)) return;\n'
+      '    const auto home = Dolphin::homeUrl();\n'
+      '    openNewTab(MonetComputer::upToLanding(currentUrl, home) ? home : KIO::upUrl(currentUrl));')
 patch('src/CMakeLists.txt', 'add_library(dolphinstatic STATIC)',
       'add_library(dolphinstatic STATIC)\nfind_package(Qt6 REQUIRED COMPONENTS GuiPrivate)\n'
       'find_package(PkgConfig REQUIRED)\npkg_check_modules(MonetWayland REQUIRED IMPORTED_TARGET wayland-client)\n'
@@ -127,6 +178,10 @@ for target, source in [('src/dolphinmainwindow.cpp','window-state.cpp'), ('src/v
 for folder in ('src','src/views'):
     (root/folder/'monetfiles.h').write_bytes((here/'monetfiles.h').read_bytes())
 (root/'src/experience.h').write_bytes((here/'experience.h').read_bytes())
+patch('src/dolphinurlnavigator.cpp', '#include "dolphinurlnavigator.h"',
+      '#include "dolphinurlnavigator.h"\n#include "experience.h"')
+patch('src/dolphinurlnavigator.cpp', '    setUrlEditable(settings->editableUrl());',
+      '    setUrlEditable(settings->editableUrl());\n    new MonetLocalAddress(this);')
 with (root/'src/dolphinmainwindow.cpp').open('a') as stream:
     stream.write('\n' + (here/'experience.cpp').read_text())
 
@@ -282,13 +337,13 @@ patch('src/views/dolphinview.cpp', '        int folderCount = 0;\n        int fi
 
         // Give a summary''')
 patch('src/views/dolphinview.cpp', '        m_statJobForStatusBarText = KIO::stat(m_model->rootItem().url(),', '''        if (MonetComputer::isLanding(url())) {
-            int counts[] = {0, 0, 0};
+            int counts[MonetComputer::Other + 1] = {};
             for (int i = 0; i < m_model->count(); ++i) {
                 const int group = m_model->data(i).value("monetGroup", MonetComputer::Other).toInt();
-                ++counts[qBound(0, group, 2)];
+                ++counts[qBound(0, group, int(MonetComputer::Other))];
             }
             QStringList parts;
-            for (int group = 0; group < 3; ++group) {
+            for (int group = 0; group <= MonetComputer::Other; ++group) {
                 if (counts[group]) parts << MonetComputer::title(group) + QStringLiteral("  ") + QString::number(counts[group]);
             }
             Q_EMIT statusBarTextChanged(parts.join(QStringLiteral("   ·   ")));

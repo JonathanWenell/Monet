@@ -39,10 +39,12 @@ def supported(dmi=Path('/sys/class/dmi/id')):
 
 
 def enabled():
+    # Keep the firmware's top row everywhere unless this player explicitly
+    # chose to reverse it in games. Fn itself is handled by the keyboard.
     try:
-        return PREFERENCE.read_text().strip() != 'off'
-    except OSError:
-        return True
+        return PREFERENCE.read_text().strip() == 'on'
+    except (OSError, UnicodeError):
+        return False
 
 
 def status():

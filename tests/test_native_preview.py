@@ -23,6 +23,36 @@ def load(name, filename):
 
 
 class NativePreview(unittest.TestCase):
+    def test_steam_preview_preserves_personal_shortcuts_and_rolls_back(self):
+        preview = load('steam_shortcuts', 'install-desktop-preview.py')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            preview.DATA = root / 'share'
+            preview.STATE = root / 'state'
+            helper = root / 'settings preview/libexec/monet-quick'
+            apps = preview.DATA / 'applications'
+            apps.mkdir(parents=True)
+            personal = apps / 'steam.desktop'
+            personal.write_text('Exec=my-steam %U\n')
+            linked = apps / 'com.valvesoftware.Steam.desktop'
+            linked.symlink_to(root / 'missing')
+            big = apps / 'bazzite-steam-bpm.desktop'
+            def stage(command, **kwargs):
+                self.assertEqual(command[-3:-1], ['--preview-steam', str(helper)])
+                for path in (personal, linked, big):
+                    (Path(command[-1]) / path.name).write_text('Exec=preview\n')
+            with patch.object(preview.subprocess, 'run', side_effect=stage):
+                files = preview.steam_plan(helper)
+            self.assertEqual(set(files), {big})
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                preview.apply(files)
+            self.assertEqual(big.read_text(), 'Exec=preview\n')
+            with contextlib.redirect_stdout(io.StringIO()):
+                preview.restore(Path(json.loads(output.getvalue())['receipt']))
+            self.assertFalse(big.exists())
+            self.assertTrue(linked.is_symlink())
+            self.assertEqual(personal.read_text(), 'Exec=my-steam %U\n')
+
     def test_files_launcher_keeps_the_native_name_searchable_and_actions_usable(self):
         preview = load('named_apps', 'install-desktop-preview.py')
         action = '[Desktop Action new]\nName=New Window\nExec=dolphin --new-window\n'
@@ -144,10 +174,16 @@ class NativePreview(unittest.TestCase):
             system = base / 'system'; (system / 'monet').mkdir(parents=True)
             (system / 'monet/existing-resource').write_text('keep')
             (system / 'monet/release-notes.md').write_text('### New in 0.9.9-1')
+            library = Path('monet/monet_runtime/libmonetdisplaypower.so')
+            (system / library).parent.mkdir()
+            (system / library).touch()
             helpers = base / 'system-helpers'; helpers.mkdir()
             (helpers / 'monet-resume').write_text('# installed sibling')
             files = p.settings_plan(system, helpers)
             private = p.PRIVATE / 'settings-preview'
+            self.assertIn(private / library, files)
+            self.assertEqual(files[private / 'libexec/monet-game-keys'][0],
+                             (ROOT / 'linux/libexec/monet-game-keys').read_bytes())
             self.assertEqual(files[private / 'monet/release-notes.md'][0], (ROOT / 'RELEASE_NOTES.md').read_bytes())
             catalog = Path('locale/sv/LC_MESSAGES/monet.mo')
             self.assertEqual(files[private / catalog][0], (ROOT / 'linux/share' / catalog).read_bytes())

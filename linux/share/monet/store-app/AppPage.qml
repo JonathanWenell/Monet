@@ -48,12 +48,12 @@ Flickable {
     // When the button with the keys goes (Install becomes Cancel, Cancel becomes Retry or Open),
     // the one in its place has them.
     function keepKeys() {
-        if (page.visible && [action, openPill, removePill, cancelPill, retryPill, dismissPill, status].some(b => b.activeFocus && !b.visible))
+        if (page.visible && [action, openPill, repairPill, removePill, cancelPill, retryPill, dismissPill, status].some(b => b.activeFocus && !b.visible))
             focusFirst()
     }
     // Whether the keys are on its download's buttons, or on how it's going.
     function holdsKeys() {
-        return [action, openPill, removePill, cancelPill, retryPill, dismissPill, status].some(b => b.activeFocus)
+        return [action, openPill, repairPill, removePill, cancelPill, retryPill, dismissPill, status].some(b => b.activeFocus)
     }
     onAppChanged: shown = 0
 
@@ -233,6 +233,16 @@ Flickable {
                             Accessible.description: page.jobWords
                             onVisibleChanged: if (!visible && activeFocus) Qt.callLater(page.keepKeys)
                             onClicked: page.store.open(page.app.id)
+                        }
+                        Pill {
+                            id: repairPill
+                            objectName: "appRepair"
+                            visible: !!page.facts.canRepair && removePill.visible
+                            tone: page.tone
+                            text: i18n("Repair")
+                            Accessible.description: i18n("Install missing components without removing the app or its data.")
+                            onVisibleChanged: if (!visible && activeFocus) Qt.callLater(page.keepKeys)
+                            onClicked: page.store.install(page.app.id)
                         }
                         Pill {
                             id: removePill

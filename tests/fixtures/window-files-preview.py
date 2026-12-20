@@ -9,6 +9,48 @@ import time
 ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
 from tools.test import private_session,stop
 
+def check_places(env):
+    """Keep the watcher alive while a disposable profile rewrites Places."""
+    data = Path(env['XDG_DATA_HOME'])
+    home = Path(env['HOME'])
+    places = data / 'user-places.xbel'
+    landing = data / 'monet/This PC'
+    index = Path(env['XDG_RUNTIME_DIR']) / 'monet/this-pc-drives.json'
+    saved = home / 'Design #1'
+    saved.mkdir()
+    def replace(name):
+        temp = places.with_suffix('.tmp')
+        entry = f'<bookmark href="{saved.as_uri()}"><title>{name}</title></bookmark>' if name else ''
+        temp.write_text(f'<xbel>{entry}</xbel>')
+        temp.replace(places)
+    replace('Drawings')
+    watcher = subprocess.Popen([str(home / '.local/bin/monet-files'), 'watch-this-pc'],
+                               env=env, start_new_session=True)
+    def wait_for(name, removed):
+        end = time.monotonic() + 6
+        while time.monotonic() < end:
+            assert watcher.poll() is None
+            if (index.is_file() and (not name or (landing / name).exists())
+                    and (not removed or not (landing / removed).exists())):
+                page = json.loads(index.read_text())
+                assert page['page'] == str(landing)
+                assert str(saved) not in page['drives']
+                assert 'URL=file:///\n' in (landing / page['drives']['/']).read_text()
+                return
+            time.sleep(.05)
+        raise AssertionError('This PC did not follow Places')
+    try:
+        wait_for('Drawings', None)
+        assert 'X-Monet-Group=pinned' in (landing / 'Drawings').read_text()
+        replace('Sketches')
+        wait_for('Sketches', 'Drawings')
+        assert saved.as_uri() in (landing / 'Sketches').read_text()
+        replace(None)
+        wait_for(None, 'Sketches')
+        assert saved.is_dir()
+    finally:
+        stop(watcher)
+
 def check_files_only(bundles):
     with private_session() as env:
         result=subprocess.run([sys.executable,str(ROOT/'tools/install-window-files-preview.py'),
@@ -23,6 +65,7 @@ def check_files_only(bundles):
         assert link.is_symlink() and link.resolve().parent==folder
         assert str(link) in manifest['components']['dolphin']['files']
         assert str(home/'.local/bin/monet-files') in (config/'systemd/user/monet-this-pc.service.d/monet-preview.conf').read_text()
+        check_places(env)
         subprocess.run([sys.executable,str(ROOT/'tools/install-desktop-preview.py'),'--restore',receipt['receipt']],
                        env=env,capture_output=True,text=True,check=True,timeout=30)
         assert not link.is_symlink() and not (home/'.local/bin/dolphin').exists()
@@ -36,6 +79,9 @@ def run(bundles,output):
         receipt=json.loads(result.stdout)
         home=Path(env['HOME']);helpers=home/'.local/libexec/monet-desktop-preview'
         private=Path(env['XDG_DATA_HOME'])/'monet-desktop-preview'
+        games=(private/'own-windows/libexec/monet-games').read_text()
+        assert f'LIBEXECDIR = "{private}/settings-preview/libexec"' in games
+        assert 'def game_graphics(' in (private/'settings-preview/libexec/monet-quick').read_text()
         probe=home/'probe.py'
         probe.write_text('import sys,ctypes,json\nsys.path.insert(0,'+repr(str(helpers))+')\n'
             'import monet_native_preview as n\nn.prepare_process()\n'

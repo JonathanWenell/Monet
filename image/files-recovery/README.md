@@ -1,11 +1,32 @@
 # Native Files recovery metadata
 
-The desktop toolbar now provides Up, Home and New Folder beside the native
-breadcrumb control. This PC has an independent icon view with Folders and
-Devices and drives sections. Its generated shortcuts carry a group marker.
-Files reads only a short header of each local entry at listing time and
-leaves extra files visible under Other. Up stops at This PC. No other folder
-uses the special grouping, and a saved view choice survives reopening.
+The default desktop toolbar keeps navigation, the folder path and Search
+together. A separate Files toolbar provides Create Folder, Add to Places,
+Folders, Filter and native clipboard and view actions. Add to Places saves
+the current local folder even when an item inside it is selected. It
+respects existing names, reveals a hidden place on request and avoids
+duplicate entries. Filter narrows the current folder by name.
+
+This PC groups Home and the standard personal folders under Folders,
+visible local bookmarks under Pinned and mounted storage under Devices
+and drives. Editing Places updates Pinned without opening the targets.
+The arrow beside Up lists parent folders, including those hidden by a
+shortened breadcrumb. With This PC as the start page, Up from Home or
+the root of a displayed drive returns to This PC and stops there. The
+menu uses each drive's displayed name. The watcher publishes those names
+in a private session file when it refreshes the shortcuts. Navigation
+never needs to scan the shortcuts or query a disconnected drive. Without
+the file, Home and the system drive still lead back to This PC.
+A custom start location keeps the usual Home action and parent navigation.
+
+When browsing locally, pressing Enter in the location bar decodes an
+explicit `file:///` link once. Plain paths keep literal percent signs.
+Remote locations, queries and fragments retain the native behavior.
+
+Generated shortcuts carry a group marker. Files reads only a short header
+of each local entry at listing time and leaves extra files visible under
+Other. This grouping applies only to This PC, which has its own icon view.
+A saved view choice survives reopening.
 
 The paired build also supplies Monet's everyday Files actions: Space previews
 the selected/current local item, without taking spaces away from inline rename;

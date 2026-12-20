@@ -73,6 +73,8 @@ print(json.dumps(result))
     }
     function resizeSample(settled) {
         return {step:resizeStep,route:currentRoute,settled:settled,
+            quick:body.item?.objectName === "notchQuickSettings",sliding:!!body.outgoing,
+            ready:root.previewReady,selected:body.current?.modelData===body.requested,
             t:Date.now()-resizeStart,nativeHeight:popup.height,nativeY:popup.y,
             height:pages.height,visual:pages.visualHeight,wanted:pages.wantedHeight,
             reveal:pages.revealProgress,content:skin.height,body:body.height,
@@ -83,7 +85,9 @@ print(json.dumps(result))
     property var resizeSteps: [
         ["music",700], ["lyrics",500], ["queue",500], ["music",500],
         ["queue",500], ["music",500], ["lyrics",70], ["music",70],
-        ["queue",500], ["music",500], ["lyrics",500], ["music",500]]
+        ["queue",500], ["music",500], ["lyrics",500], ["music",500],
+        ["home",500], ["gear",500], ["back",500], ["back",500],
+        ["home",80], ["gear",80], ["escape",500], ["back",500]]
     Timer {
         id: resizeProbe; interval: 3500; running: true
         onTriggered: {
@@ -97,11 +101,23 @@ print(json.dumps(result))
             }
             const step = root.resizeSteps[root.resizeStep]
             root.resizeStart = Date.now()
-            root.displayRoute(step[0], step[0] === "music")
+            if (CAPTURE && root.resizeStep === 13) quickShot.start()
+            if (step[0] === "home") navigation.showSections()
+            else if (step[0] === "gear") settingsButton.click()
+            else if (step[0] === "back") pages.back()
+            else if (step[0] === "escape") pages.back(true)
+            else root.displayRoute(step[0], step[0] === "music")
             root.islandOpen = true
             interval = step[1]
             restart()
         }
+    }
+    // The switches' SVG icons load asynchronously. Capture after the slide
+    // even if reduced motion means there are no more frame swaps.
+    Timer {
+        id: quickShot; interval: 380
+        onTriggered: if (body.item?.objectName === "notchQuickSettings")
+            pages.grabToImage(image => image.saveToFile(OUTPUT + "/quick-settings.png"))
     }
     Connections {
         target: popup
@@ -163,8 +179,15 @@ print(json.dumps(result))
                         max_frame_gap=max([b['t']-a['t'] for a,b in zip(part,part[1:])] or [0])))
                 (output/'summary.json').write_text(json.dumps(summary,indent=2))
                 settled = [frame for frame in frames if frame['settled']]
-                assert len(settled)==12, settled
+                assert len(settled)==20, settled
+                assert [f['route'] for f in settled[12:]] == ['sections','quick-settings','sections','music'] * 2
+                assert settled[13]['quick'] and not settled[13]['sliding']
+                if capture:
+                    assert (output/'quick-settings.png').is_file(), 'Missing quick settings capture'
+                assert not any(settled[i]['quick'] or settled[i]['sliding'] for i in (14,15,18,19))
                 for frame in frames:
+                    if frame['ready']:
+                        assert frame['selected'] and not frame['sliding'] and frame['content']==frame['wanted'], frame
                     assert abs(frame['content']-frame['visual'])<=.51, ('Content jumped ahead of outline',frame)
                     assert frame['outline']==frame['content'], ('Outline and layout differ',frame)
                     assert frame['nativeHeight']>=frame['content'], ('Window clips content',frame)
@@ -173,7 +196,8 @@ print(json.dumps(result))
                     assert frame['sectionKeys'] == ['clipboard','music','lyrics','queue','tool-snippets','captures'], frame
                     assert frame['shortcutCount'] > 70, ('Missing full shortcut catalog',frame)
                     assert frame['copiedHistoryReady'], ('Copied images history failed to load',frame)
-                    if frame['step'] not in (6,7):
+                    if frame['step'] not in (6,7,16,17):
+                        assert frame['ready'], ('Settled page was not ready',frame)
                         assert frame['height']==frame['wanted']==frame['content'], ('Did not settle',frame)
                     if frame['route']=='lyrics':
                         assert frame['lyrics']==60, ('Missing loaded lyrics',frame)

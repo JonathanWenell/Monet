@@ -1,10 +1,11 @@
-"""One actual Downloads click and a readable Details view in disposable Files."""
+"""Exercise Downloads, the toolbar and optional drive navigation in disposable Files."""
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -12,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 from tools.test import private_session, stop
 from tests.native_archive_session import desktop
 from tests.test_files_navigation import places, repair_downloads, details_layout
+from monet_files.computer import refresh
 
 
 def wait(check, timeout=15):
@@ -22,6 +24,133 @@ def wait(check, timeout=15):
             return value
         time.sleep(.04)
     raise AssertionError('Native Files navigation did not finish')
+
+
+def check_toolbar(home, bookmark, find, window):
+    """Use only the disposable desktop. Pin the current folder, not its selected child."""
+    def key(*args):
+        subprocess.run(['xdotool', *args], check=True)
+
+    def click(label, role):
+        box = wait(lambda: find(label, role))
+        key('mousemove', str(box.x + box.width // 2), str(box.y + box.height // 2), 'click', '1')
+
+    folder = home / 'Downloads/Designs'
+    (folder / 'Selected').mkdir()
+    (folder / 'one.txt').write_text('one')
+    (folder / 'two.txt').write_text('two')
+    key('windowsize', window, '760', '580')
+    key('key', 'ctrl+l')
+    key('type', str(folder))
+    key('key', 'Return')
+    wait(lambda: find('one.txt') and find('two.txt'))
+    up = wait(lambda: find('Up', 'push button menu'))
+    assert up.y < find('Add to Places', 'button').y
+    key('key', 'Home')
+    def bookmarks():
+        return [entry.get('href', '').rstrip('/') for entry in ET.parse(bookmark).findall('bookmark')]
+    click('Add to Places', 'button')
+    wait(lambda: folder.as_uri() in bookmarks())
+    click('Add to Places', 'button')
+    click('Filter', 'check box')
+    key('type', 'one')
+    wait(lambda: find('one.txt') and not find('two.txt'))
+    click('Filter', 'check box')
+    wait(lambda: find('two.txt'))
+    assert bookmarks().count(folder.as_uri()) == 1
+    assert (folder / 'Selected').as_uri() not in bookmarks()
+    assert find('Folders', 'check box')
+    # A pinned folder no longer shows Downloads in the breadcrumb. The
+    # arrow on Up still offers it, and Back must return to the same folder.
+    key('mousemove', str(up.x + up.width - 5), str(up.y + up.height // 2), 'click', '1')
+    click('Downloads', 'menu item')
+    wait(lambda: find('download-only.txt') and not find('one.txt'))
+    key('key', 'alt+Left')
+    wait(lambda: find('one.txt') and find('two.txt'))
+
+
+def prepare_drives(home, config, data, custom):
+    """Simulate a mounted drive without mounting anything on the host."""
+    drive = home / 'Mounts/USB #1'
+    child = drive / 'Hämtningar'
+    child.mkdir(parents=True)
+    (drive.parent / 'mounts-only.txt').touch()
+    (drive / 'drive-only.txt').touch()
+    (child / 'child-only.txt').touch()
+    literal = drive / '100%20'
+    literal.mkdir()
+    (literal / 'literal-only.txt').touch()
+    landing = refresh(items=[('Home', home, 'user-home'), ('System drive', Path('/'), 'preferences-system-disks'),
+                             ('Bilder & musik', drive, 'drive-removable-media')])
+    (landing / 'landing-only.txt').touch()
+    subprocess.run(['kwriteconfig6', '--file', str(config / 'dolphinrc'), '--group', 'General',
+                    '--key', 'HomeUrl', str(landing)], check=True)
+    if custom:
+        toolbar = data / 'kxmlgui5/dolphin/dolphinui.rc'
+        toolbar.parent.mkdir(parents=True)
+        toolbar.write_text('''<gui name="dolphin" version="999">
+            <ToolBar noMerge="1" name="mainToolBar">
+                <text>Personal toolbar</text>
+                <Action name="go_back"/><Action name="go_forward"/><Action name="url_navigators"/>
+                <Action name="view_settings"/><Action name="toggle_search"/><Action name="hamburger_menu"/>
+            </ToolBar>
+        </gui>''')
+    return child
+
+
+def check_drives(child, find, custom):
+    def key(*args):
+        subprocess.run(['xdotool', *args], check=True)
+
+    def visit(path):
+        key('key', 'ctrl+l')
+        key('type', str(path))
+        key('key', 'Return')
+
+    def go(shortcut, marker):
+        key('key', shortcut)
+        wait(lambda: find(marker))
+
+    visit(child.as_uri())
+    wait(lambda: find('child-only.txt'))
+    if custom:
+        assert find('Personal toolbar', 'tool bar')
+        assert not find('Up', 'push button menu')
+        assert not find('Up', 'button')
+    else:
+        up = wait(lambda: find('Up', 'push button menu'))
+        key('mousemove', str(up.x + up.width - 5), str(up.y + up.height // 2), 'click', '1')
+        drive = wait(lambda: find('Bilder & musik', 'menu item'))
+        assert find('This PC', 'menu item')
+        assert not find('Mounts', 'menu item')
+        key('mousemove', str(drive.x + drive.width // 2), str(drive.y + drive.height // 2), 'click', '1')
+        wait(lambda: find('drive-only.txt'))
+        go('alt+Left', 'child-only.txt')
+    go('alt+Up', 'drive-only.txt')
+    if not custom:
+        # A middle click opens the parent in a background tab.
+        up = wait(lambda: find('Up', 'push button menu'))
+        key('mousemove', str(up.x + up.width // 3), str(up.y + up.height // 2), 'click', '2')
+        go('ctrl+Tab', 'landing-only.txt')
+        go('ctrl+w', 'drive-only.txt')
+        key('click', '1')
+        wait(lambda: find('landing-only.txt'))
+        go('alt+Left', 'drive-only.txt')
+    go('alt+Up', 'landing-only.txt')
+    go('alt+Left', 'drive-only.txt')
+    go('alt+Right', 'landing-only.txt')
+    visit(Path('/'))
+    wait(lambda: find('etc'))
+    go('alt+Up', 'landing-only.txt')
+    go('alt+Left', 'etc')
+    visit(child.parent / '100%20')
+    wait(lambda: find('literal-only.txt'))
+    # The watcher removes a drive while the same Files process is running.
+    visit(child)
+    wait(lambda: find('child-only.txt'))
+    refresh(items=[])
+    go('alt+Up', 'drive-only.txt')
+    go('alt+Up', 'mounts-only.txt')
 
 
 def main(output):
@@ -41,6 +170,8 @@ def main(output):
         bookmark.write_text(places((home / 'Desktop').as_uri()).replace('<title>Downloads</title>', '<title>Personal bookmark</title>').replace('Hämtningar', 'Downloads'))
         assert repair_downloads(bookmark, home / 'Downloads')
         details_layout(data, config, force=True)
+        custom = '--custom-toolbar' in sys.argv
+        child = prepare_drives(home, config, data, custom) if custom or '--drives' in sys.argv else None
         import dbus
         bus = dbus.SessionBus()
         with (output / 'native.log').open('w') as log:
@@ -52,12 +183,12 @@ def main(output):
                 os.environ['AT_SPI_BUS_ADDRESS'] = str(bus.get_object('org.a11y.Bus', '/org/a11y/bus').GetAddress(dbus_interface='org.a11y.Bus'))
                 import pyatspi
                 root = pyatspi.Registry.getDesktop(0)
-                def find(name):
+                def find(name, role=None):
                     stack = [root]; seen = 0
                     while stack and seen < 2000:
                         node = stack.pop(); seen += 1
                         try:
-                            if node.name == name and node.getState().contains(pyatspi.STATE_SHOWING):
+                            if node.name == name and (not role or node.getRoleName() == role) and node.getState().contains(pyatspi.STATE_SHOWING):
                                 bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
                                 if bounds.width > 0 and bounds.height > 0:
                                     return bounds
@@ -100,7 +231,17 @@ def main(output):
                     'assert a.primaryScreen().grabWindow(int(sys.argv[1])).save(sys.argv[2])',
                     windows[0], str(output / 'downloads.png')], check=True)
                 assert (home / 'Desktop/desktop-only.txt').read_text() == 'Leave this file here.'
-                result = dict(all_passed=True, downloads_clicks=1, desktop_unchanged=True, columns=columns,
+                # The stock desktop test image also runs this fixture before
+                # the native Monet build. Require the new toolbar on request.
+                toolbar = any(name == 'Files' and role == 'tool bar' for name, role, _ in tree)
+                if '--toolbar' in sys.argv:
+                    assert toolbar, 'Missing Files toolbar'
+                if toolbar and not custom:
+                    check_toolbar(home, bookmark, find, windows[0])
+                if child:
+                    check_drives(child, find, custom)
+                result = dict(all_passed=True, downloads_clicks=1, desktop_unchanged=True, columns=columns, toolbar=toolbar,
+                    drives=bool(child), custom_toolbar=custom,
                     scope='Actual Dolphin, private X server and accessibility bus, disposable profile')
                 (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
                 print(json.dumps(result))
