@@ -227,12 +227,25 @@ class SetupWindow(unittest.TestCase):
             self.assertEqual(self.window.activeFocusItem().objectName(), name)
         QTest.keyClick(self.window, Qt.Key_Space); QTest.qWait(30)
         self.assertEqual(self.setup.mode, 'erase')
+        self.assertFalse(self.setup.reserveWindows)
+        self.assertEqual(self.setup.monetShare, 1)
+        original = self.setup.spaceSummary
+        QTest.keyClick(self.window, Qt.Key_Tab)
+        self.assertEqual(self.window.activeFocusItem().objectName(), 'reserveWindows')
+        QTest.keyClick(self.window, Qt.Key_Space); QTest.qWait(30)
+        self.assertTrue(self.setup.reserveWindows)
+        self.assertLess(self.setup.monetShare, 1)
+        self.assertNotEqual(self.setup.spaceSummary, original)
         for name in ('gentleInstallation', 'confirmDrive'):
             QTest.keyClick(self.window, Qt.Key_Tab)
             self.assertEqual(self.window.activeFocusItem().objectName(), name)
         QTest.keyClick(self.window, Qt.Key_Space); QTest.qWait(30)
         self.assertTrue(self.setup.reviewed)
         self.assertTrue(self.window.findChild(QQuickItem, 'nextButton').isEnabled())
+
+        self.setup.setReserveWindows(False)
+        self.assertFalse(self.setup.reviewed)
+        self.assertEqual(self.setup.spaceSummary, original)
 
     def test_long_drive_actions_stay_inside_the_footer(self):
         self.window.setProperty('step', 4)

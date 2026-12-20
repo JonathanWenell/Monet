@@ -2,7 +2,7 @@
 
     python3 tools/patch-grub.py grub.cfg [more grub.cfg files...]
 
-- The first entry becomes "Install Monet and Windows (erases this PC)".
+- The first entry installs only Monet. The optional reservation adds monet.reserve.
 - A second entry, "Install Monet next to my Windows", adds `monet.keep`.
 - Other "Fedora" titles say Monet, and the first entry is the default.
 - Monet's look: the theme in /EFI/BOOT/monet (image/installer/grub), loaded
@@ -16,7 +16,8 @@
 import re
 import sys
 
-ERASE = "Install Monet and Windows (erases this PC)"
+ERASE = "Install Monet only (erases this drive)"
+RESERVE = "Install Monet and save room for Windows (erases this drive)"
 KEEP = "Install Monet next to my Windows"
 MORE = "More options"
 THEME_DIR = "($root)/EFI/BOOT/monet"
@@ -63,7 +64,8 @@ def patch(text):
     keep, added = re.subn(r"(\n\s*linux(?:efi)?\s+[^\n]+)", r"\1 monet.keep", keep, count=1)
     if not added:
         raise SystemExit("no linux line in the first entry")
-    text = text.replace(block, erase + "\n" + keep, 1)
+    reserve = keep.replace(f"'{KEEP}'", f"'{RESERVE}'", 1).replace(" monet.keep", " monet.reserve", 1)
+    text = text.replace(block, erase + "\n" + keep + "\n" + reserve, 1)
     text = re.sub(r"(menuentry '[^']*?)Fedora(?: Linux)?(?: \d+)?", r"\1Monet", text)
     text = text.replace("submenu 'Troubleshooting -->'", f"submenu '{MORE}'")
     text, defaults = re.subn(r'set default="?\d+"?', 'set default="0"', text)

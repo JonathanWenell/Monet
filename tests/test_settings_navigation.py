@@ -455,6 +455,31 @@ class SettingsNavigation(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Return)
         self.wait_for(lambda: ["helper", "kde", "wifi"] in self.helper.commands)
 
+    def test_monet_only_offers_neither_download_nor_restart(self):
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"not-found"}', "library": "[]",
+                                    "windows-setup-status": '{"status":"not-found"}'})
+        self.open("windows")
+        self.wait_for(lambda: not self.item("windowsSwitch").isVisible())
+        self.assertFalse(self.item("startWindowsSetup").isVisible())
+        self.assertFalse(self.item("chooseWindowsIso").isVisible())
+        self.assertNotIn(["helper", "windows-setup-start"], self.helper.commands)
+
+    def test_reserved_windows_waits_for_explicit_download(self):
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"reserved"}', "library": "[]",
+                                    "windows-setup-status": '{"status":"reserved","reservedMiB":131072}'})
+        self.helper.held_commands.add("windows-setup-start")
+        self.open("windows")
+        self.wait_for(lambda: "128" in self.item("windowsSetupDetail").property("text"))
+        self.assertFalse(self.item("windowsSwitch").isVisible())
+        self.assertTrue(self.item("chooseWindowsIso").isVisible())
+        self.assertNotIn(["helper", "windows-setup-start"], self.helper.commands)
+        setup = self.item("startWindowsSetup")
+        self.assertEqual(setup.property("text"), self.words.i18n("Download Windows 11"))
+        setup.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: ["helper", "windows-setup-start"] in self.helper.commands)
+        self.assertNotIn(["monet", "windows"], self.helper.commands)
+
     def test_windows_download_failure_uses_selected_iso(self):
         self.helper.replies["about"] = '{"windows":"Not found","setup":"download-failed"}'
         self.helper.replies["library"] = "[]"

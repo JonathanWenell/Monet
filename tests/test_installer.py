@@ -80,12 +80,16 @@ class StartMenu(unittest.TestCase):
     def test_entries(self):
         out = patch_grub.patch(GRUB)
         titles = re.findall(r"menuentry '([^']*)'", out)
-        self.assertEqual(titles[:3], [patch_grub.ERASE, patch_grub.KEEP, "Test this media & install Monet"])
+        self.assertEqual(titles[:4], [patch_grub.ERASE, patch_grub.KEEP, patch_grub.RESERVE, "Test this media & install Monet"])
         self.assertIn('set default="0"', out)
         keep = out.split(f"'{patch_grub.KEEP}'")[1].split("}")[0]
         self.assertIn("monet.keep", keep)
         erase = out.split(f"'{patch_grub.ERASE}'")[1].split("}")[0]
         self.assertNotIn("monet.keep", erase)
+        self.assertNotIn("monet.reserve", erase + keep)
+        reserve = out.split(f"'{patch_grub.RESERVE}'")[1].split("}")[0]
+        self.assertIn("monet.reserve", reserve)
+        self.assertNotIn("monet.keep", reserve)
         self.assertNotIn("Fedora 44'", out)
         self.assertIn("submenu 'More options'", out)
         self.assertIn("set timeout=10", out)
@@ -101,7 +105,7 @@ class StartMenu(unittest.TestCase):
         self.assertEqual(patch_grub.require_confirmation(out), out)
         kernel_lines = [line.split() for line in out.splitlines()
                         if line.lstrip().startswith(("linux ", "linuxefi "))]
-        self.assertEqual(len(kernel_lines), 5)
+        self.assertEqual(len(kernel_lines), 6)
         for args in kernel_lines:
             with self.subTest(args=args):
                 self.assertEqual(args.count("inst.pauseatsummary"), int("inst.rescue" not in args))
@@ -203,8 +207,18 @@ class DiskPlan(unittest.TestCase):
         self.assertIn("clearpart --all --initlabel --disklabel=gpt --drives=nvme0n1", plan)
         size = int(re.search(r"--size=(\d+)", plan).group(1))
         total = 1_000_204_886_016 // 2**20
+        self.assertEqual(total - size, 4 * 1024)
+        later = self.plan("inst.stage2=hd:LABEL=Fedora-E-dvd-x86_64-44 monet.reserve")
+        size = int(re.search(r"--size=(\d+)", later).group(1))
         self.assertEqual(total - size, (128 + 8 + 4) * 1024)
         self.assertGreater(size, 64 * 1024)
+
+    def test_reservation_never_silently_falls_back_to_an_erase(self):
+        devices = [dict(d, size=128 * 1024**3) if d["name"] == "nvme0n1" else d for d in self.DEVICES]
+        boot = "inst.stage2=hd:LABEL=Monet"
+        with self.assertRaises(SystemExit):
+            self.plan(boot + " monet.reserve", devices=devices)
+        self.assertEqual(self.plan(boot + " monet.keep monet.reserve", devices=devices), "")
 
     def test_erase_stops_with_two_internal_disks(self):
         other = {"name": "nvme1n1", "path": "/dev/nvme1n1", "size": 2 * 10**12,
@@ -362,9 +376,10 @@ class DiskPlan(unittest.TestCase):
         self.assertIn("nm-online", code)
         self.assertIn('"container", "image", "pull"', code)
         self.assertIn("for attempt in range(", code)
-        # Windows waits for the first sign-in instead of the end of the install.
-        post = ks.split("%post --log=/var/log/monet-install.log", 1)[1]
-        self.assertIn("echo waiting > /var/lib/monet/windows-setup", post)
+        post = ks.split("%post --nochroot", 1)[1]
+        self.assertIn("if grep -qw monet.reserve", post)
+        self.assertIn('echo reserved > "$state/windows-setup"', post)
+        self.assertNotIn("echo waiting", post)
         self.assertNotIn("monet-prepare-windows", post)
 
     def test_download_restarts_when_it_stops_moving(self):
@@ -482,12 +497,23 @@ class PrepareWindows(unittest.TestCase):
         self.assertIn(prepare.pick_edition(images), [(1, "Windows 11 Home"), (6, "Windows 11 Pro")])
         self.assertEqual(prepare.pick_edition([(3, "Windows 11 Education")]), (3, "Windows 11 Education"))
 
+    def test_local_windows_account_avoids_name_collisions(self):
+        for name in ("Guest", "administrator", "WDAGUtilityAccount", "CON", "NUL.txt", ".", "users"):
+            self.assertEqual(prepare.windows_name(name), "Player")
+        self.assertEqual(prepare.windows_computer_name("monet-games"), "MONET-PLAY")
+        self.assertEqual(prepare.fill("@FULLNAME@", {"FULLNAME": "A--@USER@", "USER": "new"}), "A--@USER@")
+
     def test_answer_file_is_valid_xml(self):
         template = (ROOT / "linux/share/monet/winpe/unattend.xml").read_text()
         values = {"USER": "a<b", "FULLNAME": "Anna & Co", "COMPUTER": "MONET-GAMES",
                   "TIMEZONE": "W. Europe Standard Time", "UILANG": "sv-SE", "LOCALE": "sv-SE", "INPUT": "sv-SE"}
         out = prepare.fill(template, values)
-        xml.dom.minidom.parseString(out.encode())
+        doc = xml.dom.minidom.parseString(out.encode())
+        def value(tag):
+            return doc.getElementsByTagName(tag)[0].firstChild.data
+        self.assertEqual(value("HideOnlineAccountScreens"), "true")
+        self.assertEqual(value("Username"), value("Name"))
+        self.assertEqual(value("Domain"), value("ComputerName"))
         self.assertNotRegex(out.split("-->", 1)[1], r"@[A-Z]+@")
         self.assertIn("PreventDeviceEncryption", out)
         self.assertIn('<LogonCount>1</LogonCount>', out)

@@ -9848,7 +9848,7 @@ WINDOWS_SETUP_STATUS = Path("/var/lib/monet/windows-setup")
 WINDOWS_SETUP_PROGRESS = Path("/run/monet/windows-progress")
 WINDOWS_SETUP_LOCK = Path("/run/monet/windows-setup.lock")
 WINDOWS_ISO_PAGE = "https://www.microsoft.com/en-us/software-download/windows11"
-WINDOWS_SETUP_RETRYABLE = {"waiting", "download-failed", "failed", "no-space"}
+WINDOWS_SETUP_RETRYABLE = {"reserved", "waiting", "download-failed", "failed", "no-space"}
 
 
 def downloaded_windows_iso(*, changed_after=0):
@@ -9929,6 +9929,13 @@ def windows_setup_running(status):
         return True
 
 
+def windows_reserved_mib():
+    raw = read_text(WINDOWS_SETUP_STATUS.with_name("windows-reserved-mib"))
+    if re.fullmatch(r"[0-9]{1,6}", raw) and 100 * 1024 <= int(raw) <= 128 * 1024:
+        return int(raw)
+    return 0
+
+
 def windows_setup_state():
     status = read_text(WINDOWS_SETUP_STATUS)
     fields = read_text(WINDOWS_SETUP_PROGRESS).split("\t")
@@ -9940,11 +9947,14 @@ def windows_setup_state():
     if interrupted_preparation:
         status, progress = "failed", ""
     iso = None
-    if status in WINDOWS_SETUP_RETRYABLE and not active:
+    reserved = windows_reserved_mib() if status == "reserved" else 0
+    if status in WINDOWS_SETUP_RETRYABLE and not active and status != "reserved":
         iso = suggested_windows_iso(status, message)
     return {
         "status": status,
         "active": active,
+        "reservedMiB": reserved,
+        "reservationMissing": status == "reserved" and not reserved,
         # An armed setup leaves progress in /run on this Linux boot. If
         # we've reached Monet again and setup is still pending, offer recovery.
         "interrupted": status == "pending" and not progress and not active,
@@ -9982,12 +9992,14 @@ def start_windows_setup(iso=None, *, retry=False):
     status = read_text(WINDOWS_SETUP_STATUS)
     if windows_setup_running(status):
         return False
+    if status == "reserved" and not windows_reserved_mib():
+        return False
     if status == "pending":
         if not retry or read_text(WINDOWS_SETUP_PROGRESS):
             return False
     elif status not in WINDOWS_SETUP_RETRYABLE | {"preparing"}:
         return False
-    elif iso is None:
+    elif iso is None and status != "reserved":
         if status == "download-failed" and not retry:
             return False
         fields = read_text(WINDOWS_SETUP_PROGRESS).split("\t")
@@ -12117,7 +12129,7 @@ def main(argv):
     elif cmd == "windows-setup-iso":
         setup_status = read_text(WINDOWS_SETUP_STATUS)
         fields = read_text(WINDOWS_SETUP_PROGRESS).split("\t")
-        iso = suggested_windows_iso(setup_status, fields[1] if len(fields) > 1 else "")
+        iso = None if setup_status == "reserved" else suggested_windows_iso(setup_status, fields[1] if len(fields) > 1 else "")
         emit(str(iso) if iso else None)
     elif cmd == "windows-setup-start":
         if not args:
@@ -12132,7 +12144,7 @@ def main(argv):
     elif cmd == "windows-setup-download-page":
         return 0 if ok("xdg-open", WINDOWS_ISO_PAGE) else 1
     elif cmd == "open-windows":
-        if read_text(WINDOWS_SETUP_STATUS) in WINDOWS_SETUP_RETRYABLE | {"preparing", "pending"}:
+        if read_text(WINDOWS_SETUP_STATUS) in WINDOWS_SETUP_RETRYABLE | {"preparing", "pending", "not-found"}:
             open_settings("windows")
         else:
             executable = f"{BINDIR}/monet"

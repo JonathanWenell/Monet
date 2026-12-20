@@ -23,8 +23,9 @@ ColumnLayout {
     readonly property string setupState: sheet.pc.windows === "Ready" ? ""
         : sheet.windowsSetup.interrupted ? "interrupted" : (sheet.windowsSetup.status ?? sheet.pc.setup ?? "")
     readonly property bool setupActive: sheet.windowsSetupStarting || sheet.windowsSetup.active === true || setupState === "preparing"
-    readonly property bool needsSetup: ["waiting", "preparing", "download-failed", "failed", "no-space", "interrupted"].includes(setupState)
-    readonly property bool noWindows: sheet.pc.windows === "Not found" && setupState === ""
+    readonly property bool missingReservation: setupState === "reserved" && sheet.windowsSetup.reservationMissing === true
+    readonly property bool needsSetup: !missingReservation && ["reserved", "waiting", "preparing", "download-failed", "failed", "no-space", "interrupted"].includes(setupState)
+    readonly property bool noWindows: sheet.pc.windows === "Not found" && ["", "not-found"].includes(setupState)
     readonly property string setupIso: String(sheet.windowsIso) || (sheet.windowsSetup.iso || "")
     readonly property string isoName: decodeURIComponent(setupIso.split("/").pop())
     spacing: 20
@@ -42,7 +43,8 @@ ColumnLayout {
         entry: sheet.entry("windows")
         art: sheet.art
         text: i18n("Play on Windows")
-        detail: i18n("Games that need Windows, a restart away.")
+        detail: sheet.pc.windows === "Ready" ? i18n("Games that need Windows, a restart away.")
+            : i18n("Windows is optional. You can play compatible games directly in Monet.")
     }
     SettingsControls.Card {
         tone: look
@@ -75,6 +77,8 @@ ColumnLayout {
                         : windowsColumn.needsSetup && windowsColumn.setupIso !== "" ? i18n("Windows ISO ready to use")
                         : windowsColumn.setupState === "download-failed" ? (sheet.windowsSetup.mediaError
                             ? i18n("Windows couldn't read that ISO") : i18n("Windows download didn't finish"))
+                        : windowsColumn.missingReservation ? i18n("Windows setup stopped")
+                        : windowsColumn.setupState === "reserved" ? i18n("Space saved for Windows")
                         : windowsColumn.needsSetup ? i18n("Set up Windows")
                         : (sheet.pc.notice || "") !== "" ? i18n("The last trip didn't reach Windows")
                         : windowsColumn.noWindows ? i18n("No Windows on this PC")
@@ -102,6 +106,9 @@ ColumnLayout {
                         : windowsColumn.needsSetup && windowsColumn.setupIso !== "" ? i18n("Monet will prepare Windows in the reserved space and ask before restarting.")
                         : windowsColumn.setupState === "download-failed" ? (sheet.windowsSetup.message
                             || i18n("Try the download again or choose a Windows 11 x64 ISO from any folder or connected drive."))
+                        : windowsColumn.missingReservation ? i18n("Monet could not verify the space saved for Windows.")
+                        : windowsColumn.setupState === "reserved" && sheet.windowsSetup.reservedMiB > 0
+                            ? i18n("About %1 GiB for Windows and 8 GiB for setup files. Download Windows 11 from Microsoft or choose an ISO. Monet asks before restarting.", Math.floor(sheet.windowsSetup.reservedMiB / 1024))
                         : windowsColumn.needsSetup ? i18n("Download Windows 11 from Microsoft for games that need it. Monet asks before restarting.")
                         : !sheet.asking && (sheet.pc.notice || "") !== "" ? i18n(sheet.pc.notice)
                         : sheet.asking && sheet.asking.id ? i18n("Your PC restarts in Windows and opens the game. When you quit, you're back here. Save your work first.")
@@ -109,7 +116,7 @@ ColumnLayout {
                         : sheet.asking && sheet.asking.task === "update" ? i18n("Your PC restarts in Windows, updates it and your games, and switches off when they're done, within an hour and a half. Save your work first.")
                             + (typeof sheet.info.battery === "number" && !sheet.info.plugged ? " " + i18n("Plug in the charger first.") : "")
                         : sheet.asking ? i18n("Your PC restarts in Windows. Open apps close, so save your work first.")
-                        : windowsColumn.noWindows ? i18n("Games that need Windows for their anti-cheat can't start on this PC. Everything else plays here, in Monet.")
+                        : windowsColumn.noWindows ? i18n("No space was reserved. To add Windows this way, back up your files and choose “Save room for Windows” during a clean Monet installation. A clean install erases the drive.")
                         : sheet.pc.windows === "Ready" || (sheet.pc.windows || "") === "" ? i18n("Games that need Windows start there, and you come back here when you quit.")
                         : i18n("Windows: %1. Check Monet below to see what's missing.", i18n(sheet.pc.windows))
                     color: look.dim
@@ -135,7 +142,7 @@ ColumnLayout {
                 tone: look
                 kind: "sun"
                 objectName: "windowsSwitch"
-                visible: !sheet.switching && !windowsColumn.setupActive && !windowsColumn.needsSetup && !windowsColumn.noWindows
+                visible: (sheet.pc.windows === "Ready" || windowsColumn.setupState === "pending") && !sheet.switching && !windowsColumn.setupActive && !windowsColumn.needsSetup && !windowsColumn.noWindows
                 text: sheet.asking && sheet.asking.id ? i18n("Restart & Play")
                     : sheet.asking ? i18n("Restart")
                     : windowsColumn.setupState === "pending" ? i18n("Restart and install")
@@ -158,10 +165,18 @@ ColumnLayout {
         visible: windowsColumn.needsSetup
         SettingsControls.SettingRow {
             tone: look
+            visible: !windowsColumn.setupActive && windowsColumn.setupState !== "interrupted"
+            title: i18n("Local Windows account")
+            detail: i18n("Setup requests a local administrator account with no password. Set a password in Windows after setup. Windows needs a license and may still ask for a Microsoft account. Outlook is optional.")
+        }
+        SettingsControls.SettingRow {
+            tone: look
             visible: windowsColumn.setupActive || sheet.windowsSetupProblem !== ""
                 || windowsColumn.setupState === "interrupted" || windowsColumn.setupIso === ""
             title: i18n("Windows setup")
             detail: sheet.windowsSetupProblem !== "" ? sheet.windowsSetupProblem
+                : windowsColumn.setupState === "reserved" || windowsColumn.setupState === "waiting"
+                    ? i18n("About 7 GB to download. Keep 16 GiB free in Monet.")
                 : windowsColumn.setupState === "preparing" ? (sheet.windowsSetup.message
                     || i18n("Setup progress: %1%", sheet.windowsSetup.percent ?? 0))
                 : ""
@@ -174,7 +189,7 @@ ColumnLayout {
                 text: windowsColumn.setupActive ? i18n("Setting up…")
                     : windowsColumn.setupState === "interrupted" ? i18n("Try setup again")
                     : windowsColumn.setupState === "download-failed" ? i18n("Retry download")
-                    : i18n("Set up Windows…")
+                    : i18n("Download Windows 11")
                 onClicked: sheet.startWindowsSetup("", ["interrupted", "download-failed"].includes(windowsColumn.setupState))
             }
         }
@@ -246,7 +261,7 @@ ColumnLayout {
     Text {
         horizontalAlignment: Text.AlignLeft
         Layout.fillWidth: true
-        visible: sheet.games.length === 0 && !windowsColumn.noWindows && !windowsColumn.needsSetup
+        visible: sheet.games.length === 0 && sheet.pc.windows === "Ready"
         text: i18n("Your Windows games show up here once Windows has started with Monet Bridge.")
         color: look.dim
         font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)

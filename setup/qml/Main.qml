@@ -354,7 +354,7 @@ ApplicationWindow {
             spacing: px(22)
             // Room for the note about an installed Monet that can't start, when there is one.
             Title { text: tr("Hello"); big: true; topPadding: setup.untrusted ? 0 : px(40) }
-            Body { text: tr("Let's set up Monet. It takes about 15 minutes, and Windows sets itself up afterwards."); visible: !setup.untrusted }
+            Body { text: tr("Let's set up Monet. It takes about 15 minutes. Windows for games is optional."); visible: !setup.untrusted }
             Field {
                 label: tr("Language")
                 Choice {
@@ -846,6 +846,20 @@ ApplicationWindow {
                         Body { text: tr("Delete every partition and file on the selected drive. Other drives are kept.") }
                     }
                 }
+                Tick {
+                    objectName: "reserveWindows"
+                    width: parent.width
+                    visible: !!setup.windowsPlan
+                    enabled: !setup.diskBusy
+                    title: tr("Save room for Windows")
+                    detail: tr("Download Windows later from Settings → Play on Windows. Nothing downloads automatically.")
+                    checked: setup.reserveWindows
+                    onClicked: setup.setReserveWindows(!setup.reserveWindows)
+                }
+                Note {
+                    visible: setup.mode === "erase" && !setup.windowsPlan && setup.blocker === ""
+                    text: tr("This drive only has room for Monet.")
+                }
                 Note { text: setup.blocker; warm: true; visible: text !== "" }
                 Note { text: setup.roomNote; visible: setup.blocker === "" && text !== "" }
                 Tick {
@@ -872,6 +886,32 @@ ApplicationWindow {
                     detail: tr("Use at most two CPU threads during installation. This may take longer, but leaves more room for the screen and other work.")
                     checked: setup.gentle
                     onClicked: setup.setGentle(!setup.gentle)
+                }
+                Column {
+                    width: parent.width
+                    visible: setup.spaceSummary !== ""
+                    spacing: px(8)
+                    Row {
+                        width: parent.width
+                        height: px(8)
+                        spacing: px(3)
+                        Rectangle {
+                            height: parent.height
+                            width: setup.monetShare < 1
+                                ? Math.round((parent.width - px(3)) * setup.monetShare)
+                                : parent.width
+                            radius: height / 2
+                            color: win.lily
+                        }
+                        Rectangle {
+                            visible: setup.monetShare < 1
+                            width: Math.max(0, parent.width - parent.children[0].width - px(3))
+                            height: parent.height
+                            radius: height / 2
+                            color: "#577A9A"
+                        }
+                    }
+                    Body { objectName: "setupSpaceSummary"; text: setup.spaceSummary; color: win.ink }
                 }
                 Note { text: setup.driveSummary; textFormat: Text.PlainText; warm: setup.mode === "erase"; visible: text !== "" }
                 Tick {

@@ -1,5 +1,20 @@
 # Testing Monet on real hardware
 
+## Windows choices in 0.9.9-4
+
+Use disposable GPT drives for clean installs. Try both Setup and the Fedora
+fallback. Confirm that Monet only leaves no Windows job at first sign-in.
+With **Save room for Windows**, check that the displayed sizes match the free
+extent and that changing the choice invalidates the erase confirmation. Boot
+twice before opening **Settings → Play on Windows**. No ISO should download.
+
+Try the Microsoft download and an existing Microsoft ISO separately. Test a
+changed disk layout before download and before partition creation. Confirm
+that sign-in, opening Games and opening Settings never trigger a restart.
+On fresh Windows media, record the edition, build, whether a Microsoft account
+was requested, setup completion and the return to Monet. Verify a separate
+existing Windows installation keeps its accounts and files.
+
 ## Store installation and repair in 0.9.9-4
 
 Run `python3 tests/fixtures/store-extensions-flatpak.py` as an ordinary

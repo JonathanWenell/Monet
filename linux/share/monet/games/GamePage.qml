@@ -18,11 +18,13 @@ Flickable {
     property var app
     property var tone
     property var game: ({})
-    readonly property bool both: game.plays === "monet" && game.windows !== ""
+    readonly property bool both: app.windowsHere && game.plays === "monet" && game.windows !== ""
+    readonly property bool needsWindows: app.needsWindows(game)
     // Owned, not installed: Install opens its launcher's installer.
-    readonly property bool toInstall: game.state === "owned" && !!game.install
+    readonly property bool toInstall: !needsWindows && game.state === "owned" && !!game.install
     // What's worth knowing about where it plays, how its download is going, or how to get it.
-    readonly property string note: game.state === "paused" ? i18n("Its download is paused in %1.", app.launcherName(game))
+    readonly property string note: needsWindows ? app.windowsSetupHint
+        : game.state === "paused" ? i18n("Its download is paused in %1.", app.launcherName(game))
         : game.state === "waiting" ? i18n("It's waiting its turn in %1's downloads.", app.launcherName(game))
         : typeof game.progress === "number" ? i18n("Steam is downloading it: %1%.", game.progress)
         : game.state === "downloading" ? i18n("%1 is downloading it.", app.launcherName(game))
@@ -261,6 +263,7 @@ Flickable {
                     size: 17
                     speed: page.tone.speed
                     text: page.toInstall ? i18n("Install with %1", page.app.launcherName(page.game))
+                        : page.needsWindows ? i18n("Review setup")
                         : page.app.busy(page.game) && page.game.launcher ? i18n("Show downloads")
                         : page.game.plays === "windows" ? i18n("Play on Windows") : i18n("Play in Monet")
                     onClicked: page.app.play(page.game)

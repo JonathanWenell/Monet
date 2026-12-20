@@ -1,10 +1,7 @@
 """Which disk Monet goes on, and how it's split.
 
-"Monet and Windows" (erase): the disk is wiped and gets
-    EFI (1 GiB) | boot (2 GiB) | Monet (btrfs) | free space for Windows
-with Windows' share left free: after the first sign-in, Monet downloads
-Windows and monet-prepare-windows puts it there (it needs 64 GiB plus 8 GiB
-for its setup files). The same sizes as the old kickstart.
+A clean install uses the whole drive for Monet unless the user chooses
+to leave space after the Monet partition for a later Windows installation.
 
 "Monet next to my Windows" (keep): Windows and its files stay. Monet uses the
 largest free area of the disk and Windows' own EFI partition:
@@ -149,14 +146,12 @@ def windows_mib(size_mib):
     return min(max(size_mib * 35 // 100, 100 * 1024), 128 * 1024)
 
 
-def plan_erase(size):
+def plan_erase(size, *, reserve_windows=False):
     """{efi, boot, monet, windows} in MiB for a disk of `size` bytes."""
     size_mib = size // MIB
-    win = windows_mib(size_mib)
-    monet = size_mib - win - WINDOWS_SETUP_MIB - 4 * 1024
-    if monet < MIN_MONET_MIB:
-        # Too small to share: Monet takes the whole disk.
-        monet, win = size_mib - EFI_MIB - BOOT_MIB - 16, 0
+    win = windows_mib(size_mib) if reserve_windows else 0
+    # Leave only GPT/alignment overhead on a Monet-only installation.
+    monet = size_mib - (win + WINDOWS_SETUP_MIB + 4 * 1024 if win else EFI_MIB + BOOT_MIB + 16)
     if monet < MIN_MONET_MIB:
         return None
     return {"efi": EFI_MIB, "boot": BOOT_MIB, "monet": monet, "windows": win}

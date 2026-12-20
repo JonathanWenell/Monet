@@ -1,8 +1,10 @@
-One USB stick installs everything: Monet, and a games-only Windows that sets itself up.
+Install Monet from one USB stick. Add Windows later if you need it for games.
 
 **Start here: [Install Monet](https://github.com/JonathanWenell/Monet/blob/HEAD/docs/INSTALL.md)**
 
 ### New in 0.9.9-4
+
+- **Monet only by default.** On a clean install, choose **Save room for Windows** to leave 100–128 GiB for Windows and 8 GiB for setup files. Nothing downloads at sign-in. When you want Windows, open **Settings → Play on Windows** to download Windows 11 from Microsoft or choose an ISO. Setup requests a local account, though Windows may still ask for a Microsoft account. Existing installations keep their partitions.
 
 - **Install apps from a download.** Double-click a Flathub `.flatpakref` to review the app and choose **Install**. You can also use **Store → Open installer…** for Flatpak files and Windows installers. For familiar Windows downloads such as Spotify, the Store offers the matching Monet app.
 - **Fix missing app components.** The Store now checks that required components were installed. If a Flathub app such as Bottles fails to start or finish setup, open its Store page and choose **Repair**. The app and its data stay in place.

@@ -99,14 +99,6 @@ if [ -z "$GUEST" ] && [ -n "$notice" ] && command -v notify-send >/dev/null; the
     fi
 fi
 
-# "Monet and Windows": Windows downloads after the first sign-in, with its
-# progress showing, then Monet asks before restarting to install it. In its
-# own unit, so it keeps going after this script ends.
-if [ -z "$GUEST" ] && [ "$(cat /var/lib/monet/windows-setup 2>/dev/null)" = waiting ] && command -v systemd-run >/dev/null; then
-    systemd-run --user --quiet --collect --unit=monet-windows-first-run --on-active=30 \
-        "$BINDIR/monet" windows --first-run >/dev/null 2>&1 || true
-fi
-
 # PipeWire may still be starting when the desktop signs in.
 if [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/monet/notification-volume-v1" ]; then
     (sleep 5; "$LIBEXECDIR/monet-quick" notification-audio defaults) >/dev/null 2>&1 &

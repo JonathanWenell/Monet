@@ -930,6 +930,24 @@ class TheWindowItself(unittest.TestCase):
     def shown(self):
         return [g["id"] for g in self.window.property("shown").toVariant()]
 
+    def test_windows_only_game_opens_settings_without_a_restart_or_download(self):
+        self.open({"steam": True, "key": True, "state": "ok"})
+        self.window.setProperty("windowsHere", False)
+        title = game("steam:123", "Test game", "ready", plays="windows", move=True)
+        self.window.setProperty("games", [title])
+        self.window.openPage(title)
+        QTest.qWait(250)
+        self.assertIn("Review setup", self.visible_texts())
+        self.assertIn(self.window.property("windowsSetupHint"), self.visible_texts())
+        self.window.play(title)
+        QTest.qWait(250)
+        self.assertIn("Review setup", self.visible_texts())
+        self.window.go()
+        self.assertIn(["helper", "open", "windows"], self.helper.calls)
+        self.assertFalse(any(call[:2] in (["monet", "windows"], ["monet", "play"], ["helper", "windows-setup-start"])
+                             for call in self.helper.calls))
+        self.assertFalse(self.window.property("sheetOpen"))
+
     def test_all_installed_and_not_installed(self):
         self.open({"steam": True, "name": "Ben", "key": True, "hint": True, "state": "ok", "count": 2, "changed": False})
         self.assertEqual(self.shown(), ["steam:570", "steam:620", "steam:1091500", "epic:Quail"])

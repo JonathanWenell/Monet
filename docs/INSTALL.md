@@ -1,11 +1,9 @@
 # Install Monet
 
-One USB stick installs everything: Monet, and Windows for the games that need
-it. Some PCs need a firmware setting enabled to trust Linux boot media; see below.
-
-These instructions are for **Monet 0.9.9-2**. The release page has the USB
-maker, Monet Setup, and the Fedora fallback installer.
-[Monet 0.9.9-2 downloads](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-2)
+This guide covers the **0.9.9-4 beta**. Use matching Setup media for these
+options. Earlier releases may reserve space and start Windows setup automatically.
+Check the [release page](https://github.com/JonathanWenell/Monet/releases)
+for available builds. Some PCs need a firmware setting enabled to trust Linux boot media.
 
 You need:
 
@@ -22,8 +20,9 @@ You need:
 
 Setup installs onto the drive you select. **Erasing that drive deletes all of
 its partitions and files; other drives are kept.** Installation time depends on
-the connection and PC. On a large enough erased drive, space is also reserved
-for Windows, which downloads after you sign in to Monet.
+the connection and PC. Clean installs default to Monet only. On a large
+enough drive, select **Save room for Windows** before confirming the erase.
+Setup shows the space for each system. You can download Windows later.
 
 > **Monet is a preview.** Keep a copy of anything you can't lose before you install it.
 
@@ -39,7 +38,7 @@ and use 4 KiB physical sectors.
 
 On a Windows PC (this one, or any other):
 
-1. Download **Monet-0.9.9-2-Make-USB-Stick.exe** from the release page and
+1. Download **Monet-0.9.9-4-Make-USB-Stick.exe** from the release page and
    double-click it. Say **Yes** when Windows asks to let it make changes
    (it writes a whole USB stick).
 
@@ -50,11 +49,11 @@ On a Windows PC (this one, or any other):
 3. It downloads Monet, writes the stick and checks it (about 10-20 minutes),
    then says it's ready.
 
-The USB maker prefers **Monet-0.9.9-2-Setup.iso**. It checks the downloaded
+The USB maker prefers **Monet-0.9.9-4-Setup.iso**. It checks the downloaded
 installer against the release checksum before writing the stick. If Monet
-Setup is unavailable, it uses **Monet-0.9.9-2-Installer.iso**, the Fedora fallback.
+Setup is unavailable, it uses **Monet-0.9.9-4-Installer.iso**, the Fedora fallback.
 
-On Linux or a Mac, download **Monet-0.9.9-2-Setup.iso** and write it with your
+On Linux or a Mac, download **Monet-0.9.9-4-Setup.iso** and write it with your
 disk tool (GNOME Disks, KDE's ISO Image Writer, or balenaEtcher).
 
 ## 2. Install
@@ -76,7 +75,7 @@ before changing firmware security settings.
 
 1. Restart with the USB stick plugged in, and open the boot menu: **F12**
    (Dell, Lenovo, Acer, Gigabyte), **F9** (HP), **Esc** or **F8** (ASUS),
-   **F11** (MSI). Choose the USB stick (it's called **Monet-0.9.9-2**).
+   **F11** (MSI). Choose the USB stick (it's called **Monet-0.9.9-4**).
 2. Monet Setup opens over the harbor at dawn. Choose your language,
    keyboard and time zone (a region, then a city: Setup guesses it, and once
    online, finds where the PC is), and click **Continue**.
@@ -98,7 +97,7 @@ before changing firmware security settings.
    On a PC with TPM 2.0, **Encrypt Monet** is selected by default. Keep the
    recovery key shown at completion; it also unlocks the disk if the TPM cannot.
 
-Use the 0.9.9-2 Setup stick for the drive review and installation recovery
+Use the 0.9.9-4 Setup stick for the drive review and installation recovery
 described here. Resume needs the recovery information saved by the Setup stick
 that started the installation.
 
@@ -161,8 +160,9 @@ writes nothing to the drive before that.
 
 1. Open the boot menu and choose the USB stick, as above.
 2. Monet's start menu opens (over the harbor at dawn, unless Secure Boot is
-   on: then it's plain text). **Install Monet and Windows** is already
-   selected. Press **Enter** (or wait ten seconds).
+   on: then it's plain text). **Install Monet only (erases this drive)** is selected.
+   To reserve space instead, choose **Install Monet and save room for Windows
+   (erases this drive)**. Both choices require confirmation.
 3. Choose your language.
 4. Click **Network & Host Name** and connect to Wi-Fi.
 5. Click **User Creation**, enter your name and a password, and leave
@@ -195,28 +195,38 @@ works too: Monet Setup notices and offers **Ask again and restart**.)
 
 Sign in to Monet. It greets you by name.
 
-## 4. Windows gets ready (about 30 minutes, in the background)
+## 4. Add Windows later if you want it
 
-If Setup reserved space for a new Windows install, Monet starts downloading
-Windows 11 from Microsoft after you sign in and shows its progress. Keep using
-your PC. When it's ready, Monet asks to restart. Windows installs itself, sets
-up Monet Bridge and the Game Profile, then comes back to Monet.
+With **Save room for Windows** selected, Monet leaves 100–128 GiB of
+unallocated space for Windows and another 8 GiB for setup files. Leave that
+space unallocated until you run setup. The first sign-in starts no download.
 
-On a new dual-boot install, Setup leaves room for a Windows partition of
-100 to 128 GiB plus 8 GiB for setup files. This includes room for Windows
-updates. Check the sizes of any games you plan to install on that partition.
+1. Open **Settings → Play on Windows**. Choose **Download Windows 11** to
+   get it from Microsoft (about 7 GB, with 16 GiB free in Monet), or choose
+   **Choose ISO…** and select a Windows 11 x64 image from Microsoft.
+2. Approve preparation of the reserved space. You can use Monet while
+   it works. Keep the PC plugged in and save your work before restarting.
+3. Choose **Restart and install** when ready. Setup prepares Windows for
+   games, installs Monet Bridge and the Game Profile, then returns to Monet.
+   Use **Back to Monet** to return from the Windows desktop.
+
+A Monet-only install uses the available space for Monet. Settings cannot
+carve out room later. To use this feature from scratch, back up your files
+before doing a clean install. If you already have Windows, use **Keep
+existing data and add Monet** during setup to preserve it.
 
 ---
 
 ## Good to know
 
-- **A new games-only Windows** has a separate local administrator account
-  with your name and no password. Its first automatic sign-in finishes setup,
-  then setup clears its sign-in settings. Windows can still open the desktop
-  automatically when the account has no password. Automatic device encryption
-  is turned off during installation. Windows Security and Windows Update can be
-  managed in Windows. If the PC came with Windows, Windows activates by itself.
-  Otherwise it runs unactivated, with a small watermark.
+- **Windows sign-in.** Setup requests a separate local administrator account.
+  Windows may still require a Microsoft account, depending on the edition
+  and build. You need a valid Windows license. Outlook is optional.
+  Monet does not transfer your Monet password. The new Windows account starts
+  without a password, so anyone at the PC can open it. Set one in Windows
+  under **Settings → Accounts → Sign-in options**. Setup clears its automatic
+  sign-in settings after first use. Automatic device encryption is disabled
+  during installation. Existing Windows accounts are unchanged.
 - **Play a game:** click **Games** in the panel (the sun as a play button).
   Every game is there, Steam's, Heroic's and Lutris' in Monet and the ones in
   Windows, each saying where it plays. **Play** on a Windows game restarts in
@@ -286,10 +296,9 @@ and printers. It asks for an administrator's password first. Each person's
 settings from before are kept in `~/.local/share/monet/before-reset`, and
 the system's in `/var/lib/monet/before-reset`.
 
-**Windows didn't install.** Open **Settings → Play on Windows → Set up Windows**
-if Monet Setup reserved space for it. Monet looks for a Windows 11 ISO in your
-download folders and tries the automatic download if it has no ISO. You can
-also start setup from **Windows** in the app menu.
+**Windows didn't install.** If you reserved space, open **Settings →
+Play on Windows**. Review the error and retry or choose an ISO. If the
+reserved area has changed, verify the disk layout before trying again.
 
 **Microsoft blocked the download.** In **Play on Windows**, choose
 **Open Microsoft’s download page** and download the **Windows 11 Disk Image
@@ -516,8 +525,7 @@ files: open them from Windows' drive in Files.
 Either way, fully shut down Windows. Hold **Shift** while choosing **Shut down**
 to skip Fast Startup. If BitLocker is on, use existing unallocated space or a
 separate drive to keep the encrypted partition intact. To let Setup shrink it,
-first turn BitLocker off from Windows. **Install Monet and Windows** erases the
-target drive. Windows checks its drive the next time it starts after a shrink.
+first turn BitLocker off from Windows. Both clean install choices erase the target drive. Windows checks its drive the next time it starts after a shrink.
 
 The first time Windows starts from Monet, click **Yes** once to finish.
 

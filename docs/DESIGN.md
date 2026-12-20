@@ -1660,8 +1660,8 @@ shim, GRUB and kernel, so it starts with Secure Boot on.
   password), Your apps (Photos, Documents, Video, Music and
   Calculator shown as built in, Zen Browser ticked; Office, Mail, Discord,
   Spotify, Heroic, Prism Launcher, OBS Studio and Krita to tick, in tiles that
-  turn lily), Ready (Monet and
-  Windows, or next to my Windows, and the disk), installing, All set. Anything that can't go ahead says why on
+  turn lily), Ready (drive review, Monet only by default, optional
+  Windows reservation or keep existing data), installing, All set. Anything that can't go ahead says why on
   the page, in a sentence.
 - **Next to Windows, without a full reset** (`monet_setup/disks.py`): with
   too little free space Monet makes room by shrinking Windows' drive with
@@ -1675,10 +1675,10 @@ shim, GRUB and kernel, so it starts with Secure Boot on.
   its folders, named in its language by then, and says so.
 - **Installing** (`monet_setup/install.py`, its own process reporting JSON
   lines): partitions (EFI, boot, Monet's btrfs with `root` and `download`
-  subvolumes, Windows' share left free), downloads Monet with skopeo into
+  subvolumes, free space for Windows only if chosen), downloads Monet with skopeo into
   `download` (kept across tries; restarted when it stalls), installs it
   with `bootc install to-filesystem`, sets up the person, language, keyboard,
-  time zone (the one chosen), Wi-Fi, Windows' waiting state and the apps picked
+  time zone, Wi-Fi, the optional Windows reservation and the apps picked
   (`/var/lib/monet/apps`, which `monet-apps.timer` installs from Flathub
   once Monet is online, until all are in; a PC that never chose gets the
   everyday ones), imports Universal Blue's

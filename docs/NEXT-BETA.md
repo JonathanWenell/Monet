@@ -4,6 +4,15 @@ This is an account-local preview based on the [0.9.9-3 release](RELEASE-0.9.9-3.
 The version in the source tree is 0.9.9-4. The preview has no public beta
 number, downloads or update channel of its own yet.
 
+## Optional Windows setup
+
+Clean installs use the drive for Monet unless the user chooses **Save room for
+Windows**. Setup records the reserved size in MiB and the state `reserved`.
+Settings can start the Microsoft download or accept a Windows 11 ISO. Earlier
+`waiting` installations also need an explicit request. Setup checks the free
+extent again before writing and keeps the existing partition ownership checks
+for retries. No upgrade resizes an installed system.
+
 ## Desktop checks
 
 - The notch gear opens four switches backed by the same preferences as the

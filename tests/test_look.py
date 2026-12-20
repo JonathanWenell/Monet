@@ -3484,7 +3484,7 @@ GENERAL.STATE:100 (connected)
     def test_play_on_windows_without_windows(self):
         # Found by the test bench: a Monet-only PC was told "Windows isn't ready" and "Not found".
         settings = settings_source()
-        self.assertIn('readonly property bool noWindows: sheet.pc.windows === "Not found" && setupState === ""', settings)
+        self.assertIn('readonly property bool noWindows: sheet.pc.windows === "Not found" && ["", "not-found"].includes(setupState)', settings)
         self.assertIn('windowsColumn.setupState === "no-space" ? i18n("Windows needs more disk space")', settings)
         self.assertIn('raise Stop("no-space"', (ROOT / "linux/libexec/monet-prepare-windows").read_text(encoding="utf-8"))
         self.assertIn('windowsColumn.noWindows ? i18n("No Windows on this PC")', settings)
@@ -3492,7 +3492,7 @@ GENERAL.STATE:100 (connected)
         monet = (ROOT / "crates/monet/src/main.rs").read_text(encoding="utf-8")
         self.assertIn('Err(_) => t!("Not found").to_string(),', monet)  # what Settings looks for, in English
         games = (ROOT / "linux/share/monet/games/Games.qml").read_text(encoding="utf-8")
-        self.assertIn('run(["monet"], out => root.windowsHere = !/Windows\\s+(Not found|Unavailable)/.test(out))', games)
+        self.assertIn('run(["monet"], out => root.windowsHere = /^\\s*Windows\\s+Ready\\s*$/m.test(out))', games)
 
     def test_search_enter_opens_the_page_called_that(self):
         # Found by the test bench: "Games" and Enter opened Storage, which mentions games.
@@ -7201,7 +7201,10 @@ class DownloadedOnce(unittest.TestCase):
             (shared / ".monet/epic/Fortnite.json").write_text("{}")
             (shared / "Call of Duty").mkdir()
             (shared / "Call of Duty/.build.info").write_text("Product!STRING:0\nauks\n")
-            self.assertEqual(q.needed_launchers(shared), {"epic", "battlenet"})
+            # Discord detection has a separate fixture. Ignore host Flatpaks here.
+            from unittest import mock
+            with mock.patch.object(q, "run", return_value=None):
+                self.assertEqual(q.needed_launchers(shared), {"epic", "battlenet"})
             folder, fetched = shared / ".monet/installers", []
 
             def fetch(url, target):
@@ -8143,7 +8146,7 @@ class AGuest(unittest.TestCase):
                 self.assertEqual(len(quick.windows_games([games])), 1)
         session = (ROOT / "linux/libexec/monet-session").read_text(encoding="utf-8")
         self.assertIn('[ -z "$GUEST" ] && "$BINDIR/monet" shortcuts', session)
-        self.assertIn('if [ -z "$GUEST" ] && [ "$(cat /var/lib/monet/windows-setup', session)
+        self.assertNotIn('windows --first-run', session)
         self.assertIn('sheet.ask(on ? "guest-on" : "guest-off", out => {', settings)
 
 

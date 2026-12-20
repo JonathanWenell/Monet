@@ -122,6 +122,25 @@ class DriveReview(unittest.TestCase):
         with patch.object(checkpoint, 'current_disk', return_value=mounted), self.assertRaises(install.Stop):
             install.validate_target(dict(plan, resume='receipt'))
 
+    def test_reservation_requires_the_reviewed_sizes_and_survives_resume(self):
+        current = prepared(False)
+        sizes = disks.plan_erase(current['size'], reserve_windows=True)
+        plan = dict(disk=current['path'], mode='erase', identity=disks.identity(current),
+                    layout=disks.layout(current), sizes=sizes, reserve_windows=True)
+        with patch.object(checkpoint, 'current_disk', return_value=current):
+            install.validate_target(plan)
+            for flag in (False, "yes", 1):
+                with self.assertRaises(install.Stop):
+                    install.validate_target(dict(plan, reserve_windows=flag))
+        with tempfile.TemporaryDirectory() as folder:
+            var = Path(folder)
+            install.save_windows_reservation(var, dict(mode='keep', sizes=sizes))
+            install.save_windows_reservation(var, dict(mode='erase', sizes=disks.plan_erase(current['size'])))
+            self.assertFalse((var / "lib/monet/windows-setup").exists())
+            install.save_windows_reservation(var, dict(mode='erase', sizes=sizes))
+            self.assertEqual((var / "lib/monet/windows-setup").read_text().strip(), "reserved")
+            self.assertEqual(int((var / "lib/monet/windows-reserved-mib").read_text()), sizes["windows"])
+
     def test_offline_new_install_is_refused_before_probing_or_writing(self):
         with patch.object(checkpoint, 'current_disk') as probe, patch.object(install, 'run') as run:
             with self.assertRaisesRegex(install.Stop, 'internet'):

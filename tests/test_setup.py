@@ -79,14 +79,20 @@ class Disks(unittest.TestCase):
         self.assertEqual([d["name"] for d in disks.disks([STICK, usb])], ["sdb"])
         self.assertEqual([d["name"] for d in disks.disks([STICK, usb, NVME])], ["nvme0n1", "sdb"])
 
-    def test_erase_leaves_windows_its_share(self):
+    def test_erase_defaults_to_monet_only_even_on_large_disks(self):
         plan = disks.plan_erase(1000 * GB)
+        self.assertEqual(plan["windows"], 0)
+        self.assertLessEqual(1000 * GB // disks.MIB - sum(plan.values()), 16)
+        self.assertIsNone(disks.plan_erase(128 * GB, reserve_windows=True))
+
+    def test_erase_can_save_room_for_windows(self):
+        plan = disks.plan_erase(1000 * GB, reserve_windows=True)
         size_mib = 1000 * GB // disks.MIB
         free = size_mib - plan["efi"] - plan["boot"] - plan["monet"]
         # What monet-prepare-windows needs: 64 GiB for Windows and 8 for setup.
         self.assertGreaterEqual(free, plan["windows"] + disks.WINDOWS_SETUP_MIB)
         self.assertEqual(plan["windows"], 128 * 1024)
-        self.assertEqual(disks.plan_erase(256 * GB)["windows"], 100 * 1024)
+        self.assertEqual(disks.plan_erase(256 * GB, reserve_windows=True)["windows"], 100 * 1024)
         self.assertGreaterEqual(plan["monet"], disks.MIN_MONET_MIB)
 
     def test_small_disk_is_all_monet_and_tiny_disk_is_refused(self):

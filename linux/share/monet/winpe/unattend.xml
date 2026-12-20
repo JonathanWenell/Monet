@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Monet: answers Windows' first-start questions, so Windows sets itself up
-  as a games-only system. Filled in by monet-prepare-windows:
-  @USER@ @FULLNAME@ @COMPUTER@ @TIMEZONE@ @UILANG@ @LOCALE@ @INPUT@
+  as a games-only system. Filled in by monet-prepare-windows.
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
   <settings pass="specialize">
@@ -71,6 +70,7 @@
       </UserAccounts>
       <AutoLogon>
         <Enabled>true</Enabled>
+        <Domain>@COMPUTER@</Domain>
         <Username>@USER@</Username>
         <Password>
           <Value></Value>

@@ -20,8 +20,10 @@ back when you're done.
 2. Choose a USB stick of 2 GB or more: it downloads Monet and writes the stick.
 3. Restart from the stick and follow Monet Setup.
 
-Monet installs itself, then downloads and installs a games-only Windows by
-itself. On Linux or a Mac, write the release's Setup.iso with your disk tool.
+In 0.9.9-4, a clean install gives the drive to Monet by default. Choose
+**Save room for Windows** if you want to add Windows later from
+**Settings → Play on Windows**. On Linux or a Mac, write the release's
+Setup.iso with your disk tool.
 The **[install guide](docs/INSTALL.md)** has every step.
 
 The same USB maker works for supported x86-64 UEFI PCs with NVIDIA, AMD or Intel

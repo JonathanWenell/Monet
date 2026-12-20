@@ -36,6 +36,27 @@ class ManualWindowsMedia(unittest.TestCase):
             stream.write(descriptor)
             stream.truncate(blocks_written * sector)
 
+    def test_saved_space_only_downloads_on_request_and_does_not_guess_an_iso(self):
+        state = self.folder / "windows-setup"
+        state.write_text("reserved\n")
+        state.with_name("windows-reserved-mib").write_text("131072\n")
+        with patch.object(self.quick, "WINDOWS_SETUP_STATUS", state), \
+                patch.object(self.quick, "windows_setup_running", return_value=False), \
+                patch.object(self.quick, "suggested_windows_iso", side_effect=AssertionError), \
+                patch.object(self.quick, "ok", return_value=True) as run:
+            info = self.quick.windows_setup_state()
+            self.assertEqual((info["status"], info["reservedMiB"], info["iso"]), ("reserved", 131072, ""))
+            run.assert_not_called()
+            self.assertTrue(self.quick.start_windows_setup())
+            self.assertEqual(run.call_args.args[-1], "prepare-windows")
+            state.write_text("not-found")
+            self.assertFalse(self.quick.start_windows_setup())
+            state.write_text("reserved")
+            state.with_name("windows-reserved-mib").unlink()
+            self.assertTrue(self.quick.windows_setup_state()["reservationMissing"])
+            self.assertFalse(self.quick.start_windows_setup())
+            run.assert_called_once()
+
     def test_selected_file_passes_unchanged_to_privileged_preparation(self):
         iso = self.folder / "Windows å #1 $LAB %.ISO"
         iso.write_bytes(b"media fixture")
@@ -293,10 +314,19 @@ class PartitionDiscovery(unittest.TestCase):
         prepare = load("linux/libexec/monet-prepare-windows", "windows_root_fixture")
         with patch.object(prepare.subprocess, "run", side_effect=(
             SimpleNamespace(stdout="composefs\n"), SimpleNamespace(stdout="/dev/sdz3[/root]\n"),
-        )) as findmnt, patch.object(prepare, "run", return_value="sdz\n") as lsblk:
+        )) as findmnt, patch.object(prepare, "run", return_value="/dev/sdz3 part\n/dev/sdz disk\n") as lsblk:
             self.assertEqual(prepare.root_disk(), "/dev/sdz")
         self.assertEqual([call.args[0][-1] for call in findmnt.call_args_list], ["/", "/sysroot"])
-        lsblk.assert_called_once_with("lsblk", "-no", "PKNAME", "/dev/sdz3", capture=True)
+        lsblk.assert_called_once_with("lsblk", "-snrpo", "NAME,TYPE", "--", "/dev/sdz3", capture=True)
+
+    def test_encrypted_root_resolves_only_one_physical_disk(self):
+        p = load("linux/libexec/monet-prepare-windows", "encrypted_fixture")
+        chain = "/dev/dm-0 crypt\n/dev/nvme0n1p3 part\n/dev/nvme0n1 disk\n"
+        with patch.object(p.subprocess, "run", return_value=SimpleNamespace(stdout="/dev/dm-0\n")), \
+                patch.object(p, "run", side_effect=[chain, chain + "/dev/sdz disk\n"]):
+            self.assertEqual(p.root_disk(), "/dev/nvme0n1")
+            with self.assertRaises(p.Stop):
+                p.root_disk()
 
     def setUp(self):
         self.p = load("linux/libexec/monet-prepare-windows", "partition_discovery_fixture")
@@ -423,6 +453,32 @@ class Recovery(unittest.TestCase):
 
     def appends(self):
         return [kwargs["stdin"] for cmd, kwargs in self.calls if cmd[:2] == ("sfdisk", "--append")]
+
+    def test_only_the_reviewed_tail_space_can_be_used(self):
+        self.p.STATE.mkdir(exist_ok=True)
+        marker = self.p.STATE / "windows-reserved-mib"
+        marker.write_text("131072")
+        self.p.SETUP_MIB = 8192
+        mib = 2048
+        self.table["lastlba"] = (128 + 8 + 1) * 1024 * mib - 34
+        plan = self.p.new_partition_plan(self.disk, self.table)
+        self.assertEqual(plan["owned"][0]["size"], 131072 * mib)
+        # Fedora reqpart can use 600 MiB EFI and 1 GiB boot, less than
+        # Setup's 1 GiB EFI and 2 GiB boot. The extra space stays free.
+        self.table["lastlba"] += (3072 - 600 - 1024) * mib
+        plan = self.p.new_partition_plan(self.disk, self.table)
+        self.assertEqual(plan["owned"][0]["size"], 131072 * mib)
+        self.table["lastlba"] -= (3072 - 600 - 1024) * mib
+        for size in ("bad", "65536", "102400"):
+            marker.write_text(size)
+            with self.assertRaises(self.p.Stop):
+                self.p.new_partition_plan(self.disk, self.table)
+        marker.write_text("131072")
+        self.table["lastlba"] -= 2 * 1024 * mib
+        with self.assertRaises(self.p.Stop):
+            self.p.new_partition_plan(self.disk, self.table)
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse(self.calls)
 
     def test_new_partitions_are_recorded_before_creation_and_verified_before_return(self):
         result = self.p.make_partitions(self.disk)

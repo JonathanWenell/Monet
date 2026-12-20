@@ -129,7 +129,8 @@ fn main() -> ExitCode {
         ["games"] => list_games(json),
         ["play", id] if args.iter().any(|a| a == "--faceit") => switch(Some(id), Some("faceit"), confirm),
         ["play", id] => switch(Some(id), None, confirm),
-        ["windows"] if args.iter().any(|a| a == "--first-run") => first_run_windows(),
+        // Old session timers can fire after an upgrade. Never start a download on login.
+        ["windows"] if args.iter().any(|a| a == "--first-run") => Ok(()),
         ["windows"] if args.iter().any(|a| a == "--launchers") => switch(None, Some("launchers"), confirm),
         ["windows"] if args.iter().any(|a| a == "--update") => switch(None, Some("update"), confirm),
         ["windows"] if args.iter().any(|a| a == "--faceit") => switch(None, Some("faceit-setup"), confirm),
@@ -374,7 +375,7 @@ fn switch(game: Option<&str>, task: Option<&str>, confirm: bool) -> Res<()> {
         if !confirm {
             return Err(t!("Windows isn't installed yet. Choose Windows in the app menu to finish setting it up.").into());
         }
-        return finish_windows_setup(true);
+        return finish_windows_setup();
     }
     // Otherwise the helper finds Windows, or makes it a boot entry if the
     // PC lost it, and says so if it can't.
@@ -457,7 +458,7 @@ fn doctor() -> Res<()> {
     }
     match trip::choose(&efi, &paths) {
         Some(w) => ok(&format!("Windows found ({}, entry {:04X})", w.option.description, w.number)),
-        None if windows.is_empty() => bad("Windows wasn't found. Install Windows on this PC first."),
+        None if windows.is_empty() => ok("Monet only. Windows is optional."),
         None => bad("None of the Windows boot entries can start. Choose Play and Monet makes a new one."),
     }
     if trip::firmware_skips_boot_next(&paths) {
@@ -480,10 +481,10 @@ fn doctor() -> Res<()> {
     match windows_setup_status() {
         Some(Outcome::Installed) => ok("Monet Bridge is installed in Windows"),
         Some(Outcome::Staged) => warn("Windows is ready. Open Windows once to finish setting up."),
-        Some(Outcome::NotFound) => bad("Windows wasn't found when Monet looked for it."),
+        Some(Outcome::NotFound) | None => {}
         Some(Outcome::NoPayload) => warn("This copy of Monet doesn't include the Windows files."),
         Some(Outcome::Pending) => warn("Windows installs itself at the next restart."),
-        Some(Outcome::Waiting) => warn("Windows downloads and gets ready after you sign in to Monet."),
+        Some(Outcome::Reserved | Outcome::Waiting) => ok("Space is reserved. Open Settings → Play on Windows to install Windows."),
         Some(Outcome::Preparing) => warn("Windows is being downloaded and prepared."),
         Some(Outcome::DownloadFailed) => {
             bad("Windows couldn't be downloaded. Choose Windows in the app menu to try again.")
@@ -493,7 +494,6 @@ fn doctor() -> Res<()> {
             bad("Windows couldn't be prepared. See /var/log/monet-windows.log, or choose Windows to try again.")
         }
         Some(_) => warn(setup_notice().unwrap_or("Windows isn't set up yet.")),
-        None => warn("Windows hasn't been set up yet. It happens at the next restart."),
     }
 
     match load_games() {
@@ -895,20 +895,8 @@ fn helper_start_windows_setup(guid: &str, zone: &str) -> Res<()> {
 
 /// When Monet's own Windows install didn't finish: try again, from a file
 /// in Downloads if there is one, then restart into the Windows install.
-/// "Monet and Windows": right after the first sign-in, Windows downloads with
-/// its progress showing, then Monet asks to restart and install it. (The
-/// installer used to do this silently at its very end.)
-fn first_run_windows() -> Res<()> {
-    if windows_setup_status() != Some(Outcome::Waiting) {
-        return Ok(());
-    }
-    finish_windows_setup(false)
-}
-
-/// Downloads Windows and gets it ready to install itself, showing progress.
-/// `ask_first`: ask before starting (the app menu); after the first sign-in
-/// it was already chosen in the installer. Restarting is always asked.
-fn finish_windows_setup(ask_first: bool) -> Res<()> {
+/// An explicit request from the Windows shortcut. Always review the source first.
+fn finish_windows_setup() -> Res<()> {
     let iso = downloaded_windows_iso();
     let question = match &iso {
         Some(p) => say(
@@ -919,22 +907,8 @@ fn finish_windows_setup(ask_first: bool) -> Res<()> {
                  This takes about 30 minutes.")
         .to_string(),
     };
-    if ask_first && !ask(t!("Set up Windows?"), &question, t!("Set Up")) {
+    if !ask(t!("Set up Windows?"), &question, t!("Set Up")) {
         return Ok(());
-    }
-    if !ask_first {
-        let title = say(t!("Getting Windows ready for your games"), &[]);
-        let text = say(
-            if iso.is_some() {
-                t!("You can keep using Monet while Windows is prepared. Monet asks before restarting.")
-            } else {
-                t!("Monet is downloading Windows (about 7 GB). You can keep using your PC; Monet asks before it restarts.")
-            },
-            &[],
-        );
-        let _ = Command::new("notify-send")
-            .args(["--app-name=Monet", "--icon=monet-windows", title.as_str(), text.as_str()])
-            .status();
     }
     let mut args = vec!["helper".to_string(), "prepare-windows".to_string()];
     if let Some(p) = &iso {

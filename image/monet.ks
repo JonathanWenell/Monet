@@ -1,24 +1,15 @@
 # Monet installer: a kickstart for the Fedora network installer.
 #
-# Two choices on the USB stick's start menu:
-#
-#   Install Monet and Windows (erases this PC)   <- default
-#       Monet can split a single internal disk between Monet and Windows.
-#       Use Monet Setup to select a drive on PCs with multiple internal disks.
-#       After the first sign-in, Monet downloads Windows 11 from
-#       Microsoft (showing its progress) and, when you say so, restarts to
-#       install it by itself: no BitLocker, no Fast Startup, no questions,
-#       Monet Bridge already in place.
-#
-#   Install Monet next to my Windows   (adds "monet.keep" to the boot line)
-#       Keeps the disk as it is; the installer asks where to put Monet.
+# One internal disk: install Monet only by default. The separate monet.reserve
+# choice leaves space for Windows and the user downloads it later in Settings.
+# monet.keep preserves the layout and lets the user choose where to put Monet.
 #
 # The installer still asks for Wi-Fi, your name and password. Nothing on the
 # disk changes until you click Begin Installation.
 # Both image references are pinned to the manifests recorded when the ISO is built.
 
 %pre --interpreter=/usr/bin/python3 --erroronfail --log=/tmp/monet-pre.log
-# Plans the disk for "Install Monet and Windows". Only writes a plan;
+# Only write a plan for the selected installation mode.
 # nothing is changed on any disk here.
 import json, subprocess
 
@@ -77,12 +68,13 @@ if "monet.keep" not in cmdline:
         stop_erase("The erase option needs one eligible internal drive and recognized installation media.")
     disk = disks[0]
     size_mib = int(disk["size"]) // (1024 * 1024)
-    # Match the fresh-install Windows allowance in monet_setup/disks.py.
-    windows_mib = min(max(size_mib * 35 // 100, 100 * 1024), 128 * 1024)
-    monet_mib = size_mib - windows_mib - 8 * 1024 - 4 * 1024
-    if monet_mib < 64 * 1024:
-        # Too small to share: Monet takes the whole disk.
-        monet_mib = size_mib - 4 * 1024
+    monet_mib = size_mib - 4 * 1024
+    if "monet.reserve" in cmdline:
+        windows_mib = min(max(size_mib * 35 // 100, 100 * 1024), 128 * 1024)
+        monet_mib -= windows_mib + 8 * 1024
+        if monet_mib < 64 * 1024:
+            stop_erase("This drive cannot fit both systems. Restart and choose Install Monet only.")
+        open("/tmp/monet-reserved-mib", "w").write(str(windows_mib))
     name = disk["name"]
     plan = f"""
 zerombr
@@ -93,7 +85,7 @@ part btrfs.monet --size={monet_mib} --ondisk={name}
 btrfs none --label=monet btrfs.monet
 btrfs / --subvol --name=root LABEL=monet
 """
-    print(f"Monet: {name}, {size_mib} MiB: Monet {monet_mib} MiB, the rest for Windows")
+    print(f"Monet: {name}, {size_mib} MiB: Monet {monet_mib} MiB")
     print(f"Monet: the USB stick is {sorted(media_disks) or 'not found'}")
 
 open("/tmp/monet-storage.ks", "w").write(plan)
@@ -429,21 +421,17 @@ if [ -f "$key" ]; then
 fi
 %end
 
-%post --nochroot
-# Keep the Wi-Fi networks used during the install, so Windows can use them
-# too. monet-prepare-windows turns them into Windows profiles, then deletes them.
-mkdir -p "$ANA_INSTALL_PATH/var/lib/monet/wifi"
-cp /etc/NetworkManager/system-connections/*.nmconnection "$ANA_INSTALL_PATH/var/lib/monet/wifi/" 2>/dev/null || :
-chmod -R go-rwx "$ANA_INSTALL_PATH/var/lib/monet/wifi"
-%end
-
-%post --log=/var/log/monet-install.log
-# "Install Monet and Windows": Windows downloads after the first sign-in,
-# where Monet shows its progress, instead of quietly here at the end of the
-# install (where a 7 GB download looked like the installer had stopped).
-if ! grep -qw monet.keep /proc/cmdline; then
-    mkdir -p /var/lib/monet
-    echo waiting > /var/lib/monet/windows-setup
+%post --nochroot --erroronfail
+# Pass the explicit reservation to Settings. NetworkManager already retains
+# the installed system's Wi-Fi profiles. No second copy of credentials is needed.
+if grep -qw monet.reserve /proc/cmdline && ! grep -qw monet.keep /proc/cmdline && [ -s /tmp/monet-reserved-mib ]; then
+    # /mnt/sysroot is the installed deployment, /mnt/sysimage the physical root.
+    set -e
+    test -d /mnt/sysroot/var
+    state=/mnt/sysroot/var/lib/monet
+    mkdir -p "$state"
+    cp /tmp/monet-reserved-mib "$state/windows-reserved-mib"
+    echo reserved > "$state/windows-setup"
 fi
 %end
 

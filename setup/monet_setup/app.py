@@ -90,6 +90,7 @@ class Setup(QObject):
         self._checking_links = False
         self._offline = False
         self._disks, self._disk, self._mode = [], -1, ""
+        self._reserve_windows = False
         self._bring = False
         self._disk_loading, self._disk_busy, self._files_busy = True, False, False
         self._disk_generation, self._resume_id, self._reviewed = 0, '', False
@@ -495,6 +496,7 @@ class Setup(QObject):
             return
         self._disk_generation += 1
         self._disk, self._mode, self._resume_id = -1, '', ''
+        self._reserve_windows = False
         self._disks = []
         self._reviewed, self._disk_busy, self._files_busy = False, False, False
         self._disk_loading = True
@@ -518,6 +520,7 @@ class Setup(QObject):
         if self._proc or self._disk_loading or index < 0 or index >= len(self._disks):
             return
         self._disk = index
+        self._reserve_windows = False
         self._disk_generation += 1
         generation = self._disk_generation
         self._mode, self._resume_id, self._bring, self._reviewed = '', '', False, False
@@ -548,6 +551,8 @@ class Setup(QObject):
             return
         if self._disk_busy or mode == 'resume' and not self._chosen().get('resume'):
             return
+        if self._mode != mode:
+            self._reserve_windows = False
         self._mode = mode
         self._resume_id, self._reviewed, self._bring = '', False, False
         self.changed.emit()
@@ -569,6 +574,55 @@ class Setup(QObject):
     def _chosen(self):
         return self._disks[self._disk] if 0 <= self._disk < len(self._disks) else {}
 
+    @Property("QVariant", notify=changed)
+    def windowsPlan(self):
+        disk = self._chosen()
+        if self._mode == "erase" and disk.get("erase"):
+            return disks.plan_erase(disk["size"], reserve_windows=True)
+        return None
+
+    @Property(bool, notify=changed)
+    def reserveWindows(self):
+        return self._reserve_windows
+
+    @Slot(bool)
+    def setReserveWindows(self, value):
+        if self._proc or self.diskBusy or not self.windowsPlan:
+            return
+        self._reserve_windows = value
+        self._reviewed = False
+        self.changed.emit()
+
+    def _sizes(self):
+        if self._mode == "erase" and self._reserve_windows:
+            return self.windowsPlan
+        return self._chosen().get(self._mode)
+
+    def _erase_sizes(self):
+        if self._mode == "resume":
+            receipt = self._chosen().get("resume") or {}
+            sizes = receipt.get("sizes") if receipt.get("mode") == "erase" else None
+            return sizes
+        return self._sizes() if self._mode == "erase" else None
+
+    @Property(float, notify=changed)
+    def monetShare(self):
+        sizes = self._erase_sizes()
+        if not sizes or not sizes.get("windows"):
+            return 1.0
+        return sizes["monet"] / (sizes["monet"] + sizes["windows"] + disks.WINDOWS_SETUP_MIB)
+
+    @Property(str, notify=changed)
+    def spaceSummary(self):
+        sizes = self._erase_sizes()
+        if not sizes:
+            return ""
+        monet = sizes["monet"] // 1024
+        if sizes.get("windows"):
+            return tr("About %1 GiB for Monet, %2 GiB for Windows and %3 GiB for setup files.",
+                      monet, sizes["windows"] // 1024, disks.WINDOWS_SETUP_MIB // 1024)
+        return tr("Monet only. About %1 GiB for Monet. No space reserved for Windows.", monet)
+
     @Property(str, notify=changed)
     def driveSummary(self):
         chosen = self._chosen()
@@ -587,9 +641,9 @@ class Setup(QObject):
         chosen = self._chosen()
         receipt = chosen.get('resume') or {}
         mode = receipt.get('mode') if self._mode == 'resume' else self._mode
-        sizes = receipt.get('sizes') if self._mode == 'resume' else chosen.get(self._mode)
+        sizes = receipt.get('sizes') if self._mode == 'resume' else self._sizes()
         if mode == 'erase' and (sizes or {}).get('windows', 0) > 0:
-            return _('Choose Restart. Keep the USB stick connected until Monet’s sign-in screen appears. After you sign in, Monet gets Windows ready for your games by itself.')
+            return _('Choose Restart. Keep the USB stick connected until Monet’s sign-in screen appears. When you want Windows, open Settings → Play on Windows to download it.')
         if mode == 'keep' and chosen.get('hasWindows'):
             return _('Choose Restart. Keep the USB stick connected until Monet’s sign-in screen appears. Windows is one click away.')
         return _('Choose Restart. Keep the USB stick connected until Monet’s sign-in screen appears. You can then remove it.')
@@ -754,7 +808,7 @@ class Setup(QObject):
         layout, variant = system.KEYBOARDS[self._keyboard][1:]
         plan = {
             "image": pc.image_for(IMAGE, self._pc), "disk": disk["path"], "mode": self._mode,
-            "sizes": disk.get(self._mode), 'identity': disk['identity'], 'layout': disk['layout'],
+            "sizes": self._sizes(), "reserve_windows": self._reserve_windows, 'identity': disk['identity'], 'layout': disk['layout'],
             'resume': disk['resume']['id'] if self._mode == 'resume' else self._resume_id,
             'gentle': self._gentle,
             'offline': self._offline,

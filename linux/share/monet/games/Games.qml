@@ -72,7 +72,7 @@ MonetWindow {
     property bool sheetOpen: false
     property string problem: ""
     // Whether this PC has a Windows to restart in (`monet` says Not found on a Monet-only PC).
-    property bool windowsHere: true
+    property bool windowsHere: false
     // Someone finding their way with the keys: the game they're on gets a ring.
     property bool keys: false
     property string keyed: ""
@@ -181,7 +181,7 @@ MonetWindow {
     Component.onCompleted: {
         refresh()
         checkOwned()
-        run(["monet"], out => root.windowsHere = !/Windows\s+(Not found|Unavailable)/.test(out))
+        run(["monet"], out => root.windowsHere = /^\s*Windows\s+Ready\s*$/m.test(out))
     }
     onActiveChanged: if (active && loaded) { refresh(); checkOwned() }
     // Back on screen (unminimized, say) while a download runs: how far it got.
@@ -206,8 +206,14 @@ MonetWindow {
 
     // Play, or what stands in for it: a game not installed goes to its launcher's installer, one
     // on its way to the launcher's downloads.
+    readonly property string windowsSetupHint: i18n("Open Play on Windows in Settings to review your options. If you saved room during setup, you can download Windows there.")
+    function needsWindows(game) {
+        return !windowsHere && game.plays === "windows" && !(busy(game) && game.launcher)
+    }
     function play(game) {
-        if (notInstalled(game) && game.install)
+        if (needsWindows(game))
+            ask(game)
+        else if (notInstalled(game) && game.install)
             install(game)
         else if (busy(game) && game.launcher)
             showDownloads(game)
@@ -275,6 +281,11 @@ MonetWindow {
     // To Windows: with the game when Windows has it, else just Windows, to install it there;
     // or for FACEIT (Steam there installs the game if it hasn't got it).
     function go() {
+        if (!windowsHere) {
+            sheetOpen = false
+            run(["helper", "open", "windows"])
+            return
+        }
         const game = asking && asking.windows !== "" ? asking : null
         sheetOpen = false
         sunset.begin(task === "faceit" && asking ? asking.name : task === "" && game ? game.name : "")
@@ -549,12 +560,13 @@ MonetWindow {
 
     // Under the item it's for (a cover, or a page's "more"), or where the pointer is.
     function showMenu(game, item, below) {
-        const items = [notInstalled(game) && game.install ? ["play", i18n("Install with %1", launcherName(game))]
+        const items = [needsWindows(game) ? ["play", i18n("Review setup")]
+            : notInstalled(game) && game.install ? ["play", i18n("Install with %1", launcherName(game))]
             : busy(game) && game.launcher ? ["play", i18n("Show downloads")]
             : ["play", game.plays === "windows" ? i18n("Play on Windows") : i18n("Play in Monet")]]
         if (current === null)
             items.push(["page", i18n("Open its page")])
-        if (game.plays === "monet" && game.windows !== "")
+        if (windowsHere && game.plays === "monet" && game.windows !== "")
             items.push(["windows", i18n("Play on Windows")])
         // Installed in Windows, and it can play here too once installed.
         if (!notInstalled(game) && game.here === "" && game.install)
@@ -1404,7 +1416,7 @@ MonetWindow {
                         readonly property bool lit: tileMouse.containsMouse || starMouse.containsMouse || playMouse.containsMouse
                         readonly property bool both: modelData.plays === "monet" && modelData.windows !== ""
                         // Owned, not installed: Install instead of Play, its cover a little faded.
-                        readonly property bool toInstall: root.notInstalled(modelData) && modelData.install !== undefined && modelData.install !== ""
+                        readonly property bool toInstall: !root.needsWindows(modelData) && root.notInstalled(modelData) && modelData.install !== undefined && modelData.install !== ""
 
                         Cover {
                             id: tileCover
@@ -1776,6 +1788,8 @@ MonetWindow {
                     font.family: "Fraunces 72pt SuperSoft"
                     font.pixelSize: 24
                     text: root.problem !== "" ? i18n("Couldn't open Windows")
+                        : !root.windowsHere && root.task !== "" ? i18n("FACEIT needs Windows")
+                        : !root.windowsHere && root.asking ? i18n("%1 needs Windows", root.asking.name)
                         : root.task === "faceit-setup" ? i18n("Set up FACEIT in Windows?")
                         : root.task === "faceit" && root.asking ? i18n("Play %1 on FACEIT?", root.asking.name)
                         : root.asking && root.asking.windows === "" ? i18n("%1 needs Windows", root.asking.name)
@@ -1791,6 +1805,7 @@ MonetWindow {
                     opacity: root.problem !== "" ? 1 : 0.75
                     font.pixelSize: 14
                     text: root.problem !== "" ? root.problem
+                        : !root.windowsHere ? root.windowsSetupHint
                         : root.task === "faceit-setup"
                             ? i18n("Your PC restarts in Windows and downloads FACEIT's own installers from FACEIT: its anti-cheat, then the FACEIT app. Each one opens for you, so you read its terms and accept them only if you agree. Then sign in to FACEIT and Steam, and choose Back to Monet.")
                         : root.task === "faceit" && root.asking
@@ -1813,7 +1828,7 @@ MonetWindow {
 
                 Text {
                     Layout.fillWidth: true
-                    visible: root.problem === "" && !(root.asking && root.asking.move && root.task === "")
+                    visible: root.windowsHere && root.problem === "" && !(root.asking && root.asking.move && root.task === "")
                     text: i18n("Unsaved changes and private tabs aren't captured. Downloads stop during the restart; check Store's Downloads when you return.")
                     color: look.dim
                     font.pixelSize: 13
@@ -1836,8 +1851,9 @@ MonetWindow {
                         speed: root.speed
                         size: 14
                         visible: root.problem === ""
-                        readonly property bool moving: root.task === "" && root.asking !== null && root.asking.move === true
-                        text: moving ? i18n("Show in Steam")
+                        readonly property bool moving: root.windowsHere && root.task === "" && root.asking !== null && root.asking.move === true
+                        text: !root.windowsHere ? i18n("Review setup")
+                            : moving ? i18n("Show in Steam")
                             : root.task === "faceit-setup" ? i18n("Restart & Set up")
                             : root.task === "faceit" || (root.asking && root.asking.windows !== "") ? i18n("Restart & Play") : i18n("Restart")
                         onClicked: moving ? root.showInSteam(root.asking) : root.go()

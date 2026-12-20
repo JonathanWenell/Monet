@@ -22,7 +22,7 @@ Progress goes to stdout, one JSON object per line:
 3. install    bootc install to-filesystem from that copy; updates come from
               the registry afterwards (--target-imgref).
 4. configure  the person (an administrator), language, keyboard, time zone,
-              Wi-Fi (also kept for Windows), Windows' "waiting" state, and
+              Wi-Fi, any Windows reservation, and
               Universal Blue's driver key for Secure Boot. Next to Windows,
               its files too, when asked (from its drive, read-only).
    seal       encrypted: the key goes on the boot partition for Monet's first
@@ -325,8 +325,13 @@ def validate_target(plan):
             raise Stop(_('The partitions on this drive changed. Go back and review them again.'))
         if plan.get('mode') not in ('erase', 'keep'):
             raise Stop(_('Choose what to keep or erase on the selected drive.'))
-        if plan['mode'] == 'erase' and plan.get('sizes') != disks.plan_erase(int(disk['size'])):
+        reserve = plan.get('reserve_windows', False)
+        if not isinstance(reserve, bool) or (reserve and plan['mode'] != 'erase'):
             raise Stop(_('The installation sizes changed. Go back and review the drive again.'))
+        if plan['mode'] == 'erase':
+            sizes = disks.plan_erase(int(disk['size']), reserve_windows=reserve)
+            if not sizes or sizes != plan.get('sizes'):
+                raise Stop(_('The installation sizes changed. Go back and review the drive again.'))
         if plan['mode'] == 'keep':
             fresh = disks.inspect_keep(dict(path=disk['path'], identity=disks.identity(disk), layout=disks.layout(disk)))
             if not fresh['keep'] or fresh['keep'] != plan.get('sizes'):
@@ -675,6 +680,13 @@ def trust_fallback(boot, key, kernel=None):
     log("a skipped blue screen comes back by itself (GRUB falls back to monet-trust)")
 
 
+def save_windows_reservation(var, plan):
+    # A resumed installation uses the disk sizes from the original checkpoint.
+    if plan["mode"] == "erase" and plan["sizes"].get("windows", 0) > 0:
+        write(var / "lib/monet/windows-reserved-mib", str(plan["sizes"]["windows"]) + "\n")
+        write(var / "lib/monet/windows-setup", "reserved\n")
+
+
 def configure(plan):
     emit(phase="configure", fraction=0.1)
     # bootc may leave the new system mounted read-only when it's done.
@@ -732,16 +744,14 @@ def configure(plan):
         write(etc / "hostname", "monet\n")
         emit(phase="configure", fraction=0.6)
 
-        # The Wi-Fi used here: for Monet, and for Windows (monet-prepare-windows
-        # turns var/lib/monet/wifi into Windows profiles).
+        # Windows setup reads NetworkManager profiles on demand. Do not retain
+        # another copy of their credentials for a download that may never happen.
         for conn in glob.glob("/etc/NetworkManager/system-connections/*.nmconnection"):
             data = Path(conn).read_text(errors="replace")
             if plan.get("wifi") and f"ssid={plan['wifi']}" not in data:
                 continue
-            for folder in (etc / "NetworkManager/system-connections", var / "lib/monet/wifi"):
-                write(folder / Path(conn).name, data, 0o600)
-        if plan["mode"] == "erase" and plan['sizes'].get('windows', 0) > 0:
-            write(var / "lib/monet/windows-setup", "waiting\n")
+            write(etc / "NetworkManager/system-connections" / Path(conn).name, data, 0o600)
+        save_windows_reservation(var, plan)
         # The apps picked on "Your apps": monet-apps installs them once Monet is
         # online (an empty list is a choice too: none).
         write(var / "lib/monet/apps", "".join(f"{app}\n" for app in plan.get("apps", [])))
