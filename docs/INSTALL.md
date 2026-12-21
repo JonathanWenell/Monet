@@ -198,17 +198,28 @@ Sign in to Monet. It greets you by name.
 ## 4. Add Windows later if you want it
 
 With **Save room for Windows** selected, Monet leaves 100–128 GiB of
-unallocated space for Windows and another 8 GiB for setup files. Leave that
+unallocated space for Windows and another 10 GiB for setup files. Leave that
 space unallocated until you run setup. The first sign-in starts no download.
 
-1. Open **Settings → Play on Windows**. Choose **Download Windows 11** to
-   get it from Microsoft (about 7 GB, with 16 GiB free in Monet), or choose
-   **Choose ISO…** and select a Windows 11 x64 image from Microsoft.
-2. Approve preparation of the reserved space. You can use Monet while
-   it works. Keep the PC plugged in and save your work before restarting.
-3. Choose **Restart and install** when ready. Setup prepares Windows for
-   games, installs Monet Bridge and the Game Profile, then returns to Monet.
-   Use **Back to Monet** to return from the Windows desktop.
+1. Open **Settings → Play on Windows**. For **Download Windows 11**, keep
+   at least 17 GiB free in Monet for the download and temporary files.
+   Monet checks the download against Microsoft's catalog before preparing
+   the drive. Converting the image can take longer than the download.
+   To use an existing Microsoft Windows 11 x64 image, select **Choose ISO…**.
+   If Microsoft declines the automatic download, use its
+   [Windows 11 download page](https://www.microsoft.com/software-download/windows11)
+   and select the downloaded ISO in Settings.
+2. Approve preparation of the reserved space. You can keep using Monet
+   and check progress in **Play on Windows**. Keep the PC plugged in
+   and save your work before restarting.
+3. Choose **Restart and install** when ready. Your PC may restart several
+   times. On the first Windows desktop, type your new Windows password,
+   press **Tab**, type it again and press **Enter** to save. You will need
+   it when switching to Windows for games.
+4. Monet Setup shows progress while it installs Monet Bridge, prepares
+   Steam and applies the Game Profile. Let it finish and return to Monet.
+   If setup ran offline, connect to the internet in Windows and open
+   **Install Steam** on its desktop. Use **Back to Monet** to return.
 
 A Monet-only install uses the available space for Monet. Settings cannot
 carve out room later. To use this feature from scratch, back up your files
@@ -222,11 +233,12 @@ existing data and add Monet** during setup to preserve it.
 - **Windows sign-in.** Setup requests a separate local administrator account.
   Windows may still require a Microsoft account, depending on the edition
   and build. You need a valid Windows license. Outlook is optional.
-  Monet does not transfer your Monet password. The new Windows account starts
-  without a password, so anyone at the PC can open it. Set one in Windows
-  under **Settings → Accounts → Sign-in options**. Setup clears its automatic
-  sign-in settings after first use. Automatic device encryption is disabled
-  during installation. Existing Windows accounts are unchanged.
+  Monet does not transfer your Monet password. The new account starts
+  without a password until you set one in Windows. If you choose **Set
+  later**, anyone at the PC may be able to open the desktop. Add a password
+  under **Settings → Accounts → Sign-in options** in Windows. Automatic
+  device encryption is disabled during installation. Existing Windows
+  accounts are unchanged.
 - **Play a game:** click **Games** in the panel (the sun as a play button).
   Every game is there, Steam's, Heroic's and Lutris' in Monet and the ones in
   Windows, each saying where it plays. **Play** on a Windows game restarts in

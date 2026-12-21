@@ -610,7 +610,7 @@ class Setup(QObject):
         sizes = self._erase_sizes()
         if not sizes or not sizes.get("windows"):
             return 1.0
-        return sizes["monet"] / (sizes["monet"] + sizes["windows"] + disks.WINDOWS_SETUP_MIB)
+        return sizes["monet"] / (sizes["monet"] + sizes["windows"] + sizes["windows_setup"])
 
     @Property(str, notify=changed)
     def spaceSummary(self):
@@ -620,7 +620,7 @@ class Setup(QObject):
         monet = sizes["monet"] // 1024
         if sizes.get("windows"):
             return tr("About %1 GiB for Monet, %2 GiB for Windows and %3 GiB for setup files.",
-                      monet, sizes["windows"] // 1024, disks.WINDOWS_SETUP_MIB // 1024)
+                      monet, sizes["windows"] // 1024, sizes["windows_setup"] // 1024)
         return tr("Monet only. About %1 GiB for Monet. No space reserved for Windows.", monet)
 
     @Property(str, notify=changed)

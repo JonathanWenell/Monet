@@ -9,6 +9,8 @@ from types import SimpleNamespace as NS
 import unittest
 
 from tests.test_app_logins import IDENTITY
+from tests.native_accessibility import accessibility_bus
+from tools.test import private_session
 from app_detector import Detector
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,12 +120,16 @@ class NativeDetector(unittest.TestCase):
         try:
             self.assertTrue(select.select([reader], [], [], 5)[0])
             number = os.read(reader, 100).decode().strip(); self.assertTrue(number.isdigit())
-            env = dict(os.environ, DISPLAY=':' + number, QT_QPA_PLATFORM='xcb', QT_LINUX_ACCESSIBILITY_ALWAYS_ON='1', GSK_RENDERER='cairo')
             for args in cases:
-                with self.subTest(args=args):
-                    result = subprocess.run(['dbus-run-session', '--', sys.executable,
-                                             str(ROOT / 'tests/fixtures'/fixture), 'observe', *args],
-                                            env=env, capture_output=True, text=True, timeout=12)
+                # Automatic desktop service activation can fail on the host or
+                # leave a portal holding the observer's output pipes open.
+                with self.subTest(args=args), private_session() as env:
+                    env.update(DISPLAY=':' + number, QT_QPA_PLATFORM='xcb',
+                               QT_LINUX_ACCESSIBILITY_ALWAYS_ON='1', GSK_RENDERER='cairo')
+                    with accessibility_bus(env) as address:
+                        command = [sys.executable, str(ROOT / 'tests/fixtures' / fixture), 'observe', *args]
+                        result = subprocess.run(command, env=dict(env, AT_SPI_BUS_ADDRESS=address),
+                                                capture_output=True, text=True, timeout=12)
                     self.assertEqual(result.returncode, 0, result.stderr[-2000:])
                     self.assertIn('PASS: ' + ' '.join(args), result.stdout)
         finally:

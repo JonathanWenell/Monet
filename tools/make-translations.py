@@ -251,7 +251,7 @@ def gather():
     for module in ("awake_page.py", "network_activity.py", "network_page.py", "speed_test.py", "monitor_alerts.py", "monitor_page.py", "monitor_readings.py", "wallpapers.py", "wallpaper_page.py", "fan_control.py", "fan_curve.py", "fan_page.py", "calendars.py", "cleaning.py", "actions.py", "screen_colors.py", "screen_text.py", "media_compress.py", "compress_page.py", "media_names.py", "media_presets.py", "picture_options.py", "picture_edit.py", "tool_search.py", "tool_catalog.py", "recent_captures.py", "command_search.py", "menu_commands.py", "saved_scripts.py", "script_page.py", "snippet_format.py", "script_search.py", "quick_panel.py", "quick_actions.py", "plain_paste.py", "media_keys.py", "link_settings.py", "clipboard_expiry_page.py", "wheel_scrolling.py", "wheel_profiles.py", "wheel_shortcuts.py", "wheel_editor.py", "favorites_wheel.py", "mouse_exceptions.py", "window_switcher.py", "extra_clicks.py", "quit_protection.py", "quit_on_close.py", "brew_page.py", "agent_page.py", "agents.py", "session_feed.py", "codex_limits.py", "pages.py", "window.py", "recordings.py", "recording_layer_editor.py", "recording_zoom_editor.py", "ports.py", "scratchpads.py", "pad_editor.py"):
         source = ROOT / "linux/share/monet/utilities" / module
         scan(source.read_text(encoding="utf-8"), PYTHON_CALLS, python_string, rel(source), add)
-    for module in ("computer.py", "office.py", "preview.py"):
+    for module in ("computer.py", "office.py", "preview.py", "usage_window.py"):
         source = ROOT / "linux/share/monet/monet_files" / module
         scan(source.read_text(encoding="utf-8"), PYTHON_CALLS, python_string, rel(source), add)
     for p in sorted((ROOT / "linux/share/monet/passwords").glob("*.py")):

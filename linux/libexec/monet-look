@@ -149,6 +149,8 @@ plain_names() {
         esac
         localized "$work" Name "$2"
         case "$1" in
+            org.kde.filelight)
+                sed -i -e 's|^Exec=filelight .*|Exec="@BINDIR@/monet-files" usage %u|' -e '/^DBusActivatable=/d' "$work" ;;
             org.kde.kfind) sed -i 's/^Icon=kfind$/Icon=preferences-desktop-search/' "$work" ;;
             org.kde.krdc) sed -i 's/^Icon=krdc$/Icon=preferences-system-network-remote/' "$work" ;;
             org.kde.krfb) sed -i 's/^Icon=krfb$/Icon=preferences-desktop-display/' "$work" ;;
@@ -251,6 +253,17 @@ plain_names() {
         "org.kde.kdeconnect.app:Phone" "org.kde.kdeconnect.sms:Phone Messages"; do
         rename "${app%%:*}" "${app#*:}" || :
     done
+    # Keep Dolphin's translated folder action and the existing desktop ID.
+    local menu="$DATA/kio/servicemenus/filelight.desktop" source_menu="/usr/share/kio/servicemenus/filelight.desktop"
+    if [ -f "$source_menu" ] && [ ! -L "$menu" ]; then
+        mkdir -p "$DATA/kio/servicemenus"
+        local candidate
+        candidate="$(mktemp)" || return 1
+        sed -e '/^\[Desktop Entry\]$/a X-Monet=true' -e 's|^Exec=filelight .*|Exec="@BINDIR@/monet-files" usage %u|' "$source_menu" > "$candidate"
+        "$PROFILE" file "$menu" "$candidate" || failed=1
+        if cmp -s "$menu" "$candidate"; then chmod u+x "$menu"; fi
+        rm -f "$candidate"
+    fi
     # Settings is Monet Settings; KDE's own opens from it, as More settings.
     for app in systemsettings org.kde.kinfocenter org.kde.khelpcenter org.kde.kmenuedit org.kde.plasma-welcome \
         org.kde.kwalletmanager5 org.kde.kwalletmanager org.kde.kdeconnect-settings org.kde.kuserfeedback-console \

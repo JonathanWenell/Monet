@@ -84,7 +84,7 @@ def drm_client(text):
     return fields.get("drm-pdev") or fields.get("drm-driver", ""), client, engines
 
 
-def drm_clients(proc=PROC):
+def drm_clients(proc=PROC, nvidia_users=None):
     """Every DRM client this account can see: {(device, client): (pid, engines)}. A client
     open in several processes (a parent and its children) belongs to the first one."""
     found = {}
@@ -105,6 +105,11 @@ def drm_clients(proc=PROC):
                     client = drm_client(read(task / "fdinfo" / fd))
                     if client and client[2]:
                         found.setdefault(client[:2], (pid, client[2]))
+                elif (nvidia_users is not None and device.startswith("/dev/nvidia")
+                      and device[11:].isdigit() and read(task / "comm").strip() != "nvidia-smi"):
+                    # Ignore control nodes, the monitor itself and KDE's dmon.
+                    # Opening a numbered node is evidence of a real GPU client.
+                    nvidia_users.add(pid)
         except OSError:
             # The process can exit while its descriptors are being enumerated.
             continue
@@ -199,6 +204,7 @@ class NvidiaStream:
     def stop(self):
         if self.process and self.process.poll() is None:
             self.process.kill()
+            self.process.wait()
 
 
 def nvidia_report():
@@ -312,16 +318,30 @@ def measure(proc=PROC, nvidia=nvidia_report, clock=time.monotonic, wait=time.sle
 def watch(write=print, proc=PROC, stream=None, clock=time.monotonic, wait=time.sleep, every=2.0, rounds=None):
     """For Task Manager's Graphics column: each process's share, a line every two seconds, until
     whoever reads them stops (or rounds have passed, in a test)."""
-    stream = stream or NvidiaStream()
-    before, then = drm_clients(proc), clock()
+    # On a laptop, pmon alone would keep the card awake for as long
+    # as Applications or Processes is open. Reuse the DRM descriptor scan.
+    gated = stream is None and bool(desktop_policy()["sleepingDevices"])
+    def scan():
+        nonlocal stream
+        users = set() if gated else None
+        clients = drm_clients(proc, users)
+        if gated and not users:
+            if stream:
+                stream.stop()
+                stream = None
+        elif stream is None:
+            stream = NvidiaStream()
+        return clients
     try:
+        before, then = scan(), clock()
         while rounds is None or rounds > 0:
             wait(every)
-            after, now = drm_clients(proc), clock()
+            after, now = scan(), clock()
             use = drm_use(before, after, now - then)
-            for pid, share in stream.use().items():
-                use[pid] = use.get(pid, 0.0) + share
-            write(json.dumps({"version": 1, "ok": bool(before or after or stream.process),
+            if stream:
+                for pid, share in stream.use().items():
+                    use[pid] = use.get(pid, 0.0) + share
+            write(json.dumps({"version": 1, "ok": bool(before or after or (stream and stream.process)),
                               "pids": {str(pid): round(min(share, 100.0), 1) for pid, share in use.items()
                                        if share >= 0.05}}))
             before, then = after, now
@@ -329,7 +349,8 @@ def watch(write=print, proc=PROC, stream=None, clock=time.monotonic, wait=time.s
     except BrokenPipeError:
         pass  # Task Manager stopped reading
     finally:
-        stream.stop()
+        if stream:
+            stream.stop()
 
 
 def pci_model(vendor, device, files=PCI_IDS):
@@ -396,8 +417,10 @@ def desktop_policy(pci=PCI, supplies=Path("/sys/class/power_supply")):
                  and read(p / "scope").strip() != "Device"
                  for p in supplies.iterdir()) if supplies.is_dir() else False
     devices_found = devices(pci, files=())
-    return {"version": 1, "sleepingDevices": [d["id"] for d in devices_found
-                                             if laptop and d["maker"] == "NVIDIA"]}
+    sleeping = [d["id"] for d in devices_found if laptop and d["maker"] == "NVIDIA"]
+    # gpu/all starts the NVIDIA reader even when only Intel is in use.
+    summary = next(("gpu/" + d["id"] for d in devices_found if d["id"] not in sleeping), "")
+    return {"version": 1, "sleepingDevices": sleeping, "summaryGpu": summary if sleeping else "gpu/all"}
 
 
 if __name__ == "__main__":

@@ -24,10 +24,19 @@ still determine which inputs can wake the sleeping machine.
 The System widget avoids NVIDIA telemetry on laptops by default, including on
 AC. Its persistent monitor can prevent runtime suspend even at zero load.
 CPU, integrated graphics, memory and network readings continue. Explicitly
-selected dedicated-GPU bar readings say **Paused**, not a fictitious zero.
-The widget's settings can enable live dedicated graphics. Task Manager and the
-notch's detailed Graphics view retain live monitoring. Static identification
-reads sysfs and never invokes a GPU query.
+selected dedicated-GPU bar readings say **Paused**. The widget's settings
+can enable live dedicated graphics. Static identification reads sysfs.
+
+Task Manager avoids KDE's combined GPU sensor on NVIDIA laptops. Its summary
+uses the first non-NVIDIA device, or shows a dash if none is available.
+The per-process monitor reuses the DRM file descriptor scan to detect clients
+of numbered NVIDIA devices. It starts pmon for those clients and stops when
+they close. Monitoring tools and control handles alone do not trigger it.
+Task Manager's detailed Graphics view and the notch still offer live readings.
+
+KDE can subscribe to all GPUs at startup even when History is hidden.
+Monet changes the loading policy of untouched hidden History pages to load
+on demand. Personal layouts and visible pages keep their existing settings.
 
 Power & Sleep shows energy remaining (Wh), usable capacity, battery health and
 battery power draw (W). Time remaining keeps UPower's estimate, labelled as

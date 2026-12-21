@@ -71,7 +71,7 @@ if "monet.keep" not in cmdline:
     monet_mib = size_mib - 4 * 1024
     if "monet.reserve" in cmdline:
         windows_mib = min(max(size_mib * 35 // 100, 100 * 1024), 128 * 1024)
-        monet_mib -= windows_mib + 8 * 1024
+        monet_mib -= windows_mib + 10 * 1024
         if monet_mib < 64 * 1024:
             stop_erase("This drive cannot fit both systems. Restart and choose Install Monet only.")
         open("/tmp/monet-reserved-mib", "w").write(str(windows_mib))
@@ -431,6 +431,7 @@ if grep -qw monet.reserve /proc/cmdline && ! grep -qw monet.keep /proc/cmdline &
     state=/mnt/sysroot/var/lib/monet
     mkdir -p "$state"
     cp /tmp/monet-reserved-mib "$state/windows-reserved-mib"
+    echo 10240 > "$state/windows-setup-mib"
     echo reserved > "$state/windows-setup"
 fi
 %end

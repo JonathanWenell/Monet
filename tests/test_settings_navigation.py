@@ -466,10 +466,11 @@ class SettingsNavigation(unittest.TestCase):
 
     def test_reserved_windows_waits_for_explicit_download(self):
         self.helper.replies.update({"about": '{"windows":"Not found","setup":"reserved"}', "library": "[]",
-                                    "windows-setup-status": '{"status":"reserved","reservedMiB":131072}'})
+                                    "windows-setup-status": '{"status":"reserved","reservedMiB":131072,"setupMiB":10240}'})
         self.helper.held_commands.add("windows-setup-start")
         self.open("windows")
         self.wait_for(lambda: "128" in self.item("windowsSetupDetail").property("text"))
+        self.assertIn("10 GiB", self.item("windowsSetupDetail").property("text"))
         self.assertFalse(self.item("windowsSwitch").isVisible())
         self.assertTrue(self.item("chooseWindowsIso").isVisible())
         self.assertNotIn(["helper", "windows-setup-start"], self.helper.commands)
@@ -478,6 +479,30 @@ class SettingsNavigation(unittest.TestCase):
         setup.forceActiveFocus()
         QTest.keyClick(self.window, Qt.Key_Return)
         self.wait_for(lambda: ["helper", "windows-setup-start"] in self.helper.commands)
+        self.assertNotIn(["monet", "windows"], self.helper.commands)
+
+    def test_windows_preparation_updates_progress_without_offering_another_download(self):
+        state = {"status": "preparing", "active": True, "percent": 0}
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"preparing"}',
+                                    "library": "[]", "windows-setup-status": json.dumps(state)})
+        self.open("windows")
+        meter = self.item("windowsPreparation")
+        self.wait_for(lambda: meter.isVisible() and meter.property("indeterminate"))
+        for percent in (28, 73, 100):
+            state.update(percent=percent, message="Preparing Windows")
+            self.helper.replies["windows-setup-status"] = json.dumps(state)
+            self.window.refreshWindowsSetup()
+            self.wait_for(lambda: meter.property("value") == percent)
+            self.assertFalse(meter.property("indeterminate"))
+            for name in ("windowsSwitch", "startWindowsSetup", "chooseWindowsIso", "prepareWindowsIso"):
+                self.assertFalse(self.item(name).isVisible())
+            if percent == 73:
+                self.capture("windows-preparing")
+        self.helper.replies["windows-setup-status"] = '{"status":"pending","active":false,"percent":100}'
+        self.window.refreshWindowsSetup()
+        self.wait_for(lambda: not meter.isVisible() and self.item("windowsSwitch").isVisible())
+        self.capture("windows-restart")
+        self.assertNotIn(["helper", "windows-setup-start"], self.helper.commands)
         self.assertNotIn(["monet", "windows"], self.helper.commands)
 
     def test_windows_download_failure_uses_selected_iso(self):

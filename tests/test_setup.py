@@ -89,7 +89,7 @@ class Disks(unittest.TestCase):
         plan = disks.plan_erase(1000 * GB, reserve_windows=True)
         size_mib = 1000 * GB // disks.MIB
         free = size_mib - plan["efi"] - plan["boot"] - plan["monet"]
-        # What monet-prepare-windows needs: 64 GiB for Windows and 8 for setup.
+        self.assertEqual(plan["windows_setup"], 10 * 1024)
         self.assertGreaterEqual(free, plan["windows"] + disks.WINDOWS_SETUP_MIB)
         self.assertEqual(plan["windows"], 128 * 1024)
         self.assertEqual(disks.plan_erase(256 * GB, reserve_windows=True)["windows"], 100 * 1024)

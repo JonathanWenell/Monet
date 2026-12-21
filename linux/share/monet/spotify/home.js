@@ -24,7 +24,7 @@
             more.type = 'button'; more.className = 'monet-home-more';
             more.textContent = 'Show more';
             let pending = false, active = true, idle = 0, retry = 0, near = false;
-            const load = (count = mode === 'reduced' ? 1 : 2) => {
+            const load = (count = mode === 'full' ? 2 : 1) => {
                 if (pending || !active) return;
                 pending = true;
                 // Let a new filter click take priority over offscreen shelves.
@@ -42,7 +42,7 @@
                 if (window.requestIdleCallback) window.cancelIdleCallback(idle);
                 else window.clearTimeout(idle);
                 window.clearTimeout(retry);
-                if (document.hidden || pending || !active) return;
+                if (mode === 'efficiency' || document.hidden || pending || !active) return;
                 // Small machines keep one spare shelf, instead of eagerly
                 // mounting the entire feed. Scrolling still reaches everything.
                 if (mode === 'reduced' && limit >= initial + 1 && (!near || !root?.scrollTop)) return;
@@ -71,7 +71,7 @@
             const edge = new IntersectionObserver(entries => {
                 if (entries.some(entry => entry.isIntersecting) && !document.hidden) load(1);
             }, {root});
-            observer.observe(more);
+            if (mode !== 'efficiency') observer.observe(more);
             edge.observe(more);
             document.addEventListener('visibilitychange', warm);
             warm();

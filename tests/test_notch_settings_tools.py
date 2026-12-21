@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from tests import test_notch_compact_tools as compact
-from PySide6.QtCore import QObject, QPoint, QPointF, QSettings, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QSettings, Qt, QUrl
 from PySide6.QtQuick import QQuickView
 from PySide6.QtGui import QFont, QPalette
 from PySide6.QtTest import QTest
@@ -328,6 +328,30 @@ class Settings(unittest.TestCase):
                 button=self.dialog.findChild(QToolButton,'settings-'+name)
                 for point in (QPoint(2,2),QPoint(button.width()-3,2),button.rect().center()):
                     self.assertIs(self.dialog.childAt(button.mapTo(self.dialog,point)),button)
+
+    def test_window_buttons_stay_clickable_when_the_header_moves_without_a_resize(self):
+        self.dialog.open_page('overview')
+        QTest.qWait(50)
+        button = self.dialog.findChild(QToolButton, 'settings-minimize')
+        start = button.mapTo(self.dialog, QPoint(2, 2))
+        # A notch obstruction can move the buttons after the last resize event.
+        self.dialog.header_layout.setContentsMargins(0, 0, 96, 0)
+        self.dialog.header_layout.activate()
+        moved = button.mapTo(self.dialog, QPoint(2, 2))
+        self.assertLess(moved.x(), start.x())
+        self.assertIs(self.dialog.childAt(moved), button)
+
+    def test_late_expose_does_not_update_a_deleted_window(self):
+        closing = NotchSettingsWindow(self.owner)
+        closing.open_page('overview')
+        QTest.qWait(50)
+        closing.close()
+        with patch.object(closing, 'update_preview_activity') as update:
+            closing.eventFilter(closing.windowHandle(), QEvent(QEvent.Expose))
+            closing.deleteLater()
+            QCoreApplication.sendPostedEvents(closing, QEvent.DeferredDelete)
+            QTest.qWait(30)
+            update.assert_not_called()
 
     def test_sidebar_and_header_paint_the_settings_palette(self):
         from notch_settings_style import apply_style

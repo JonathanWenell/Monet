@@ -44,14 +44,14 @@ test('recovery requires recent healthy interactions and a cooldown', () => {
     assert.equal(p.observe(good, 26400), true);
     assert.equal(p.mode, 'full'); assert.equal(p.reason, 'recovered');
 });
-function renderer() {
+function renderer(localStorage, cores = 16) {
     let now = 0, next = 0;
     const callbacks = new Map(), events = new Map();
     const add = (name, fn) => {const old = events.get(name); events.set(name, old ? (...args) => {old(...args); fn(...args);} : fn);};
     const document = {hidden: false, focused: true, documentElement: {dataset: {}},
         hasFocus() {return this.focused;}, addEventListener: add, removeEventListener() {}};
     const timers = new Map();
-    const context = {window: {addEventListener: add, removeEventListener() {}}, navigator: {hardwareConcurrency: 16, deviceMemory: 8}, document,
+    const context = {window: {addEventListener: add, removeEventListener() {}}, navigator: {hardwareConcurrency: cores, deviceMemory: 8}, document, localStorage,
         setTimeout(fn) {timers.set(++next, fn); return next;}, clearTimeout(id) {timers.delete(id);},
         performance: {now: () => now}, requestAnimationFrame(fn) {callbacks.set(++next, fn); return next;},
         cancelAnimationFrame(id) {callbacks.delete(id);}};
@@ -60,6 +60,63 @@ function renderer() {
         now += ms; const queue = [...callbacks.values()]; callbacks.clear(); queue.forEach(fn => fn(now));
     }, input(inside = true) {events.get('wheel')({target: {closest: () => inside}});}};
 }
+test('Full efficiency cancels sampling, persists on reload and returns to the hardware policy', () => {
+    const data = new Map(), storage = {getItem: key => data.get(key), setItem: (key, value) => data.set(key, value)};
+    const r = renderer(storage), policy = r.context.window.MonetPerformance;
+    const changes = [];
+    policy.subscribe(mode => changes.push(mode));
+    r.input();
+    assert.equal(r.callbacks.size, 1);
+    policy.setEfficiency(true);
+    assert.equal(r.callbacks.size, 0);
+    assert.equal(policy.reason, 'preference');
+    assert.equal(policy.interacting, false);
+    r.input();
+    assert.equal(r.callbacks.size, 0);
+    const reopened = renderer(storage, 4);
+    assert.equal(reopened.document.documentElement.dataset.monetPerformance, 'efficiency');
+    reopened.context.window.MonetPerformance.setEfficiency(false);
+    assert.equal(reopened.context.window.MonetPerformance.mode, 'reduced');
+    const [key, newValue] = [...data.entries()][0];
+    r.events.get('storage')({key, newValue});
+    assert.deepEqual(changes, ['efficiency', 'full']);
+    r.input();
+    assert.equal(r.callbacks.size, 1);
+});
+test('battery follows cable changes without overwriting manual preferences', () => {
+    const data = new Map(), storage = {getItem: key => data.get(key), setItem: (key, value) => data.set(key, value)};
+    const r = renderer(storage), p = r.context.window.MonetPerformance;
+    p.setPowerSource(true);
+    assert.equal(p.mode, 'full');
+    r.input();
+    p.setBatteryEfficiency(true);
+    assert.equal(p.reason, 'battery');
+    assert.equal(r.callbacks.size, 0);
+    r.input();
+    assert.equal(r.callbacks.size, 0);
+    p.setEfficiency(true);
+    p.setPowerSource(false);
+    assert.equal(p.reason, 'preference');
+    p.setEfficiency(false);
+    const next = renderer(storage, 4), q = next.context.window.MonetPerformance;
+    assert.equal(q.batteryEfficiency, true);
+    assert.equal(q.mode, 'reduced');
+    q.setPowerSource(true);
+    assert.equal(q.mode, 'efficiency');
+    q.setPowerSource(null);
+    assert.equal(q.mode, 'reduced');
+    q.setPowerSource(true);
+    next.events.get('storage')({key: 'monet.spotify.batteryEfficiency.v1', newValue: '0'});
+    assert.equal(q.mode, 'reduced');
+});
+test('Full efficiency works for the session even when storage is denied', () => {
+    const denied = () => { throw Error('unavailable'); };
+    const policy = renderer({getItem: denied, setItem: denied}).context.window.MonetPerformance;
+    policy.setEfficiency(true);
+    assert.equal(policy.mode, 'efficiency');
+    policy.setEfficiency(false);
+    assert.equal(policy.mode, 'full');
+});
 test('monitor sleeps when idle, outside the content, hidden, or unfocused', () => {
     const r = renderer(); assert.equal(r.callbacks.size, 0);
     r.input(false); assert.equal(r.callbacks.size, 0);

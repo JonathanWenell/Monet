@@ -71,7 +71,11 @@ ColumnLayout {
             {label: i18nd("monet", "Total space"), sensor: "disk/all/total"}]
         return []
     }
-    SummaryReadings { id: totals; sampling: dashboard.monitoringActive && !dashboard.paused && !dashboard.graphicsOnly; gpu: dashboard.gpu }
+    SummaryReadings {
+        id: totals
+        sampling: dashboard.monitoringActive && !dashboard.paused && !dashboard.graphicsOnly
+        gpu: dashboard.section === 2 ? dashboard.gpu : summaryGpu
+    }
     readonly property var tabReadings: totals.values.map((value, index) => index === 3 ? value.replace("  ", "\n") : index === 4 ? value.replace(" · ", "\n") : value)
     readonly property var choices: headings.map((label, index) => label + (tabReadings[index] ? " · " + tabReadings[index] : ""))
     onSectionChanged: paused = false
@@ -223,7 +227,7 @@ ColumnLayout {
             Sensors.Sensor {
                 id: gpuName
                 sensorId: dashboard.gpu ? dashboard.gpu + "/name" : ""
-                enabled: dashboard.monitoringActive && dashboard.section === 2
+                enabled: dashboard.monitoringActive && !dashboard.paused && dashboard.section === 2
             }
         }
     }

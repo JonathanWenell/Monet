@@ -102,23 +102,28 @@ the required tools. No Microsoft images are downloaded or included in the repo.
 
 The original ESP remains on the target. A boot entry in the fixture's OVMF file
 selects `EFI/Microsoft/Boot/bootmgfw.efi`; the host firmware is never accessed.
-The fixture records the actual account, computer, administrator token and four
-first-logon flags instead of installing Bridge, the Game Profile or Steam. Its
-test account deliberately matches Monet's usual computer name, exercising the
+The fixture checks the edition against the supplied WIM. It uses the signed-in
+user's SID to query Windows for the account source, requires a local account
+in the computer's own domain and records the OS build and revision. It also
+checks the administrator token, the four installer flags and the removal of
+automatic sign-in. Bridge, the Game Profile and Steam are separate tests.
+The test user deliberately matches Monet's usual computer name, exercising the
 preparation helper's account-domain collision guard. It keeps the production
 answer-file template and renders it through the production escaping helper.
 
-The complete fixture passes with Microsoft's en-US x64 Windows 11 Enterprise
-Evaluation, build 26300: successful BCDBoot, completed retry, preserved fallback
-and user file, automatic account creation and elevated first-logon execution.
-The result records `Monet-Games` on `MONET-PLAY`, the expected job/checkpoint and
-all four handoff flags. Windows' setup log confirms membership in Users and
-Administrators. An earlier account/computer-name collision had prevented those
-group assignments and the first-logon task; the preparation helper now chooses
+Before the account-source check was added, the fixture passed on Microsoft's
+en-US x64 Windows 11 Enterprise Evaluation, build 26300. BCDBoot succeeded,
+retry preserved the fallback loader and user file, and the first-logon task
+ran elevated. The result recorded `Monet-Games` on `MONET-PLAY`, the expected
+job/checkpoint and all four handoff flags. Windows' setup log confirmed
+membership in Users and Administrators. An earlier account/computer-name
+collision had prevented those group assignments and the first-logon task.
+The preparation helper now chooses
 a different computer name while preserving the requested account name.
 
-Locked/offline disks, alternate storage drivers, consumer Windows editions and
-the complete return-to-Monet round trip still need acceptance. The checker cannot
+See the [consumer Windows VM checks](../../docs/TESTING.md#windows-choices-in-099-4)
+for separate tests using the packaged installer and Bridge. Locked or offline
+disks and alternate storage drivers still need testing. The checker cannot
 prove that an offline, unenumerated clone is absent.
 
 A successful identity match alone is **not permission to erase a volume**.

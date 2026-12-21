@@ -51,6 +51,7 @@ def render(source, *, private_data=False, local_helpers=False, bindir='/usr/bin'
             text = text.replace('"$LIBEXECDIR/' + name + '"', '"' + str(HELPERS / name) + '"')
     preview_files = str(BIN / 'monet-files')
     text = text.replace('/usr/bin/monet-files', preview_files)
+    text = text.replace('@BINDIR@/monet-files', preview_files)
     text = text.replace('"$BINDIR/monet-files"', '"' + preview_files + '"')
     if source.name == 'monet-files':
         text = text.replace('@DATADIR@', str(DATA))
@@ -318,10 +319,25 @@ def normalized_monitor(raw):
     return runpy.run_path(str(ROOT / 'linux/libexec/monet-profile'))['normalize_launcher'](raw)
 
 
+def graphics_preview(system_share=Path('/usr/share')):
+    # Keep the canonical Task Manager executable for KWin's window access.
+    # Its process provider already supports an account-specific helper path.
+    helper = HELPERS / 'monet-graphics-use'
+    quick = runpy.run_path(str(ROOT / 'linux/libexec/monet-quick'))
+    hidden = quick['kread']('systemmonitorrc', 'General', 'hiddenPages').split(',')
+    history = quick['idle_history_defaults'](DATA / 'plasma-systemmonitor', hidden, system_share)
+    return {
+        **{page: (data, 0o644) for page, data in history.items()},
+        helper: ((ROOT / 'linux/libexec/monet-graphics-use').read_bytes(), 0o755),
+        CONFIG / 'environment.d/90-monet-graphics-preview.conf': (
+            ('MONET_GRAPHICS_USE=' + json.dumps(str(helper), ensure_ascii=False) + '\n').encode(), 0o644),
+    }
+
+
 def task_manager_plan(system_share=Path('/usr/share')):
-    """Install the Task Manager views and their account-scoped startup helper."""
-    files = {}
-    for name in ('applications', 'performance', 'processes', 'startup'):
+    """Install Task Manager views and account-scoped helpers."""
+    files = graphics_preview(system_share)
+    for name in ('applications', 'performance', 'processes', 'startup', 'totals'):
         package = Path('ksysguard/sensorfaces') / ('org.monet.' + name)
         installed = system_share / package
         if not (installed / 'metadata.json').is_file():
@@ -334,6 +350,7 @@ def task_manager_plan(system_share=Path('/usr/share')):
                 data = source.read_bytes()
                 if source.suffix in {'.qml', '.js'}:
                     data = data.replace(b'@LIBEXECDIR@/monet-startup', str(HELPERS / 'monet-startup').encode())
+                    data = data.replace(b'@LIBEXECDIR@/monet-graphics-use', str(HELPERS / 'monet-graphics-use').encode())
                     data = data.replace(b'@LIBEXECDIR@', b'/usr/libexec').replace(b'@BINDIR@', b'/usr/bin')
                     data = data.replace(b'@DATADIR@', str(system_share).encode())
                 files[DATA / package / source.relative_to(folder)] = (data, 0o644)
@@ -487,6 +504,33 @@ def editor_plan(system_share=Path('/usr/share')):
     return files
 
 
+def disk_usage_plan(helper, system_share=Path('/usr/share')):
+    """Keep translated names, existing pins and any custom commands."""
+    files = {}
+    helpers = (BIN / 'monet-files', PRIVATE / 'settings-preview/libexec/monet-files', Path('/usr/bin/monet-files'))
+    managed = {'Exec=filelight %u'} | {f'Exec="{path}" usage %u' for path in helpers}
+    for relative, mode in [('applications/org.kde.filelight.desktop', 0o644),
+                           ('kio/servicemenus/filelight.desktop', 0o755)]:
+        target = DATA / relative
+        source = target if target.exists() else system_share / relative
+        if target.is_symlink() or not source.is_file():
+            continue
+        text = source.read_text()
+        if target.exists() and 'X-Monet=true' not in text.splitlines():
+            continue
+        if not target.exists():
+            text = text.replace('[Desktop Entry]', '[Desktop Entry]\nX-Monet=true', 1)
+            text = text.replace('Name=Filelight\n', 'Name=Disk Usage\n', 1)
+        # A settings-only preview and a full desktop preview use different
+        # helpers. Switch only commands we installed ourselves.
+        commands = [line for line in text.splitlines() if line.startswith('Exec=')]
+        if len(commands) != 1 or commands[0] not in managed:
+            continue
+        text = text.replace(commands[0], f'Exec="{helper}" usage %u').replace('DBusActivatable=true', 'DBusActivatable=false')
+        files[target] = (text.encode(), mode)
+    return files
+
+
 def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/libexec')):
     """Refresh only Settings and its user-scoped backend, with rollback receipts."""
     files = {}
@@ -527,6 +571,10 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
         if source.is_file():
             put(helpers / source.name, source)
     quick = (ROOT / 'linux/libexec/monet-quick').read_bytes()
+    usage = helpers / 'monet-files'
+    put(usage, (ROOT / 'linux/libexec/monet-files').read_bytes().replace(b'@DATADIR@', str(private).encode()), 0o755)
+    files.update(disk_usage_plan(usage, system_share))
+    quick = quick.replace(b'@BINDIR@/monet-files', str(usage).encode())
     quick = quick.replace(b'@DATADIR@', str(private).encode()).replace(b'@LIBEXECDIR@', str(system_helpers).encode()).replace(b'@BINDIR@', b'/usr/bin')
     for name in ('monet-quick', 'monet-settings'):
         quick = quick.replace(('{LIBEXECDIR}/' + name).encode(), str(helpers / name).encode())
@@ -691,6 +739,7 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
         add(PRIVATE / 'monet/monet_runtime' / library.name, library)
     add(HELPERS / 'monet_region.py', (ROOT / 'setup/monet_setup/region.py').read_bytes())
     add(BIN / 'monet-files', HELPERS / 'monet-files')
+    files.update(disk_usage_plan(BIN / 'monet-files'))
     for source in (ROOT / 'linux/share/monet/monet_files').glob('*.py'):
         add(DATA / 'monet/monet_files' / source.name, source.read_bytes())
     for name in ('stacks.js', 'transfers.js', 'bar-defaults.js'):
@@ -838,6 +887,7 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
             candidate = DATA / 'icons/Monet' / Path(alias).parent / target
             target_path = candidate if candidate in files else Path('/usr/share/icons/Monet') / Path(alias).parent / target
             add(DATA / 'icons/Monet' / alias, target_path)
+    files.update(graphics_preview())
     for folder in ('ksysguard/sensorfaces', 'plasma-systemmonitor'):
         for source in (ROOT / 'linux/share' / folder).rglob('*'):
             if source.is_file(): add(DATA / source.relative_to(ROOT / 'linux/share'),
@@ -956,6 +1006,7 @@ def is_preview_launcher(path):
                 (DATA / 'applications', DATA / 'dbus-1/services',
                  CONFIG / 'autostart', CONFIG / 'systemd/user'))
             or path.is_relative_to(BIN)
+            or path == CONFIG / 'environment.d/90-monet-graphics-preview.conf'
             or path == STATE / 'monet/desktop-preview/cli-prefix')
 
 
@@ -1104,6 +1155,8 @@ if __name__ == '__main__':
     if args.after_version and not args.retire: parser.error('--after-version requires --retire')
     if (args.zen_notch or args.notch or args.window_frames or args.editor or args.titles or args.task_manager or args.pointer_shortcuts_bundle) and (args.retire or args.restore or args.task_manager_bundle or args.dock_bundle or args.native_bundles or args.monet_prefix):
         parser.error('Scoped desktop previews cannot be combined with native bundles or restoration')
+    graphics_environment = CONFIG / 'environment.d/90-monet-graphics-preview.conf'
+    previous_environment = digest(graphics_environment)
     if args.reload_titles:
         print(json.dumps(reload_titles(), indent=2))
     elif args.after_version and not running_monet_version(args.after_version):
@@ -1128,8 +1181,6 @@ if __name__ == '__main__':
         if args.pointer_shortcuts_bundle: files.update(pointer_preview_plan(args.pointer_shortcuts_bundle))
         if args.apply:
             apply(files)
-            if args.notch:
-                subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
             if args.zen_notch:
                 subprocess.run(['systemd-tmpfiles','--user','--create',str(DATA/'user-tmpfiles.d/monet-notch.conf')],check=True)
         else: print(json.dumps({'files': len(files), 'data': str(DATA), 'targets': [name for name, active in [('notch', args.notch), ('zen-notch', args.zen_notch), ('editor', args.editor), ('window-frames', args.window_frames), ('window-placement', args.window_placement), ('titles',args.titles), ('task-manager',args.task_manager), ('mouse-shortcuts',bool(args.pointer_shortcuts_bundle))] if active]}, indent=2))
@@ -1144,3 +1195,6 @@ if __name__ == '__main__':
         else: print(json.dumps({'files': len(files), 'target': 'settings'}, indent=2))
     elif args.apply: apply(plan(args.task_manager_bundle, args.monet_prefix, args.dock_bundle, args.native_bundles))
     else: print(json.dumps({'files': len(plan(args.task_manager_bundle, args.monet_prefix, args.dock_bundle, args.native_bundles)), 'data': str(DATA), 'helpers': str(HELPERS)}, indent=2))
+    # Also drop the helper override as soon as a preview is retired or restored.
+    if (args.apply and args.notch) or previous_environment != digest(graphics_environment):
+        subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)

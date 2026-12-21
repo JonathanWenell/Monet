@@ -1,7 +1,7 @@
 """Bounded, session-only mailbox between Spotify's renderer and the notch.
 
-The renderer retains authentication. Only requested lyrics and 20 queue entries
-cross this bridge; no credentials, listening history or lyrics are stored here.
+The renderer retains authentication. This bridge carries requested lyrics,
+up to 20 queue entries and a power-state flag. Nothing is written to disk.
 """
 from collections import deque
 import secrets
@@ -15,6 +15,46 @@ class Mailbox:
         self.commands = deque()
         self.closed = False
         self.bus = None
+        self.on_battery = None
+        self.power_context = None
+
+    def watch_power(self):
+        """One UPower subscription for this session, independent of Flatpak's battery API."""
+        try:
+            from gi.repository import Gio, GLib
+        except ImportError:
+            return
+        context = GLib.MainContext.new()
+        context.push_thread_default()
+        try:
+            proxy = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+                None, 'org.freedesktop.UPower', '/org/freedesktop/UPower', 'org.freedesktop.UPower', None)
+            def update(*_args):
+                value = proxy.get_cached_property('OnBattery')
+                self.set_power(value.unpack() if value is not None else None)
+            connection = proxy.connect('g-properties-changed', update)
+            with self.condition:
+                if self.closed:
+                    proxy.disconnect(connection)
+                    return
+                self.power_context = context
+            try:
+                update()
+                # wakeup also works if close arrives just before the first wait.
+                while not self.closed:
+                    context.iteration(True)
+            finally:
+                proxy.disconnect(connection)
+        except GLib.Error:
+            self.set_power(None)
+        finally:
+            context.pop_thread_default()
+
+    def set_power(self, value):
+        with self.condition:
+            if self.on_battery is not value:
+                self.on_battery = value
+                self.condition.notify_all()
 
     def read(self, request, timeout=5):
         if (not isinstance(request, dict) or request.get('detail') not in ('lyrics', 'queue')
@@ -34,12 +74,14 @@ class Mailbox:
             self.commands = deque(c for c in self.commands if c['id'] != key)
             return slot['result'] or {'status': 'unavailable'}
 
-    def poll(self, timeout=25):
+    def poll(self, timeout=25, *, power=...):
         with self.condition:
-            self.condition.wait_for(lambda: bool(self.commands) or self.closed, timeout)
-            if self.commands:
-                return self.commands.popleft()
-            return {}
+            self.condition.wait_for(lambda: bool(self.commands) or self.closed
+                                    or (power is not ... and power is not self.on_battery), timeout)
+            result = self.commands.popleft() if self.commands else {}
+            if power is not ...:
+                result['onBattery'] = self.on_battery
+            return result
 
     def reply(self, payload):
         key, result = payload.get('id'), payload.get('result')
@@ -73,6 +115,8 @@ class Mailbox:
         with self.condition:
             self.closed = True
             self.condition.notify_all()
+            if self.power_context is not None:
+                self.power_context.wakeup()
             if self.bus is not None:
                 self.bus.close()
                 self.bus = None

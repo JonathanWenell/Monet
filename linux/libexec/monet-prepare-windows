@@ -5,8 +5,8 @@ Saving space during a clean Monet install leaves the download for later.
 Settings can start or retry preparation. An interrupted staged installation
 can resume from its recorded partitions without downloading another copy.
 
-1. Gets Windows 11 from Microsoft or opens the provided ISO, then checks
-   the setup and install images.
+1. Downloads the Microsoft consumer image pinned by Monet or opens a
+   provided ISO, then checks the setup and install images.
 2. Uses the space the installer reserved for Windows and its setup files.
 3. Copies Windows Setup to the setup partition, with Monet's own install
    script and an answer file requesting a local account and Monet Bridge.
@@ -51,13 +51,10 @@ SETUP_LABEL = "Monet Setup"
 BOOT_ENTRY = "Monet Windows Setup"
 BASIC_DATA = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 EFI_SYSTEM = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
-SETUP_MIB = 8 * 1024
+SETUP_MIB = 8 * 1024  # Existing installations without a separate size record.
 MIN_WINDOWS_MIB = 64 * 1024
 
-MS_PAGE = "https://www.microsoft.com/en-us/software-download/windows11"
-MS_API = "https://www.microsoft.com/software-download-connector/api"
-MS_PROFILE = "606624d44113"
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+USER_AGENT = "Monet Windows Setup"
 
 SHARE = next(
     (p for p in (Path(sys.argv[0]).resolve().parent.parent / "share/monet", Path("/usr/share/monet"),
@@ -235,6 +232,17 @@ def reserved_mib():
     return int(raw)
 
 
+def setup_mib():
+    """Never expand an existing reservation to the new installer default."""
+    try:
+        raw = (STATE / "windows-setup-mib").read_text().strip()
+    except FileNotFoundError:
+        return SETUP_MIB
+    if raw not in ("8192", "10240") or reserved_mib() is None:
+        raise Stop("no-space", "Monet could not verify the space saved for Windows.")
+    return int(raw)
+
+
 def new_partition_plan(disk, table):
     """Do not adopt old partitions based on a friendly name or a missing signature."""
     before = [part_identity(p) for p in table.get("partitions", [])]
@@ -245,7 +253,7 @@ def new_partition_plan(disk, table):
     free_start, free_sectors = largest_free(disk)
     start = -(-free_start // mib) * mib
     usable = (free_start + free_sectors - start) // mib * mib
-    setup_sectors = SETUP_MIB * mib
+    setup_sectors = setup_mib() * mib
     win_sectors = usable - setup_sectors - mib
     reserved = reserved_mib()
     if reserved is not None:
@@ -286,7 +294,7 @@ def check_partition_plan(table, plan):
     win, setup = plan["owned"]
     if (win["start"] < table.get("firstlba", 34)
             or win["start"] + win["size"] != setup["start"] or win["size"] * plan["sector_size"] < MIN_WINDOWS_MIB * 1024**2
-            or setup["size"] * plan["sector_size"] != SETUP_MIB * 1024**2
+            or setup["size"] * plan["sector_size"] != setup_mib() * 1024**2
             or setup["start"] + setup["size"] - 1 > table.get("lastlba", 0)):
         raise Stop("failed", "the saved Windows partition sizes or boundaries are invalid")
     actual = [part_identity(p) for p in table.get("partitions", [])]
@@ -445,7 +453,7 @@ def make_partitions(disk):
     if missing:
         layout = "".join(f'start={p["start"]}, size={p["size"]}, type={p["type"]}, uuid={p["uuid"]}, name="{p["name"]}"\n'
                          for p in missing)
-        progress(2, "Making room for Windows")
+        progress(75, "Making room for Windows")
         run("sfdisk", "--append", "--lock=yes", "--no-reread", "--no-tell-kernel", disk, stdin=layout, timeout=30)
     if check_partition_plan(partition_table(disk), plan):
         raise Stop("failed", "the Windows partition table is incomplete; the saved plan will be reused on retry")
@@ -534,21 +542,17 @@ def windows_computer_name(user):
 
 # ------------------------------------------------------- language and region
 
-# Monet's language -> (Microsoft's ISO language name, Windows language tag).
+# Monet's language -> Windows language tag.
 LANGUAGES = {
-    "en_US": ("English", "en-US"), "en": ("English International", "en-GB"),
-    "sv": ("Swedish", "sv-SE"), "de": ("German", "de-DE"), "fr_CA": ("French Canadian", "fr-CA"),
-    "fr": ("French", "fr-FR"), "es_MX": ("Spanish (Mexico)", "es-MX"), "es": ("Spanish", "es-ES"),
-    "it": ("Italian", "it-IT"), "nb": ("Norwegian", "nb-NO"), "no": ("Norwegian", "nb-NO"),
-    "da": ("Danish", "da-DK"), "fi": ("Finnish", "fi-FI"), "nl": ("Dutch", "nl-NL"),
-    "pl": ("Polish", "pl-PL"), "pt_BR": ("Brazilian Portuguese", "pt-BR"), "pt": ("Portuguese", "pt-PT"),
-    "ja": ("Japanese", "ja-JP"), "ko": ("Korean", "ko-KR"), "zh_CN": ("Chinese Simplified", "zh-CN"),
-    "zh_TW": ("Chinese Traditional", "zh-TW"), "tr": ("Turkish", "tr-TR"), "cs": ("Czech", "cs-CZ"),
-    "hu": ("Hungarian", "hu-HU"), "el": ("Greek", "el-GR"), "uk": ("Ukrainian", "uk-UA"),
-    "ro": ("Romanian", "ro-RO"), "et": ("Estonian", "et-EE"), "lv": ("Latvian", "lv-LV"),
-    "lt": ("Lithuanian", "lt-LT"), "sk": ("Slovak", "sk-SK"), "sl": ("Slovenian", "sl-SI"),
-    "hr": ("Croatian", "hr-HR"), "bg": ("Bulgarian", "bg-BG"),
+    "en_US": "en-US", "en": "en-GB", "sv": "sv-SE", "de": "de-DE", "fr_CA": "fr-CA",
+    "fr": "fr-FR", "es_MX": "es-MX", "es": "es-ES", "it": "it-IT", "nb": "nb-NO",
+    "no": "nb-NO", "da": "da-DK", "fi": "fi-FI", "nl": "nl-NL", "pl": "pl-PL",
+    "pt_BR": "pt-BR", "pt": "pt-PT", "ja": "ja-JP", "ko": "ko-KR", "zh_CN": "zh-CN",
+    "zh_TW": "zh-TW", "tr": "tr-TR", "cs": "cs-CZ", "hu": "hu-HU", "el": "el-GR",
+    "uk": "uk-UA", "ro": "ro-RO", "et": "et-EE", "lv": "lv-LV", "lt": "lt-LT",
+    "sk": "sk-SK", "sl": "sl-SI", "hr": "hr-HR", "bg": "bg-BG",
 }
+
 
 # Keyboard layout -> Windows input language.
 KEYBOARDS = {
@@ -617,7 +621,7 @@ def windows_zone():
 def region():
     """Language, keyboard and time zone, taken from Monet's settings."""
     lang = read_conf("/etc/locale.conf", "LANG").split(".")[0] or "en_US"
-    ms_lang, ui = LANGUAGES.get(lang) or LANGUAGES.get(lang.split("_")[0]) or LANGUAGES["en_US"]
+    ui = LANGUAGES.get(lang) or LANGUAGES.get(lang.split("_")[0]) or LANGUAGES["en_US"]
     locale = lang.replace("_", "-") if "_" in lang else ui
 
     layout = ""
@@ -634,55 +638,57 @@ def region():
         zone = os.readlink("/etc/localtime").split("zoneinfo/", 1)[1]
     except (OSError, IndexError):
         zone = "UTC"
-    return ms_lang, ui, locale, keyboard, TIMEZONES.get(zone, "UTC")
+    return ui, locale, keyboard, TIMEZONES.get(zone, "UTC")
 
 
 # ------------------------------------------------------- downloading Windows
 
-def http(url, method="GET", referer=None, limit=200_000):
-    headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
-    if referer:
-        headers["Referer"] = referer
-    data = b"" if method == "POST" else None
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read(limit).decode("utf-8", "replace")
+def windows_download_link(ui):
+    """Use the catalog shipped in this release, never links from a web page."""
+    try:
+        catalog = json.loads((SHARE / "winpe/windows-media.json").read_text())
+        release = catalog["release"]
+        language = ui.lower()
+        record = catalog["languages"][language]
+        file_id = str(uuid.UUID(record["id"]))
+        size, digest = record["size"], record["sha256"]
+        if (not re.fullmatch(r"[a-z]{2}(?:-[a-z]{2,4}){1,2}", language)
+                or not re.fullmatch(r"[0-9]{5}\.[a-zA-Z0-9._-]+_CLIENTCONSUMER_RET_x64FRE", release)
+                or not isinstance(size, int) or not (4 << 30) <= size <= (10 << 30)
+                or not re.fullmatch("[0-9a-f]{64}", digest)):
+            raise ValueError
+    except (OSError, KeyError, ValueError, AttributeError, TypeError) as error:
+        raise Stop("download-failed", "No verified Windows download is available for this language. Choose a Windows 11 ISO.") from error
+    # Microsoft's catalog uses HTTP for the content CDN. Authenticity comes
+    # from the SHA-256 in Monet's package, never from the server or its ETag.
+    url = f"http://dl.delivery.mp.microsoft.com/filestreamingservice/files/{file_id}/{release}_{language}.esd"
+    return url, size, digest
 
 
-def windows_download_link(ms_lang):
-    """Asks Microsoft's download page for a Windows 11 ISO link, the same way
-    a web browser does."""
-    page = http(MS_PAGE, limit=1_000_000)
-    edition = re.search(r'<option value="(\d+)">Windows', page)
-    if not edition:
-        raise Stop("download-failed", "Microsoft's download page has changed")
-    session = str(uuid.uuid4())
-    http(f"https://vlscppe.microsoft.com/tags?org_id=y6jn8c31&session_id={session}")
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise Stop("download-failed", "Microsoft redirected the Windows download. Choose a Windows 11 ISO.")
 
-    def api(name, query):
-        url = f"{MS_API}/{name}?profile={MS_PROFILE}&{query}&friendlyFileName=undefined&Locale=en-US&sessionID={session}"
-        for method in ("GET", "POST"):
-            try:
-                return json.loads(http(url, method=method, referer=MS_PAGE))
-            except urllib.error.HTTPError as e:
-                if e.code not in (405, 411):
-                    raise
-        raise Stop("download-failed", "Microsoft's download service didn't answer")
 
-    skus = api("getskuinformationbyproductedition", f"ProductEditionId={edition.group(1)}&SKU=undefined").get("Skus", [])
-    pick = next((s for s in skus if s.get("Language", "").lower() == ms_lang.lower()), None)
-    pick = pick or next((s for s in skus if s.get("Language", "").lower() == "english"), None)
-    if not pick:
-        raise Stop("download-failed", "Microsoft didn't offer a Windows language")
-
-    links = api("GetProductDownloadLinksBySku", f"productEditionId=undefined&SKU={pick['Id']}")
-    if "Sentinel" in json.dumps(links) or links.get("Errors"):
-        raise Stop("download-failed", "Microsoft blocked the automatic download")
-    uris = [o.get("Uri", "") for o in links.get("ProductDownloadOptions", [])]
-    uri = next((u for u in uris if "x64" in u), None)
-    if not uri:
-        raise Stop("download-failed", "Microsoft didn't offer a 64-bit Windows")
-    return uri, pick.get("Language", "English")
+def download_windows(ui):
+    url, size, digest = windows_download_link(ui)
+    target = WORK / "windows.esd"
+    # A previous interrupted setup may already have the complete image.
+    if target.is_file() and target.stat().st_size == size:
+        progress(45, "Checking the Windows download")
+        if file_digest(target) == digest:
+            return target
+        discard_download(target)
+    partial = min(target.stat().st_size, size) if target.is_file() else 0
+    if shutil.disk_usage(WORK).free < (10 << 30) + size - partial:
+        raise Stop("no-space", "There isn't enough free space to download and prepare Windows.")
+    progress(4, "Connecting to Microsoft")
+    download(url, target, expected_size=size)
+    progress(45, "Checking the Windows download")
+    if target.stat().st_size != size or file_digest(target) != digest:
+        discard_download(target)
+        raise Stop("download-failed", "The Windows download did not match Microsoft's catalog. Try again or choose an ISO.")
+    return target
 
 
 def discard_download(target):
@@ -697,7 +703,7 @@ def check_work_dir():
         raise Stop("failed", "the Windows download directory is not protected")
 
 
-def download(url, target):
+def download(url, target, *, expected_size=None):
     """Downloads with progress, resuming after dropped connections."""
     receipt = target.with_suffix(".etag")
     source = hashlib.sha256(url.encode()).hexdigest()
@@ -709,6 +715,7 @@ def download(url, target):
             tag = saved_tag
     except (OSError, UnicodeError):
         pass
+    opener = urllib.request.build_opener(NoRedirect())
     for attempt in range(8):
         have = target.stat().st_size if tag and target.exists() else 0
         headers = {"User-Agent": USER_AGENT}
@@ -716,7 +723,7 @@ def download(url, target):
             headers["Range"] = f"bytes={have}-"
             headers["If-Range"] = tag
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
+            with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as r:
                 raw_length = r.headers.get("Content-Length")
                 length = int(raw_length) if raw_length is not None else None
                 response_tag = r.headers.get("ETag", "")
@@ -734,6 +741,13 @@ def download(url, target):
                     have, total, limit = 0, length, length
                 else:
                     raise ValueError(f"unexpected HTTP response {r.status}")
+                if expected_size is not None:
+                    if total is not None and total != expected_size:
+                        discard_download(target)
+                        raise Stop("download-failed", "Microsoft returned a different Windows image. Choose a Windows 11 ISO.")
+                    total = expected_size
+                    if limit is None:
+                        limit = expected_size
                 with target.open("ab" if have else "wb") as f:
                     if not have:
                         # Truncate before replacing the receipt, so an interrupted restart
@@ -755,7 +769,8 @@ def download(url, target):
                         done += len(chunk)
                         if total and time.time() - last > 5:
                             last = time.time()
-                            progress(5 + 60 * done / total, "Downloading Windows (%1 of %2 GB)", done >> 30, total >> 30)
+                            progress(5 + 40 * done / total, "Downloading Windows (%1 of %2 GB)",
+                                     f"{done / 1e9:.1f}", f"{total / 1e9:.1f}")
             if done and (total is None or done == total):
                 return
             log("Windows download is incomplete, resuming")
@@ -767,11 +782,15 @@ def download(url, target):
                 tag = ""
                 log("Windows download couldn't resume; starting again")
                 continue
+            if 300 <= e.code < 500 and e.code not in (408, 429):
+                raise Stop("download-failed", "Microsoft did not offer this download. Choose a Windows 11 ISO.") from e
             log(f"download interrupted: {e}")
-            time.sleep(5 * (attempt + 1))
+            if attempt < 7:
+                time.sleep(5 * (attempt + 1))
         except (OSError, HTTPException, ValueError) as e:
             log(f"download interrupted: {e}")
-            time.sleep(5 * (attempt + 1))
+            if attempt < 7:
+                time.sleep(5 * (attempt + 1))
     raise Stop("download-failed", "the Windows download kept failing")
 
 
@@ -851,7 +870,7 @@ def fill(template, values):
 
 def require_setup_payload():
     for path in (SHARE / "winpe/monet-setup-check.exe", SHARE / "windows/monet-bridge.exe",
-                 SHARE / "windows/Install-Monet.ps1"):
+                 SHARE / "windows/Install-Monet.ps1", SHARE / "windows/LocalAccount.ps1"):
         if not path.is_file():
             raise Stop("no-payload", "this copy of Monet does not include the verified Windows setup files")
 
@@ -997,9 +1016,35 @@ def continue_completed_setup(monet):
     run(monet, "helper", "start-windows-setup", job["partitions"]["efi"]["guid"], windows_zone(), timeout=45)
 
 
+def offline_drivers():
+    dmi = Path("/sys/class/dmi/id")
+    driver_pack = SHARE / "windows-drivers/lenovo-21hl"
+    try:
+        vendor = (dmi / "sys_vendor").read_text().strip()
+        model = (dmi / "product_name").read_text().strip()
+    except OSError:
+        return None
+    if vendor.upper() == "LENOVO" and model[:4].upper() in {"21HK", "21HL"} and driver_pack.is_dir():
+        return driver_pack
+    return None
+
+
+def check_setup_capacity(boot_bytes, single):
+    # Account for just the files stage() copies. A multi-edition ISO can be
+    # much larger than the one edition exported for this computer.
+    required = boot_bytes + single.stat().st_size
+    for folder in (SHARE / "winpe", SHARE / "windows", offline_drivers()):
+        if folder:
+            required += sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+    # Keep room for FAT tables, cluster rounding, split WIM metadata and the
+    # deployment record. Reject oversized media before creating any partitions.
+    if required > (setup_mib() - 48) * 1024**2:
+        raise Stop("no-space", "The Windows image and drivers exceed the space saved for setup files. Choose a smaller Windows 11 ISO.")
+
+
 @contextmanager
-def windows_media(iso):
-    """Prepare the source before any Windows partition is created or formatted."""
+def mounted_iso(iso):
+    """Keep the supplied ISO read-only through verification and staging."""
     if not iso.is_file() or iso.stat().st_size == 0:
         raise Stop("download-failed", "the Windows ISO file is missing or empty")
     WORK.mkdir(parents=True, exist_ok=True)
@@ -1012,19 +1057,70 @@ def windows_media(iso):
     except Stop as error:
         raise Stop("download-failed", "the Windows ISO could not be opened") from error
     try:
+        yield iso_dir
+    finally:
+        run("umount", iso_dir, check=False)
+
+
+def download_compression():
+    # LZX level 20 trades roughly 160 MiB on the current Pro media for
+    # substantially less CPU time. Keep tighter packing on older reservations.
+    return "--compress=LZX:20" if setup_mib() >= 10 * 1024 else "--compress=LZX"
+
+
+@contextmanager
+def catalog_source(esd):
+    """Build the same UEFI setup tree as an ISO from a verified consumer ESD."""
+    if shutil.disk_usage(WORK).free < (10 << 30):
+        raise Stop("no-space", "There isn't enough free space to prepare Windows.")
+    progress(46, "Preparing Windows Setup")
+    with tempfile.TemporaryDirectory(prefix="setup-", dir=WORK) as tmp:
+        folder = Path(tmp)
+        boot = folder / "sources/boot.wim"
+        run("wimlib-imagex", "apply", esd, "1", folder, "--no-acls", capture=True)
+        run("wimlib-imagex", "export", esd, "2", boot, download_compression(), "--threads=4", capture=True)
+        run("wimlib-imagex", "export", esd, "3", boot, "--boot", "--threads=4", capture=True)
+        yield folder
+
+
+def export_downloaded_edition(source, index, single, name):
+    """ESD decompression can take several minutes. Show wimlib's actual progress."""
+    command = ["wimlib-imagex", "export", str(source), str(index), str(single),
+               download_compression(), "--threads=6"]
+    log("$ " + " ".join(command))
+    last = -1
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace", env={**os.environ, "LC_ALL": "C"}) as proc:
+        for line in proc.stdout:
+            match = re.search(r"\((\d{1,3})%\)", line)
+            if match and last < (value := int(match[1])) <= 100:
+                progress(50 + value * 22 // 100, "Preparing %1 (%2%)", name, value)
+                last = value
+        if proc.wait():
+            raise Stop("failed", "Monet could not prepare the Windows image. Check free space and try again.")
+
+
+@contextmanager
+def windows_media(iso, *, downloaded=None):
+    """Verify both images before creating or formatting any partition."""
+    with (catalog_source(downloaded) if downloaded else mounted_iso(iso)) as iso_dir:
         files = set()
+        boot_bytes = 0
         for path in iso_dir.rglob("*"):
             info = path.lstat()
             if stat.S_ISREG(info.st_mode):
                 if info.st_size:
-                    files.add(path.relative_to(iso_dir).as_posix().casefold())
+                    relative = path.relative_to(iso_dir).as_posix().casefold()
+                    files.add(relative)
+                    if not relative.startswith("sources/") or relative == "sources/boot.wim":
+                        boot_bytes += info.st_size
             elif not stat.S_ISDIR(info.st_mode):
                 raise Stop("download-failed", "the Windows ISO contains links or special files")
         boot = iso_dir / "sources/boot.wim"
         required = {"sources/boot.wim", "efi/boot/bootx64.efi", "efi/microsoft/boot/bcd", "boot/boot.sdi"}
         if not required <= files or not boot.is_file():
             raise Stop("download-failed", "the Windows ISO is missing its UEFI setup files")
-        source = next((path for path in (iso_dir / "sources/install.wim", iso_dir / "sources/install.esd")
+        source = downloaded or next((path for path in (iso_dir / "sources/install.wim", iso_dir / "sources/install.esd")
                        if path.is_file()), None)
         if not source:
             raise Stop("download-failed", "the Windows ISO has no install image")
@@ -1035,21 +1131,27 @@ def windows_media(iso):
         if not re.search(r"^Boot Index:\s+2\s*$", boot_info, re.M) or 2 not in dict(wim_images(boot)):
             raise Stop("download-failed", "the Windows ISO has no bootable x64 setup image")
         images = wim_images(source)
+        if downloaded:
+            # ESD indexes 1-3 are media and WinPE, never Windows editions.
+            images = [(i, name) for i, name in images if i > 3]
         if not images:
             raise Stop("download-failed", "the Windows ISO has no x64 Windows edition")
         index, name = pick_edition(images)
-        progress(68, "Preparing %1", name)
+        progress(50, "Preparing %1", name)
         with tempfile.TemporaryDirectory(prefix="media-", dir=WORK) as folder:
             single = Path(folder) / "windows.wim"
-            run("wimlib-imagex", "export", source, index, single, "--compress=LZX", capture=True)
+            if downloaded:
+                export_downloaded_edition(source, index, single, name)
+                progress(73, "Checking Windows Setup")
+            else:
+                run("wimlib-imagex", "export", source, index, single, "--compress=LZX", capture=True)
             for image in (boot, single):
                 try:
                     run("wimlib-imagex", "verify", image, capture=True)
                 except Stop as error:
                     raise Stop("download-failed", "the Windows ISO contains damaged installation files") from error
+            check_setup_capacity(boot_bytes, single)
             yield iso_dir, single, name
-    finally:
-        run("umount", iso_dir, check=False)
 
 
 def stage(media, setup_dev, ui_lang, locale, keyboard, timezone, identities):
@@ -1081,14 +1183,13 @@ def stage(media, setup_dev, ui_lang, locale, keyboard, timezone, identities):
         }
         (monet / "unattend.xml").write_text(fill((winpe / "unattend.xml").read_text(), values))
         shutil.copytree(SHARE / "windows", monet / "bridge", dirs_exist_ok=True, copy_function=shutil.copyfile)
-        dmi = Path("/sys/class/dmi/id")
-        driver_pack = SHARE / "windows-drivers/lenovo-21hl"
-        try:
-            vendor = (dmi / "sys_vendor").read_text().strip()
-            model = (dmi / "product_name").read_text().strip()
-        except OSError:
-            vendor, model = "", ""
-        if vendor.upper() == "LENOVO" and model[:4].upper() in {"21HK", "21HL"} and driver_pack.is_dir():
+        # Only a new deployment gets this request. The secret is entered in
+        # Windows itself and is never part of the answer file or the payload.
+        (monet / "bridge/local-account.json").write_text(json.dumps({
+            "user": values["USER"], "computer": values["COMPUTER"],
+        }))
+        driver_pack = offline_drivers()
+        if driver_pack:
             shutil.copytree(driver_pack, monet / "bridge/hardware")
             log("included the verified ThinkPad P16s Gen 2 offline drivers")
         profiles = wifi_profiles()
@@ -1169,7 +1270,7 @@ def prepare_main():
             print(f"Recovery inspection stopped: {error}", file=sys.stderr)
             return 2
 
-    downloaded = False
+    downloaded = None
     media_checked = False
     try:
         try:
@@ -1206,30 +1307,11 @@ def prepare_main():
         if reserved_mib() is not None and not (STATE / "windows-partitions.json").exists():
             new_partition_plan(disk, partition_table(disk))
         check_work_dir()
-        ms_lang, ui, locale, keyboard, timezone = region()
+        ui, locale, keyboard, timezone = region()
 
         if iso is None:
-            if shutil.disk_usage(WORK).free < 16 * 1024**3:
-                raise Stop("no-space", "there isn't enough free space to download Windows")
-            progress(4, "Asking Microsoft for Windows 11")
-            try:
-                url, got = windows_download_link(ms_lang)
-            except urllib.error.HTTPError as error:
-                error.close()
-                if error.code in (403, 429):
-                    raise Stop("download-failed", "Microsoft's download service refused the request") from error
-                log(f"Microsoft download link request returned HTTP {error.code}")
-                raise Stop("download-failed", "Microsoft's download service couldn't respond") from error
-            except (OSError, HTTPException) as error:
-                raise Stop("download-failed", "Monet couldn't connect to Microsoft's download service") from error
-            except (ValueError, TypeError, KeyError, AttributeError) as error:
-                raise Stop("download-failed", "Microsoft's download service returned an unexpected response") from error
-            if got.lower() != ms_lang.lower():
-                ui = "en-US"
-            iso = WORK / "windows.iso"
-            download(url, iso)
-            downloaded = True
-        with windows_media(iso) as media:
+            downloaded = download_windows(ui)
+        with windows_media(iso, downloaded=downloaded) as media:
             media_checked = True
             if recovery_plan is not None:
                 log(recover_partition_plan(disk, recovery_plan, adopt=True))
@@ -1256,7 +1338,7 @@ def prepare_main():
         if downloaded:
             status = STATUS.read_text()
             if status == "pending" or (not media_checked and status == "download-failed"):
-                discard_download(iso)
+                discard_download(downloaded)
         shutil.rmtree(STATE / "wifi", ignore_errors=True)
 
 

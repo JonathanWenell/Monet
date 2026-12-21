@@ -140,6 +140,12 @@ class DriveReview(unittest.TestCase):
             install.save_windows_reservation(var, dict(mode='erase', sizes=sizes))
             self.assertEqual((var / "lib/monet/windows-setup").read_text().strip(), "reserved")
             self.assertEqual(int((var / "lib/monet/windows-reserved-mib").read_text()), sizes["windows"])
+            setup = var / "lib/monet/windows-setup-mib"
+            self.assertEqual(int(setup.read_text()), 10240)
+            legacy = dict(sizes)
+            legacy.pop("windows_setup")
+            install.save_windows_reservation(var, dict(mode="erase", sizes=legacy))
+            self.assertEqual(int(setup.read_text()), 8192)
 
     def test_offline_new_install_is_refused_before_probing_or_writing(self):
         with patch.object(checkpoint, 'current_disk') as probe, patch.object(install, 'run') as run:

@@ -22,10 +22,14 @@
             constructor(callback, options) { super(callback, options); this.deliver = entries => callback(entries, this); }
             observe(node) { observed.add(node); observers.set(node, this); super.observe(node); }
             unobserve(node) { observed.delete(node); super.unobserve(node); }
+            disconnect() { observed.clear(); super.disconnect(); }
         };
         win.eval(`const find=(id,parent=document)=>parent.querySelector('[data-testid="'+id+'"]');
             const setData=(node,key,value)=>{if(node&&node.dataset[key]!==String(value))node.dataset[key]=String(value)};
             window.layoutPasses = 0;
+            window.mounts = 0;
+            const syncCollection=()=>window.mounts++;
+            const artworkIntent=0, playingArtwork=null, stopSidebarMotion=()=>{}, syncAlbumPlayback=()=>{};
             const syncScrollers=()=>{},syncLayout=()=>window.layoutPasses++,leaveLibrary=()=>{};
             ${theme.slice(theme.indexOf('    function startLayout()'), theme.indexOf("    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLayout"))}
             startLayout();`);
@@ -200,6 +204,16 @@
             if (thumbnail.loading !== 'lazy') throw Error('Respect the connection and rendering budget');
         }
         thumbnail.remove();
+        const before = decodes;
+        currentSrc = 'queued';
+        image.dispatchEvent(new win.Event('load'));
+        win.MonetPerformance.mode = 'efficiency';
+        idle.shift()({timeRemaining: () => 10});
+        currentSrc = 'efficiency';
+        image.dispatchEvent(new win.Event('load'));
+        await Promise.resolve();
+        if (decodes !== before || idle.length || delays.length) throw Error('Efficiency must discard queued photos and skip fresh covers');
+        win.MonetPerformance.mode = 'full';
         // A whole grid may arrive before the first idle callback. Check
         // the queue limit, detached cards and one front photo per idle turn.
         connection.effectiveType = '4g';
@@ -268,6 +282,35 @@
         home.remove(); await settle();
         if (observed.size) throw Error('Leaving Home must release its shelf observers');
         result.homeGeometryAndFocus = true;
+        if (win.mounts) throw Error('Home cards must not run collection layout');
+        const collection = doc.createElement('section');
+        collection.dataset.testid = 'playlist-page';
+        await new Promise(resolve => win.requestAnimationFrame(() => { doc.body.append(collection); resolve(); }));
+        if (win.mounts !== 1) throw Error('A new collection must be sized before the next animation frame');
+        collection.innerHTML = '<header><h1 data-testid="entityTitle">Playlist</h1></header>';
+        await Promise.resolve();
+        if (win.mounts !== 2) throw Error('A late header must be sized in the same commit');
+        collection.insertAdjacentHTML('beforeend', '<div data-testid="tracklist-row">Song</div>');
+        await Promise.resolve();
+        if (win.mounts !== 2) throw Error('Track rows must not remeasure a header');
+        result.collectionMount = true;
+        const show = hidden => {
+            Object.defineProperty(doc, 'hidden', {configurable: true, value: hidden});
+            doc.dispatchEvent(new win.Event('visibilitychange'));
+        };
+        show(true);
+        const passes = win.layoutPasses, queries = scanned.length;
+        const lateShelf = doc.createElement('section');
+        lateShelf.dataset.testid = 'component-shelf';
+        doc.body.append(lateShelf);
+        await settle();
+        if (win.layoutPasses !== passes || observed.size || queries !== scanned.length)
+            throw Error('A minimized page must release the gallery observers and ignore updates');
+        show(false);
+        await settle();
+        if (!observed.has(lateShelf) || win.layoutPasses !== passes + 1)
+            throw Error('Restoring must pick up the latest shelves in one pass');
+        result.minimizeRestore = true;
         return result;
     } finally { frame.remove(); }
 })();

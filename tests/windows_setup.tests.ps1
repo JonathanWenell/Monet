@@ -18,8 +18,83 @@ foreach ($path in Get-ChildItem (Join-Path $root 'windows') -Filter '*.ps1') {
     Assert (-not $errors) "Syntax error in $($path.Name): $errors"
 }
 . (Join-Path $root 'windows/Setup-Functions.ps1')
+. (Join-Path $root 'windows/LocalAccount.ps1')
+. (Join-Path $root 'windows/Setup-Progress.ps1')
+
+# Run the actual progress worker with no interactive desktop. It may close
+# immediately on hosts without WPF. The installer must still be able to finish.
+$panel = Start-MonetSetupProgress
+Assert ($null -ne $panel) 'The progress worker can start independently of the installer'
+Assert ($panel.Space.ApartmentState -eq 'STA') 'The progress window has a WPF dispatcher thread'
+$panel.State.Message = 'Installing Steam'
+Stop-MonetSetupProgress $panel
+Assert ($panel.State.Done -and $panel.Task.IsCompleted) 'Setup releases its progress worker before exiting'
+
+$request = [pscustomobject]@{computer='MONET-GAMES'; user='fixture'}
+$sid = [pscustomobject]@{Value='fixture-sid'}
+$identity = [pscustomobject]@{Name='MONET-GAMES\fixture'; User=$sid}
+$local = [pscustomobject]@{Enabled=$true; SID=$sid; Name='fixture'; PrincipalSource='Local'}
+Assert (Test-MonetNewAccount $request $local $identity 'MONET-GAMES') 'Fresh local account should get the password choice'
+foreach ($source in 'MicrosoftAccount','AzureAD','') {
+    $local.PrincipalSource = $source
+    Assert (-not (Test-MonetNewAccount $request $local $identity 'MONET-GAMES')) 'Never prompt for a linked or unidentified account'
+}
+$local.PrincipalSource = 'Local'
+Assert (-not (Test-MonetNewAccount $request $local $identity 'OTHER')) 'Account must belong to this PC'
+$identity.User = [pscustomobject]@{Value='other'}
+Assert (-not (Test-MonetNewAccount $request $local $identity 'MONET-GAMES')) 'Signed-in SID must match'
+$identity.User = $sid
+$request.user = 'other'
+Assert (-not (Test-MonetNewAccount $request $local $identity 'MONET-GAMES')) 'Only the requested user may be changed'
+
+# A fake native binding. The fixture never calls the Windows API.
+Add-Type -Namespace Monet -Name LocalPassword -MemberDefinition @'
+public static int Calls;
+public static uint Result;
+public static uint NetUserChangePassword(string domain, string user, string oldPassword, System.IntPtr password) {
+    if (domain != System.Environment.MachineName || user != "fixture" || oldPassword != "" || password == System.IntPtr.Zero)
+        throw new System.Exception("Wrong account or password change mode");
+    Calls++;
+    return Result;
+}
+'@
+$one = [Security.SecureString]::new()
+$other = [Security.SecureString]::new()
+try {
+    Assert ((Set-MonetFirstPassword 'fixture' $one $other) -eq 'empty') 'Reject empty passwords'
+    $one.AppendChar([char]0x00e5)
+    Assert ((Set-MonetFirstPassword 'fixture' $one $other) -eq 'mismatch') 'Require confirmation'
+    $other.AppendChar([char]0x00c5)
+    Assert ((Set-MonetFirstPassword 'fixture' $one $other) -eq 'mismatch') 'Confirm with case sensitivity'
+    Assert ([Monet.LocalPassword]::Calls -eq 0) 'Invalid input never reaches the account API'
+    $other.Clear()
+    $other.AppendChar([char]0x00e5)
+    [Monet.LocalPassword]::Result = 2245
+    Assert ((Set-MonetFirstPassword 'fixture' $one $other) -eq 'rejected') 'Respect Windows password policy'
+    [Monet.LocalPassword]::Result = 86
+    Assert ((Set-MonetFirstPassword 'fixture' $one $other) -eq 'already-set') 'Never reset an existing password'
+    [Monet.LocalPassword]::Result = 0
+    Assert ((Set-MonetFirstPassword 'fixture' $one $other) -eq 'saved') 'Matching Unicode passwords may be saved'
+} finally {
+    $one.Dispose()
+    $other.Dispose()
+}
+
 $installerAst = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $root 'windows/Install-Monet.ps1'), [ref]$tokens, [ref]$errors)
+$doneFunction = $installerAst.Find({param($n)
+    $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Done'
+}, $true)
+& {
+    . ([scriptblock]::Create($doneFunction.Extent.Text))
+    function Read-Host { throw 'Automated setup waited on a hidden console' }
+    $FromMonet = $true
+    $Quiet = $false
+    Done
+    $FromMonet = $false
+    $Quiet = $true
+    Done
+}
 $diskWrite = $installerAst.Find({ param($node)
     $node -is [System.Management.Automation.Language.CommandAst] -and
     $node.GetCommandName() -in ('Remove-Partition', 'Resize-Partition')
@@ -341,7 +416,12 @@ try {
     $signedFunction = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Signed'}, $true)
     Invoke-Expression $signedFunction.Extent.Text
     function Get-AuthenticodeSignature { [pscustomobject]@{Status=$script:signatureStatus; SignerCertificate=[pscustomobject]@{Subject=$script:signer}} }
+    $missing = Join-Path $temp 'missing.exe'
+    Assert (-not (Test-MonetSteamSource $missing 0 $false)) 'Offline setup must defer Steam without download retries'
+    Assert (Test-MonetSteamSource $missing 0 $true) 'Connected setup can download Steam'
+    Assert (Test-MonetSteamSource $missing 1 $false) 'New Wi-Fi profiles get time to connect'
     Set-Content $steam 'fixture'
+    Assert (Test-MonetSteamSource $steam 0 $false) 'A cached installer can be checked offline'
     $script:signatureStatus = 'Valid'; $script:signer = 'CN=Valve Corp., O=Valve Corp., L=Bellevue, C=US'
     Assert (Signed $steam) 'Real Valve publisher must match'
     $script:signer = 'O=Valve Corporation Evil, C=US'

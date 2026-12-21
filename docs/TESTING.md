@@ -15,6 +15,122 @@ On fresh Windows media, record the edition, build, whether a Microsoft account
 was requested, setup completion and the return to Monet. Verify a separate
 existing Windows installation keeps its accounts and files.
 
+### Automatic Windows media and local passwords
+
+The installer reads `linux/share/monet/winpe/windows-media.json` from the
+Monet package. Microsoft publishes the consumer ESD files over HTTP. The
+installer only uses the catalog host, rejects redirects and checks the
+entire file against the packaged size and SHA-256 before running wimlib.
+This also applies to a download resumed from an earlier session. Keep the
+ISO option available for networks that block these transfers.
+
+To refresh the catalog, obtain Microsoft's Windows 11 Media Creation Tool
+`products.cab` and its SHA-256 from independently authenticated Microsoft
+update metadata. Use the hex digest from that metadata as the second
+argument below. The generator needs `cabextract`. Review the generated
+file and test the new media before including it in a release.
+
+```sh
+python3 tools/windows-media-catalog.py products.cab "$CATALOG_SHA256" > candidate.json
+diff -u linux/share/monet/winpe/windows-media.json candidate.json
+```
+
+Test a download interruption, a modified cached file, a changed language
+and an HTTP redirect. No unverified data should reach image processing or
+partition creation. For a live check, confirm the requested language,
+both boot indexes and the selected client edition. Check the image size
+against the reservation with any applicable driver pack.
+
+Use the packaged Windows installer to test the password screen. The
+first-logon recorder in `tools/test-windows-install.py` substitutes for
+that installer. Only a new deployment should carry `local-account.json`
+with the requested user and computer names. Check empty and mismatched
+input, cancel the **Set later** warning, then save a disposable password
+and verify the next Windows sign-in. Test skipping separately. Verify
+that existing Windows accounts and quiet Bridge updates get no prompt.
+Keep credentials out of screenshots and test reports.
+
+### Automatic download and sign-in on 21 December 2026
+
+The local downloader verified the full English (US) and Swedish Windows
+11 images for build 26300.10251. The Swedish transfer resumed at byte
+583,335,209 with HTTP 206. All 38 languages returned the expected image
+header and total size. Only English and Swedish were downloaded in full.
+
+An offline KVM guest with Secure Boot and a virtual TPM verified the cached
+English download again. Starting with 100 GiB reserved for Windows and
+10 GiB for setup, it prepared and installed Pro without an ISO or a
+Microsoft account. The password screen rejected empty and mismatched
+input, let the user cancel **Set later** and saved a disposable password.
+Windows reported a local administrator with automatic sign-in disabled.
+Monet booted by default, reported `installed` and removed the temporary
+setup files. The next Windows boot required the password and accepted it.
+
+The network transfer ran on the development PC. The guest had no network
+adapter. See the connected test below for the separate online setup run.
+
+### Connected Windows setup and keyboard focus on 21 December 2026
+
+The connected test used the same US English Pro build in a fresh KVM
+guest with Secure Boot, a virtual TPM and an emulated Ethernet adapter.
+The PC downloaded and verified Microsoft's consumer image. The guest
+installed from a single-edition ISO made from that download. It had
+outbound internet from Windows deployment through the next sign-in.
+Windows checked for updates during setup and reached the desktop without
+a Microsoft account prompt. Windows reported internet access and both
+Microsoft connectivity probes succeeded. No host firmware key was used.
+
+Setup created a local administrator, installed Steam and Monet Bridge,
+applied the Game Profile and returned to Monet. The second Windows boot
+required and accepted the test password. Steam was present and updated
+itself. There was no Steam sign-in or Windows activation test.
+
+The first desktop exposed a keyboard issue. The taskbar could receive
+Tab even with a caret in the password box. Test the final dialog in a
+disposable Windows session with the setup console hidden. In a separate
+test harness, activate the taskbar after the password field first gets
+keyboard focus, without sending user input. Verify the taskbar really
+became the foreground window, then verify both the setup window and its
+first password field regained focus. Test Tab, Enter, cancelling the
+skip warning and switching away deliberately. The final dialog recovered
+in repeated replays in the installed guest. These replays used a temporary
+account request and confirmed that skipping preserved the password.
+
+This connected test used Pro. Other Windows editions and builds may
+behave differently. Physical deployment and activation remain unverified.
+
+### Offline ISO baseline on 21 December 2026
+
+The test ran under KVM with Secure Boot, a virtual TPM 2.0 and no network
+adapter. Each run used a disposable copy of the 0.9.9-2 Monet test disk
+with the 0.9.9-4 preparation tools, WinPE payload, answer file and Windows
+package. The test started at the reserved-space step and used the ISO path.
+Microsoft declined the automatic download request, so the test used local
+single-edition ISOs assembled from Microsoft's hash-verified en-US x64
+consumer ESD. No host firmware key or Microsoft account was supplied.
+Both editions reached the desktop without a Microsoft account prompt.
+Home used the base image's continuation service. Pro ran the candidate's
+continuation helper.
+
+| Windows 11 build 26300.10251 | Space for setup | First desktop | Return to Monet |
+| --- | --- | --- | --- |
+| Home | 8 GiB, without the laptop driver bundle | Local administrator | Automatic, installed |
+| Pro | 10 GiB | Local administrator | Automatic, installed |
+
+For each run, wait for the desktop before sending any input. Check the
+signed-in user's SID with `Get-LocalUser` and require `PrincipalSource` to
+be `Local` and the user domain to match the computer name. Check that
+`AutoAdminLogon` and `AutoLogonCount` are both zero. After the automatic
+restart, verify that Monet is the default boot entry, the installed Bridge
+matches the package, temporary setup files are gone and sync reports
+`installed`. The Home desktop also opened on the next boot with a blank
+password, even after the setup sign-in settings were cleared.
+
+The original Windows package retried Steam downloads while offline. A
+separate run of the revised Steam step in the installed Home guest created
+the retry shortcut without calling the downloader. This baseline predates
+the automatic download and password tests above.
+
 ## Store installation and repair in 0.9.9-4
 
 Run `python3 tests/fixtures/store-extensions-flatpak.py` as an ordinary

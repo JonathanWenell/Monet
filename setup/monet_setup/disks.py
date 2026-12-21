@@ -25,7 +25,7 @@ GIB = 1024 * MIB
 EFI_MIB = 1024
 BOOT_MIB = 2048
 MIN_MONET_MIB = 64 * 1024
-WINDOWS_SETUP_MIB = 8 * 1024
+WINDOWS_SETUP_MIB = 10 * 1024
 WINDOWS_ROOM_MIB = 30 * 1024
 # Monet's own system and apps, besides the files brought from Windows.
 MONET_OWN_MIB = 40 * 1024
@@ -147,14 +147,17 @@ def windows_mib(size_mib):
 
 
 def plan_erase(size, *, reserve_windows=False):
-    """{efi, boot, monet, windows} in MiB for a disk of `size` bytes."""
+    """Partition sizes in MiB, including the reviewed Windows setup budget."""
     size_mib = size // MIB
     win = windows_mib(size_mib) if reserve_windows else 0
     # Leave only GPT/alignment overhead on a Monet-only installation.
     monet = size_mib - (win + WINDOWS_SETUP_MIB + 4 * 1024 if win else EFI_MIB + BOOT_MIB + 16)
     if monet < MIN_MONET_MIB:
         return None
-    return {"efi": EFI_MIB, "boot": BOOT_MIB, "monet": monet, "windows": win}
+    sizes = {"efi": EFI_MIB, "boot": BOOT_MIB, "monet": monet, "windows": win}
+    if win:
+        sizes["windows_setup"] = WINDOWS_SETUP_MIB
+    return sizes
 
 
 def largest_free(path):

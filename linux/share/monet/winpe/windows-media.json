@@ -1,0 +1,196 @@
+{
+  "catalogSha256": "55e8d3b8bbd922e29aec8e7aceccfe8ad56465f75d066608c42e91a84bce49a2",
+  "release": "26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_x64FRE",
+  "languages": {
+    "ar-sa": {
+      "id": "2beaaed7-1f10-4322-a854-481109b24043",
+      "size": 6413946324,
+      "sha256": "a0e6aaf643a489992c81a846cb95349cba81d48560a856f6522f6e872eb178eb"
+    },
+    "bg-bg": {
+      "id": "0fc75bc3-201d-45d6-b6cb-a4e843f8dd87",
+      "size": 6441574739,
+      "sha256": "33cd1b2cc53d8579d41cee7b69e976bd1f35f58c9619451c5dcf797119fe1bf5"
+    },
+    "cs-cz": {
+      "id": "54a834d3-2bcc-4858-8c36-54131113c22e",
+      "size": 6465259069,
+      "sha256": "af166871764ea236a813f6acd0100d98d4e55b27f77583bf0bc5b48ca1ffa690"
+    },
+    "da-dk": {
+      "id": "d3141df2-9f71-41b6-bb93-9ff7d297b1a9",
+      "size": 6480925625,
+      "sha256": "35cd9698849473f7448adada8c128ddd87a9d2baabc7c8c3a2ebde597d4ba99c"
+    },
+    "de-de": {
+      "id": "77d62cac-4acd-4e2f-877e-d7a7346b4ee9",
+      "size": 6558350982,
+      "sha256": "12ebc0003800b67c0c79f30ce507f2bfd586408f5002dfe8ce7737494dda609e"
+    },
+    "el-gr": {
+      "id": "9040280c-a0c7-44ba-86bb-8ec47080e592",
+      "size": 6505398074,
+      "sha256": "4871aaec10f87800d4ab369a1a0d6e910806f29a9f2a4b293f1da3840dbdf287"
+    },
+    "en-gb": {
+      "id": "a3897786-259e-4431-ae89-9c4f72658550",
+      "size": 6583167167,
+      "sha256": "d89de4fea9263917b6fa8b6bca10661d242864d83d30effdb1383767f1c2628e"
+    },
+    "en-us": {
+      "id": "f426e8f6-75bf-45ff-9a27-57e3abdaecf4",
+      "size": 6602654831,
+      "sha256": "54a32bd227eb029767a100f1119b425183ca0a4b9825bc0417d151a0545eec95"
+    },
+    "es-es": {
+      "id": "62215841-3a66-463b-bfa8-031c0468a786",
+      "size": 6586263995,
+      "sha256": "f59af2cc51f94f2caf1552f9977d5399077fc797cd60a7c77a5dcf9af165580b"
+    },
+    "es-mx": {
+      "id": "9bf73e5f-54fb-4ef0-99d5-68e9a101f17a",
+      "size": 6429016392,
+      "sha256": "f9a595fc533c395a1af4096f099f7fec148cf0b21198b602ee64a00dfbac3c3b"
+    },
+    "et-ee": {
+      "id": "8d963dc1-3fd0-4ccf-b00d-fafe0dcedd2c",
+      "size": 6422400067,
+      "sha256": "5dd0b5c28ea4a13c1ffc4f32844054dfbb63c7bf2b467ba419c7a494111c9b04"
+    },
+    "fi-fi": {
+      "id": "39076565-12a1-444b-b7a5-f00e64a6b051",
+      "size": 6471252917,
+      "sha256": "119222cfd3b48d7db199650879b4b750098463f9e8f140c7c4d9a2b9b14019ed"
+    },
+    "fr-ca": {
+      "id": "8ad03aa0-3b3b-4e35-b7b0-e677c1f9493d",
+      "size": 6397647222,
+      "sha256": "7bb53bd2be895d1ecb1342bbc2e422822ca3e8551cc6d3255970fb48c674a01e"
+    },
+    "fr-fr": {
+      "id": "37ddc839-2d98-453c-946b-aada18c5fa51",
+      "size": 6551833176,
+      "sha256": "5dfdf98d145771ffe606a66e6f6b6311a5aadabf46681f26cf74c771b26cdc54"
+    },
+    "he-il": {
+      "id": "36d4fe9a-cd9e-40e7-a3c4-5b6fc2cf0210",
+      "size": 6424781758,
+      "sha256": "eeeedb36e91bade5954d2f4c76c079055a4d6c6a9061d2648e3d3227192d8fed"
+    },
+    "hr-hr": {
+      "id": "a22d4613-6676-4f17-8450-70a50820ea70",
+      "size": 6434740221,
+      "sha256": "6825b4fd579af612080705426d9bd254217f19f3fa7ec6c0f742b1d7ad7a2bcf"
+    },
+    "hu-hu": {
+      "id": "c8855f5e-d652-4a88-88a7-b6a340fd7ed2",
+      "size": 6463139391,
+      "sha256": "12b341d23e7c8c691cd59cc51b2237e25dee2cb8f12e315f90fe65d4066141db"
+    },
+    "it-it": {
+      "id": "cd2dac43-b23d-4aa5-9569-25c9095877e9",
+      "size": 6505014496,
+      "sha256": "e5d2f31af077cda38af9ee9dafa122f2d38e8c3852a7c45c5c216e88a9e88d20"
+    },
+    "ja-jp": {
+      "id": "8520c642-2ca5-491a-97cc-7a7f3a57059a",
+      "size": 6583358295,
+      "sha256": "92c9b44f6cb94924837549dafcf64671710ca33278f12e8e4f53590c1b58420f"
+    },
+    "ko-kr": {
+      "id": "a3d93f98-ee8b-487a-803f-6681557258c2",
+      "size": 6415639065,
+      "sha256": "77ed790f9d00b2e8560aecb32059c0d64000b8ab34128086f51ef270b9fa61a9"
+    },
+    "lt-lt": {
+      "id": "352041c4-64f5-4824-b299-e8fcffc05fdb",
+      "size": 6432040745,
+      "sha256": "7ebb3876ff0bdb52031270be54abf352fe9c2b96249c1ccca6ffae0204a5a7b3"
+    },
+    "lv-lv": {
+      "id": "5846e83f-138f-4787-88f6-4dba996f1f83",
+      "size": 6398446453,
+      "sha256": "ab92572d8de14e942327c2e420560a519bb7460c468350b90ef94664121a0546"
+    },
+    "nb-no": {
+      "id": "3f762a77-d9be-464e-ae4d-78687cc267d8",
+      "size": 6456530543,
+      "sha256": "229a6abc2b9e0c7b400cd28746a06da4683d900bb56bb6d2fefef241e903e6a3"
+    },
+    "nl-nl": {
+      "id": "20bf1243-c55a-44cd-9164-75065c57de57",
+      "size": 6453510363,
+      "sha256": "a9dd4106884906235af357885976890f7f42f843f2ad7f35aae7e7714d3d7680"
+    },
+    "pl-pl": {
+      "id": "262550bc-6035-4873-a770-60ead46ac5bc",
+      "size": 6482007281,
+      "sha256": "7e164adc4fbbdd402ba004a912ea87210ceaa824398ed55c0bd95b770f9ba7eb"
+    },
+    "pt-br": {
+      "id": "7c2ad978-fbb1-474c-9842-c6e7f0124582",
+      "size": 6388376149,
+      "sha256": "46ac88e214f99c97a1593ead3aa6226cdfe0c8218a9d9c1daa40fb270e46b892"
+    },
+    "pt-pt": {
+      "id": "ee7d9992-fcff-4036-8a8d-8c495e855d4a",
+      "size": 6483731685,
+      "sha256": "9e4418dc3b0b2025c5ed2bc207c3cd4f79db4358d5841543f6553090e7aad930"
+    },
+    "ro-ro": {
+      "id": "25a8bffe-36e5-4dcf-94f5-762e7bf76da1",
+      "size": 6446299319,
+      "sha256": "085486280d362be141113af5dd39fd73ea20764dbcef7e381f90dac821d989d2"
+    },
+    "ru-ru": {
+      "id": "d05361f1-c1c2-49c4-af14-1204b6fefdf7",
+      "size": 6399377417,
+      "sha256": "3d6f0d33966e70a6b4e4b2abeaaf4d9b7b206c02457c07b3164ab60361576bed"
+    },
+    "sk-sk": {
+      "id": "01ce2302-d958-4443-89cd-20b53c9ab106",
+      "size": 6441549023,
+      "sha256": "f0d4b8a47bc94a0345a9405d2d9b8ecba8930fed1d5b4cdf1c499f5fb2479336"
+    },
+    "sl-si": {
+      "id": "76824810-a35e-4ab2-b706-1184f27b775d",
+      "size": 6439046957,
+      "sha256": "4984ffdd1a53e4c3f28a3ec34bf8582f2cdcea246d8afcb2d6bbd662d04bf54d"
+    },
+    "sr-latn-rs": {
+      "id": "b5025a92-95d8-4964-9e36-43f6a54f80c7",
+      "size": 6317770263,
+      "sha256": "91732fc6a5e6588cb24a0611f24e7815eb2b91ab68c5bc987edf3a8e332ca014"
+    },
+    "sv-se": {
+      "id": "cf413866-4ca4-4487-83bb-e3940426481a",
+      "size": 6458169046,
+      "sha256": "55f340a0c3a476254e8d7b84e5fbf438b57f22632ce9d76ad37195d76ab6a51b"
+    },
+    "th-th": {
+      "id": "3071c2aa-b975-4cda-b059-0a212c2c26ae",
+      "size": 6376897013,
+      "sha256": "77338668acddde1922c642ad5f65b40800ad0ca02e127e52bfce650a2297c7c9"
+    },
+    "tr-tr": {
+      "id": "6fd3c610-a748-4e7f-a4db-06649c59352b",
+      "size": 6380668785,
+      "sha256": "b043f39a05339eff520d7a0ce46085353ac86ba6f5598cf2217e9b479fa0c785"
+    },
+    "uk-ua": {
+      "id": "0ac53d04-2dc0-48e9-a2c4-38bc1aba7c49",
+      "size": 6359508234,
+      "sha256": "036832328ff7cb07b065ac2b6a452004c3607c484fa6f2e0ae8fc445a5cf579d"
+    },
+    "zh-cn": {
+      "id": "ed2f2f41-c845-41d6-869f-efed82548193",
+      "size": 6677920100,
+      "sha256": "07ee677f2656fd56fdf76ef3e7e41ba21f3631c6cc5c1e7f2434f434805a595d"
+    },
+    "zh-tw": {
+      "id": "7dae4ccb-4259-41be-992d-b6cbee52d712",
+      "size": 6587372936,
+      "sha256": "7136dfaef1e07d5e23c8098c30705e427d81b47727416a41b5fb0973503736fb"
+    }
+  }
+}

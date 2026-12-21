@@ -39,8 +39,11 @@
             }
         }
         const before = shelves();
-        // Reduced mode prepares one spare shelf; full mode warms the whole feed.
-        if (window.MonetPerformance?.mode === 'reduced') {
+        // Full efficiency only mounts more shelves at the actual end.
+        if (window.MonetPerformance?.mode === 'efficiency') {
+            await wait(2400);
+            check('Efficiency leaves offscreen shelves alone', shelves() === before || viewport().scrollHeight <= viewport().clientHeight);
+        } else if (window.MonetPerformance?.mode === 'reduced') {
             await wait(3000);
             const warmed = shelves(); await wait(2000);
             check('reduced mode stops background mounting', shelves() === warmed);

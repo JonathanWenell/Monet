@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import copy
 import fcntl
+import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
@@ -14,7 +15,7 @@ from threading import Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 
 from tests.test_installer import load
 
@@ -46,6 +47,13 @@ class ManualWindowsMedia(unittest.TestCase):
                 patch.object(self.quick, "ok", return_value=True) as run:
             info = self.quick.windows_setup_state()
             self.assertEqual((info["status"], info["reservedMiB"], info["iso"]), ("reserved", 131072, ""))
+            self.assertEqual(info["setupMiB"], 8192)
+            size = state.with_name("windows-setup-mib")
+            size.write_text("0")
+            self.assertTrue(self.quick.windows_setup_state()["reservationMissing"])
+            self.assertFalse(self.quick.start_windows_setup())
+            size.write_text("10240\n")
+            self.assertEqual(self.quick.windows_setup_state()["setupMiB"], 10240)
             run.assert_not_called()
             self.assertTrue(self.quick.start_windows_setup())
             self.assertEqual(run.call_args.args[-1], "prepare-windows")
@@ -270,6 +278,175 @@ class DownloadRecovery(unittest.TestCase):
                 prepare.check_work_dir()
 
 
+class CatalogMedia(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.p = load("linux/libexec/monet-prepare-windows", "catalog_fixture")
+        self.p.WORK = Path(tmp.name)
+        self.p.SHARE = self.p.WORK / "share"
+        self.p.STATE = self.p.WORK / "state"
+        self.catalog = self.p.SHARE / "winpe/windows-media.json"
+        self.catalog.parent.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "linux/share/monet/winpe/windows-media.json", self.catalog)
+        self.p.log = self.p.progress = lambda *a: None
+
+    def test_faster_export_keeps_old_reservations_compact(self):
+        state = self.p.STATE
+        state.mkdir()
+        self.assertEqual(self.p.download_compression(), "--compress=LZX")
+        (state / "windows-reserved-mib").write_text("102400")
+        (state / "windows-setup-mib").write_text("8192")
+        self.assertEqual(self.p.download_compression(), "--compress=LZX")
+        (state / "windows-setup-mib").write_text("10240")
+        self.assertEqual(self.p.download_compression(), "--compress=LZX:20")
+        (state / "windows-setup-mib").write_text("invalid")
+        with self.assertRaises(self.p.Stop):
+            self.p.download_compression()
+
+    def test_pins_cover_the_installer_languages_and_cannot_redirect(self):
+        for language in set(self.p.LANGUAGES.values()):
+            with self.subTest(ui=language):
+                url, size, digest = self.p.windows_download_link(language)
+                self.assertTrue(url.startswith("http://dl.delivery.mp.microsoft.com/filestreamingservice/files/"))
+                self.assertTrue(url.endswith("_x64FRE_" + language.lower() + ".esd"))
+                self.assertGreater(size, 4 << 30)
+                self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        data = json.loads(self.catalog.read_text())
+        for field, value in (("id", "../../elsewhere"), ("size", -1), ("sha256", "bad")):
+            broken = copy.deepcopy(data)
+            broken["languages"]["en-us"][field] = value
+            self.catalog.write_text(json.dumps(broken))
+            with self.assertRaises(self.p.Stop):
+                self.p.windows_download_link("en-US")
+        for bad in ("{}", "bad"):
+            self.catalog.write_text(bad)
+            with self.assertRaises(self.p.Stop):
+                self.p.windows_download_link("sv-SE")
+        self.catalog.unlink()
+        with self.assertRaises(self.p.Stop):
+            self.p.download_windows("en-US")
+
+    def test_unavailable_or_redirected_server_never_reaches_a_second_host(self):
+        for code in (302, 403, 404):
+            calls = []
+
+            class Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    calls.append(self.path)
+                    self.send_response(code)
+                    self.send_header("Location", "/elsewhere")
+                    self.end_headers()
+
+                def log_message(self, *args):
+                    pass
+
+            with self.subTest(code=code), HTTPServer(("127.0.0.1", 0), Handler) as server:
+                thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+                thread.start()
+                try:
+                    with self.assertRaises(self.p.Stop) as error:
+                        self.p.download(f"http://127.0.0.1:{server.server_port}/source", self.p.WORK / "image")
+                    self.assertEqual(error.exception.status, "download-failed")
+                    self.assertEqual(calls, ["/source"])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_offline_retry_preserves_resumable_content(self):
+        target = self.p.WORK / "windows.esd"
+        target.write_bytes(b"partial")
+        target.with_suffix(".etag").write_text(hashlib.sha256(b"http://example.invalid").hexdigest() + '\n"one"')
+        with patch.object(self.p.urllib.request, "build_opener") as opener, patch.object(self.p.time, "sleep"):
+            opener.return_value.open.side_effect = URLError("offline")
+            with self.assertRaises(self.p.Stop) as error:
+                self.p.download("http://example.invalid", target, expected_size=10)
+            self.assertEqual(error.exception.status, "download-failed")
+            self.assertEqual(target.read_bytes(), b"partial")
+            self.assertTrue(target.with_suffix(".etag").exists())
+
+    def test_only_bytes_matching_the_packaged_size_and_hash_can_be_used(self):
+        target = self.p.WORK / "windows.esd"
+        body = b"media"
+        self.p.windows_download_link = lambda ui: ("http://example.invalid/source", 5, hashlib.sha256(body).hexdigest())
+        with patch.object(self.p.shutil, "disk_usage", return_value=SimpleNamespace(free=20 << 30)):
+            for bad in (b"other", b"med"):
+                def download(url, path, *, expected_size):
+                    path.write_bytes(bad)
+                    path.with_suffix(".etag").write_text("tag")
+                with patch.object(self.p, "download", download), self.assertRaises(self.p.Stop):
+                    self.p.download_windows("sv-SE")
+                self.assertFalse(target.exists())
+                self.assertFalse(target.with_suffix(".etag").exists())
+            target.write_bytes(b"wrong")
+            with patch.object(self.p, "download", side_effect=lambda *a, **k: target.write_bytes(body)) as fetch:
+                self.assertEqual(self.p.download_windows("en-US"), target)
+                self.assertEqual(self.p.download_windows("en-US"), target)
+                fetch.assert_called_once()
+            target.unlink()
+        with patch.object(self.p.shutil, "disk_usage", return_value=SimpleNamespace(free=9 << 30)), \
+                patch.object(self.p, "download") as fetch, self.assertRaises(self.p.Stop):
+            self.p.download_windows("en-US")
+        fetch.assert_not_called()
+
+    def test_catalog_exports_only_client_edition_and_cleans_up_temporary_media(self):
+        esd = self.p.WORK / "windows.esd"
+        esd.write_bytes(b"verified fixture")
+        calls = []
+
+        def command(*args, **kwargs):
+            calls.append(args)
+            if args[1] == "apply":
+                for name in ("sources/setup.exe", "efi/boot/bootx64.efi", "efi/microsoft/boot/bcd", "boot/boot.sdi"):
+                    path = args[4] / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"setup")
+            if args[1] == "export":
+                args[4].write_bytes(b"boot image")
+            if args[1] == "info":
+                return "Boot Index: 2\n"
+
+        def export(source, index, single, name):
+            self.assertEqual((source, index, name), (esd, 4, "Windows 11 Home"))
+            single.write_bytes(b"windows")
+
+        self.p.run = command
+        self.p.wim_images = lambda path: [(2, "WinPE"), (3, "Setup"), (4, "Windows 11 Home")]
+        self.p.STATE = self.p.WORK / "state"
+        with patch.object(self.p.shutil, "disk_usage", return_value=SimpleNamespace(free=20 << 30)), \
+                patch.object(self.p, "export_downloaded_edition", export), \
+                self.p.windows_media(None, downloaded=esd) as (folder, single, name):
+            self.assertTrue(single.exists())
+            self.assertEqual(name, "Windows 11 Home")
+            self.assertEqual([x[3] for x in calls if x[1] == "export"], ["2", "3"])
+            self.assertIn("--boot", calls[2])
+            self.assertEqual([x[2].name for x in calls if x[1] == "verify"], ["boot.wim", "windows.wim"])
+        self.assertFalse(folder.exists())
+        self.assertFalse(single.exists())
+        self.assertTrue(esd.exists())
+
+    @unittest.skipUnless(shutil.which("wimlib-imagex"), "native WIM tools")
+    def test_real_image_export_reports_progress_and_keeps_only_the_selected_edition(self):
+        folder = self.p.WORK / "fixture"
+        folder.mkdir()
+        (folder / "test.txt").write_bytes(b"x" * 1000000)
+        source, single = self.p.WORK / "fixture.esd", self.p.WORK / "selected.wim"
+        for action, name in (("capture", "Setup"), ("append", "Windows 11 Pro")):
+            (folder / "name").write_text(name)
+            subprocess.run(["wimlib-imagex", action, folder, source, name, "--solid"],
+                           check=True, capture_output=True, timeout=30)
+        updates = []
+        self.p.progress = lambda *args: updates.append(args)
+        self.p.export_downloaded_edition(source, 2, single, "Windows 11 Pro")
+        self.assertTrue(updates)
+        self.assertEqual(updates[-1][-1], 100)
+        self.assertEqual([u[0] for u in updates], sorted(u[0] for u in updates))
+        name = subprocess.check_output(["wimlib-imagex", "extract", single, "1", "/name", "--to-stdout"])
+        self.assertEqual(name, b"Windows 11 Pro")
+        with self.assertRaises(self.p.Stop):
+            self.p.export_downloaded_edition(source, 9, self.p.WORK / "missing.wim", "Missing")
+
+
 class CompletedSetupHandoff(unittest.TestCase):
     def test_only_a_completed_current_job_is_armed_and_at_most_once(self):
         prepare = load("linux/libexec/monet-prepare-windows", "windows_handoff_fixture")
@@ -454,6 +631,51 @@ class Recovery(unittest.TestCase):
     def appends(self):
         return [kwargs["stdin"] for cmd, kwargs in self.calls if cmd[:2] == ("sfdisk", "--append")]
 
+    def test_media_size_includes_boot_files_and_only_applicable_drivers(self):
+        self.p.SETUP_MIB = 8192
+        self.p.SHARE = self.root / "payload"
+        drivers = self.p.SHARE / "drivers"
+        drivers.mkdir(parents=True)
+        single = self.root / "windows.wim"
+        # Sparse fixtures for the December x64 consumer media and offline drivers.
+        with single.open("wb") as file:
+            file.truncate(7720175610)
+        with (drivers / "offline").open("wb") as file:
+            file.truncate(128 * 1024**2)
+        boot = 729805317 + 52436992
+        with patch.object(self.p, "offline_drivers", return_value=None):
+            self.p.check_setup_capacity(boot, single)
+        with patch.object(self.p, "offline_drivers", return_value=drivers):
+            with self.assertRaisesRegex(self.p.Stop, "exceed") as error:
+                self.p.check_setup_capacity(boot, single)
+            self.assertEqual(error.exception.status, "no-space")
+            self.p.STATE.mkdir(exist_ok=True)
+            (self.p.STATE / "windows-reserved-mib").write_text("102400")
+            (self.p.STATE / "windows-setup-mib").write_text("10240")
+            self.p.check_setup_capacity(boot, single)
+        self.assertFalse(self.calls)
+
+    def test_setup_budget_must_match_the_reviewed_reservation(self):
+        self.p.STATE.mkdir(exist_ok=True)
+        size = self.p.STATE / "windows-setup-mib"
+        size.write_text("10240\n")
+        with self.assertRaises(self.p.Stop):
+            self.p.new_partition_plan(self.disk, self.table)
+        (self.p.STATE / "windows-reserved-mib").write_text("131072")
+        mib = 2048
+        self.table["lastlba"] = (128 + 8 + 1) * 1024 * mib - 34
+        with self.assertRaises(self.p.Stop):
+            self.p.new_partition_plan(self.disk, self.table)
+        self.table["lastlba"] += 2 * 1024 * mib
+        plan = self.p.new_partition_plan(self.disk, self.table)
+        self.assertEqual([part["size"] for part in plan["owned"]], [131072 * mib, 10240 * mib])
+        self.p.check_partition_plan(self.table, plan)
+        for value in ("8192", "0", "12288", "bad"):
+            size.write_text(value)
+            with self.assertRaises(self.p.Stop):
+                self.p.check_partition_plan(self.table, plan)
+        self.assertFalse(self.calls)
+
     def test_only_the_reviewed_tail_space_can_be_used(self):
         self.p.STATE.mkdir(exist_ok=True)
         marker = self.p.STATE / "windows-reserved-mib"
@@ -481,7 +703,11 @@ class Recovery(unittest.TestCase):
         self.assertFalse(self.calls)
 
     def test_new_partitions_are_recorded_before_creation_and_verified_before_return(self):
-        result = self.p.make_partitions(self.disk)
+        with patch.object(self.p, "progress") as progress:
+            result = self.p.make_partitions(self.disk)
+        # Media verification is complete by the time we touch the drive.
+        self.assertGreater(progress.call_args.args[0], 73)
+        self.assertLess(progress.call_args.args[0], 76)
         plan = json.loads(self.receipt.read_text())
         self.assertEqual(self.receipt.stat().st_mode & 0o777, 0o600)
         self.assertEqual(len(self.appends()), 1)
@@ -634,10 +860,7 @@ class Recovery(unittest.TestCase):
         self.p.WORK = self.root / "downloads"
         errors = {
             "blocked": (self.p.Stop("download-failed", "blocked"), "blocked"),
-            "refused": (HTTPError("https://example.invalid", 403, "Forbidden", {}, None),
-                        "Microsoft's download service refused the request"),
-            "offline": (URLError("Offline"), "Monet couldn't connect to Microsoft's download service"),
-            "unexpected": (ValueError("Not JSON"), "Microsoft's download service returned an unexpected response"),
+            "missing-catalog": (self.p.Stop("download-failed", "No catalog"), "No catalog"),
         }
         for kind in (*errors, "interrupted", "missing-iso", "empty-iso"):
             with self.subTest(kind=kind):
@@ -655,7 +878,7 @@ class Recovery(unittest.TestCase):
                         patch.object(self.p, "check_work_dir"), \
                         patch.object(self.p.shutil, "disk_usage", return_value=SimpleNamespace(free=32 << 30)), \
                         patch.object(self.p, "windows_download_link", side_effect=errors.get(kind, (None,))[0],
-                                     return_value=("https://example.invalid/windows.iso", "English")), \
+                                     return_value=("http://example.invalid/windows.esd", 7, "0" * 64)), \
                         patch.object(self.p, "download", side_effect=self.p.Stop("download-failed", "interrupted")), \
                         patch.object(self.p, "progress") as progress:
                     self.assertEqual(self.p.prepare_main(), 2)
@@ -696,7 +919,7 @@ class Recovery(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")
 
-        for failure in ("mount", "verify", "link"):
+        for failure in ("mount", "verify", "oversize", "link"):
             calls = []
             if failure == "link":
                 (iso_dir / "linked-file").symlink_to(iso)
@@ -710,7 +933,7 @@ class Recovery(unittest.TestCase):
                     return "Boot Index: 2\n"
                 elif args[:2] == ("wimlib-imagex", "export"):
                     args[4].write_bytes(b"exported edition")
-                elif args[:2] == ("wimlib-imagex", "verify") and args[2].name == "windows.wim":
+                elif failure == "verify" and args[:2] == ("wimlib-imagex", "verify") and args[2].name == "windows.wim":
                     raise self.p.Stop("failed", "fixture checksum mismatch")
 
             with self.subTest(failure=failure), \
@@ -728,7 +951,7 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(self.p.prepare_main(), 2)
                 partitions.assert_not_called()
                 stage.assert_not_called()
-            self.assertEqual(self.p.STATUS.read_text(), "download-failed")
+            self.assertEqual(self.p.STATUS.read_text(), "no-space" if failure == "oversize" else "download-failed")
             self.assertTrue(iso.exists())
             self.assertEqual(list(self.p.WORK.iterdir()), [])
             if failure != "mount":
@@ -740,10 +963,11 @@ class Recovery(unittest.TestCase):
         self.p.STATUS = self.p.STATE / "windows-setup"
         self.p.WORK = self.root / "downloads"
         self.p.WORK.mkdir()
-        iso = self.p.WORK / "windows.iso"
+        iso = self.p.WORK / "windows.esd"
         receipt = iso.with_suffix(".etag")
         for interrupted in (True, False):
-            def download(url, target):
+            def download(url, target, *, expected_size):
+                self.assertEqual(expected_size, 7)
                 target.write_bytes(b"fixture")
                 receipt.write_text("download identity")
                 if interrupted:
@@ -758,9 +982,9 @@ class Recovery(unittest.TestCase):
                     patch.object(self.p, "resume_staged_setup", return_value=None), \
                     patch.object(self.p, "check_work_dir"), \
                     patch.object(self.p.shutil, "disk_usage", return_value=SimpleNamespace(free=32 << 30)), \
-                    patch.object(self.p, "windows_download_link", return_value=("https://example.invalid/iso", "English")), \
+                    patch.object(self.p, "windows_download_link", return_value=("http://example.invalid/media", 7, hashlib.sha256(b"fixture").hexdigest())), \
                     patch.object(self.p, "download", side_effect=download), \
-                    patch.object(self.p, "windows_media", side_effect=self.p.Stop("download-failed", "corrupt ISO")), \
+                    patch.object(self.p, "windows_media", side_effect=self.p.Stop("download-failed", "corrupt media")), \
                     patch.object(self.p, "make_partitions") as partitions:
                 self.assertEqual(self.p.prepare_main(), 2)
                 partitions.assert_not_called()

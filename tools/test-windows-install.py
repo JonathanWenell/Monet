@@ -87,7 +87,12 @@ $ErrorActionPreference = 'Stop'
 try {
     $checkpoint = Get-Content -Raw 'C:\.monet-setup.json' | ConvertFrom-Json
     $os = Get-CimInstance Win32_OperatingSystem
-    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    # A linked Microsoft account can also have the expected local profile name.
+    # Inspect the principal that actually signed in, without recording its SID.
+    $account = Get-LocalUser -SID $identity.User
+    $version = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     # FirstLogonCommands may run concurrently. Wait for the setup sign-in cleanup.
     $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
@@ -97,6 +102,10 @@ try {
         Start-Sleep -Milliseconds 250
     }
     $result = [ordered]@{version=1;username=$env:USERNAME;computer=$env:COMPUTERNAME;build=$os.BuildNumber;caption=$os.Caption;job=$checkpoint.job_id;phase=$checkpoint.phase;isAdministrator=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);fromMonet=[bool]$FromMonet;gameProfile=[bool]$GameProfile;removeApps=[bool]$RemoveApps;installSteam=[bool]$InstallSteam}
+    $result.principalSource = [string]$account.PrincipalSource
+    $result.userDomain = $env:USERDOMAIN
+    $result.edition = $version.EditionID
+    $result.revision = $version.UBR
     $result.setupAutoLogonCount = $count
     $result.setupAutoAdminLogon = $autoAdminLogon
     # The shell can set the flag in HKCU itself when it opens Start. Read the
@@ -273,18 +282,24 @@ def virtual_tpm(args, work):
                 tpm.wait()
 
 
-def verify_first_logon(work, manifest, job):
-    ntfs = verify_preservation(work, manifest, job, "after-logon.img")
-    result = json.loads(pe.run(["ntfscat", ntfs, "/monet-vm-first-logon.json"],
-                              capture_output=True).stdout.decode("utf-8-sig"))
-    expected = {"version": 1, "username": TEST_USER, "computer": TEST_COMPUTER, "job": job["id"],
+def check_first_logon(result, job_id, edition):
+    expected = {"version": 1, "username": TEST_USER, "computer": TEST_COMPUTER, "job": job_id,
+                "userDomain": TEST_COMPUTER, "principalSource": "Local", "edition": edition,
                 "phase": "complete", "isAdministrator": True, "fromMonet": True, "gameProfile": True,
                 "removeApps": True, "installSteam": True, "setupAutoLogonCount": 0,
                 "setupAutoAdminLogon": "0", "startWelcomeSeen": 1}
     if any(result.get(key) != value for key, value in expected.items()):
         raise RuntimeError(f"Incorrect first-logon handoff: {result}")
+
+
+def verify_first_logon(work, manifest, job, edition):
+    ntfs = verify_preservation(work, manifest, job, "after-logon.img")
+    result = json.loads(pe.run(["ntfscat", ntfs, "/monet-vm-first-logon.json"],
+                              capture_output=True).stdout.decode("utf-8-sig"))
+    check_first_logon(result, job["id"], edition)
     (work / "first-logon.json").write_text(json.dumps(result, indent=2) + "\n")
-    print(f"Passed deployment, completed retry, preserved EFI and first logon: {result['caption']} {result['build']}")
+    print(f"Passed deployment, completed retry, preserved EFI and local first logon on "
+          f"{result['caption']} {result['build']}.{result['revision']}")
 
 
 def main():
@@ -316,6 +331,9 @@ def main():
     images = ET.fromstring(info).findall("IMAGE")
     if len(images) != 1 or images[0].findtext("WINDOWS/ARCH") != "9":
         parser.error("--install-wim must have exactly one x64 Windows image; export the desired edition first")
+    edition = images[0].findtext("WINDOWS/EDITIONID")
+    if not edition:
+        parser.error("--install-wim must identify its Windows edition")
     work = args.work.resolve()
     try:
         work.mkdir(parents=True, exist_ok=False)
@@ -332,7 +350,7 @@ def main():
     configure_windows_boot(args, work)
     print("Booting Windows and checking first logon...", flush=True)
     boot(args, work, installed=True)
-    verify_first_logon(work, manifest, job)
+    verify_first_logon(work, manifest, job, edition)
 
 
 if __name__ == "__main__":

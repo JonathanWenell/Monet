@@ -53,10 +53,18 @@
             off.push(player.getEvents().addListener('queue_update', () => notify('queue')));
             update();
         }
+        // Acknowledge the last power state on our existing command stream.
+        // Cable events wake the same request, including while minimized.
+        let onBattery = null;
         async function loop() {
             if (stopped) return;
             try {
-                const request = await post('/commands', {});
+                const request = await post('/commands', {onBattery});
+                if (stopped) return;
+                if (request && 'onBattery' in request) {
+                    onBattery = request.onBattery;
+                    window.MonetPerformance?.setPowerSource?.(onBattery);
+                }
                 if (request?.id) {
                     sync();
                     const timeout = new AbortController(), abort = () => timeout.abort();
@@ -68,7 +76,13 @@
                     await post('/reply', {id: request.id, result});
                 }
                 if (!stopped) loop();
-            } catch { if (!stopped) retry = setTimeout(loop, 5000); }
+            } catch {
+                if (!stopped) {
+                    onBattery = null;
+                    window.MonetPerformance?.setPowerSource?.(null);
+                    retry = setTimeout(loop, 5000);
+                }
+            }
         }
         function stop() {
             stopped = true; controller.abort(); off.forEach(fn => fn?.()); off = [];

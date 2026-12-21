@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.test import private_session, stop
 from tests.native_archive_session import desktop
+from tests.native_accessibility import accessibility_bus
 from tests.test_files_navigation import places, repair_downloads, details_layout
 from monet_files.computer import refresh
 
@@ -172,15 +173,10 @@ def main(output):
         details_layout(data, config, force=True)
         custom = '--custom-toolbar' in sys.argv
         child = prepare_drives(home, config, data, custom) if custom or '--drives' in sys.argv else None
-        import dbus
-        bus = dbus.SessionBus()
-        with (output / 'native.log').open('w') as log:
-            bridge = subprocess.Popen(['/usr/libexec/at-spi-bus-launcher', '--launch-immediately'],
-                stdout=log, stderr=log, start_new_session=True)
+        with (output / 'native.log').open('w') as log, accessibility_bus(os.environ, log) as address:
+            os.environ['AT_SPI_BUS_ADDRESS'] = address
             app = None
             try:
-                wait(lambda: bus.name_has_owner('org.a11y.Bus'))
-                os.environ['AT_SPI_BUS_ADDRESS'] = str(bus.get_object('org.a11y.Bus', '/org/a11y/bus').GetAddress(dbus_interface='org.a11y.Bus'))
                 import pyatspi
                 root = pyatspi.Registry.getDesktop(0)
                 def find(name, role=None):
@@ -248,7 +244,6 @@ def main(output):
             finally:
                 if app is not None:
                     stop(app)
-                stop(bridge)
 
 
 if __name__ == '__main__':

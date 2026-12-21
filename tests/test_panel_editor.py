@@ -91,9 +91,9 @@ class PanelEditor(unittest.TestCase):
     setUpClass = classmethod(settings.SettingsNavigation.setUpClass.__func__)
     tearDownClass = classmethod(settings.SettingsNavigation.tearDownClass.__func__)
     def item(self, name):
-        item = self.window.control(name)
-        self.assertIsNotNone(item, name)
-        return item
+        # EditorPage instantiates its children asynchronously.
+        self.wait_for(lambda: self.window.control(name) is not None, name)
+        return self.window.control(name)
 
 
     def wait_for(self, condition, description):
@@ -292,8 +292,12 @@ Window {
         self.assertFalse(self.errors, '\n'.join(self.errors))
 
     def click(self, name):
+        self.wait_for(lambda: (control := self.window.control(name)) is not None and control.isEnabled(), name)
         item = self.item(name); item.forceActiveFocus(Qt.TabFocusReason)
         QTest.keyClick(self.window, Qt.Key_Space); QTest.qWait(100)
+        if name == 'panelNotchPage':
+            editor = self.item('notchVisualEditor')
+            self.wait_for(lambda: not editor.property('busy'), 'Load the notch preferences')
         return item
 
     def test_navigation_settings_persist_when_leaving_and_reopening_notch(self):
@@ -655,11 +659,14 @@ Window {
         self.click('panelItemsPage')
         self.wait_for(lambda: self.window.control('panelItem-12') is not None, 'Sound item appeared')
         self.click('panelItem-12')
-        self.click('itemSetting-showPercent')
+        # Select a different widget before the Sound save is acknowledged.
+        editor = self.item('monetPanelEditor')
+        self.item('itemSetting-showPercent').forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Space)
+        editor.selectWidget(11)
         saved = Path(self.temp.name)/'items.json'
-        self.wait_for(lambda: saved.exists(), 'Saved Sound options')
+        self.wait_for(lambda: saved.exists() and not editor.property('historyBusy'), 'Saved Sound options')
         self.assertTrue(next(row for row in json.loads(saved.read_text()) if row['id']==12)['settings']['showPercent'])
-        self.item('monetPanelEditor').selectWidget(11)
         self.wait_for(lambda: self.window.control('quickTile-network') is not None, 'Live taskbar click selected Quick Settings')
         self.click('quickTile-network')
         self.wait_for(lambda: 'network' not in json.loads(saved.read_text())[0]['settings']['tiles'], 'Saved tile visibility')

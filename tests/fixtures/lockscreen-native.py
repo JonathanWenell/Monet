@@ -241,7 +241,9 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                         time.sleep(.04)
                     else: raise AssertionError(('Pointer movement interrupted password typing', text))
                 send_input(env, 'Escape')
-                deadline = time.monotonic() + 3
+                # The passwordless test greeter can dismiss the prompt while
+                # the injected failure's three-second retry timer still runs.
+                deadline = time.monotonic() + (5 if retry else 3)
                 while time.monotonic() < deadline:
                     text = (folder / 'greeter.log').read_text()
                     states = [json.loads(line.split('MONET_LOCK_STATE ', 1)[1]) for line in text.splitlines() if 'MONET_LOCK_STATE ' in line]

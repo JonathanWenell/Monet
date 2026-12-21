@@ -101,6 +101,21 @@ class PlayerSources(unittest.TestCase):
 
 
 class Mailbox(unittest.TestCase):
+    def test_power_changes_wake_the_existing_request_and_keep_queue_replies(self):
+        box = mailbox.Mailbox()
+        box.set_power(True)
+        self.assertEqual(box.poll(.01, power=None), {'onBattery': True})
+        self.assertEqual(box.poll(.01), {})  # A previous renderer can still wait for media alone.
+        result = {}
+        worker = threading.Thread(target=lambda: result.update(box.poll(2, power=True)))
+        worker.start()
+        box.set_power(False)
+        worker.join(.5)
+        self.assertEqual(result, {'onBattery': False})
+        box.commands.append({'id': 'test'})
+        self.assertEqual(box.poll(.01, power=False), {'id': 'test', 'onBattery': False})
+        box.close()
+
     def test_roundtrip_correlates_overlapping_requests_and_drops_late_replies(self):
         box = mailbox.Mailbox(); result = {}
         request = {'uri': 'spotify:track:test', 'detail': 'lyrics'}

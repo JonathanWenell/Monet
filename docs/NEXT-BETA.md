@@ -13,8 +13,116 @@ Settings can start the Microsoft download or accept a Windows 11 ISO. Earlier
 extent again before writing and keeps the existing partition ownership checks
 for retries. No upgrade resizes an installed system.
 
+New reservations allow 10 GiB for setup files in addition to the selected
+100–128 GiB for Windows. The December Windows 11 Pro image and boot files
+alone exceeded 8 GiB. Home also exceeded that limit with the ThinkPad
+driver bundle. The preparer checks the selected edition and applicable
+drivers before partitioning. An older 8 GiB reservation keeps its size.
+
+On an offline first sign-in, setup leaves **Install Steam** on the desktop
+when there is no cached installer or newly imported Wi-Fi profile. Cached
+installers still require a valid Valve signature. A new Wi-Fi profile gets
+the usual time to connect.
+
+The downloader uses the Windows 11 consumer catalog packaged with Monet.
+It checks the size and SHA-256 before opening the image. Settings asks
+for 17 GiB free to cover the compressed download and temporary files.
+The [download and sign-in tests](TESTING.md#windows-choices-in-099-4)
+verified complete US English and Swedish downloads, including a resumed
+transfer. An offline VM installed Windows 11 Pro build 26300.10251 from
+the English download without a Microsoft account. The separate ISO tests
+covered Home and Pro.
+
+Fresh Windows installations now offer **Save password** on first sign-in.
+Windows handles the change locally before Bridge finishes setup. **Set
+later** requires confirmation because a blank password can open the desktop
+on the next boot. The Windows password is never transferred through Monet
+or stored in the answer file. The Pro VM required and accepted the new
+password on the next boot. A fresh connected Pro installation on the same
+build also reached the local desktop without a Microsoft account, installed
+Steam and returned to Monet. These checks do not cover activation.
+
+Play on Windows shows preparation progress and keeps the restart action
+below the instructions on narrow windows. On the first desktop, the
+password dialog can recover keyboard focus if the taskbar takes it during
+startup. Switching away deliberately preserves the selected field. A
+progress window covers Bridge, Steam and the Game Profile without asking
+for terminal input.
+
 ## Desktop checks
 
+- **Disk Usage** opens from the launcher, Files and Settings. It measures
+  allocated space on demand and shows estimates during the scan. The home
+  scan produced its first results in 0.35 seconds on the development laptop.
+  The full scan of nearly eight million entries took several minutes.
+  Disposable folders covered filtering, navigation, cancellation, Trash,
+  changed files, protected folders, hard links and cleanup suggestions.
+- Spotify's playlist banners grow with the available space and keep the
+  full image visible. Album and EP banners retain their previous sizes.
+  Release tabs preload artist art. Grids fit cards
+  beside the photo, and lists start immediately. The isolated renderer passed
+  65 collection, 85 layout, 27 release and 16 play-order checks. Plays switches
+  from descending to ascending, and # or Title restores the original order.
+  A delayed fetch cannot replace a reset list. C418's profile image retained
+  all four characters in both Mist and Smoke. A wide artist photo kept the
+  same framing on Overview and About and faded behind the first songs without
+  moving the track list. Artist Overview also matches
+  cropped banners to fuller versions of the same photo. The local renderer
+  recovered the full cap and shoulders from 50 Cent's gallery. Late gallery
+  results leave an already visible banner alone.
+- In an isolated renderer using the installed Spotify styles, the playlist
+  header held at 336 CSS pixels high in a 1920-pixel window and 229 in a
+  1140-pixel window. Visiting two playlists and returning to the first used
+  two playlist reads and two banner decodes. Late images, playlist edits,
+  large playlists and cache eviction are covered with simulated data.
+- The right sidebar slide and **Settings → Monet → Full efficiency** were
+  checked in an isolated renderer with the prepared client theme. Coverage
+  includes quick reopening, focus, reduced motion, narrow settings, late
+  artwork, returning to normal mode and opening lyrics. Local preference
+  tests cover restarting the renderer and unavailable storage.
+- On the 3840 × 2400 laptop, Spotify was maximized on Home and running
+  on battery. With renderer focus held and a playing indicator visible,
+  Spotify used 9.41% of Intel render time with Full efficiency off and
+  0.31% with it on using the static indicator. Whole-laptop draw averaged
+  26.0 W and 20.7 W respectively. These were two 29-second samples on the
+  same song after 18 seconds to settle. A run that lost focus was excluded.
+  Scrolling Home while paused used 22.7% and 20.2% of Intel render time
+  over 40 seconds per mode, with both averaging 25.5 W. The power readings
+  include the active NVIDIA GPU and other apps. They do not predict runtime.
+- The battery follow-up on the same laptop used UPower and the installed
+  Task Manager preview. With Applications open, the NVIDIA device suspended
+  after startup. A detailed NVIDIA sensor subscription started its reader
+  and releasing it stopped the reader. A previous subscription was cleared
+  by restarting the user statistics service once. Paused and minimized, the
+  laptop averaged 23.8 W before the changes and 19.6 W after, over 45 seconds
+  each. The reading just after Task Manager startup included an active GPU
+  and averaged 22.2 W.
+- On the same song, with the audio stream muted at the OS, battery automation
+  off and on used 10.52% and 0.30% of Intel render time. Total draw was
+  20.4 W and 18.0 W over 31 seconds each after 18 seconds to settle. Playing
+  minimized for 40 seconds with automation off used 0.00% Intel render time
+  and averaged 19.7 W. NVIDIA stayed suspended in all three playback samples.
+  The live client recognized battery power. Twenty simulated cable changes
+  on an isolated UPower bus and five worker shutdowns passed. A physical
+  plug and unplug during playback remains untested.
+- The artist overview, artwork colors, transport and side panel passed 17
+  isolated checks, including rapid track changes and sidebar resizing. With
+  the installed client's styles, the two lists shared a row at 1480 pixels
+  and stacked at 850 pixels. The lyrics renderer passed 101 checks, including
+  popup focus, idle controls and preserving the reading position.
+- Spotify's personal track picker, lyrics placement and album marker passed
+  21 isolated interaction checks. Settings passed 15 checks for contrast,
+  responsive layout and preset changes. The EQ menu was also inspected open
+  with the installed client stylesheet in both themes. The signed-in Flatpak
+  showed 14 settings groups without overflow, a bounded square playlist cover
+  and writable destinations in the personal track picker. The test cancelled
+  without adding any tracks. Allow time for startup on the development laptop.
+  The client spent about 75 seconds starting the session before loading the
+  main page. On a copy of 13 signed-in album rows, simulated playlist playback
+  marked exactly the matching row. The album's own Play control remained
+  available and switching to the album context cleared the extra marker.
+  The album photo loaded after decoding. The isolated renderer uses simulated
+  playback and playlist saves.
 - The notch gear opens four switches backed by the same preferences as the
   full editor. Right-click settings and **More settings** open the editor.
   The Wayland resize fixture covers 20 steps including rapid reversals, Back
@@ -483,6 +591,23 @@ the 0.9.9-4 candidate. The existing MIME preferences survived, the editor
 entry points resolved and 767 QML and JavaScript files compiled. This
 exercise covers the application packages only.
 
+On 21 December, both archives matched their source packages, including
+2,266 Linux files and 22 Windows files. The USB utility passed its checksum
+check. The upgrade also verified Disk Usage, the Task Manager history
+defaults, Spotify's Full efficiency setting and the local account dialog.
+All 29 language catalogs include the numbered graphics device label.
+
+Notch Settings keeps the minimize, maximize and close buttons clickable
+when the header moves around a screen cutout. The resize handles follow
+the new button positions even if the window size stays the same.
+
+The Games library registered WineMine in a disposable Wine prefix on the
+development laptop. Two launches on external power requested NVIDIA
+offload. Both accepted input and closed normally. Monet detected both
+game processes for Game boost and memory protection. The private display
+test checks the launch settings and game detection. It does not measure
+3D performance.
+
 ## Before publishing a beta
 
 - Verify the signed draft, boot the installer and test a full OS upgrade
@@ -491,8 +616,7 @@ exercise covers the application packages only.
   wake on the laptop.
 - Launch CS2 twice through signed-in Flatpak Steam. Compare frame times
   with and without concurrent compilation and with Windows at matching
-  settings. Test a local Wine or Proton game and change power sources
-  with Steam already running.
+  settings. Change power sources with Steam already running.
 - Repeat the Files checks with a real removable drive and the upgraded
   account's own toolbar and language settings.
 

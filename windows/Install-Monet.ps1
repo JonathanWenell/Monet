@@ -50,6 +50,7 @@ if (-not $isAdmin) {
     if ($InstallSteam) { $argList += '-InstallSteam' }
     if ($FromMonet) { $argList += '-FromMonet' }
     if ($Quiet) { $argList += '-Quiet' }
+    if ($FromMonet) { $argList = @('-STA', '-WindowStyle', 'Hidden') + $argList }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $argList
     exit
 }
@@ -57,6 +58,7 @@ if (-not $isAdmin) {
 function Say($text) { Write-Host $text }
 function Done {
     if ($Quiet) { return }
+    if ($FromMonet) { return }
     Write-Host ''
     Read-Host 'Press Enter to close'
 }
@@ -67,6 +69,7 @@ trap {
     # Monet's own setup tries again at the next sign-in, as the Startup fallback
     # does, while its setup files are still here. A successful run removes it.
     if ($FromMonet -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Install-Monet.ps1'))) {
+        $notice = 'Windows setup did not finish. Open Monet Settings and choose Play on Windows to check setup.'
         try {
             $options = ''
             if ($GameProfile) { $options += ' -GameProfile' }
@@ -79,8 +82,13 @@ trap {
                 "start `"`" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"%ProgramData%\Monet\Setup\Install-Monet.ps1`" -FromMonet$options"
             )
             Write-Host 'Monet tries again the next time you sign in.'
+            $notice = 'Windows setup did not finish. Sign out of Windows and sign in again to retry.'
         } catch {
             Write-Host "Monet couldn't arrange another try: $_"
+        }
+        if (-not $Quiet) {
+            Add-Type -AssemblyName PresentationFramework
+            [void][Windows.MessageBox]::Show($notice, 'Monet Setup', 'OK', 'Warning')
         }
     }
     Done
@@ -90,6 +98,7 @@ trap {
 # Windows can run the answer-file command and the Startup fallback together.
 $mutex = New-Object Threading.Mutex($false, 'Global\MonetBridgeInstall')
 $locked = $false
+$setupWindow = $null
 try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) {
@@ -100,7 +109,7 @@ try {
 
     Say ''
     if ($FromMonet) {
-        Say 'Finishing Monet setup. This takes a few seconds...'
+        Say 'Finishing Monet setup...'
     } else {
         Say 'Installing Monet Bridge...'
     }
@@ -110,6 +119,16 @@ try {
     }
 
     $source = $PSScriptRoot
+    $accountRequest = Join-Path $source 'local-account.json'
+    if ($FromMonet -and -not $Quiet -and (Test-Path -LiteralPath $accountRequest -PathType Leaf)) {
+        . (Join-Path $source 'LocalAccount.ps1')
+        Show-MonetAccountSetup $accountRequest
+        $progressScript = Join-Path $source 'Setup-Progress.ps1'
+        if (Test-Path -LiteralPath $progressScript -PathType Leaf) {
+            . $progressScript
+            $setupWindow = Start-MonetSetupProgress
+        }
+    }
     $installDir = Join-Path $env:ProgramFiles 'Monet'
     $dataDir = Join-Path $env:ProgramData 'Monet'
     $exe = Join-Path $installDir 'monet-bridge.exe'
@@ -225,10 +244,15 @@ try {
     # 6. Steam, for a Windows that Monet installed.
     $steamExe = Join-Path ${env:ProgramFiles(x86)} 'Steam\steam.exe'
     if ($InstallSteam -and -not (Test-Path $steamExe)) {
-        Say '  Installing Steam'
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'Install-Launcher.ps1') `
-            -Launcher steam -Installer (Join-Path $source 'SteamSetup.exe')
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $steamExe)) {
+        $steamSetup = Join-Path $source 'SteamSetup.exe'
+        $trySteam = -not $FromMonet -or (Test-MonetSteamSource $steamSetup $wifiResult.Imported)
+        if ($trySteam) {
+            if ($setupWindow) { $setupWindow.State.Message = 'Installing Steam' }
+            Say '  Installing Steam'
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'Install-Launcher.ps1') `
+                -Launcher steam -Installer $steamSetup
+        }
+        if (-not $trySteam -or $LASTEXITCODE -ne 0 -or -not (Test-Path $steamExe)) {
             Say '  Steam still needs installing. Connect to the internet, then open Install Steam on the desktop.'
             $retry = '@echo off' + "`r`n" + 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ProgramFiles%\Monet\Install-Launcher.ps1" -Launcher steam' + "`r`npause`r`n"
             Set-Content -LiteralPath (Join-Path $desktop 'Install Steam.cmd') -Value $retry -Encoding ASCII
@@ -252,6 +276,7 @@ try {
     Set-ItemProperty -Path $uninstallKey -Name NoRepair -Value 1 -Type DWord
 
     if ($GameProfile) {
+        if ($setupWindow) { $setupWindow.State.Message = 'Getting Windows ready for games' }
         Say '  Applying the Game Profile'
         $profileArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                          (Join-Path $installDir 'GameProfile.ps1'), '-NoPause')
@@ -275,6 +300,7 @@ try {
         # A Windows that Monet installed wears Monet's painting, so a trip there looks like
         # home. A Windows kept from before keeps its own: its setup carries no wallpaper.jpg.
         # Only a look: if Windows won't have it, setup carries on.
+        if ($setupWindow) { $setupWindow.State.Message = 'Finishing your desktop' }
         $painting = Join-Path $source 'wallpaper.jpg'
         if (Test-Path $painting) {
             try {
@@ -320,6 +346,7 @@ try {
         exit 0
     }
 } finally {
+    if ($setupWindow) { Stop-MonetSetupProgress $setupWindow }
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
 }

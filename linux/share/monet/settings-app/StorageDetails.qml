@@ -51,7 +51,7 @@ ColumnLayout {
             width: scroll.availableWidth
             spacing: 14
             QQC2.Label { text: i18n("See exactly where the space goes"); font.bold: true; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-            QQC2.Label { Layout.fillWidth: true; text: i18n("Explore folders and individual files in an interactive disk map. Large folders are easy to spot, and you can open them in Files to manage their contents."); wrapMode: Text.WordWrap }
+            QQC2.Label { Layout.fillWidth: true; text: i18n("See your biggest folders and files, review cleanup ideas and move selected items to Trash."); wrapMode: Text.WordWrap }
             Flow {
                 Layout.fillWidth: true
                 spacing: 8
@@ -102,5 +102,5 @@ ColumnLayout {
             QQC2.Button { text: i18n("Review Downloads"); enabled: !!view.info.downloads; onClicked: Qt.openUrlExternally(view.info.downloads) }
         }
     }
-    function openedMap(out) { if (host.json(out, {}).ok !== true) message = i18n("The disk usage map couldn't open. Try again.") }
+    function openedMap(out) { if (host.json(out, {}).ok !== true) message = i18n("Disk Usage couldn't open. Try again.") }
 }

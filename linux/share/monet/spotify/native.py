@@ -187,7 +187,12 @@ class Bridge:
                         if self.path == '/media/read':
                             self.reply(200, media.read(payload))
                         elif self.path == '/media/commands':
-                            self.reply(200, media.poll())
+                            # Older renderers don't acknowledge power events.
+                            # Leave their blocking poll unchanged.
+                            power = payload.get('onBattery', ...)
+                            if power is not ... and power is not None and not isinstance(power, bool):
+                                raise ValueError('Invalid power state')
+                            self.reply(200, media.poll(power=power))
                         elif self.path == '/media/reply':
                             media.reply(payload); self.reply(204)
                         else:
@@ -251,6 +256,7 @@ class Bridge:
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
+        threading.Thread(target=self.media.watch_power, daemon=True).start()
         self.thread.start()
 
     def close(self):

@@ -106,6 +106,31 @@ class Handoff(unittest.TestCase):
             with self.assertRaisesRegex(self.p.Stop, "does not include"):
                 self.p.require_setup_payload()
 
+    def test_password_request_carries_only_the_new_local_account_identity(self):
+        windows = self.p.SHARE / "windows"
+        windows.mkdir()
+        for name in ("Install-Monet.ps1", "monet-bridge.exe"):
+            (windows / name).write_bytes(b"fixture")
+        with self.assertRaises(self.p.Stop):
+            self.p.require_setup_payload()
+        (windows / "LocalAccount.ps1").write_bytes(b"fixture")
+        self.p.require_setup_payload()
+        shutil.copyfile(ROOT / "linux/share/monet/winpe/unattend.xml", self.p.SHARE / "winpe/unattend.xml")
+        media = self.root / "media"
+        (media / "sources").mkdir(parents=True)
+        with patch.object(self.p, "run"), patch.object(self.p, "log"), patch.object(self.p, "progress"), \
+                patch.object(self.p, "offline_drivers", return_value=None), \
+                patch.object(self.p, "wifi_profiles", return_value=[]), \
+                patch.object(self.p, "first_user", return_value=("monet-games", "Example Person")), \
+                patch.object(self.p, "write_setup_handoff") as seal:
+            self.p.stage((media, self.root / "win.wim", "Windows 11 Pro"), "/fixture", "en-US",
+                         "en-US", "en-US", "UTC", self.identities)
+        staged = self.p.MOUNT / "setup"
+        seal.assert_called_once_with(staged, self.identities)
+        account = json.loads((staged / "monet/bridge/local-account.json").read_text())
+        self.assertEqual(account, {"user": "monet-games", "computer": "MONET-PLAY"})
+        self.assertEqual((staged / "monet/unattend.xml").read_text().count("<Value></Value>"), 2)
+
     @unittest.skipUnless(shutil.which("mkfs.ntfs") and shutil.which("ntfscp"), "native NTFS image tools")
     def test_checkpoint_is_read_from_a_real_ntfs_image_without_mounting_or_reformatting(self):
         self.saved_fixture()

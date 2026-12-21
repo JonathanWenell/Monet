@@ -175,7 +175,7 @@ and all playback actions remain available. Colored Browse tiles retain a light
 text palette even in Mist.
 
 The reference's structure is adapted to Monet rather than replacing Spotify's
-data model: saved items, sorting, searching, lyrics, queues and playback still use
+data model: saved items, searching, lyrics, queues and playback still use
 native controls. Monet adds two navigation proxies and styles existing nodes; it
 does not reparent React-owned content, rebuild virtualized library lists, or invent
 unavailable features from the video. A coalesced observer handles native remounts
@@ -184,11 +184,38 @@ Player layout opts in only when its expected control structure is present. Real
 album artwork, Spotify's recommendation ordering and its existing queue contents
 remain intact.
 
+Artist pages reuse the photo sample already decoded for framing. Collections
+and Now Playing sample cover colors independently, so browsing albums leaves
+the player tint tied to the current track. A cache holds up to 32 cover colors.
+Neutral or unreadable images use the theme accent. The transport cover grows
+from 56 to 66 CSS pixels at 1200 by 640 or larger. The side panel gives cover
+art eight more pixels on each side inside its padding. The native video and
+Canvas layouts keep their original dimensions. Short fades on new artwork and
+headings respect reduced motion and Monet's reduced performance mode.
+
 Artist pages have a compact cover and Overview, Albums, Singles & EPs, All
 releases, About and More sections. Release tabs use the authenticated client's
 existing history router and full discography filters. Switching sections
 replaces the current artist entry, so Back returns to the preceding page.
-Sorting, playback, saving and loading stay native. Clicking a release header, artwork or title expands
+The active tab has an underline. At 1300 CSS pixels of available artist pane
+width, the personal track list and Popular share a row. Without personal tracks
+the native list keeps the full width. Four-column track lists keep play counts
+close to durations, while narrow personal rows put the count under the title.
+Artist Overview uses the same landscape framing as About. The photo can fade
+behind the first tracks, up to 700 CSS pixels below the title area. Its scale
+stays fixed as tracks load, and the fade stops at the end of short pages.
+When a wide banner is a strip of a photo in the same artist's
+gallery, Monet can show more of the original above the fade. It compares
+small color samples from already decoded images once per banner. If a
+match is uncertain or the gallery takes more than 600 ms after the banner
+decodes, the original stays in place. Unmatched images keep their full
+width after removing confirmed black bars.
+Release pages warm the artist gallery before the first track list mounts.
+Album grids fit as many cards as possible beside the visible artist photo.
+The first row follows the rendered image bounds and grid columns as the
+pane resizes. Later rows use the full width. List views and list search
+results keep their compact spacing regardless of the artist photo.
+Clicking a release header, artwork or title expands
 its track list; play/save/menu buttons retain their separate actions. “Open album”
 opens the album page, which uses a responsive grid: native tracks and actions on
 the left, artwork and credited artists in a static, normal-flow column on the
@@ -202,12 +229,55 @@ across the complete, paginated playlist, including collaborative tracks. Albums
 and playlists show discovery chips above the credits linking to real Spotify
 curated mixes (or artist radio) from the credited artists' native overview data;
 they exclude the current playlist and do not assert guessed album genres. Artist metadata and portraits are cached
-in memory and loaded two at a time. A playlist header starts with its cover.
-Wide layouts reuse the leading artist's metadata for a single background
-photo after it decodes. Main panes at 780 px or narrower keep Spotify's
-compact controls and hide the extra sidebar. Artists come
+in memory and loaded two at a time. Wide playlist, album and EP headers
+keep a gradient until the leading artist's photo decodes. The cover stays in
+the sidebar and only appears in the header if the artist photo is unavailable.
+Monet chooses the header layout when the page mounts and keeps its columns
+while Spotify replaces the playlist. Only later changes in pane width need
+the resize observer. Wide headers skip the native height transition.
+
+The renderer retains up to 12 detached artwork images in memory, subject to
+an overall limit of 8,388,608 pixels (about 32 MiB at four bytes per pixel).
+Recent hits skip the entrance fade. Up to 12 playlist rankings expire after
+one minute. A changed track count, cover or revision invalidates a saved
+ranking. Hovering or focusing a link for 320 ms can prepare one likely photo.
+For playlists, the preview reads at most one batch of 200 tracks and never
+uses incomplete rankings. Preloading pauses during interaction and skips
+hidden windows, constrained connections, Data Saver and reduced performance mode.
+
+Playlist banners grow with the pane between the sidebars, with a height
+limit based on the window height. They favor detailed landscape photos
+and use up to 56% of the banner width. Resizing keeps the same picture
+and leaves its top and bottom in view.
+Main panes at 780 px or narrower keep Spotify's original cover and compact
+controls and hide the extra sidebar. Artists come
 from album and track metadata; available portraits use the native artist query,
 with initials as the fallback.
+
+On track lists with a Plays heading, clicking Plays orders visible counts
+from highest to lowest, then lowest to highest. Ties keep their original
+order and missing counts stay last. Number and Title restore the original
+order. Short lists keep native rows and actions. For virtualized albums,
+Monet waits for the full track data before showing a simplified sorted list
+with playback by original album index. Resetting cancels pending work.
+Incomplete data leaves the original track list in place.
+
+Album pages match the current track by Spotify URI even when it started
+in a different context. A slim accent on the row leaves the native album
+Play button available. Player position updates do not rescan the rows.
+Fullscreen layouts cap the cover column at 336 CSS pixels. Artist photos
+fit within 800 by 336 pixels on playlists and 540 by 280 pixels on albums
+and EPs, keeping each image's aspect ratio.
+
+The Add action on personal tracks uses Spotify's curation service to list
+writable playlists and Liked Songs. Search results retain pending choices,
+existing memberships stay checked and only explicit additions are submitted.
+Both this dialog and Spotify's own playlist picker temporarily hide floating
+lyrics while keeping the open view and its scroll position.
+
+Settings retains native headings, filtering and controls. Dropdowns use
+opaque text and background colors in Mist and Smoke. Clients supporting
+customizable selects also style the open picker and its focused option.
 
 “Most listened to by you” precedes Popular. It uses Spotify's authenticated
 `userTopContent` query with `PLAY_COUNT` / `LONG_TERM`, preserving the service's
@@ -236,6 +306,38 @@ white dots a contrasting background that lets clicks pass through.
 The adapter guards the known page structure and leaves unrecognized artist routes
 alone; it does not move React-owned nodes. Asynchronous shelves and route reuse
 are handled so section controls neither disappear nor drift above the cover.
+
+The right sidebar slides on changes to Spotify's mounted panel. When the
+panel becomes inert, the main column expands immediately. The panel slides
+over it at its last measured width and ignores pointer input. Reopening
+reverses the same animation. Startup, panel restoration, reduced motion
+and reduced rendering modes skip the slide.
+
+**Settings → Monet → Full efficiency** stores a local preference in the
+Spotify client. It starts off. Enabling it suspends interactive frame
+sampling, idle shelf preparation, hover preloading, decorative image
+decoding and artwork color sampling. Monet releases its recent artwork
+cache and uses the native album and playlist controls without scanning
+tracks for featured artists. Home still loads at the visible edge or with
+**Show more**. Native thumbnails, video playback and audio quality settings
+stay under Spotify's control. Switching it off restores adaptive rendering.
+The green and white playing indicators are animated GIFs. Disabling CSS
+animations alone leaves their frames running. Full efficiency displays
+Spotify's local static SVG variants using CSS content replacement, preserving
+the image node and its native playback and accessibility behavior.
+
+**Full efficiency on battery** is a separate opt-in. The native bridge
+subscribes to UPower's OnBattery property. A change wakes the existing
+notch request, which carries only the power state alongside any requested
+media command. There is no battery timer. The manual switch always wins.
+On external power or with no reliable reading, the user's ordinary
+rendering policy applies.
+
+Minimizing disconnects Monet's gallery and page observers, cancels pending
+visual work and defers lyrics updates. The player, audio controls and
+notch commands remain available. Restoring reconnects the observers and
+refreshes the current track and layout once. Losing focus alone leaves the
+window usable on a second screen.
 
 Home keeps native shelf dimensions even while offscreen. The viewport clips
 short rows without changing the visibility of every descendant. Tall grids
@@ -365,6 +467,9 @@ Matching is cached once per song response rather than repeated on playback ticks
 The breakdown only redraws when its line changes; a provider failure requires an
 explicit retry rather than triggering requests at each lyric boundary.
 The card's explicit Jump to control seeks through the native player.
+The popup initially focuses Close. On a mouse or trackpad, secondary window
+actions and the type size control appear on hover or keyboard focus. Touch
+keeps all tools visible. The toolbar retains its height to keep the lyrics still.
 Dragging the popup's header moves it inside the Spotify window, with the player
 controls kept clear. Its relative position is saved and adapts to window resizing.
 Header arrow keys move it, Shift moves in larger steps, Home or a double-click

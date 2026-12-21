@@ -684,6 +684,8 @@ def save_windows_reservation(var, plan):
     # A resumed installation uses the disk sizes from the original checkpoint.
     if plan["mode"] == "erase" and plan["sizes"].get("windows", 0) > 0:
         write(var / "lib/monet/windows-reserved-mib", str(plan["sizes"]["windows"]) + "\n")
+        # Older checkpoints predate the separate setup size and allowed 8 GiB.
+        write(var / "lib/monet/windows-setup-mib", str(plan["sizes"].get("windows_setup", 8192)) + "\n")
         write(var / "lib/monet/windows-setup", "reserved\n")
 
 

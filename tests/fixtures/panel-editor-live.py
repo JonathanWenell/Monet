@@ -138,16 +138,19 @@ with private_session() as env:
         helper=Path(env['HOME'])/'.local/libexec/monet-desktop-preview/layout-editor/monet-quick'
         result=subprocess.run([str(helper),'panel-items',str(ids[0][0]),'edit',str(ids[0][1])],env=env,capture_output=True,text=True,timeout=20)
         assert result.returncode==0 and json.loads(result.stdout)['ok'], result.stdout+result.stderr
-        for _ in range(30):
+        deadline = time.monotonic() + 10
+        while 'libmonetpanelplugin.so' not in Path('/proc',str(shell.pid),'maps').read_text():
             assert shell.poll() is None, 'Private Plasma stopped while opening embedded tray settings'
+            assert time.monotonic() < deadline, 'Inline module did not load in Plasma'
             time.sleep(.1)
-        assert 'libmonetpanelplugin.so' in Path('/proc',str(shell.pid),'maps').read_text(), 'Inline module did not load in Plasma'
         deadline = time.monotonic()+5
         while True:
             editors = editor_windows('open')
-            assert len(editors) <= 1, 'Widget options opened another managed editor window'
-            if editors: break
-            assert time.monotonic() < deadline, 'Managed editor window did not appear'
+            # Plasma can still be closing its startup windows at plugin load.
+            if len(editors) == 1: break
+            if time.monotonic() >= deadline:
+                assert editors, 'Managed editor window did not appear'
+                raise AssertionError('Widget options opened another managed editor window')
             time.sleep(.1)
         from tests.fixtures.wayland_pointer import Pointer
         pointer = Pointer(Path(env['XDG_RUNTIME_DIR'])/'monet-inline-test')
@@ -169,12 +172,22 @@ with private_session() as env:
         start=sound['x']+sound['width']/2; finish=clock['x']+clock['width']-4
         for step in range(1,13):
             pointer.point(start+(finish-start)*step/12,clock['y']+clock['height']/2);time.sleep(.04)
-        time.sleep(.2)
-        log.flush()
-        previews=[line.split('MONET_DRAG_PREVIEW ',1)[1] for line in (output/'session.log').read_text().splitlines() if 'MONET_DRAG_PREVIEW ' in line]
-        preview=json.loads(previews[-1])
-        held=next(row for row in preview if row['id']==sound['id'])
-        neighbor=next(row for row in preview if row['id']==clock['id'])
+        # A busy compositor may deliver the first preview more than one
+        # frame after the last pointer event. Observe it before releasing.
+        deadline = time.monotonic() + 5
+        while True:
+            log.flush()
+            previews=[line.split('MONET_DRAG_PREVIEW ',1)[1] for line in (output/'session.log').read_text().splitlines() if 'MONET_DRAG_PREVIEW ' in line]
+            if previews:
+                preview=json.loads(previews[-1])
+                held=next(row for row in preview if row['id']==sound['id'])
+                neighbor=next(row for row in preview if row['id']==clock['id'])
+                if abs(held['x']-held['originalX'])>5 and neighbor['x']<neighbor['originalX']-5:
+                    break
+            if time.monotonic() >= deadline:
+                assert previews, 'No drag preview appeared while holding the widget'
+                break
+            time.sleep(.05)
         assert held['visible'] and abs(held['x']-held['originalX'])>5, 'Held widget did not follow the pointer'
         assert neighbor['visible'] and neighbor['x']<neighbor['originalX']-5, 'Neighbor did not move aside before release'
         assert order()==original, 'Dragging saved a partial layout before release'

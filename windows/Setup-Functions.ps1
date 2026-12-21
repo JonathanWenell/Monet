@@ -148,6 +148,16 @@ function Initialize-MonetHardware([string]$Root) {
     $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $env:ProgramData 'Monet\hardware-setup.json') -Encoding UTF8
 }
 
+function Test-MonetSteamSource(
+    [string]$Installer,
+    [int]$ImportedProfiles,
+    [bool]$NetworkAvailable = [System.Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable()
+) {
+    # A freshly imported Wi-Fi profile can still be connecting. Give it the
+    # launcher's normal retry window. Cached installers still need its signature check.
+    return $NetworkAvailable -or $ImportedProfiles -gt 0 -or (Test-Path -LiteralPath $Installer -PathType Leaf)
+}
+
 function Import-MonetWifi([string]$Source, [string]$Pending) {
     # Pending is inside the administrators-only Monet data directory. Setup can
     # then remove its temporary files without losing profiles when drivers are absent.

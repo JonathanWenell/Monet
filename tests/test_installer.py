@@ -210,7 +210,7 @@ class DiskPlan(unittest.TestCase):
         self.assertEqual(total - size, 4 * 1024)
         later = self.plan("inst.stage2=hd:LABEL=Fedora-E-dvd-x86_64-44 monet.reserve")
         size = int(re.search(r"--size=(\d+)", later).group(1))
-        self.assertEqual(total - size, (128 + 8 + 4) * 1024)
+        self.assertEqual(total - size, (128 + 10 + 4) * 1024)
         self.assertGreater(size, 64 * 1024)
 
     def test_reservation_never_silently_falls_back_to_an_erase(self):

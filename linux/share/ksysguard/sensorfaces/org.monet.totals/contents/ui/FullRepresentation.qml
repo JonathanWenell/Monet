@@ -34,7 +34,11 @@ Faces.SensorFace {
                     id: words
                     anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 12 }
                     spacing: 4
-                    QQC2.Label { text: modelData; font.weight: Font.DemiBold }
+                    QQC2.Label {
+                        text: index === 2 && totals.summaryGpu.startsWith("gpu/gpu")
+                            ? i18nd("monet", "Graphics %1", Number(totals.summaryGpu.slice(7)) + 1) : modelData
+                        font.weight: Font.DemiBold
+                    }
                     QQC2.Label {
                         Layout.fillWidth: true
                         text: totals.values[index]

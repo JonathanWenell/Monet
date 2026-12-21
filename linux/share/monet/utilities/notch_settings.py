@@ -374,6 +374,9 @@ class NotchSettingsWindow(QMainWindow):
             (Qt.TopEdge,Qt.SizeVerCursor),(Qt.BottomEdge,Qt.SizeVerCursor),
             (Qt.TopEdge|Qt.LeftEdge,Qt.SizeFDiagCursor),(Qt.TopEdge|Qt.RightEdge,Qt.SizeBDiagCursor),
             (Qt.BottomEdge|Qt.LeftEdge,Qt.SizeBDiagCursor),(Qt.BottomEdge|Qt.RightEdge,Qt.SizeFDiagCursor))]
+        self.titlebar.installEventFilter(self)
+        for button in self.titlebar.findChildren(FrameButton):
+            button.installEventFilter(self)
         apply_style(self)
     def toggle_maximized(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
@@ -386,21 +389,25 @@ class NotchSettingsWindow(QMainWindow):
                 (0,h-corner,corner,corner),(w-corner,h-corner,corner,corner))
         for edge,rect in zip(getattr(self,'resize_edges',[]),bounds):
             edge.setGeometry(*rect)
-            # Keep the whole painted window-button target clickable, even
-            # where the more forgiving top/corner grips overlap its bounds.
-            region=QRegion(edge.rect())
-            for button in self.titlebar.findChildren(FrameButton):
-                position=button.mapTo(self,button.rect().topLeft())-edge.pos()
-                region=region.subtracted(QRegion(button.rect().translated(position)))
-            edge.setMask(region)
             edge.setVisible(not self.isMaximized() and not self.isFullScreen());edge.raise_()
+        if hasattr(self, 'resize_edges'):
+            self.mask_header_buttons()
+
+    def mask_header_buttons(self):
+        # A late layout or notch inset can move the buttons without resizing
+        # the window. Keep the grips in sync with their actual hit targets.
+        buttons = QRegion()
+        for button in self.titlebar.findChildren(FrameButton):
+            origin = button.mapTo(self, button.rect().topLeft())
+            buttons |= QRegion(button.rect().translated(origin))
+        for edge in self.resize_edges:
+            mask = QRegion(edge.geometry()).subtracted(buttons)
+            edge.setMask(mask.translated(-edge.x(), -edge.y()))
 
     def resizeEvent(self,event):
         super().resizeEvent(event);self.place_resize_edges()
-        # Layouts finish moving the header buttons after the resize event.
-        if hasattr(self,'resize_edges'):QTimer.singleShot(0,self.place_resize_edges)
         if hasattr(self,'surface'):self.surface.update_outline()
-        if hasattr(self,'header_layout'):QTimer.singleShot(0,self.place_header_controls)
+        if hasattr(self,'header_layout'):QTimer.singleShot(0,self,self.place_header_controls)
         if hasattr(self,'sidebar'):
             self.sidebar.setFixedWidth(242 if self.width()>=860 else 208)
             self.sidebar_title.setFont(heading_font(30 if self.width()>=860 else 25))
@@ -413,8 +420,13 @@ class NotchSettingsWindow(QMainWindow):
                 and self.stack.currentWidget() is self.layout_view)
 
     def eventFilter(self,watched,event):
+        if event.type() in (QEvent.Move, QEvent.Resize) and (
+                watched is self.titlebar or isinstance(watched, FrameButton)):
+            self.mask_header_buttons()
         if watched is self.windowHandle() and event.type() == QEvent.Expose:
-            QTimer.singleShot(0,self.update_preview_activity)
+            # An expose event can arrive while a closing window is awaiting
+            # deletion. Drop the callback with its native window.
+            QTimer.singleShot(0,self,self.update_preview_activity)
         return super().eventFilter(watched,event)
 
     def showEvent(self,event):

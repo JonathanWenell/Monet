@@ -9,6 +9,16 @@ function section(start, end, env) {
     return env;
 }
 
+test('play order keeps missing counts last and ties in release order in both directions', () => {
+    const {playNumber, comparePlays} = section('const playOrders =', 'function orderPlays(', {});
+    const entries = ['1,024', '—', '20\u202f020', '0', '1.024', '< 1,000']
+        .map((value, index) => ({index, count: playNumber(value)}));
+    const order = desc => entries.slice().sort((a,b) => comparePlays(a,b,desc)).map(entry => entry.index);
+    assert.deepEqual(order(true), [2,0,4,3,1,5]);
+    assert.deepEqual(order(false), [3,0,4,2,1,5]);
+    assert.equal(playNumber(-1), null);
+});
+
 test('artist tabs and native release filters share one history entry per artist visit', () => {
     const stack = ['/search/sea'];
     const history = {
@@ -73,6 +83,56 @@ test('playlist covers accept Spotify mixes and mosaics and reject lookalike doma
     assert.equal(playlistPhoto({}), undefined);
 });
 
+test('wide playlists prefer a detailed landscape without changing the album choice', () => {
+    const {playlistPhoto} = section('function collectionImage(', 'async function fillCollectionDetails(', {URL});
+    const photo = (name, width, height) => ({url: 'https://i.scdn.co/image/' + name, width, height});
+    const header = photo('header', 960, 660);
+    const scene = photo('landscape', 1600, 672);
+    const sources = [photo('thumbnail', 500, 240), photo('strip', 2400, 300)];
+    const info = {visuals: {headerImage: {sources: [header]}, gallery: {items: [{sources}]}}};
+    assert.equal(playlistPhoto(info, true), header.url);
+    sources.push(scene, photo('large', 3200, 1344), photo('small', 800, 336));
+    assert.equal(playlistPhoto(info, true), scene.url);
+    assert.equal(playlistPhoto(info, false), header.url);
+    assert.equal(playlistPhoto({visuals: {avatarImage: {sources: [header]}}}, true), header.url);
+    assert.equal(playlistPhoto({}, true), undefined);
+});
+
+test('a playlist commits only the final photo and ignores a reused page before the sidebar unmounts', async () => {
+    const artist = 'https://i.scdn.co/image/header', cover = 'spotify:mosaic:AB:cd';
+    const info = {visuals: {headerImage: {sources: [{url: artist, width: 960, height: 540}]}}};
+    const pending = [], painted = [];
+    class Image {
+        decode() { return new Promise((resolve, reject) => pending.push({url: this.src, resolve, reject})); }
+        cloneNode() { return {src:this.src, dataset:{}}; }
+    }
+    const env = vm.createContext({URL, Image});
+    vm.runInContext(theme.slice(theme.indexOf('    const recentArtwork ='), theme.indexOf('    const artistPhotoCrops ='))
+        + theme.slice(theme.indexOf('    function collectionImage('), theme.indexOf('    async function fillCollectionDetails(')), env);
+    const {revealPlaylistPhoto} = env;
+    const backdrop = {isConnected: true, append(photo) { painted.push(photo.src); this.firstChild = photo; }};
+    const page = {dataset: {testUri: 'spotify:playlist:a'}, querySelector: () => backdrop};
+    const aside = {isConnected: true, parentElement: page, dataset: {collectionUri: page.dataset.testUri},
+        querySelector: () => ({src: cover})};
+    const stale = revealPlaylistPhoto(aside, info);
+    assert.deepEqual(painted, []);
+    assert.equal(pending[0].url, artist);
+    page.dataset.testUri = 'spotify:playlist:b';
+    pending.shift().resolve(); await stale;
+    assert.deepEqual(painted, []);
+
+    aside.dataset.collectionUri = page.dataset.testUri;
+    const failed = revealPlaylistPhoto(aside, info);
+    pending.shift().reject(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pending[0].url, cover);
+    pending.shift().reject(); await failed;
+    assert.deepEqual(painted, [], 'a broken cover leaves the gradient intact');
+    const current = revealPlaylistPhoto(aside, info);
+    pending.shift().resolve(); await current;
+    await revealPlaylistPhoto(aside);
+    assert.deepEqual(painted, [artist]);
+});
+
 test('photo ranking counts each credit once across all pages and stops after navigation', async () => {
     const a = {name: 'River', uri: 'spotify:artist:a'}, b = {name: 'Ocean', uri: 'spotify:artist:b'};
     const offsets = [], api = {async getContents(uri, {offset}) {
@@ -80,10 +140,11 @@ test('photo ranking counts each credit once across all pages and stops after nav
         return {totalLength: 3, items: offset ? [{artists: [a]}] : [{artists: [a, b, b]}, {type: 'episode', artists: [b]}]};
     }};
     const {playlistArtists} = section('function countPlaylistArtists(', 'function renderCollectionArtists(', {nativeAPI: () => api});
-    const result = await playlistArtists('playlist', () => true);
+    const result = await playlistArtists('playlist', () => true, 'first');
     assert.deepEqual(Array.from(result, artist => [artist.name, artist.count]), [['River', 2], ['Ocean', 1]]);
     assert.deepEqual(offsets, [0, 2]);
-    assert.equal(await playlistArtists('playlist', () => offsets.length < 3), null);
+    assert.equal(await playlistArtists('playlist', () => true, 'first'), result);
+    assert.equal(await playlistArtists('playlist', () => offsets.length < 3, 'edited'), null);
     assert.deepEqual(offsets, [0, 2, 0]);
 });
 
@@ -121,4 +182,12 @@ test('Home waits for idle budget near the edge, with one immediate shelf at the 
     assert.deepEqual(updates, [initial + 1]);
     cleanup.at(-1)();
     assert.equal(timers.size, 0);
+    window.MonetPerformance.mode = 'efficiency';
+    window.MonetPerformance.interacting = false;
+    window.MonetHome.useLimit(React, 40, 'Music');
+    observers[2]([{isIntersecting: true}]);
+    assert.equal(timers.size, 0, 'efficiency schedules no idle shelf preloading');
+    observers[3]([{isIntersecting: true}]);
+    assert.deepEqual(updates, [initial + 1, initial + 1], 'actual end is still reachable');
+    cleanup.at(-1)();
 });

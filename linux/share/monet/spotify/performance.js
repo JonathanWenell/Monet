@@ -38,17 +38,45 @@
         return;
     }
     const policy = createPolicy({cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory});
+    const preference = 'monet.spotify.efficiency.v1';
+    const batteryPreference = 'monet.spotify.batteryEfficiency.v1';
+    const enabled = key => {
+        try { return localStorage.getItem(key) === '1'; } catch { return false; }
+    };
+    let manual = enabled(preference), automatic = enabled(batteryPreference), onBattery = null;
     const listeners = new Set();
     let activeMode, activeReason;
     let lastInput = -Infinity, frame = 0, previous = 0, duration = 0, frames = 0, slow = 0, stalled = 0;
-    const publish = () => {
-        if (activeMode === policy.mode) return;
-        activeMode = policy.mode;
-        activeReason = policy.reason;
-        document.documentElement.dataset.monetPerformance = activeMode;
+    const publish = (settingsChanged = false) => {
+        const efficiency = manual || (automatic && onBattery === true);
+        const mode = efficiency ? 'efficiency' : policy.mode;
+        if (activeMode === mode && !settingsChanged) return;
+        activeMode = mode;
+        activeReason = manual ? 'preference' : efficiency ? 'battery' : policy.reason;
+        const data = document.documentElement.dataset;
+        if (data.monetPerformance !== mode) data.monetPerformance = mode;
         for (const listener of listeners) listener(activeMode);
     };
     const reset = now => { previous = now; duration = frames = slow = stalled = 0; };
+    const refresh = () => {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        lastInput = -Infinity;
+        reset(performance.now());
+        publish(true);
+    };
+    const setPreference = (key, value, persist) => {
+        if (key === preference) manual = !!value;
+        else automatic = !!value;
+        if (persist) {
+            try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* Session only. */ }
+        }
+        refresh();
+    };
+    window.addEventListener('storage', event => {
+        if (event.key === preference || event.key === batteryPreference)
+            setPreference(event.key, event.newValue === '1', false);
+    });
     const report = now => {
         policy.observe({frames, slow, stalled, duration}, now);
         reset(now);
@@ -70,7 +98,7 @@
         }
     };
     const activity = event => {
-        if (document.hidden || !event.target.closest?.('.main-view-container')) return;
+        if (activeMode === 'efficiency' || document.hidden || !event.target.closest?.('.main-view-container')) return;
         const now = performance.now(), idle = now - lastInput;
         lastInput = now;
         if (!frame && document.hasFocus()) {
@@ -164,6 +192,16 @@
         get reason() { return activeReason; },
         get interacting() { return performance.now() - lastInput < 250; },
         measure,
+        get manualEfficiency() { return manual; },
+        get batteryEfficiency() { return automatic; },
+        setEfficiency(value, persist = true) { setPreference(preference, value, persist); },
+        setBatteryEfficiency(value, persist = true) { setPreference(batteryPreference, value, persist); },
+        setPowerSource(value) {
+            const next = typeof value === 'boolean' ? value : null;
+            if (next === onBattery) return;
+            onBattery = next;
+            if (automatic && !manual) refresh();
+        },
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
     };
     publish();

@@ -79,6 +79,47 @@
     let observedSidebar = null;
     let sidebarObserver = null;
     let focusReopenedSidebar = false;
+    let sidebarMotion, sidebarWidth = 0;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const sidebarSize = new ResizeObserver(entries => {
+        const width = entries[0].borderBoxSize?.[0]?.inlineSize || entries[0].contentRect.width;
+        if (entries[0].target === observedSidebar && width > 100 && !observedSidebar.hasAttribute('data-monet-sidebar-exit'))
+            sidebarWidth = width;
+    });
+    function stopSidebarMotion() {
+        if (!sidebarMotion) return;
+        const {node, animation} = sidebarMotion;
+        sidebarMotion = null;
+        animation.cancel();
+        node.removeAttribute('data-monet-sidebar-exit');
+        node.style.removeProperty('--monet-exit-width');
+    }
+    reducedMotion.addEventListener('change', stopSidebarMotion);
+    function slideSidebar(node, hidden) {
+        if (panelRestoring || document.hidden || reducedMotion.matches || !node.animate
+                || (window.MonetPerformance && window.MonetPerformance.mode !== 'full')) {
+            stopSidebarMotion();
+            return;
+        }
+        // On exit, release the grid column immediately and slide the still
+        // mounted, inert panel above it. Never animate Spotify's saved width.
+        node.toggleAttribute('data-monet-sidebar-exit', hidden);
+        if (hidden) node.style.setProperty('--monet-exit-width', (sidebarWidth || 320) + 'px');
+        if (sidebarMotion) {
+            sidebarMotion.animation.reverse();
+            return;
+        }
+        const offset = node.matches(':dir(rtl)') ? '-32%' : '32%';
+        const frames = [{transform: 'translateX(' + offset + ')', opacity: 0}, {transform: 'translateX(0)', opacity: 1}];
+        const animation = node.animate(hidden ? frames.reverse() : frames, {
+            duration: hidden ? 165 : 205, easing: hidden ? 'cubic-bezier(.4,0,.8,.5)' : 'cubic-bezier(.16,1,.3,1)',
+            fill: 'both'
+        });
+        sidebarMotion = {node, animation};
+        animation.onfinish = animation.oncancel = () => {
+            if (sidebarMotion?.animation === animation) stopSidebarMotion();
+        };
+    }
     function sidebarCloseButton(panel) {
         // The first button can be the track's More menu. Only use Spotify's
         // explicit panel close control, or its named immersive-view component.
@@ -140,10 +181,15 @@
             });
             profile.before(button);
         }
-        if (sidebar !== observedSidebar) {
+        const replaced = sidebar !== observedSidebar;
+        if (replaced) {
+            stopSidebarMotion();
+            sidebarSize.disconnect();
+            sidebarWidth = 0;
             sidebarObserver?.disconnect();
             observedSidebar = sidebar || null;
             if (sidebar) {
+                sidebarSize.observe(sidebar);
                 sidebarObserver = new MutationObserver(syncRightSidebar);
                 sidebarObserver.observe(sidebar, {attributes: true, subtree: true, attributeFilter: ['inert']});
             }
@@ -154,6 +200,7 @@
         for (const old of document.querySelectorAll('[data-monet-right-collapsed="true"]')) {
             if (old !== shell) setData(old, 'monetRightCollapsed', false);
         }
+        if (!replaced && shell?.dataset.monetRightCollapsed === String(!hidden)) slideSidebar(sidebar, hidden);
         setData(shell, 'monetRightCollapsed', hidden);
         if (button) {
             button.hidden = !hidden;
@@ -169,6 +216,57 @@
             panel.focus({preventScroll: true});
         }
         syncPanelPreferences();
+    }
+    function syncEfficiencySetting() {
+        const page = find('settings-page');
+        const policy = window.MonetPerformance;
+        if (!page || !policy?.setEfficiency) return;
+        let input = page.querySelector('#monet-efficiency');
+        if (!input) {
+            const group = element('div', 'monet-efficiency');
+            group.append(element('h2', '', 'Monet'));
+            const addSwitch = (id, name, description, change) => {
+                const row = element('div'), copy = element('div'), toggle = element('input');
+                const label = element('label', '', name), hint = element('p', '', description);
+                hint.id = id + '-hint';
+                toggle.id = label.htmlFor = id;
+                toggle.type = 'checkbox';
+                toggle.setAttribute('role', 'switch');
+                toggle.setAttribute('aria-describedby', hint.id);
+                toggle.addEventListener('change', () => change(toggle.checked));
+                copy.append(label, hint);
+                row.append(copy, toggle);
+                group.append(row);
+                return toggle;
+            };
+            input = addSwitch('monet-efficiency', 'Full efficiency',
+                'Always skip animations, decorative photos and background preloading.', value => policy.setEfficiency(value));
+            const automatic = addSwitch('monet-battery-efficiency', 'Full efficiency on battery',
+                'Switch automatically when unplugged. Plug in to return to your usual setting.',
+                value => policy.setBatteryEfficiency(value));
+            const status = element('span', '', 'Active on battery');
+            status.id = 'monet-battery-status';
+            status.setAttribute('role', 'status');
+            automatic.previousElementSibling.append(status);
+            const heading = page.querySelector(':scope > :has(> h1)');
+            if (heading) heading.after(group);
+            else page.prepend(group);
+            if (heading) {
+                // Spotify mounts its search field when the magnifier opens.
+                const index = (group.textContent + ' artwork power performance battery').toLowerCase();
+                const filter = () => {
+                    const query = heading.querySelector('input')?.value.trim().toLowerCase() || '';
+                    group.hidden = !index.includes(query);
+                };
+                heading.addEventListener('input', filter);
+                heading.addEventListener('click', () => requestAnimationFrame(filter));
+                heading.addEventListener('keydown', event => { if (event.key === 'Escape') requestAnimationFrame(filter); });
+                filter();
+            }
+        }
+        input.checked = policy.manualEfficiency;
+        page.querySelector('#monet-battery-efficiency').checked = policy.batteryEfficiency;
+        page.querySelector('#monet-battery-status').hidden = policy.reason !== 'battery';
     }
     // Use the client's existing router: no page reload, duplicated account
     // data or replacement playback controls. This adapter is version-pinned
@@ -749,7 +847,8 @@
         }
         const view = propsFor(toolbar.querySelector('[aria-controls="sort-and-view-picker"]'), 'displayMode') || 'list';
         setData(state.results, 'monetReleaseView', view);
-        const key = JSON.stringify([query, release, sort.by, sort.order, view, state.data?.length, state.error]);
+        const efficient = window.MonetPerformance?.mode === 'efficiency';
+        const key = JSON.stringify([query, release, sort.by, sort.order, view, state.data?.length, state.error, efficient]);
         if (state.key === key) return;
         state.key = key; state.results.replaceChildren();
         const status = element('p', 'monet-release-search-status'); status.setAttribute('role', 'status');
@@ -773,12 +872,15 @@
         const list = element('div', 'monet-release-search-list'); state.results.append(list);
         for (const album of matches) {
             const link = element('a', 'monet-release-result'); link.href = '/album/' + album.uri.split(':')[2];
-            const image = document.createElement('img'); image.alt = ''; image.loading = 'lazy';
-            image.src = album.coverArt?.sources?.find(image => image.width === 300)?.url || album.coverArt?.sources?.[0]?.url || '';
+            if (!efficient) {
+                const image = document.createElement('img'); image.alt = ''; image.loading = 'lazy';
+                image.src = album.coverArt?.sources?.find(image => image.width === 300)?.url || album.coverArt?.sources?.[0]?.url || '';
+                link.append(image);
+            }
             const text = element('div', ''); text.append(element('strong', '', album.name),
                 element('span', '', [album.type === 'SINGLE' ? 'Single / EP' : 'Album', album.date?.year,
                     album.tracks?.totalCount ? album.tracks.totalCount + (album.tracks.totalCount === 1 ? ' track' : ' tracks') : ''].filter(Boolean).join(' · ')));
-            link.append(image, text);
+            link.append(text);
             link.addEventListener('click', event => {
                 if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                 event.preventDefault(); history.push(link.getAttribute('href'));
@@ -839,29 +941,140 @@
                 || Math.abs(top - bottom) > Math.max(2, height * .015)) return null;
         return {top: (top + 1) / height, bottom: (bottom + 1) / height};
     }
+    // Keep a small color sample of each decoded image. Some Spotify banners
+    // are a very short horizontal strip of a full photo in the same gallery.
+    const sampleRows = 128, sampleStride = 12 * 3;
+    function artistPhotoSample(pixels, width, height) {
+        const colors = new Uint8Array(sampleRows * sampleStride);
+        for (let row = 0; row < sampleRows; row++) {
+            const y = Math.floor((row + .5) * height / sampleRows);
+            for (let col = 0; col < 12; col++) {
+                const x = Math.floor((col + .5) * width / 12);
+                const i = (y * width + x) * 4;
+                const j = row * sampleStride + col * 3;
+                colors[j] = pixels[i]; colors[j + 1] = pixels[i + 1]; colors[j + 2] = pixels[i + 2];
+            }
+        }
+        return colors;
+    }
+    function fullerArtistPhoto(banner, photos) {
+        const aspect = banner.width / (banner.height * (1 - banner.top - banner.bottom));
+        if (!banner.colors || aspect < 2) return null;
+        const rows = 8, reference = new Uint8Array(rows * sampleStride);
+        let detail = 0;
+        for (let r = 0; r < rows; r++) {
+            const y = banner.top + (r + .5) / rows * (1 - banner.top - banner.bottom);
+            const start = Math.floor(y * sampleRows) * sampleStride;
+            reference.set(banner.colors.subarray(start, start + sampleStride), r * sampleStride);
+            for (let i = 3; i < sampleStride; i++)
+                detail += Math.abs(banner.colors[start + i] - banner.colors[start + i - 3]);
+        }
+        // Flat or nearly uniform backgrounds are too ambiguous to match.
+        if (detail < reference.length * 12) return null;
+        // Require mean absolute channel error below 14 on a 0–255 scale.
+        // Stop comparing an offset as soon as it cannot beat the best one.
+        let best = null, error = reference.length * 14;
+        for (const candidate of photos) {
+            if (!candidate.colors || candidate.width < 500) continue;
+            const span = sampleRows * candidate.width / candidate.height / aspect;
+            const end = sampleRows * (1 - candidate.bottom);
+            if (span < rows || span > sampleRows * .6) continue;
+            offsets: for (let top = Math.ceil(candidate.top * sampleRows); top + span <= end; top++) {
+                let difference = 0;
+                for (let r = 0; r < rows; r++) {
+                    const start = Math.floor(top + span * (r + .5) / rows) * sampleStride;
+                    for (let i = 0; i < sampleStride; i++)
+                        difference += Math.abs(reference[r * sampleStride + i] - candidate.colors[start + i]);
+                    if (difference >= error) continue offsets;
+                }
+                best = {image: candidate, bottom: (top + span) / sampleRows};
+                error = difference;
+            }
+        }
+        return best;
+    }
+    // Choose a color family from the artwork, ignoring very dark, white and
+    // neutral pixels. A single average across all hues would turn muddy.
+    function artworkAccent(samples, stride = 3) {
+        const buckets = Array.from({length: 12}, () => [0, 0, 0, 0]);
+        for (let i = 0; i < samples.length; i += stride) {
+            if (stride === 4 && samples[i + 3] < 180) continue;
+            const r = samples[i], g = samples[i + 1], b = samples[i + 2];
+            const high = Math.max(r, g, b), low = Math.min(r, g, b), chroma = high - low;
+            if (chroma < 26 || high < 68 || low > 210) continue;
+            const hue = high === r ? (g - b) / chroma : high === g ? 2 + (b - r) / chroma : 4 + (r - g) / chroma;
+            const bucket = buckets[Math.round(2 * hue + 12) % 12];
+            bucket[0] += chroma;
+            bucket[1] += r * chroma; bucket[2] += g * chroma; bucket[3] += b * chroma;
+        }
+        const best = buckets.reduce((a, b) => a[0] >= b[0] ? a : b);
+        if (!best[0]) return '';
+        const rgb = best.slice(1).map(value => value / best[0]);
+        // Lift dark covers before mixing with the theme. Preserve the hue.
+        const gain = Math.max(1, 150 / Math.max(...rgb));
+        return 'rgb(' + rgb.map(value => Math.round(value * gain)).join(', ') + ')';
+    }
+    function setArtworkAccent(node, color) {
+        if (!node || node.style.getPropertyValue('--monet-art-color') === color) return;
+        if (color) node.style.setProperty('--monet-art-color', color);
+        else node.style.removeProperty('--monet-art-color');
+    }
+    // Keep only detached image resources, never nodes from a Spotify page.
+    // Bound decoded pixels as well as count: a large banner can cost 12 MiB.
+    const recentArtwork = new Map();
+    let retainedPixels = 0;
+    function cachedPicture(url) {
+        const entry = recentArtwork.get(url);
+        if (!entry) return null;
+        recentArtwork.delete(url);
+        recentArtwork.set(url, entry);
+        return entry.image;
+    }
+    function rememberPicture(image) {
+        if (globalThis.MonetPerformance?.mode === 'efficiency') return;
+        const pixels = image.naturalWidth * image.naturalHeight;
+        const budget = 8 * 1024 * 1024;
+        if (!pixels || pixels > budget || cachedPicture(image.src)) return;
+        while (recentArtwork.size >= 12 || retainedPixels + pixels > budget) {
+            const oldest = recentArtwork.keys().next().value;
+            retainedPixels -= recentArtwork.get(oldest).pixels;
+            recentArtwork.delete(oldest);
+        }
+        recentArtwork.set(image.src, {image, pixels});
+        retainedPixels += pixels;
+    }
     const artistPhotoCrops = new Map();
-    function artistPhotoCrop(photo) {
+    const artistPhotoURL = photo => photo.match(/^url\(["']?(.*?)["']?\)$/)?.[1];
+    function artistPhotoCrop(photo, retain = false) {
+        const url = artistPhotoURL(photo);
         if (artistPhotoCrops.has(photo)) return artistPhotoCrops.get(photo);
         const pending = (async () => {
-            const url = photo.match(/^url\(["']?(.*?)["']?\)$/)?.[1];
             if (!url) return null;
             const image = new Image(); image.crossOrigin = 'anonymous'; image.decoding = 'async'; image.src = url;
             await image.decode();
+            if (globalThis.MonetPerformance?.mode === 'efficiency') return null;
+            if (retain) rememberPicture(image);
             // Read a small sample once per photo, never during scrolling.
             const canvas = document.createElement('canvas'); canvas.width = 96; canvas.height = 256;
             const context = canvas.getContext('2d', {willReadFrequently: true});
             context.drawImage(image, 0, 0, canvas.width, canvas.height);
-            const bounds = artistLetterboxBounds(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
-            return {...(bounds || {top: 0, bottom: 0}), width: image.naturalWidth, height: image.naturalHeight};
-        })().catch(() => null); // An unavailable/CORS-blocked image keeps native framing.
+            const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+            const bounds = artistLetterboxBounds(pixels, canvas.width, canvas.height);
+            const colors = artistPhotoSample(pixels, canvas.width, canvas.height);
+            return {...(bounds || {top: 0, bottom: 0}), width: image.naturalWidth, height: image.naturalHeight,
+                colors, accent: artworkAccent(colors)};
+        })().catch(() => null); // Fall back to fitting the full image without trimming.
         artistPhotoCrops.set(photo, pending);
+        pending.then(value => {
+            if (!value && artistPhotoCrops.get(photo) === pending) artistPhotoCrops.delete(photo);
+        });
         if (artistPhotoCrops.size > 20) artistPhotoCrops.delete(artistPhotoCrops.keys().next().value);
         return pending;
     }
     function artistPhotoSources(info) {
         const groups = info?.visuals?.gallery?.items || [];
         const seen = new Set(), photos = [];
-        for (const group of [...groups, info?.visuals?.avatarImage]) {
+        for (const group of [...groups, info?.visuals?.avatarImage, info?.visuals?.headerImage]) {
             const source = [...(group?.sources || [])].filter(source => {
                 try { return new URL(source.url).protocol === 'https:'; } catch { return false; }
             }).sort((a, b) => (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0))[0];
@@ -891,31 +1104,59 @@
         if (artistGalleries.has(uri)) return artistGalleries.get(uri);
         const pending = artistInfo(uri).then(async info => {
             const sources = artistPhotoSources(info), photos = new Array(sources.length);
-            let cursor = 0;
+            let cursor = 0, ready;
+            const first = new Promise(resolve => { ready = resolve; });
             const next = async () => {
-                while (cursor < sources.length) {
+                while (cursor < sources.length && globalThis.MonetPerformance?.mode !== 'efficiency') {
                     const index = cursor++, photo = sources[index];
                     const dimensions = await artistPhotoCrop(photo);
-                    if (dimensions) photos[index] = {photo, ...dimensions};
+                    if (dimensions) {
+                        photos[index] = {photo, ...dimensions};
+                        if (dimensions.width >= 300 && dimensions.height >= 300) ready();
+                    }
                 }
             };
             // Decode at most two small images together, once per artist, never
             // on scroll or on each DOM mutation. The actual dimensions matter:
             // Spotify sometimes labels every gallery image as a 640px square.
-            await Promise.all([next(), next()]);
-            return artistPhotoPages(photos.filter(Boolean));
+            const complete = Promise.all([next(), next()]);
+            // A slow gallery item must not hold up the whole discography.
+            // Once we have something usable, give the other variants a short
+            // head start, then keep the selected pictures stable for this visit.
+            let timer;
+            const delay = ms => new Promise(resolve => { timer = setTimeout(resolve, ms); });
+            await Promise.race([complete, first, delay(4000)]);
+            clearTimeout(timer);
+            if (photos.some(Boolean)) await Promise.race([complete, delay(180)]);
+            clearTimeout(timer);
+            const pictures = photos.filter(Boolean);
+            return {...artistPhotoPages(pictures), pictures};
         }).catch(() => ({}));
         artistGalleries.set(uri, pending);
+        pending.then(pages => {
+            if (!pages.all && artistGalleries.get(uri) === pending) artistGalleries.delete(uri);
+        });
         if (artistGalleries.size > 20) artistGalleries.delete(artistGalleries.keys().next().value);
         return pending;
     }
-    function artistPhotoFrame(crop, width, height, header) {
-        if (!crop || (header && !crop.top && !crop.bottom)) return {size: 'cover', position: 'center 35%', side: false};
+    function artistPhotoFrame(crop, width, height, header, heroHeight = height) {
+        if (!crop || !width || !height) return {size: 'contain', position: 'center top', side: false, fadeHeight: heroHeight || height};
         const contentHeight = crop.height * (1 - crop.top - crop.bottom);
+        if (header) {
+            // The biography and track list can be much taller than the banner.
+            // Fit the whole photograph, excluding only confirmed black bars.
+            // A square avatar should stay with the name, even on a long page.
+            const limit = crop.width < contentHeight * 1.25 && heroHeight ? Math.min(height, heroHeight) : height;
+            const scale = Math.min(width / crop.width, limit / contentHeight);
+            const w = crop.width * scale, h = crop.height * scale;
+            const left = Math.max(0, (width - w) / 2);
+            return {size: w + 'px ' + h + 'px', position: left + 'px ' + (-crop.top * h) + 'px',
+                side: false, fadeHeight: contentHeight * scale, left, blend: left ? left + Math.min(left, w * .03) : 0};
+        }
         const cover = Math.max(width / crop.width, height / contentHeight);
         const retained = width * height / (crop.width * contentHeight * cover * cover);
         // Small images are decorative side portraits, not blurry giant crops.
-        const side = !header && (cover > 1.35 || retained < .65 || crop.width / contentHeight < 1.2);
+        const side = cover > 1.35 || retained < .65 || crop.width / contentHeight < 1.2;
         const scale = side ? Math.min(1.25, width * (width > 800 ? .65 : 1) / crop.width, height / contentHeight) : cover;
         const imageWidth = crop.width * scale, imageHeight = crop.height * scale;
         return {size: imageWidth + 'px ' + imageHeight + 'px', side,
@@ -923,26 +1164,100 @@
             position: (side ? width - imageWidth : (width - imageWidth) / 2) + 'px '
                 + ((side ? 0 : (height - contentHeight * scale) * .35) - crop.top * imageHeight) + 'px'};
     }
+    function artistPortraitFrame(match, width, height) {
+        const {image, bottom} = match;
+        // Keep the entire matched strip above the fade and restore the
+        // original space above it. Let the lower part blend into the page.
+        const inset = height * .045;
+        const scale = Math.min(1, width / image.width, height * 1.3 / image.width,
+            height * .65 / (image.height * (bottom - image.top)));
+        const w = image.width * scale, h = image.height * scale;
+        const left = (width - w) * .68;
+        const row = Math.ceil(image.top * sampleRows) * sampleStride;
+        const tint = [0, 1, 2].map(i => Math.round((image.colors[row + i] + image.colors[row + sampleStride - 3 + i]) / 2));
+        return {size: w + 'px ' + h + 'px', position: left + 'px ' + (inset - image.top * h) + 'px',
+            fadeHeight: Math.min(height * 1.1, inset + h * (1 - image.top - image.bottom)),
+            left, blend: left + w * .23, right: left + w, tint: 'rgb(' + tint.join(',') + ')'};
+    }
+    function releaseFrame(crop, width) {
+        // Fit the photograph in the reserved corner even with both sidebars open.
+        const height = width < 600 ? 245 : 350;
+        const available = width * (width < 600 ? .86 : .5);
+        if (!crop) return {size: 'contain', position: 'right top', side: true, fadeHeight: height,
+            left: width - available, blend: width - available * .7};
+        const visible = crop.height * (1 - crop.top - crop.bottom);
+        const scale = Math.min(1.25, available / crop.width, height / visible);
+        const w = crop.width * scale, h = crop.height * scale;
+        return {size: w + 'px ' + h + 'px', position: (width - w) + 'px ' + (-crop.top * h) + 'px',
+            side: true, fadeHeight: visible * scale, left: width - w, blend: width - w * .74};
+    }
+    function releaseGrid(page, content) {
+        if (page.dataset.monetReleaseSearching === 'true')
+            return page.querySelector('[data-monet-release-view="grid"] .monet-release-search-list');
+        const grid = content?.querySelector('[data-testid="grid-container"]');
+        return grid && !grid.closest('[data-monet-release], [data-testid="track-list"]') ? grid : null;
+    }
+    function clearReleaseSpace(grid) {
+        if (!grid?.hasAttribute('data-monet-release-space')) return;
+        delete grid.dataset.monetReleaseSpace;
+        grid.style.removeProperty('--monet-release-columns');
+        grid.style.removeProperty('--monet-release-clearance');
+    }
+    function reserveReleasePhoto(page, pageBounds, grid, frame) {
+        const style = getComputedStyle(grid);
+        if (style.display !== 'grid' || !grid.clientWidth) return clearReleaseSpace(grid);
+        const box = grid.getBoundingClientRect();
+        // Measure from the same origin as the absolutely positioned photograph.
+        const x = box.left + grid.clientLeft + parseFloat(style.paddingLeft) - pageBounds.left - page.clientLeft;
+        const y = box.top + grid.clientTop + parseFloat(style.paddingTop) - pageBounds.top - page.clientTop;
+        const bottom = parseFloat(getComputedStyle(page, '::before').top) + frame.fadeHeight;
+        if (!(bottom > y)) return clearReleaseSpace(grid);
+
+        // Test actual column edges, including gaps and fractional track widths.
+        // Cards can meet the faint outer edge of the fade. Keep the subject clear.
+        const widths = style.gridTemplateColumns.split(/\s+/).map(parseFloat).filter(Number.isFinite);
+        if (style.direction === 'rtl') widths.reverse();
+        const gap = parseFloat(style.columnGap) || 0;
+        const edge = frame.left + (frame.blend - frame.left) * .25;
+        let right = x, covered = widths.length;
+        for (const width of widths) {
+            right += width;
+            if (right > edge) break;
+            covered--;
+            right += gap;
+        }
+        if (!covered) return clearReleaseSpace(grid);
+        const clearance = Math.max(0, Math.ceil(bottom - y - (parseFloat(style.rowGap) || 0))) + 'px';
+        setData(grid, 'monetReleaseSpace', 'grid');
+        for (const [name, value] of [['--monet-release-columns', String(covered)], ['--monet-release-clearance', clearance]])
+            if (grid.style.getPropertyValue(name) !== value) grid.style.setProperty(name, value);
+    }
     let artistArtwork = null;
-    function syncArtistArtwork(page, hero, content, background) {
-        const personal = page?.querySelector('.monet-personal');
+    function syncArtistArtwork(page, hero, content, background, routeUri) {
         const about = page?.querySelector('.monet-artist-about');
-        const uri = page?.getAttribute('data-test-uri');
-        const nodes = [page, hero, content, background, personal, about];
+        const uri = routeUri || page?.getAttribute('data-test-uri');
+        const nodes = [page, hero, content, background, about];
         if (artistArtwork && (uri !== artistArtwork.uri || nodes.some((node, i) => node !== artistArtwork.nodes[i]))) {
+            clearReleaseSpace(artistArtwork.grid);
             artistArtwork.resize.disconnect();
             artistArtwork.image.disconnect();
+            clearTimeout(artistArtwork.retry);
+            clearTimeout(artistArtwork.waitForGallery);
+            setArtworkAccent(artistArtwork.nodes[0], '');
             delete artistArtwork.nodes[0].dataset.monetArtistArtwork;
             delete artistArtwork.nodes[0].dataset.monetArtistPhotoSide;
+            delete artistArtwork.nodes[0].dataset.monetArtistPhotoFit;
+            delete artistArtwork.nodes[0].dataset.monetArtistCached;
             if (artistArtwork.nodes[3]) delete artistArtwork.nodes[3].dataset.monetArtistBackdropReplaced;
             if (artistArtwork.body) delete artistArtwork.body.dataset.monetArtistBody;
             artistArtwork = null;
         }
         if (!page || (!hero && page.dataset.monetArtistView !== 'releases')) return;
         if (!artistArtwork) {
-            const body = content?.parentElement;
-            let lastPhoto = '', crop = null, gallery = {};
+            const body = content?.parentElement === page ? null : content?.parentElement;
+            let lastPhoto = '', crop = null, measuring = false, gallery = null, portrait;
             const update = () => {
+                if (artistArtwork?.update !== update) return;
                 const view = page.dataset.monetArtistView;
                 const choice = view === 'releases' ? page.dataset.monetArtistRelease : view;
                 const nativePhoto = hero && background?.style.backgroundImage;
@@ -950,67 +1265,124 @@
                     artistHeaders.set(uri, nativePhoto);
                     if (artistHeaders.size > 20) artistHeaders.delete(artistHeaders.keys().next().value);
                 }
-                let selected = gallery[choice];
+                let selected = gallery?.[choice] || (view === 'releases' && gallery?.all);
                 // About uses an immersive cover. Prefer the larger native artist
                 // image when a gallery portrait would need heavy enlargement.
                 if (view === 'about' && nativePhoto && (!selected || selected.width < 1200
                         || selected.width / (selected.height * (1 - selected.top - selected.bottom)) < 1.2)) selected = null;
-                const photo = selected?.photo || nativePhoto || artistHeaders.get(uri);
+                const photo = selected?.photo || nativePhoto || (gallery && artistHeaders.get(uri));
                 const ready = !!photo && photo !== 'none';
                 setData(page, 'monetArtistArtwork', ready ? '1' : false);
                 setData(background, 'monetArtistBackdropReplaced', ready ? '1' : false);
                 setData(body, 'monetArtistBody', ready ? '1' : false);
-                if (!ready) return;
+                const grid = ready && view === 'releases' ? releaseGrid(page, content) : null;
+                if (grid !== artistArtwork.grid) {
+                    if (artistArtwork.grid) {
+                        resize.unobserve(artistArtwork.grid);
+                        clearReleaseSpace(artistArtwork.grid);
+                    }
+                    artistArtwork.grid = grid;
+                    if (grid) resize.observe(grid);
+                }
+                if (!ready) { setArtworkAccent(page, ''); return; }
                 if (photo !== lastPhoto) {
-                    lastPhoto = photo; crop = selected || null;
-                    if (!crop) artistPhotoCrop(photo).then(value => {
+                    setData(page, 'monetArtistCached', !!cachedPicture(artistPhotoURL(photo)));
+                    clearTimeout(artistArtwork.waitForGallery);
+                    artistArtwork.waitForGallery = null;
+                    portrait = undefined;
+                    lastPhoto = photo; crop = selected || null; measuring = !crop;
+                    if (measuring) artistPhotoCrop(photo, true).then(value => {
                         if (artistArtwork?.update !== update || lastPhoto !== photo) return;
-                        crop = value;
-                        if (crop) update();
+                        crop = value; measuring = false; update();
                     });
                 }
                 const pageBounds = page.getBoundingClientRect();
                 const origin = pageBounds.top;
                 const heroEnd = hero ? hero.getBoundingClientRect().bottom - origin : 0;
-                const section = view === 'about' ? about : ['more', 'releases'].includes(view) ? content : personal;
-                const end = section?.getBoundingClientRect().bottom - origin || heroEnd;
-                const height = Math.ceil(Math.max(heroEnd, Math.min(end + 28, heroEnd + 700)));
-                const frame = artistPhotoFrame(crop, pageBounds.width, height, !selected || view === 'about');
+                const releases = view === 'releases';
+                const overview = view === 'overview';
+                // Give Overview the same room as About for the fade below
+                // the title, even before either list has any songs to measure.
+                const limit = heroEnd + 700;
+                let height = releases ? 700 : Math.ceil(limit);
+                if (overview && crop?.width < 1200) {
+                    // Avoid blowing up a low-resolution avatar or thumbnail.
+                    height = Math.min(height, crop.height * (1 - crop.top - crop.bottom) * 1.25);
+                } else if (!overview && !releases) {
+                    const section = view === 'about' ? about : content;
+                    const end = section?.getBoundingClientRect().bottom - origin || heroEnd;
+                    height = Math.ceil(Math.max(heroEnd, Math.min(end + 28, limit)));
+                }
+                const fit = !releases && (!selected || view === 'about');
+                // Decide once per banner. Wait briefly for the existing gallery
+                // request so a late image cannot swap the picture mid-visit.
+                const compare = overview && uri && crop?.colors && crop.width >= 2 * crop.height * (1 - crop.top - crop.bottom);
+                if (compare && portrait === undefined) {
+                    if (gallery) {
+                        clearTimeout(artistArtwork.waitForGallery);
+                        portrait = fullerArtistPhoto(crop, gallery.pictures || []);
+                    } else if (!artistArtwork.waitForGallery) {
+                        artistArtwork.waitForGallery = setTimeout(() => { portrait = null; update(); }, 600);
+                    }
+                }
+                const matched = compare && portrait;
+                const pending = measuring || (compare && portrait === undefined);
+                setArtworkAccent(page, (matched ? matched.image : crop)?.accent || '');
+                const frame = releases ? releaseFrame(crop, pageBounds.width)
+                    : matched ? artistPortraitFrame(matched, pageBounds.width, heroEnd)
+                    : artistPhotoFrame(crop, pageBounds.width, height, fit, heroEnd);
+                setData(page, 'monetArtistPhotoFit', pending ? 'pending' : matched ? 'portrait' : fit ? '1' : false);
                 setData(page, 'monetArtistPhotoSide', frame.side ? '1' : false);
-                for (const [name, value] of [['--monet-artist-photo', photo], ['--monet-artist-artwork-height', height + 'px'],
+                for (const [name, value] of [['--monet-artist-photo', matched ? matched.image.photo : photo], ['--monet-artist-artwork-height', height + 'px'],
                     ['--monet-artist-photo-size', frame.size], ['--monet-artist-photo-position', frame.position],
+                    ['--monet-artist-photo-right', (frame.right || 0) + 'px'], ['--monet-artist-photo-tint', frame.tint || 'transparent'],
                     ['--monet-artist-photo-fade-height', (frame.fadeHeight || height) + 'px'],
                     ['--monet-artist-photo-left', (frame.left || 0) + 'px'], ['--monet-artist-photo-blend', (frame.blend || 0) + 'px']])
                     if (page.style.getPropertyValue(name) !== value) page.style.setProperty(name, value);
+                if (grid) {
+                    if (measuring) clearReleaseSpace(grid);
+                    else reserveReleasePhoto(page, pageBounds, grid, frame);
+                }
             };
             const resize = new ResizeObserver(update);
-            for (const node of new Set([page, hero, personal, content, about].filter(Boolean))) resize.observe(node);
+            for (const node of new Set([page, hero, content, about].filter(Boolean))) resize.observe(node);
             const image = new MutationObserver(update);
             if (background) image.observe(background, {attributes: true, attributeFilter: ['style']});
-            artistArtwork = {nodes, uri, body, resize, image, update};
-            if (uri) artistGallery(uri).then(value => {
-                if (artistArtwork?.update !== update || page.getAttribute('data-test-uri') !== uri) return;
+            artistArtwork = {nodes, uri, body, resize, image, update, grid: null};
+            const load = retry => artistGallery(uri).then(value => {
+                if (artistArtwork?.update !== update || (page.dataset.testUri && page.dataset.testUri !== uri)) return;
                 gallery = value; update();
+                if (!value.all && !value.album && retry && page.dataset.monetArtistView === 'releases')
+                    artistArtwork.retry = setTimeout(() => load(false), 600);
             });
+            if (uri) load(true);
         }
         artistArtwork.update();
     }
+    const warmedArtistPages = new WeakMap();
     function syncArtist() {
         const page = find('artist-page');
         if (!page) { syncArtistArtwork(); return; }
         const history = historyFor(page);
-        const uri = page.getAttribute('data-test-uri');
-        const id = uri?.match(/^spotify:artist:([a-zA-Z0-9]+)$/)?.[1];
+        const path = history?.location?.pathname || '';
+        const id = path.match(/^\/artist\/([a-zA-Z0-9]+)(?:\/|$)/)?.[1];
         if (typeof history?.replace !== 'function' || !id) return;
+        const uri = 'spotify:artist:' + id;
+        if (page.dataset.testUri && page.dataset.testUri !== uri) return;
         if (page.dataset.monetArtistAboutReady && page.dataset.monetArtistAboutReady !== uri)
             delete page.dataset.monetArtistAboutReady;
         const base = '/artist/' + id;
-        const path = history.location.pathname;
-        if (path !== base && !path.startsWith(base + '/')) return;
-        const release = path.match(/\/discography\/(all|album|single|compilation)$/)?.[1];
-        const title = find('adaptiveEntityTitle', page) || find('entityTitle', page);
+        const release = path.match(/\/discography\/(all|album|single|compilation)\/?$/)?.[1];
+        // A release heading (or a previous Overview title during navigation)
+        // isn't the artist hero. Start warming before the track list mounts.
+        const title = release ? null : find('adaptiveEntityTitle', page) || find('entityTitle', page);
         // Related-artist / playlist routes keep their own native navigation.
         if (!title && !release) return;
+        const efficient = window.MonetPerformance?.mode === 'efficiency';
+        if (!efficient && warmedArtistPages.get(page) !== uri) {
+            warmedArtistPages.set(page, uri);
+            artistGallery(uri);
+        }
         const hero = title?.closest('.contentSpacing')?.parentElement;
         const content = title && find("track-list", page)?.closest(".contentSpacing");
         if (title && (!hero || !content || !content.querySelector('[data-testid="track-list"]'))) return;
@@ -1074,14 +1446,12 @@
             if (button.getAttribute('aria-current') !== String(current)) button.setAttribute('aria-current', String(current));
         }
         if (!release && content) syncPersonal(page, content, uri);
-        if (!release && content) {
-            if (choice === 'about') syncArtistAbout(page, content, uri);
-            else artistInfo(uri); // Warm this artist's About data before the tab is opened.
-        }
-        syncArtistArtwork(page, hero, content || (release && page.querySelector('section.contentSpacing')),
-            hero ? find('background-image', document.querySelector('.main-view-container')) : null);
+        if (!release && content && choice === 'about') syncArtistAbout(page, content, uri);
+        if (release) syncReleaseSearch(page, uri, release, history);
+        if (efficient) syncArtistArtwork();
+        else syncArtistArtwork(page, hero, content || (release && page.querySelector('section.contentSpacing')),
+            hero ? find('background-image', document.querySelector('.main-view-container')) : null, uri);
         if (release) {
-            syncReleaseSearch(page, uri, release, history);
             // Spotify's full release list retains sorting, loading, native
             // playback, saving and downloads. Only the song lists collapse.
             for (const tracks of page.querySelectorAll('[data-testid="track-list"]')) {
@@ -1265,7 +1635,7 @@
             // A video thumbnail is only a reason to ask Spotify for metadata;
             // merging requires its explicit audio association, never a title match.
             const maybeVideo = image?.url.includes('ab6742d3');
-            if (image && !maybeVideo && window.MonetPersonalCache.playCount(track) !== null
+            if ((image || window.MonetPerformance?.mode === 'efficiency') && !maybeVideo && window.MonetPersonalCache.playCount(track) !== null
                 || artworkRequests.has(track.uri) || artworkResults.has(track.uri)) continue;
             artworkRequests.add(track.uri);
             // Only repair metadata for the displayed top ten. Never
@@ -1313,18 +1683,128 @@
                 });
         }
     }
+    // Monet draws the personal ranking itself. Ask Spotify which destinations
+    // are writable for this recording, including Liked Songs and nested lists.
+    function openTrackPicker(track, trigger) {
+        if (document.querySelector('.monet-track-picker[open]')) return;
+        const api = nativeAPI('CurationAPI');
+        const dialog = element('dialog', 'monet-track-picker');
+        dialog.setAttribute('aria-labelledby', 'monet-picker-title');
+        const title = element('h2', '', 'Add to playlist');
+        title.id = 'monet-picker-title';
+        const song = element('p', 'monet-picker-song', track.name);
+        const search = element('input');
+        search.type = 'search'; search.placeholder = 'Find a playlist'; search.autofocus = true;
+        search.setAttribute('aria-label', search.placeholder);
+        const list = element('div', 'monet-picker-list');
+        const status = element('p', 'monet-picker-status');
+        status.setAttribute('role', 'status');
+        const actions = element('div', 'monet-picker-actions');
+        const cancel = element('button', '', 'Cancel'), add = element('button', 'monet-picker-add', 'Add');
+        add.disabled = true;
+        actions.append(cancel, add);
+        dialog.append(title, song, search, list, status, actions);
+        const selected = new Set(), shown = new Set();
+        let revision = 0, timer, saving = false;
+        const refreshCount = () => {
+            add.disabled = saving || !selected.size;
+            add.textContent = selected.size ? 'Add (' + selected.size + ')' : 'Add';
+        };
+        async function load(offset = 0) {
+            const request = ++revision;
+            if (!offset) { shown.clear(); list.replaceChildren(); }
+            status.textContent = 'Loading playlists…';
+            try {
+                const page = await api.getCurationContexts({curatedItemUri: track.uri, offset, limit: 50,
+                    flatten: true, textFilter: search.value.trim(), curationStateFilter: 0});
+                if (revision !== request || !dialog.open) return;
+                for (const item of page.items) {
+                    if (!item?.uri || !item.name || shown.has(item.uri) || !('hasCuratedItems' in item)) continue;
+                    shown.add(item.uri);
+                    const row = element('label');
+                    const box = element('input'); box.type = 'checkbox';
+                    box.disabled = !!item.hasCuratedItems;
+                    if (box.disabled) selected.delete(item.uri);
+                    box.checked = box.disabled || selected.has(item.uri);
+                    box.onchange = () => {
+                        if (box.checked) selected.add(item.uri);
+                        else selected.delete(item.uri);
+                        refreshCount();
+                    };
+                    const name = element('span', '', item.name);
+                    if (item.fromFolder?.name) name.append(element('small', '', item.fromFolder.name));
+                    row.append(box, name);
+                    if (box.disabled) row.append(element('small', '', 'Already added'));
+                    list.append(row);
+                }
+                refreshCount();
+                const next = offset + page.items.length;
+                if (page.items.length && next < page.totalLength) {
+                    const more = element('button', '', 'Show more');
+                    more.onclick = () => { more.remove(); load(next); };
+                    list.append(more);
+                }
+                status.textContent = list.childElementCount ? '' : 'No matching playlists.';
+            } catch {
+                if (request !== revision || !dialog.open) return;
+                status.textContent = 'Could not load playlists. ';
+                const retry = element('button', '', 'Try again');
+                retry.onclick = () => load(offset);
+                status.append(retry);
+            }
+        }
+        search.oninput = () => {
+            clearTimeout(timer); ++revision; list.replaceChildren();
+            timer = setTimeout(load, 160);
+        };
+        cancel.onclick = () => dialog.close();
+        dialog.onclose = () => {
+            ++revision; clearTimeout(timer); dialog.remove();
+            if (trigger.isConnected) trigger.focus({preventScroll: true});
+        };
+        add.onclick = async () => {
+            if (saving || !selected.size) return;
+            ++revision; clearTimeout(timer);
+            saving = list.inert = search.disabled = add.disabled = true;
+            cancel.textContent = 'Close';
+            status.textContent = 'Adding…';
+            try {
+                // Never send removals. In particular, closing the picker or
+                // clearing a search must not un-save an existing recording.
+                const result = await api.curateItems(track.uri, [...selected], []);
+                if (result !== true) throw Error('Save not confirmed');
+                trigger.dataset.added = 'true';
+                trigger.setAttribute('aria-label', track.name + ' added. Add to another playlist');
+                if (dialog.open) dialog.close();
+            } catch {
+                if (!dialog.open) return;
+                // Some destinations may have succeeded. Refresh membership
+                // before offering another save so retries do not duplicate them.
+                selected.clear(); refreshCount();
+                await load();
+                saving = list.inert = search.disabled = false;
+                cancel.textContent = 'Cancel';
+                status.prepend('Could not confirm every addition. Check the playlists and try again. ');
+            }
+        };
+        document.body.append(dialog);
+        dialog.showModal();
+        load();
+    }
     function renderPersonal() {
         const page = find('artist-page'), section = page?.querySelector('.monet-personal');
         if (!section) return;
         const uri = page.getAttribute('data-test-uri'), tracks = personalFor(uri);
         const complete = personalCache?.get(uri)?.fresh || personal.offset >= personal.total;
-        const signature = JSON.stringify([uri, tracks.map(t => [t.uri, t.name, t.albumOfTrack?.name,
+        const efficient = window.MonetPerformance?.mode === 'efficiency';
+        const signature = JSON.stringify([uri, efficient, tracks.map(t => [t.uri, t.name, t.albumOfTrack?.name,
             t.duration?.totalMilliseconds, personalArtwork(t)?.url, window.MonetPersonalCache.playCount(t)]), personal.error, complete]);
         if (section.dataset.signature === signature) return;
         section.dataset.signature = signature;
+        section.dataset.monetHasTracks = String(tracks.length > 0);
         section.replaceChildren(element('h2', '', 'Most listened to by you'));
         const status = element('p', 'monet-personal-note', tracks.length ? 'Your long-term favourites, with linked audio and music videos combined.'
-            : personal.error ? 'Your listening ranking is unavailable right now. Popular tracks still work below.'
+            : personal.error ? 'Your listening ranking is unavailable right now. Popular tracks are still available.'
             : complete ? 'No ranked listening history for this artist yet.' : 'Finding your most-played songs…');
         status.setAttribute('role', 'status'); section.append(status);
         if (personal.error) {
@@ -1351,7 +1831,7 @@
             const song = element('div', 'monet-personal-song');
             const cover = element('div', 'monet-personal-art', '♪');
             cover.setAttribute('aria-hidden', 'true');
-            const art = picture(personalArtwork(track));
+            const art = !efficient && picture(personalArtwork(track));
             if (art) {
                 art.addEventListener('error', () => art.remove(), {once: true});
                 cover.append(art);
@@ -1366,7 +1846,14 @@
             plays.setAttribute('aria-label', count === null ? plays.title : count.toLocaleString() + ' total plays on Spotify');
             row.append(plays);
             const seconds = Math.floor((track.duration?.totalMilliseconds || 0) / 1000);
-            row.append(element('span', 'monet-track-duration', Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')));
+            const duration = element('span', 'monet-track-duration');
+            const add = element('button', 'monet-personal-add');
+            add.type = 'button'; add.title = 'Add to playlist';
+            add.setAttribute('aria-haspopup', 'dialog');
+            add.setAttribute('aria-label', 'Add ' + track.name + ' to playlist');
+            add.onclick = () => openTrackPicker(track, add);
+            duration.append(add, Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+            row.append(duration);
             list.append(row);
         });
         section.append(list);
@@ -1554,15 +2041,134 @@
         } catch { /* Missing or malformed cover. */ }
         return null;
     }
-    function playlistPhoto(info) {
+    // Read each distinct cover once. No palette work runs on progress ticks,
+    // scrolling or resize. Keep the standard Monet colors on an unreadable image.
+    const coverAccents = new Map();
+    function coverAccent(image) {
+        const url = image.currentSrc || image.src;
+        if (coverAccents.has(url)) return coverAccents.get(url);
+        const pending = (async () => {
+            const sample = source => {
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 16;
+                const ctx = canvas.getContext('2d', {willReadFrequently: true});
+                ctx.drawImage(source, 0, 0, 16, 16);
+                return artworkAccent(ctx.getImageData(0, 0, 16, 16).data, 4);
+            };
+            try { return sample(image); }
+            catch {
+                // Native cover elements may be loaded without CORS. Only
+                // retry a public Spotify artwork URL, without credentials.
+                if (!collectionImage(url)?.startsWith('https:')) return '';
+                const copy = new Image();
+                copy.crossOrigin = 'anonymous'; copy.referrerPolicy = 'no-referrer'; copy.decoding = 'async'; copy.src = url;
+                await copy.decode();
+                return sample(copy);
+            }
+        })().catch(() => '');
+        coverAccents.set(url, pending);
+        if (coverAccents.size > 32) coverAccents.delete(coverAccents.keys().next().value);
+        return pending;
+    }
+    let playingArtwork = null;
+    function syncPlayingArtwork(widget, bar, panel) {
+        if (playingArtwork && (playingArtwork.widget !== widget || playingArtwork.bar !== bar)) {
+            playingArtwork.dispose();
+            playingArtwork = null;
+        }
+        if (!widget || !bar) return;
+        if (!playingArtwork) {
+            const state = {widget, bar, panel, image: null, url: '', color: ''};
+            const paint = color => {
+                state.color = color;
+                setArtworkAccent(bar, color);
+                setArtworkAccent(state.panel, color);
+            };
+            const refresh = () => {
+                if (document.hidden) return;
+                const image = widget.querySelector('img[data-testid="cover-art-image"], [data-testid="cover-art-button"] img');
+                const url = image?.complete && image.naturalWidth ? image.currentSrc || image.src : '';
+                if (state.image === image && state.url === url) return;
+                state.image = image; state.url = url;
+                if (!url) { paint(''); return; }
+                coverAccent(image).then(color => {
+                    if (playingArtwork === state && state.image === image && state.url === url) paint(color);
+                });
+            };
+            const observer = new MutationObserver(refresh);
+            observer.observe(widget, {subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset']});
+            widget.addEventListener('load', refresh, true);
+            widget.addEventListener('error', refresh, true);
+            state.dispose = () => {
+                observer.disconnect();
+                widget.removeEventListener('load', refresh, true);
+                widget.removeEventListener('error', refresh, true);
+                paint('');
+            };
+            state.refresh = refresh;
+            playingArtwork = state;
+            refresh();
+        }
+        if (playingArtwork.panel !== panel) {
+            setArtworkAccent(playingArtwork.panel, '');
+            playingArtwork.panel = panel;
+            setArtworkAccent(panel, playingArtwork.color);
+        }
+    }
+    function playlistPhoto(info, playlist = false) {
         const visuals = info?.visuals;
         const groups = [visuals?.headerImage, ...(visuals?.gallery?.items || []), visuals?.avatarImage];
         const candidates = groups.flatMap(group => group?.sources || [])
             .filter(image => image.width >= 400 && image.height >= 240 && collectionImage(image));
-        // Prefer a landscape from the most featured artist. Choose the
-        // smallest sufficiently detailed variant for this short header.
-        const score = image => (image.width >= image.height * 1.25 ? 0 : 10000) + Math.abs(image.width - 960);
+        // Pick once from the leading artist's existing sources. A landscape
+        // near the 800 x 336 playlist frame fills it without cropping. Avoid
+        // trading away detail for a tiny panorama or fetching on resize.
+        const score = image => {
+            if (!playlist) return (image.width >= image.height * 1.25 ? 0 : 10000) + Math.abs(image.width - 960);
+            const fit = Math.min(image.width / 800, image.height / 336);
+            const coverage = fit / Math.max(image.width / 800, image.height / 336);
+            return 1 - coverage + Math.max(0, 1 - fit) + .05 * Math.abs(Math.log2(fit / 2));
+        };
         return candidates.sort((a, b) => score(a) - score(b))[0]?.url;
+    }
+    const loadingPictures = new Map();
+    function decodePicture(url, priority) {
+        const loading = loadingPictures.get(url);
+        if (loading) {
+            if (priority === 'high') loading.image.fetchPriority = 'high';
+            return loading.pending;
+        }
+        const image = new Image();
+        image.alt = ''; image.decoding = 'async'; image.fetchPriority = priority; image.src = url;
+        const pending = image.decode().then(() => image).finally(() => loadingPictures.delete(url));
+        loadingPictures.set(url, {image, pending});
+        return pending;
+    }
+    async function revealPlaylistPhoto(aside, info, alive = () => aside.isConnected) {
+        const page = aside.parentElement;
+        const backdrop = page?.querySelector('.monet-playlist-photo');
+        if (!backdrop || backdrop.firstChild) return;
+        const current = () => alive() && backdrop.isConnected && !backdrop.firstChild
+            && (!page.dataset.testUri || page.dataset.testUri === aside.dataset.collectionUri);
+        // Keep the title gradient until there is one final, decoded picture.
+        // The cover is already visible separately and is only a fallback here.
+        const cover = aside.querySelector('.monet-album-cover');
+        const artistPhoto = playlistPhoto(info, page.dataset.monetCollectionType === 'playlist');
+        for (const url of new Set([artistPhoto, cover?.src])) {
+            if (!url) continue;
+            if (!current()) return;
+            const cached = cachedPicture(url);
+            let photo;
+            try { photo = cached || await decodePicture(url, 'high'); } catch { continue; }
+            if (!current()) return;
+            if (!cached) rememberPicture(photo);
+            // A clone shares Chromium's image resource but never moves a
+            // node out of a previous page during a native view transition.
+            const visible = photo.cloneNode(false);
+            if (cached) visible.dataset.monetCached = '1';
+            backdrop.append(visible);
+            return;
+        }
     }
     async function fillCollectionDetails(aside, artists, primaryCount) {
         const generation = aside.dataset.artistGeneration;
@@ -1589,17 +2195,7 @@
                 const index = cursor++, artist = artists[index];
                 const info = await artistInfo(artist.uri);
                 if (!alive()) return;
-                if (index === 0) {
-                    const backdrop = aside.parentElement.querySelector('.monet-playlist-photo');
-                    const url = backdrop && playlistPhoto(info);
-                    if (url) {
-                        const photo = new Image();
-                        photo.alt = ''; photo.decoding = 'async'; photo.src = url;
-                        photo.decode().then(() => {
-                            if (alive() && backdrop.isConnected) backdrop.replaceChildren(photo);
-                        }).catch(() => {}); // Keep the original cover on a failed decode.
-                    }
-                }
+                if (index === 0) revealPlaylistPhoto(aside, info, alive);
                 const pictures = info?.visuals?.avatarImage?.sources;
                 const image = picture(pictures?.find(i => i.width === 160) || pictures?.[0]);
                 const link = [...aside.querySelectorAll('.monet-album-artist')].find(link => link.getAttribute('href') === '/artist/' + artist.uri.split(':')[2]);
@@ -1634,24 +2230,52 @@
             }
         }
     }
-    async function playlistArtists(uri, alive) {
+    // Keep only the ten ranked credits, never an entire playlist. The short
+    // lifetime also covers clients which don't supply a revision on edits.
+    const recentPlaylists = new Map(), firstBatches = new Map();
+    async function playlistArtists(uri, alive, key, length) {
+        const preview = key === null;
+        const recent = recentPlaylists.get(uri);
+        if (recent && recent.expires > Date.now() && (preview || recent.key === key
+                || (recent.key === null && recent.artists && recent.length === length))) {
+            if (!preview) recent.key = key;
+            recentPlaylists.delete(uri);
+            recentPlaylists.set(uri, recent);
+            return recent.artists;
+        }
         const api = nativeAPI('PlaylistAPI');
         if (!api) throw Error('Playlist unavailable');
         // Read the full playlist, including tracks outside the virtualized view.
         // Sequential requests keep large playlists off the UI's critical path.
         const artists = new Map();
         let total = Infinity, offset = 0;
+        const remember = ranked => {
+            recentPlaylists.set(uri, {key, length: total, artists: ranked, expires: Date.now() + 60000});
+            if (recentPlaylists.size > 12) recentPlaylists.delete(recentPlaylists.keys().next().value);
+            return ranked;
+        };
         while (offset < total) {
             if (!alive()) return null;
-            const batch = await api.getContents(uri, {offset, limit: 200});
+            // Clicking during a hover can reuse the request already underway.
+            let first = firstBatches.get(uri);
+            if (!offset && (!first || (!preview && first.key !== null && first.key !== key))) {
+                first = {key, pending: Promise.resolve(api.getContents(uri, {offset, limit: 200}))
+                    .finally(() => { if (firstBatches.get(uri) === first) firstBatches.delete(uri); })};
+                firstBatches.set(uri, first);
+            }
+            const batch = await (offset ? api.getContents(uri, {offset, limit: 200}) : first.pending);
             if (!alive()) return null;
             if (!Array.isArray(batch?.items) || !Number.isFinite(batch.totalLength)) throw Error('Playlist unavailable');
             total = batch.totalLength;
             if (!batch.items.length && offset < total) throw Error('Incomplete playlist');
+            // Never scan a long playlist speculatively or pick a banner from
+            // partial rankings. Remember to skip further hovers for a minute.
+            if (preview && batch.items.length < total) return remember(null);
             countPlaylistArtists(artists, batch.items);
             offset += batch.items.length;
         }
-        return [...artists.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 10);
+        const ranked = [...artists.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 10);
+        return remember(ranked);
     }
     function renderCollectionArtists(aside, artists, playlist, expanded = false) {
         const list = aside.querySelector('.monet-album-artists');
@@ -1681,53 +2305,123 @@
         fillCollectionDetails(aside, visible, playlist ? Math.min(3, visible.length) : Math.min(1, visible.length)).catch(() => {});
     }
 
-    let collectionSizeObserver = null;
+    let collectionLayout = null;
+    function watchCollection(page) {
+        if (collectionLayout?.page === page) return collectionLayout;
+        collectionLayout?.resize.disconnect();
+        collectionLayout?.route.disconnect();
+        collectionLayout = null;
+        if (!page) return null;
+        // Pick the first layout in this commit. Waiting for ResizeObserver
+        // and then a frame briefly paints Spotify's taller native header.
+        const modeFor = width => width > 780 ? 'wide' : 'compact';
+        const state = {page, mode: modeFor(page.getBoundingClientRect().width)};
+        state.resize = new ResizeObserver(entries => {
+            const mode = modeFor(entries[0].borderBoxSize?.[0]?.inlineSize || page.getBoundingClientRect().width);
+            if (state !== collectionLayout || mode === state.mode) return;
+            state.mode = mode;
+            // Only later sidebar/window changes need to leave observer delivery.
+            requestAnimationFrame(() => {
+                if (state !== collectionLayout || !page.isConnected || state.mode !== mode) return;
+                if (page.dataset.monetCollection) setData(page, 'monetCollection', mode);
+                if (mode === 'wide') state.loadDetails?.();
+            });
+        });
+        state.resize.observe(page, {box: 'border-box'});
+        // React sometimes reuses all the nodes and changes just the route.
+        state.route = new MutationObserver(() => {
+            if (state === collectionLayout && page.isConnected) syncCollection();
+        });
+        state.route.observe(page, {attributes: true, attributeFilter: ['data-test-uri']});
+        collectionLayout = state;
+        return state;
+    }
     function syncCollection() {
         const page = find('album-page') || find('playlist-page');
-        if (!page) { collectionSizeObserver?.disconnect(); collectionSizeObserver = null; return; }
+        // Keep Spotify's own cover and edit control. No duplicate artwork,
+        // playlist scans or extra artist requests just to decorate a header.
+        if (window.MonetPerformance?.mode === 'efficiency') {
+            watchCollection(null);
+            if (page?.hasAttribute('data-monet-collection')) {
+                page.querySelector('.monet-album-aside')?.remove();
+                page.querySelector('.monet-playlist-photo')?.remove();
+                delete page.dataset.monetCollection;
+                delete page.dataset.monetCollectionType;
+                setArtworkAccent(page, '');
+            }
+            return;
+        }
+        const layout = watchCollection(page);
+        if (!layout) return;
         const playlist = page.dataset.testid === 'playlist-page';
         const action = find('action-bar', page);
         const title = find('adaptiveEntityTitle', page) || find('entityTitle', page) || (playlist && page.querySelector('h1'));
-        const metadata = playlist
-            ? propsFor(page, 'playlist')?.metadata || (action && propsFor(action, 'playlist')?.metadata)
-                || (title && propsFor(title, 'metadata'))
-            : propsFor(page, 'album');
-        const existing = page.querySelector('.monet-album-aside');
         const route = page.getAttribute('data-test-uri');
-        if (existing && route && existing.dataset.collectionUri !== route) {
-            // Spotify may reuse the page while the next playlist is loading.
+        const current = item => item?.uri && (!route || item.uri === route) ? item : null;
+        const metadata = playlist
+            ? current(propsFor(page, 'playlist')?.metadata) || (action && current(propsFor(action, 'playlist')?.metadata))
+                || (title && current(propsFor(title, 'metadata')))
+            : propsFor(page, 'album');
+        let existing = page.querySelector('.monet-album-aside');
+        if (existing && existing.dataset.collectionUri !== (route || metadata?.uri)) {
+            // Drop old content immediately, but keep the column and title
+            // geometry while Spotify mounts the next playlist in this shell.
+            setArtworkAccent(page, '');
             existing.remove();
+            existing = null;
             page.querySelector('.monet-playlist-photo')?.remove();
-            delete page.dataset.monetCollection;
-            collectionSizeObserver?.disconnect();
+            layout.loadDetails = null;
         }
-        if (playlist && (!/^spotify:playlist:[a-zA-Z0-9]+$/.test(metadata?.uri)
-                || (route && route !== metadata.uri))) return;
+        if (playlist && !/^spotify:playlist:[a-zA-Z0-9]+$/.test(route || metadata?.uri)) return;
         let hero = title && title.closest('.contentSpacing')?.parentElement;
         // Some editorial headers add a wrapper for the background photo.
         while (playlist && hero?.parentElement && hero.parentElement !== page && hero !== page) hero = hero.parentElement;
+        if (!hero || hero.parentElement !== page || hero.contains(action)) return;
+        const art = playlist ? find('playlist-image', hero)?.parentElement : hero.querySelector('button:has(img)');
         const tracks = (playlist && find('playlist-tracklist', page) || find('track-list', page))?.closest('.contentSpacing');
-        if (!metadata?.uri || !hero || !tracks || !action || hero.parentElement !== page || hero.contains(action)) return;
-        let wrapper = playlist ? tracks.parentElement : page;
+        // Reserve the same title box even if the tracks or metadata arrive
+        // later. The artwork and controls are only built from the current URI.
+        if (playlist && (!metadata?.uri || !action)) {
+            setData(page, 'monetCollectionType', 'playlist');
+            setData(hero, 'monetCollectionHero', '1');
+            if (art && !art.contains(title)) setData(art, 'monetCollectionOriginalArt', '1');
+            setData(page, 'monetCollection', layout.mode);
+            return;
+        }
+        if (!metadata?.uri || (route && metadata.uri !== route) || (!playlist && !tracks) || !action) return;
+        let wrapper = playlist ? (tracks || action).parentElement : page;
         if (playlist) {
             while (wrapper.parentElement && wrapper.parentElement !== page) wrapper = wrapper.parentElement;
             if (wrapper.parentElement !== page || !wrapper.contains(action)) return;
         }
-        const key = metadata.uri + ':' + (playlist ? metadata.unfilteredTotalLength ?? metadata.totalLength : metadata.items?.length || 0);
-        if (existing?.dataset.collectionKey === key && hero.dataset.monetCollectionHero
-                && tracks.dataset.monetCollectionTracks && (!playlist || hero.querySelector('.monet-playlist-photo'))) return;
-        existing?.remove();
-        page.querySelector('.monet-playlist-photo')?.remove();
-        collectionSizeObserver?.disconnect();
-        const art = playlist ? find('playlist-image', hero)?.parentElement : hero.querySelector('button:has(img)');
         const originalImage = art?.querySelector('img');
         const images = Array.isArray(metadata.images) ? metadata.images : [];
         const src = [images.find(i => i?.width >= 640), originalImage?.currentSrc,
             originalImage?.getAttribute('src'), ...images].map(collectionImage).find(Boolean);
-        // Opt in only when native artwork and the expected structure are known.
+        const count = playlist ? metadata.unfilteredTotalLength ?? metadata.totalLength : metadata.items?.length || 0;
+        const key = JSON.stringify([metadata.uri, count, String(metadata.revision ?? metadata.snapshotId ?? ''), src]);
+        if (existing?.dataset.collectionKey === key && layout.loadDetails && hero.dataset.monetCollectionHero
+                && (!art || art.contains(title) || art.dataset.monetCollectionOriginalArt)
+                && hero.querySelector('.monet-playlist-photo') && action.closest('[data-monet-collection-actions]')) {
+            setData(tracks, 'monetCollectionTracks', '1');
+            return;
+        }
+        existing?.remove();
+        page.querySelector('.monet-playlist-photo')?.remove();
+        setArtworkAccent(page, '');
+        layout.loadDetails = null;
         if (!src) { delete page.dataset.monetCollection; return; }
+        setData(page, 'monetCollection', layout.mode);
         const cover = element('img', 'monet-album-cover');
-        cover.src = src; cover.alt = ''; cover.decoding = 'async';
+        cover.alt = ''; cover.decoding = 'async'; cover.fetchPriority = 'high';
+        if (cachedPicture(src)) cover.dataset.monetCached = '1';
+        cover.addEventListener('load', async () => {
+            if (!cover.isConnected || window.MonetPerformance?.mode === 'efficiency') return;
+            const color = await coverAccent(cover);
+            if (cover.isConnected && page.contains(cover) && (!page.dataset.testUri || page.dataset.testUri === metadata.uri))
+                setArtworkAccent(page, color);
+        }, {once: true});
+        cover.src = src;
         setData(page, 'monetCollectionType', playlist ? 'playlist' : 'album');
         setData(hero, 'monetCollectionHero', '1');
         setData(tracks, 'monetCollectionTracks', '1');
@@ -1736,14 +2430,9 @@
         while (actionContainer.parentElement && actionContainer.parentElement !== wrapper) actionContainer = actionContainer.parentElement;
         setData(actionContainer, 'monetCollectionActions', '1');
         if (art && !art.contains(title)) setData(art, 'monetCollectionOriginalArt', '1');
-        if (playlist) {
-            const backdrop = element('span', 'monet-playlist-photo');
-            backdrop.setAttribute('aria-hidden', 'true');
-            const fallback = cover.cloneNode();
-            fallback.removeAttribute('class');
-            backdrop.append(fallback);
-            hero.prepend(backdrop);
-        }
+        const backdrop = element('span', 'monet-playlist-photo');
+        backdrop.setAttribute('aria-hidden', 'true');
+        hero.prepend(backdrop);
         const aside = element('aside', 'monet-album-aside'); aside.dataset.collectionKey = key;
         aside.dataset.collectionUri = metadata.uri;
         aside.setAttribute('aria-label', playlist ? 'Playlist artwork, discovery and artists' : 'Album artwork, discovery and artists');
@@ -1766,37 +2455,29 @@
             started = true;
             try {
                 let artists;
-                if (playlist) artists = await playlistArtists(metadata.uri, () => aside.isConnected);
+                if (playlist) artists = await playlistArtists(metadata.uri, () => aside.isConnected
+                    && (!page.dataset.testUri || page.dataset.testUri === metadata.uri), key, count);
                 else {
                     const unique = new Map();
                     for (const artist of [...(metadata.artists || []), ...(metadata.items || []).flatMap(track => track.artists || [])]) {
                         if (artist.uri && !unique.has(artist.uri)) unique.set(artist.uri, artist);
                     }
+                    if (!unique.size) {
+                        const link = hero.querySelector('a[href^="/artist/"]');
+                        const id = link?.getAttribute('href')?.split('/')[2];
+                        if (id) unique.set(id, {uri: 'spotify:artist:' + id, name: link.textContent});
+                    }
                     artists = [...unique.values()];
                 }
                 if (artists && aside.isConnected) renderCollectionArtists(aside, artists, playlist);
+                if (!artists?.length && aside.isConnected) revealPlaylistPhoto(aside);
             } catch {
+                if (aside.isConnected) revealPlaylistPhoto(aside);
                 if (aside.isConnected) aside.querySelector('.monet-album-credits .monet-album-credit-note').textContent = 'Artists could not be loaded. Reopen this page to try again.';
             }
         };
-        let lastMode;
-        const observer = new ResizeObserver(entries => {
-            // Border-box width is unchanged by our own padding. This avoids a
-            // layout loop at the breakpoint and also responds to native sidebars.
-            const width = entries[0].borderBoxSize?.[0]?.inlineSize || page.getBoundingClientRect().width;
-            const mode = width > 780 ? 'wide' : 'compact';
-            if (mode === lastMode) return;
-            lastMode = mode;
-            // Changing the grid affects its height. Commit outside observer
-            // delivery so the change cannot cause a second layout in this frame.
-            requestAnimationFrame(() => {
-                if (observer !== collectionSizeObserver || !aside.isConnected || lastMode !== mode) return;
-                setData(page, 'monetCollection', mode);
-                if (mode === 'wide') loadDetails();
-            });
-        });
-        collectionSizeObserver = observer;
-        observer.observe(page, {box: 'border-box'});
+        layout.loadDetails = loadDetails;
+        if (layout.mode === 'wide') loadDetails();
     }
 
     let notchMedia = null;
@@ -1804,6 +2485,281 @@
         platform: () => nativePlatform, player: () => nativeAPI('PlayerAPI'),
         history: () => nativeHistory, artistInfo
     });
+    // One deliberate hover or keyboard focus, never a sweep of the library.
+    let artworkIntent, warmingArtwork = false;
+    function canWarmArtwork() {
+        const connection = navigator.connection;
+        return !document.hidden && !window.MonetPerformance?.interacting
+            && root.dataset.monetPerformance !== 'reduced' && root.dataset.monetPerformance !== 'efficiency' && !connection?.saveData
+            && !['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
+    }
+    function warmArtwork(event) {
+        if (root.dataset.monetPerformance === 'efficiency') return;
+        const target = event.target.closest?.('a[href], [data-encore-id="card"], .YourLibraryX [role="row"]');
+        if (!target || target.contains(event.relatedTarget) || !nativePlatform
+                || (event.type === 'pointerover' && !canWarmArtwork())) return;
+        const link = target.matches('a') ? target : target.querySelector('a[href]');
+        const href = link?.getAttribute('href');
+        const match = href?.match(/^\/(artist|playlist|album)\/([a-zA-Z0-9]+)\/?(?:[?#].*)?$/);
+        if (!match) return;
+        const uri = 'spotify:' + match[1] + ':' + match[2];
+        clearTimeout(artworkIntent);
+        const wanted = () => link.isConnected && target.matches(':hover,:focus-within')
+            && link.getAttribute('href') === href && canWarmArtwork();
+        artworkIntent = setTimeout(async () => {
+            if (warmingArtwork || !wanted()) return;
+            warmingArtwork = true;
+            try {
+                let url;
+                if (match[1] === 'artist') {
+                    const info = await artistInfo(uri);
+                    if (!wanted()) return;
+                    const header = info?.visuals?.headerImage;
+                    const photo = artistPhotoSources({visuals:{headerImage: header}})[0] || artistPhotoSources(info)[0];
+                    if (photo) await artistPhotoCrop(photo, true);
+                    return;
+                }
+                if (match[1] === 'playlist' && window.innerWidth > 780) {
+                    const artists = await playlistArtists(uri, wanted, null);
+                    if (!wanted()) return;
+                    if (artists?.length) url = playlistPhoto(await artistInfo(artists[0].uri), true);
+                }
+                // Albums and long mixes can reuse the cover already in a card.
+                const card = target.closest('[data-encore-id="card"], [role="row"]') || target;
+                const cover = card.querySelector('img');
+                url ||= collectionImage(cover?.currentSrc || cover?.src);
+                if (url && wanted() && !cachedPicture(url)) rememberPicture(await decodePicture(url, 'low'));
+            } catch { /* An explicit visit retries unavailable artwork. */ }
+            finally { warmingArtwork = false; }
+        }, 320);
+    }
+    document.addEventListener('pointerover', warmArtwork, {passive: true});
+    document.addEventListener('focusin', warmArtwork);
+    // The native play/pause button is context-sensitive. Match the track
+    // separately so Play on an album can still start that album's queue.
+    let albumPlayback;
+    function syncAlbumPlayback(page) {
+        if (page && albumPlayback?.page === page) return;
+        albumPlayback?.dispose();
+        albumPlayback = null;
+        const player = page && nativeAPI('PlayerAPI');
+        const events = player?.getEvents?.();
+        if (!player?.getState || !events?.addListener) return;
+        const rows = '[data-testid="tracklist-row"],.monet-ordered-track';
+        let frame = 0, current, marked = new Set();
+        const clear = row => {
+            delete row.dataset.monetPlaying;
+            if (row.dataset.monetCurrent) {
+                if (row.getAttribute('aria-current') === 'true') row.removeAttribute('aria-current');
+                delete row.dataset.monetCurrent;
+            }
+        };
+        const paint = () => {
+            frame = 0;
+            const next = new Set();
+            if (current?.uri && page.isConnected) {
+                const album = page.dataset.testUri || propsFor(page, 'album')?.uri;
+                for (const row of page.querySelectorAll(rows)) {
+                    if (album && album === current.context && !row.dataset.monetTrackUri) continue;
+                    const href = row.querySelector('a[href^="/track/"]')?.getAttribute('href');
+                    const uri = row.dataset.monetTrackUri || row.dataset.testUri ||
+                        (href && 'spotify:track:' + href.split(/[/?#]/)[2]) ||
+                        propsFor(row, 'uri') || propsFor(row, 'track')?.uri;
+                    if (uri !== current.uri) continue;
+                    next.add(row);
+                    setData(row, 'monetPlaying', current.paused ? 'paused' : 'playing');
+                    if (!row.hasAttribute('aria-current')) {
+                        row.dataset.monetCurrent = '1';
+                        row.setAttribute('aria-current', 'true');
+                    }
+                }
+            }
+            for (const row of marked) if (!next.has(row)) clear(row);
+            marked = next;
+        };
+        const queue = () => { if (!document.hidden && !frame) frame = requestAnimationFrame(paint); };
+        const update = () => {
+            const state = player.getState();
+            const uri = state?.item?.uri, context = state?.context?.uri, paused = state?.isPaused;
+            if (uri === current?.uri && context === current?.context && paused === current?.paused) return;
+            current = {uri, context, paused};
+            queue();
+        };
+        // Only watch this album for recycled and late rows. Position updates
+        // from the player never rescan the track list.
+        const watch = new MutationObserver(records => {
+            if (records.some(record => record.target === page || record.target.closest?.('[data-testid="track-list"],.monet-play-order')
+                    || [...record.addedNodes, ...record.removedNodes].some(n => n.matches?.(rows) || n.querySelector?.(rows)))) queue();
+        });
+        watch.observe(page, {subtree: true, childList: true, attributes: true, attributeFilter: ['href','data-test-uri']});
+        const stop = events.addListener('update', update);
+        albumPlayback = {page, dispose() {
+            watch.disconnect(); cancelAnimationFrame(frame);
+            if (typeof stop === 'function') stop();
+            else events.removeListener?.('update', update);
+            for (const row of marked) clear(row);
+        }};
+        update();
+    }
+
+    const playOrders = new WeakMap();
+    function playNumber(value) {
+        if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null;
+        const text = String(value ?? '').replace(/[\s,.'’\u066c]/gu, '');
+        return /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null;
+    }
+    function comparePlays(a, b, descending) {
+        if (a.count === b.count) return a.index - b.index;
+        if (a.count === null || b.count === null) return a.count === null ? 1 : -1;
+        return descending ? b.count - a.count : a.count - b.count;
+    }
+    function clearPlayOrder(grid) {
+        const state = playOrders.get(grid);
+        if (!state) return;
+        playOrders.delete(grid);
+        state.watch.disconnect();
+        for (const row of state.rows) row.style.removeProperty('--monet-track-shift');
+        state.list?.remove();
+        grid.removeAttribute('data-monet-play-order');
+    }
+    function playColumn(headers) {
+        return headers.findIndex(header => {
+            const id = header.dataset.testid || '';
+            const text = (header.textContent || header.getAttribute('aria-label') || '').trim();
+            return /(?:^|[-_])(?:plays|playcount|play-count|streams)(?:$|[-_])/i.test(id)
+                || /^(plays|streams|play count|spelningar|uppspelningar|reproducciones|reproduções|écoutes|riproduzioni|wiedergaben|afspilninger|avspillinger|odtworzenia|再生回数|播放次数)$/iu.test(text);
+        });
+    }
+    function trackPlayRows(grid, heading) {
+        const column = heading.getAttribute('aria-colindex');
+        const headings = [...grid.querySelectorAll('[role="columnheader"]')];
+        const offset = headings.indexOf(heading);
+        const tracks = [...grid.querySelectorAll('[data-testid="tracklist-row"]')];
+        const rows = tracks.length ? tracks : [...grid.querySelectorAll('[role="row"]')].filter(row => row.querySelector('[role="gridcell"]'));
+        return rows.map((row, index) => {
+            const cells = [...row.querySelectorAll('[role="gridcell"],[role="cell"]')];
+            const cell = (column && cells.find(node => node.getAttribute('aria-colindex') === column))
+                || cells[offset] || row.children[offset];
+            const count = playNumber(propsFor(row, 'playcount')) ?? playNumber(cell?.textContent);
+            return {row: row.closest('[role="row"]') || row, index, count};
+        });
+    }
+    function albumOrderList(grid, state, album, items) {
+        // Long releases recycle the same native rows at different offsets.
+        // Project the complete album only when all track data is available.
+        // Never sort just the scrolling window or mutate Spotify's shared array.
+        const sorted = items.map((track, index) => ({track, index, count: playNumber(track?.playcount)}));
+        if (!sorted.some(item => item?.count != null) || Array.from(sorted).some(item => !item?.track?.uri || !item.track.name)) return false;
+        const list = element('div', 'monet-play-order');
+        list.setAttribute('role', 'rowgroup');
+        for (const {track, count, index} of sorted.sort((a, b) => comparePlays(a, b, state.descending))) {
+            const row = element('div', 'monet-ordered-track');
+            row.dataset.monetTrackUri = track.uri;
+            row.setAttribute('role', 'row');
+            const number = element('button', '', String(track.trackNumber || index + 1));
+            number.type = 'button'; number.disabled = track.isPlayable === false;
+            number.setAttribute('aria-label', 'Play ' + track.name);
+            const play = async () => {
+                if (number.disabled) return;
+                const player = nativeAPI('PlayerAPI');
+                try {
+                    await player.play({uri: album.uri}, {featureIdentifier: 'album', viewURI: album.uri}, {skipTo: {index}});
+                } catch { clearPlayOrder(grid); }
+            };
+            number.onclick = play;
+            row.ondblclick = event => { if (!event.target.closest('button,a')) play(); };
+            const title = element('div', '');
+            title.append(spotifyLink(track.uri, track.name));
+            const artists = (Array.isArray(track.artists) ? track.artists : []).map(artist => artist.name).filter(Boolean).join(', ');
+            if (artists) title.append(element('small', '', artists));
+            const time = Math.floor((track.durationMs ?? track.duration_ms ?? track.duration?.totalMilliseconds ?? track.duration?.milliseconds) / 1000);
+            row.append(number, title, element('span', '', count === null ? '—' : count.toLocaleString()),
+                element('span', '', Number.isFinite(time) ? Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0') : ''));
+            list.append(row);
+        }
+        state.list = list;
+        grid.append(list);
+        grid.dataset.monetPlayOrder = 'album';
+        return true;
+    }
+    async function loadPlayOrder(grid, state, album, expected, initial) {
+        const current = () => playOrders.get(grid) === state && grid.isConnected;
+        try {
+            let items = initial;
+            if (items.length !== expected || !items.some(track => playNumber(track?.playcount) !== null)) {
+                // Ask the mounted album's own paged reader for the missing
+                // rows. A second click or a route change cancels this view.
+                const fetch = propsFor(grid, 'fetchTracks');
+                if (typeof fetch !== 'function') return;
+                items = [];
+                while (items.length < expected && current()) {
+                    const batch = await fetch(items.length, Math.min(expected - items.length, 300));
+                    if (!Array.isArray(batch?.items) || !batch.items.length) return;
+                    items.push(...batch.items);
+                }
+            }
+            if (current() && items.length === expected) albumOrderList(grid, state, album, items);
+        } catch { /* Leave the native list usable if Spotify cannot load all rows. */ }
+        finally { if (current() && !state.list) clearPlayOrder(grid); }
+    }
+    function orderPlays(event) {
+        if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const header = event.target.closest?.('[role="columnheader"]');
+        const grid = header?.closest('[data-testid="track-list"],[data-testid="playlist-tracklist"]');
+        if (!grid) return;
+        const headers = [...grid.querySelectorAll('[role="columnheader"]')];
+        const column = playColumn(headers);
+        if (column < 0) return;
+        const previous = playOrders.get(grid);
+        if (headers[column] !== header) {
+            // Some compact lists omit the number column. In that case the
+            // second heading might be Album, which must keep its own action.
+            const first = headers[0].textContent.trim();
+            const title = headers[first === '#' || !first ? 1 : 0];
+            if (!previous || (header !== title && header !== headers[0])) return;
+            event.preventDefault(); event.stopPropagation();
+            clearPlayOrder(grid);
+            return;
+        }
+        const descending = !previous?.descending;
+        clearPlayOrder(grid);
+        const entries = trackPlayRows(grid, header);
+        const album = propsFor(grid, 'album') || propsFor(grid.closest('[data-testid="album-page"]') || grid, 'album')
+            || {uri: propsFor(grid, 'albumUri')};
+        const expected = Number(album.nrTracks || propsFor(grid, 'nrTracks') || (Number(grid.getAttribute('aria-rowcount')) - 1));
+        const virtual = expected > entries.length;
+        const state = {descending, rows: [], watch: new MutationObserver(records => {
+            if (playOrders.get(grid) !== state) return;
+            if (!header.isConnected || state.rows.some(row => !grid.contains(row))
+                    || (state.list && !grid.contains(state.list))
+                    || (!virtual && records.some(record => [...record.addedNodes].some(node =>
+                        node.matches?.('[data-testid="tracklist-row"]') || node.querySelector?.('[data-testid="tracklist-row"]')))))
+                clearPlayOrder(grid);
+        })};
+        if (virtual && !album.uri?.startsWith('spotify:album:')) return;
+        if (!virtual) {
+            if (entries.length < 2 || !entries.some(entry => entry.count !== null)) return;
+            // Shift native rows as units so controls, original numbers and
+            // playback stay attached to their own tracks. Read layout once.
+            const positions = entries.map(({row}) => row.getBoundingClientRect().top);
+            const ordered = entries.slice().sort((a, b) => comparePlays(a, b, descending));
+            ordered.forEach(({row, index}, slot) => {
+                row.style.setProperty('--monet-track-shift', positions[slot] - positions[index] + 'px');
+                state.rows.push(row);
+            });
+            grid.dataset.monetPlayOrder = 'rows';
+        }
+        event.preventDefault(); event.stopPropagation();
+        playOrders.set(grid, state);
+        state.watch.observe(grid, {childList: true, subtree: true});
+        if (virtual) {
+            const items = [album.items, propsFor(grid, 'initalTracks'), propsFor(grid, 'tracks')]
+                .find(list => Array.isArray(list) && list.length === expected);
+            loadPlayOrder(grid, state, album, expected, items || []);
+        }
+    }
+    document.addEventListener('click', orderPlays, true);
+
     let headingObserver = null, headingViewport = null, headingOffset = -1;
     let observedBar = null, barObserver = null;
     const observedHeadings = new Map();
@@ -1888,13 +2844,20 @@
         notchMedia?.sync();
         alignNativeMenu();
         syncRightSidebar();
-        const collection = find('album-page') || find('playlist-page');
+        const album = find('album-page');
+        syncAlbumPlayback(album);
+        const collection = album || find('playlist-page');
         setData(root, 'monetRoute', collection ? 'collection' : find('artist-page') ? 'artist' : 'other');
         for (const grid of document.querySelectorAll('[data-testid="track-list"],[data-testid="playlist-tracklist"]')) {
             const heading = [...grid.children].find(child => child.getAttribute('role') === 'presentation' && child.querySelector('[role="columnheader"]'));
-            if (heading) setData(heading, 'monetTrackHeading', '1');
+            if (heading) {
+                setData(heading, 'monetTrackHeading', '1');
+                const headers = [...heading.querySelectorAll('[role="columnheader"]')];
+                setData(grid, 'monetPlayCounts', headers.length === 4 && playColumn(headers) === 2);
+            }
         }
         syncTopbar();
+        syncEfficiencySetting();
         syncCollection();
         syncArtist();
         if (expandWhenReady && librarySizeButton()) {
@@ -1952,6 +2915,8 @@
         const player = find('player-controls', bar || document);
         const extras = find('volume-bar', bar || document);
         const row = widget?.parentElement?.parentElement;
+        if (window.MonetPerformance?.mode === 'efficiency') syncPlayingArtwork();
+        else syncPlayingArtwork(widget, bar, document.querySelector('.NowPlayingView'));
         if (bar && row && player?.parentElement?.parentElement === row &&
                 extras?.parentElement?.parentElement?.parentElement === row) {
             setData(bar, 'monetPlayer', '1');
@@ -1961,6 +2926,26 @@
             setData(extras.parentElement.parentElement, 'monetPlayerTools', '1');
         }
     }
+    let efficiencyActive = window.MonetPerformance?.mode === 'efficiency';
+    window.MonetPerformance?.subscribe(mode => {
+        syncEfficiencySetting();
+        if (mode !== 'full') stopSidebarMotion();
+        if (efficiencyActive === (mode === 'efficiency')) return;
+        efficiencyActive = mode === 'efficiency';
+        if (efficiencyActive) {
+            clearTimeout(artworkIntent);
+            syncArtistArtwork();
+            syncPlayingArtwork();
+            recentArtwork.clear();
+            retainedPixels = 0;
+            recentPlaylists.clear();
+            coverAccents.clear();
+            artistPhotoCrops.clear();
+            artistHeaders.clear();
+            artistGalleries.clear();
+        }
+        if (document.body && !document.hidden) syncLayout();
+    });
     function startLayout() {
         // Keep prepared content in memory, but defer distant shelves' rendering
         // with measured placeholders. Rendering every offscreen carousel also
@@ -2021,7 +3006,7 @@
         };
         let warming = false;
         const prepareCover = deadline => {
-            if (document.hidden || !covers.size) {
+            if (window.MonetPerformance?.mode === 'efficiency' || document.hidden || !covers.size) {
                 covers.clear(); warming = false; return;
             }
             if (window.MonetPerformance?.interacting || deadline.timeRemaining() < 5) {
@@ -2041,6 +3026,7 @@
             });
         };
         const warmCover = image => {
+            if (window.MonetPerformance?.mode === 'efficiency') return;
             // Spotify appends more cards to an existing shelf. Their load
             // events also pass here, even when the shelf observer never runs again.
             if (image.decoding !== 'async') image.decoding = 'async';
@@ -2060,7 +3046,7 @@
         const galleryImage = '[data-testid="home-page"] [data-testid="grid-container"] [data-carousel-item] img';
         document.addEventListener('load', event => {
             const image = event.target;
-            if (image.tagName === 'IMG' && image.matches(galleryImage)) warmCover(image);
+            if (!document.hidden && window.MonetPerformance?.mode !== 'efficiency' && image.tagName === 'IMG' && image.matches(galleryImage)) warmCover(image);
         }, true);
         const watchCards = node => {
             if (node.nodeType !== 1) return;
@@ -2084,7 +3070,7 @@
                 // Let the viewport clip those rows. Keep the much heavier
                 // multi-row recommendation gallery behind one paint boundary.
                 if (home && !card.querySelector(':scope > [data-testid="grid-container"]')) continue;
-                if (home) {
+                if (home && window.MonetPerformance?.mode !== 'efficiency') {
                     for (const image of card.querySelectorAll('[data-carousel-item] img')) warmCover(image);
                 }
                 cards.set(card, {near: true, height: 0, home});
@@ -2093,6 +3079,7 @@
             }
         };
         window.addEventListener('resize', () => {
+            if (document.hidden) return;
             if (!viewportFrame) viewportFrame = requestAnimationFrame(() => {
                 viewportFrame = 0;
                 syncScrollers();
@@ -2114,23 +3101,18 @@
                 }
             }, 180);
         }, {passive: true});
-        document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) syncScrollers(true);
-        });
         document.addEventListener('focusin', event => {
             for (const [node, state] of cards) {
                 if (node.contains(event.target)) deferCard(node, state);
             }
         });
-        watchCards(document.body);
-        let pending = false, layoutChanged = false;
+        let pending = 0, layoutChanged = false;
         const addedRoots = new Set();
         let removedCards = false;
         const schedule = () => {
-            if (pending) return;
-            pending = true;
-            requestAnimationFrame(() => {
-                pending = false;
+            if (pending || document.hidden) return;
+            pending = requestAnimationFrame(() => {
+                pending = 0;
                 if (removedCards) {
                     removedCards = false;
                     for (const node of cards.keys()) {
@@ -2157,20 +3139,23 @@
             });
         };
         const landmarks = '[data-testid="home-button"],[data-testid="browse-button"],'
-            + '[data-testid="user-widget-link"],#Desktop_PanelContainer_Id,'
+            + '[data-testid="user-widget-link"],#Desktop_PanelContainer_Id,[data-testid="settings-page"],'
             + '[data-testid="home-page"],[data-testid="player-controls"],[data-testid="topbar"],'
-            + '[data-testid="now-playing-widget"],[data-testid="volume-bar"],'
+            + '[data-testid="now-playing-widget"],[data-testid="volume-bar"],.NowPlayingView,'
             + '[data-testid="lyrics-button"],[data-testid="control-button-queue"],'
             + '.YourLibraryX header,header h1,.main-view-container,[data-overlayscrollbars-initialize],'
             + '[data-testid="artist-page"],[data-testid="album-page"],[data-testid="playlist-page"],[data-testid="release-date"],'
             + '[data-testid="component-shelf"],[data-testid="adaptiveEntityTitle"],'
             + '[data-testid="entityTitle"],[data-testid="track-list"],[data-testid="playlist-tracklist"],'
-            + '[data-testid="action-bar"],[data-testid="playlist-image"],[data-carousel-gridlist-item]';
+            + '[data-testid="action-bar"],[data-testid="playlist-image"],[data-carousel-gridlist-item],'
+            + '[data-testid="background-image"],[data-testid="grid-container"],section.contentSpacing';
         // Ignore playback text and virtualized rows. Only remounted controls or
         // page roots can change this layout; scanning the whole page per row
         // update competes with Spotify's own layout work.
-        new MutationObserver(records => {
-            let changed = false;
+        const collectionMount = '[data-testid="playlist-page"],[data-testid="album-page"]';
+        const collectionTitle = '[data-testid="entityTitle"],[data-testid="adaptiveEntityTitle"]';
+        const layoutObserver = new MutationObserver(records => {
+            let changed = false, mounted = false;
             for (const record of records) {
                 // A stream of new Home cards needs just the local play-button
                 // and visibility setup. No player, route or sidebar has changed.
@@ -2181,6 +3166,13 @@
                 for (const node of record.addedNodes) {
                     if (node.nodeType !== 1 || !(node.matches(selector) || node.querySelector(selector))) continue;
                     addedRoots.add(node);
+                    // A route mounted during an animation frame would otherwise
+                    // paint once before the scheduled full layout pass.
+                    if (!feed && !mounted) {
+                        const page = node.closest(collectionMount);
+                        mounted = page ? node === page || node.matches(collectionTitle) || !!node.querySelector(collectionTitle)
+                            : !!node.querySelector(collectionMount);
+                    }
                     if (!feed) layoutChanged = true;
                     changed = true;
                 }
@@ -2191,17 +3183,46 @@
                     changed = true;
                 }
             }
+            if (mounted) syncCollection();
             if (changed) schedule();
-        }).observe(document.body, {childList: true, subtree: true});
+        });
+        // An unfocused window can still be visible on a second monitor.
+        // Suspend only the visual observers. The player and notch stay live.
+        const visibility = () => {
+            if (document.hidden) {
+                layoutObserver.disconnect();
+                intersection.disconnect();
+                measurements.disconnect();
+                cards.clear();
+                covers.clear();
+                addedRoots.clear();
+                clearTimeout(artworkIntent);
+                clearTimeout(resizeTimer);
+                cancelAnimationFrame(pending);
+                cancelAnimationFrame(viewportFrame);
+                pending = viewportFrame = 0;
+                layoutChanged = removedCards = resizing = false;
+                stopSidebarMotion();
+                syncAlbumPlayback(null);
+                return;
+            }
+            layoutObserver.observe(document.body, {childList: true, subtree: true});
+            watchCards(document.body);
+            syncScrollers(true);
+            syncLayout();
+            playingArtwork?.refresh();
+        };
+        document.addEventListener('visibilitychange', visibility);
         document.addEventListener('click', event => {
             if (event.target.closest?.('[data-testid="home-button"], [data-testid="search-input"]')) leaveLibrary();
         }, true);
-        syncLayout();
+        if (document.hidden) syncLayout(); // Attach playback hooks on a background launch.
+        visibility();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLayout, {once: true});
     else startLayout();
 
-    const controls = 'button,a,input,textarea,select,label,summary,h1,h2,h3,h4,h5,h6,p,span,' +
+    const controls = 'button,a,input,textarea,select,label,dialog,summary,h1,h2,h3,h4,h5,h6,p,span,' +
         'svg,img,video,audio,canvas,iframe,[contenteditable]:not([contenteditable="false"]),' +
         '[draggable="true"],[role="button"],[role="link"],[role="slider"],[role="checkbox"],' +
         '[role="switch"],[role="row"],[role="gridcell"],[role="menu"],[role="dialog"],' +

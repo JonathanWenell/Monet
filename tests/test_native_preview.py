@@ -105,9 +105,10 @@ class NativePreview(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             base = Path(folder)
             p.DATA, p.HELPERS, p.STATE = base / 'data', base / 'helpers', base / 'state'
+            p.CONFIG = base / 'config'
             system = base / 'system'
             with self.assertRaises(ValueError): p.task_manager_plan(system)
-            for name in ('applications', 'performance', 'processes', 'startup'):
+            for name in ('applications', 'performance', 'processes', 'startup', 'totals'):
                 package = system / 'ksysguard/sensorfaces' / ('org.monet.' + name)
                 (package / 'contents/ui').mkdir(parents=True)
                 (package / 'metadata.json').write_text('{}')
@@ -124,7 +125,12 @@ class NativePreview(unittest.TestCase):
             cell = p.DATA / 'ksysguard/sensorfaces/org.monet.processes/contents/ui/ProcessCell.qml'
             self.assertIn(b'Performance.ProcessNames', files[cell][0])
             self.assertEqual(files[p.HELPERS / 'monet-startup'][1], 0o755)
-            self.assertTrue(all(path.is_relative_to(p.DATA / 'ksysguard/sensorfaces') or path == p.HELPERS / 'monet-startup' for path in files))
+            helper = p.HELPERS / 'monet-graphics-use'
+            override = p.CONFIG / 'environment.d/90-monet-graphics-preview.conf'
+            self.assertIn(str(helper).encode(), files[override][0])
+            self.assertIn(str(helper).encode(), files[names.with_name('SummaryReadings.qml')][0])
+            self.assertTrue(all(path.is_relative_to(p.DATA / 'ksysguard/sensorfaces') or path in
+                                (p.HELPERS / 'monet-startup', helper, override) for path in files))
             destination.mkdir(parents=True)
             old = destination / 'Startup.qml'; old.write_bytes(b'old startup')
             (destination / 'Startup.qmlc').write_bytes(b'cached old startup')
@@ -165,6 +171,30 @@ class NativePreview(unittest.TestCase):
                 self.assertIn('launch(',files[p.BIN/('monet-'+name)][0].decode())
             with patch.object(native,'load',side_effect=ValueError('runtime changed')), self.assertRaises(ValueError):
                 native.session_plan(p,bundle,base/'system')
+
+    def test_disk_usage_switches_preview_helpers_but_keeps_custom_commands(self):
+        p = load('disk_preview', 'install-desktop-preview.py')
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            p.DATA, p.PRIVATE, p.BIN = base / 'data', base / 'private', base / 'bin'
+            system = base / 'system'
+            menu = Path('kio/servicemenus/filelight.desktop')
+            launcher = Path('applications/org.kde.filelight.desktop')
+            for path in (menu, launcher):
+                (system / path).parent.mkdir(parents=True)
+                (system / path).write_text('[Desktop Entry]\nName=Filelight\nDBusActivatable=true\nExec=filelight %u\n')
+            scoped = p.PRIVATE / 'settings-preview/libexec/monet-files'
+            first = p.disk_usage_plan(scoped, system)
+            self.assertEqual(first[p.DATA / menu][1], 0o755)
+            for path, (data, mode) in first.items():
+                self.assertIn(f'Exec="{scoped}" usage %u'.encode(), data)
+                self.assertNotIn(b'DBusActivatable=true', data)
+                path.parent.mkdir(parents=True)
+                path.write_bytes(data)
+            (p.DATA / launcher).write_text('[Desktop Entry]\nX-Monet=true\nExec=custom %u\n')
+            full = p.disk_usage_plan(p.BIN / 'monet-files', system)
+            self.assertNotIn(p.DATA / launcher, full)
+            self.assertIn(f'Exec="{p.BIN}/monet-files" usage %u'.encode(), full[p.DATA / menu][0])
 
     def test_settings_preview_is_scoped_and_keeps_system_paths(self):
         p = load('settings_preview', 'install-desktop-preview.py')

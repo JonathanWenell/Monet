@@ -34,6 +34,19 @@ class GraphicsColumn(unittest.TestCase):
         lines = (self.folder / name).read_text().splitlines()
         return dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("Title"))
 
+    def test_only_untouched_hidden_history_loses_startup_subscription(self):
+        local = self.folder / 'user'
+        local.mkdir()
+        pages = self.folder / 'plasma-systemmonitor'
+        pages.mkdir()
+        names = ['history.page', 'old-history.page']
+        for name in names:
+            (pages / name).write_text('[page]\nloadType=onstart\n')
+        fn = self.q.idle_history_defaults
+        self.assertEqual(fn(local, [], self.folder), {})
+        (local / names[1]).write_text('[page]\nTitle=Mine\n')
+        self.assertEqual(fn(local, names, self.folder), {local / names[0]: b'[page]\nloadType=\n'})
+
     def test_an_old_copy_gets_graphics_after_memory_and_keeps_the_rest(self):
         (self.folder / "monet-applications.page").write_text(OLD)
         self.assertEqual(self.q.task_manager_graphics(self.folder), ["monet-applications.page"])

@@ -12,6 +12,36 @@ SPEC = importlib.util.spec_from_file_location(
     "winpe_fixture", Path(__file__).resolve().parents[1] / "tools/test-winpe.py")
 fixture = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fixture)
+INSTALL_SPEC = importlib.util.spec_from_file_location(
+    "windows_install_fixture", Path(__file__).resolve().parents[1] / "tools/test-windows-install.py")
+install = importlib.util.module_from_spec(INSTALL_SPEC)
+INSTALL_SPEC.loader.exec_module(install)
+
+
+class FirstLogonTests(unittest.TestCase):
+    def test_password_setup_uses_a_hidden_console_with_an_sta_ui(self):
+        import xml.etree.ElementTree as ET
+        path = Path(__file__).resolve().parents[1] / "linux/share/monet/winpe/unattend.xml"
+        commands = [node.text for node in ET.parse(path).iterfind(".//{*}CommandLine")
+                    if "Install-Monet.ps1" in node.text]
+        self.assertEqual(len(commands), 1)
+        options, switches = commands[0].split(" -File ", 1)
+        self.assertIn("-WindowStyle Hidden", options)
+        self.assertIn("-STA", options)
+        self.assertIn("-FromMonet", switches)
+        self.assertNotIn("-Quiet", switches)
+
+    def test_account_source_and_edition_must_match_even_with_the_right_profile(self):
+        record = dict(version=1, username="Monet-Games", computer="MONET-PLAY", userDomain="MONET-PLAY",
+                      principalSource="Local", edition="Core", job="test", phase="complete",
+                      isAdministrator=True, fromMonet=True, gameProfile=True, removeApps=True,
+                      installSteam=True, setupAutoLogonCount=0, setupAutoAdminLogon="0", startWelcomeSeen=1)
+        install.check_first_logon(record, "test", "Core")
+        for field, wrong in (("principalSource", "MicrosoftAccount"), ("principalSource", ""),
+                             ("userDomain", "OTHER"), ("edition", "Professional"),
+                             ("setupAutoAdminLogon", "1"), ("setupAutoLogonCount", 1)):
+            with self.subTest(field=field, value=wrong), self.assertRaises(RuntimeError):
+                install.check_first_logon({**record, field: wrong}, "test", "Core")
 
 
 class SparseFixtureTests(unittest.TestCase):

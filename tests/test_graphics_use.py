@@ -152,6 +152,27 @@ class Watching(Fixture):
         self.assertEqual(stream.use(), {})
         stream.stop()
 
+    def test_laptop_watch_never_wakes_nvidia_for_itself_or_control_handles(self):
+        self.process(101, 'nvidia-smi', ['nvidia-smi'], 'monitor', fds=[('/dev/nvidia0', '')])
+        game = self.process(102, 'cs2', ['cs2'], 'steam', fds=[('/dev/nvidiactl', '')])
+        node = game / 'fd/4'
+        events = []
+        class Stream:
+            process = True
+            def __init__(self): events.append('start')
+            def use(self): return {102: 90}
+            def stop(self): events.append('stop')
+        def wait(_):
+            if node.exists() or node.is_symlink(): node.unlink()
+            else: node.symlink_to('/dev/nvidia0')
+        with mock.patch.object(use, 'desktop_policy', return_value={'sleepingDevices':['gpu1']}), \
+                mock.patch.object(use, 'NvidiaStream', Stream):
+            result = []
+            use.watch(lambda line: result.append(json.loads(line)['pids']), self.proc,
+                      wait=wait, rounds=2)
+        self.assertEqual(events, ['start', 'stop'])
+        self.assertEqual(result, [{'102': 90}, {}])
+
     def test_watch_prints_each_process_share_every_round_until_reading_stops(self):
         folder = self.process(100, 'zen', ['/app/bin/zen'], 'app-flatpak-app.zen_browser.zen-1234.scope',
                               fds=[('/dev/dri/renderD128', self.client(7, {'drm-engine-gfx': '0 ns'}))])
@@ -447,5 +468,9 @@ class PassiveDesktop(unittest.TestCase):
                 self.assertEqual(use.desktop_policy(root/'pci', supplies)['sleepingDevices'], [])
                 bat = supplies/'BAT0'; bat.mkdir(); (bat/'type').write_text('Battery')
                 self.assertEqual(use.desktop_policy(root/'pci', supplies)['sleepingDevices'], ['gpu1'])
+                self.assertEqual(use.desktop_policy(root/'pci', supplies)['summaryGpu'], 'gpu/gpu0')
+                inventory.pop(0)
+                self.assertEqual(use.desktop_policy(root/'pci', supplies)['summaryGpu'], '')
                 (bat/'scope').write_text('Device')
+                self.assertEqual(use.desktop_policy(root/'pci', supplies)['summaryGpu'], 'gpu/all')
                 self.assertEqual(use.desktop_policy(root/'pci', supplies)['sleepingDevices'], [])

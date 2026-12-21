@@ -61,6 +61,8 @@
         const storage = new Map();
         Object.defineProperty(win, 'localStorage', {value: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value)}});
         doc.body.innerHTML = '<div><div class="main-view-container"><h1 style="visibility:visible">Underlying artist</h1></div></div><button data-testid="lyrics-button"></button>';
+        let changeMode;
+        win.MonetPerformance = {mode: 'full', subscribe(fn) {changeMode = mode => {this.mode = mode; fn(mode);};}};
         win.eval(source);
         let listener, subscriptions = 0, stateNow = {item: {uri: 'spotify:track:A', name: 'Track A', artists: []}, isPaused: true, restrictions: {canSeek: true}};
         const pending = [], requests = [];
@@ -77,9 +79,15 @@
         const settle = () => new Promise(resolve => setTimeout(resolve, 0));
         view.sync();
         check('one player subscription on open', subscriptions === 1 && pending.length === 1);
+        changeMode('efficiency');
+        check('Efficiency removes the extra cover in a mounted view', !doc.querySelector('.monet-lyrics-art-placeholder'));
         check('native headings cannot show through full song details', win.getComputedStyle(doc.querySelector('.main-view-container h1')).visibility === 'hidden');
         stateNow = {...stateNow, item: {uri: 'spotify:track:B', name: 'Track B', artists: []}}; listener();
         check('track change cancels old request', requests[0].signal.aborted && pending.length === 2);
+        check('Next song skips cover setup in efficiency', !doc.querySelector('.monet-lyrics-art-placeholder,.monet-lyrics-art'));
+        changeMode('full');
+        check('Turning efficiency off restores the current cover without refetching lyrics',
+            doc.querySelector('.monet-lyrics-art-placeholder') && pending.length === 2 && subscriptions === 1);
         pending[1].resolve({body: body([{words: 'New track words', startTimeMs: '1000'}, {words: 'Next test words', startTimeMs: '3000'}])}); await settle();
         pending[0].resolve({body: body([{words: 'Old track words', startTimeMs: '1000'}])}); await settle();
         check('late old response cannot replace new track', doc.querySelector('.monet-lyrics-lines').textContent.includes('New track words') && !doc.querySelector('.monet-lyrics-lines').textContent.includes('Old track words'));
@@ -158,6 +166,19 @@
         noteRequests[3].reject(Error('cancelled')); await settle();
         doc.querySelector('[data-testid="lyrics-button"]').click(); await settle();
         check('popup always has its own close button', doc.querySelector('.monet-lyrics-popup')?.getAttribute('popover') === 'manual' && doc.querySelector('.monet-lyrics-popup [aria-label="Close lyrics"]'));
+        const closeControl = doc.querySelector('.monet-lyrics-popup [aria-label="Close lyrics"]');
+        const fontControl = doc.querySelector('.monet-lyrics-popup .monet-lyrics-size');
+        check('The popup initially focuses its always-visible exit', doc.activeElement === closeControl);
+        closeControl.blur();
+        await new Promise(resolve => setTimeout(resolve, 155));
+        const mouse = win.matchMedia('(hover: hover) and (pointer: fine)').matches;
+        check('Idle popup keeps Close visible and reserves secondary controls for hover-capable pointers',
+            win.getComputedStyle(closeControl).opacity === '1' && win.getComputedStyle(fontControl).opacity === (mouse ? '0' : '1'));
+        const lyricTop = doc.querySelector('.monet-lyrics-scroll').getBoundingClientRect().top;
+        fontControl.querySelector('input').focus();
+        await new Promise(resolve => setTimeout(resolve, 155));
+        check('Keyboard focus reveals settings without moving the lyrics', win.getComputedStyle(fontControl).opacity === '1'
+            && lyricTop === doc.querySelector('.monet-lyrics-scroll').getBoundingClientRect().top);
         history.push('/artist/example'); view.sync();
         check('navigation preserves the open popup', !!doc.querySelector('.monet-lyrics-popup:popover-open'));
         const main = doc.querySelector('.main-view-container');

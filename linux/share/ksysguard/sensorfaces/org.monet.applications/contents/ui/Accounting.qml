@@ -17,7 +17,7 @@ QtObject {
     property QtObject names
     property bool active: false
     // The cards' own readings (the CPU, Memory, Network and Storage cards).
-    property QtObject readings: Performance.SummaryReadings { sampling: accounting.active }
+    property QtObject readings: Performance.SummaryReadings { sampling: accounting.active; discoverGraphics: false }
 
     // {attribute: value in its column's units} of Other and System, and their busiest processes.
     property var other: ({})

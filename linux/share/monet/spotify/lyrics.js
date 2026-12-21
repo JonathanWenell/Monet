@@ -294,6 +294,15 @@
             if (!/^(spotify:image:[a-zA-Z0-9]+|https:\/\/i\.scdn\.co\/image\/[a-zA-Z0-9]+)$/.test(source?.url || '')) return el('div', 'monet-lyrics-art-placeholder', '♪');
             const image = el('img', 'monet-lyrics-art'); image.src = source.url; image.alt = ''; image.decoding = 'async'; return image;
         }
+        // A popup can stay open over Settings. Only swap the cover so a
+        // quality change never resets the reader's scroll position or tab.
+        window.MonetPerformance?.subscribe(mode => {
+            for (const view of views) {
+                const image = view.hero.querySelector('.monet-lyrics-art,.monet-lyrics-art-placeholder');
+                if (mode === 'efficiency') image?.remove();
+                else if (current && !image) view.hero.prepend(artwork(current));
+            }
+        });
         function nativeRequest(host, path, endpoint, signal) {
             const builder = adapter.platform()?.getRequestBuilder?.();
             if (!builder) return Promise.reject(Error('Lyrics service is not ready.'));
@@ -355,6 +364,8 @@
             current = null; model = null; state = null; itemKey = null;
         }
         function update() {
+            clearTimeout(timer); timer = 0;
+            if (document.hidden) return;
             if (!views.size || !player) return;
             state = player.getState();
             if (pendingSeek && (state?.item?.uri !== pendingSeek.uri || Math.abs(position(state) - pendingSeek.target) < 1000)) clearSeek();
@@ -371,10 +382,9 @@
                 highlight(view);
                 followNotes(view);
             }
-            clearTimeout(timer); timer = 0;
             // No animation loop or position polling while closed, paused or
             // hidden. A lyric boundary only changes the old/new line classes.
-            if (!document.hidden && state?.isPaused === false && !state.isBuffering
+            if (state?.isPaused === false && !state.isBuffering
                 && model?.timed && [...views].some(view => view.tab === 'lyrics'
                     && (prefs.sync || (view.breakdownsEnabled && !view.notes.hidden && view.noteAnchor < 0))))
                 timer = setTimeout(update, 200);
@@ -389,7 +399,7 @@
                 view.hero.append(view.title, view.subtitle);
             }
             else {
-                const image = artwork(item); view.hero.append(image);
+                if (window.MonetPerformance?.mode !== 'efficiency') view.hero.append(artwork(item));
                 const text = el('div', 'monet-lyrics-track');
                 view.title = el(view.kind === 'full' ? 'h1' : 'h2', '', item.name || 'Now playing');
                 view.title.title = item.name || ''; text.append(view.title);
@@ -488,7 +498,8 @@
             if (force && view.follow && view.tab === 'lyrics' && view.rows[index]) {
                 const row = view.rows[index];
                 const top = view.list.offsetTop + row.offsetTop - view.scroller.clientHeight * .35;
-                view.scroller.scrollTo({top: Math.max(0, top), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+                const instant = window.MonetPerformance?.mode === 'efficiency' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+                view.scroller.scrollTo({top: Math.max(0, top), behavior: instant ? 'instant' : 'smooth'});
             }
         }
         async function activateLine(view, index) {
@@ -642,7 +653,8 @@
             // The player can remove or disable its microphone on a track
             // change. Each view always owns its own way out.
             const close = kind === 'full' ? closeFullRoute : () => closePopup(true);
-            tools.append(button('Close lyrics', 'close', close, true));
+            view.closeButton = button('Close lyrics', 'close', close, true);
+            tools.append(view.closeButton);
             bar.append(tools); view.root.append(bar);
             if (kind === 'popup') enablePopupDragging(view, bar);
             view.hero = el('div', 'monet-lyrics-hero'); view.root.append(view.hero);
@@ -888,7 +900,7 @@
             placePopup();
             resizeObserver = new ResizeObserver(schedulePlacement);
             const bar = document.querySelector('[data-testid="now-playing-bar"]'); if (bar) resizeObserver.observe(bar);
-            subscribe(); view.root.querySelector('button')?.focus({preventScroll: true});
+            subscribe(); view.closeButton.focus({preventScroll: true});
         }
         function closePopup(focus) {
             if (!popup) return;

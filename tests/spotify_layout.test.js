@@ -110,9 +110,11 @@
             Math.abs(playToolbar.firstElementChild.getBoundingClientRect().width - 56) < .1);
         playToolbar.remove();
         const tabs = doc.querySelector('.monet-artist-tabs');
-        check('artist tabs leave the photograph visible between buttons', win.getComputedStyle(tabs).backgroundColor === 'rgba(0, 0, 0, 0)'
-            && win.getComputedStyle(tabs).borderBottomWidth === '0px'
-            && win.getComputedStyle(tabs.lastElementChild).backgroundColor !== 'rgba(0, 0, 0, 0)');
+        check('artist tabs use plain text and underline only the active section',
+            [...tabs.children].every(button => win.getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)'
+                && win.getComputedStyle(button).borderWidth === '0px')
+            && win.getComputedStyle(tabs.firstElementChild, '::after').height === '3px'
+            && win.getComputedStyle(tabs.lastElementChild, '::after').content === 'none');
         controls.replaceChildren(); win.checkTopbar(); await new Promise(resolve => setTimeout(resolve, 50));
         check('empty scrolled header leaves no gray box', bar.offsetHeight === 0);
         mainScroll.scrollTop = 0; win.checkTopbar(); await new Promise(resolve => setTimeout(resolve, 50));
@@ -149,6 +151,7 @@
             ${theme.slice(theme.indexOf('    function artistLetterboxBounds('), theme.indexOf('    function syncArtist()'))}
             window.checkArtistArtwork = syncArtistArtwork;`);
         const artistPage = doc.querySelector('[data-testid="artist-page"]');
+        artistPage.dataset.monetArtistView = 'overview';
         const personalSection = doc.querySelector('.monet-personal');
         photo.style.backgroundImage = 'url("/monet-mist.jpg")';
         win.checkArtistArtwork(artistPage, hero, personalSection, photo);
@@ -211,7 +214,9 @@
         const currentPhoto = photo.style.backgroundImage;
         pendingPhotos.get(oldPhoto)({top: .15, bottom: .15, width: 2660, height: 1140});
         await new Promise(resolve => requestAnimationFrame(resolve));
-        check('an old photo finishing later cannot crop the new artist', artistPage.style.getPropertyValue('--monet-artist-photo-size') === 'cover');
+        check('an old photo finishing later cannot crop or reveal the new artist',
+            artistPage.style.getPropertyValue('--monet-artist-photo-size') === 'contain'
+            && win.getComputedStyle(artistPage, '::before').content === 'none');
         pendingPhotos.get(currentPhoto)({top: .15, bottom: .15, width: 2660, height: 1140});
         frame.style.width = '900px';
         await new Promise(resolve => setTimeout(resolve, 80));
@@ -220,14 +225,20 @@
         const resizedEnd = hero.getBoundingClientRect().bottom - artistPage.getBoundingClientRect().top + 700;
         check('resized artist fade still follows the header', Math.abs(resizedEnd -
             parseFloat(artistPage.style.getPropertyValue('--monet-artist-artwork-height'))) <= 1);
-        check('resized artist artwork fills its box with both black margins outside it', imageX <= 0
-            && imageX + imageWidth >= artistPage.getBoundingClientRect().width - 1
-            && imageY + imageHeight * .15 <= 1 && imageY + imageHeight * .85 >= resizedEnd - 1);
+        const paintedHeight = parseFloat(win.getComputedStyle(artistPage, '::before').height);
+        check('wide artist artwork keeps both edges and excludes both black margins', imageX >= 0
+            && Math.abs(imageX + imageWidth - artistPage.getBoundingClientRect().width) <= 1
+            && Math.abs(imageY + imageHeight * .15) <= 1 && Math.abs(imageY + imageHeight * .85 - paintedHeight) <= 1
+            && paintedHeight < resizedEnd);
         photo.style.backgroundImage = 'url("/normal-portrait.jpg")';
         await new Promise(resolve => requestAnimationFrame(resolve));
-        check('switching photographs clears the previous crop before loading', artistPage.style.getPropertyValue('--monet-artist-photo-size') === 'cover'
-            && artistPage.style.getPropertyValue('--monet-artist-photo-position') === 'center 35%');
+        check('switching photographs fits the full image even before loading', artistPage.style.getPropertyValue('--monet-artist-photo-size') === 'contain'
+            && artistPage.style.getPropertyValue('--monet-artist-photo-position') === 'center top');
         pendingPhotos.get(photo.style.backgroundImage)(null);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        check('failed analysis still reveals the entire photo', artistPage.dataset.monetArtistPhotoFit === '1'
+            && win.getComputedStyle(artistPage, '::before').content !== 'none'
+            && win.getComputedStyle(artistPage, '::before').backgroundSize.endsWith('contain'));
         moreContent.remove(); personalSection.style.display = ''; artistPage.dataset.monetArtistView = 'overview';
         win.checkArtistArtwork();
         check('leaving an artist releases its backdrop and observers', !artistPage.hasAttribute('data-monet-artist-artwork')
@@ -258,6 +269,85 @@
                 && parseFloat(releases.style.getPropertyValue('--monet-artist-photo-size')) <= 426 * 1.25);
         }
         win.checkArtistArtwork(); releases.remove();
+        const samples = new Uint8Array(128 * 36);
+        for (let i = 0; i < samples.length; i++) samples[i] = (i % 36) * 7;
+        const banner = {width:2660, height:646, top:0, bottom:0, colors:samples};
+        const full = {width:640, height:960, top:0, bottom:0, colors:samples, photo:'url("/full.jpg")'};
+        win.artistPhotoCrop = async () => banner;
+        const visitProfile = async id => {
+            artistPage.dataset.testUri = 'spotify:artist:' + id;
+            photo.style.backgroundImage = 'url("/' + id + '.jpg")';
+            win.checkArtistArtwork(artistPage, hero, personalSection, photo);
+            await new Promise(resolve => setTimeout(resolve, 50));
+        };
+        const headerPhoto = () => artistPage.style.getPropertyValue('--monet-artist-photo');
+        await visitProfile('old');
+        await visitProfile('wide');
+        galleries.get('spotify:artist:old')({pictures:[full]});
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        check('Leaving the old artist cancels an outstanding comparison',
+            artistPage.dataset.monetArtistPhotoFit === 'pending' && headerPhoto().includes('/wide.jpg'));
+        galleries.get('spotify:artist:wide')({pictures:[full]});
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        check('A wider crop uses its matching full photograph', artistPage.dataset.monetArtistPhotoFit === 'portrait'
+            && headerPhoto().includes('/full.jpg') && win.getComputedStyle(artistPage,'::before').backgroundImage.includes('/full.jpg'));
+        const oldSize = artistPage.style.getPropertyValue('--monet-artist-photo-size');
+        personalSection.style.height = '1450px';
+        await new Promise(resolve => setTimeout(resolve, 70));
+        check('Additional personal tracks cannot zoom the portrait', oldSize === artistPage.style.getPropertyValue('--monet-artist-photo-size'));
+        personalSection.style.height = '';
+        await visitProfile('slow');
+        await new Promise(resolve => setTimeout(resolve, 630));
+        check('A stalled gallery releases the original banner', artistPage.dataset.monetArtistPhotoFit === '1' && headerPhoto().includes('/slow.jpg'));
+        galleries.get('spotify:artist:slow')({pictures:[full]});
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        check('Late gallery data never switches a visible picture', headerPhoto().includes('/slow.jpg'));
+        win.checkArtistArtwork();
+        // The native backdrop sits outside the flow. Exercise the painted
+        // area, not just the available height reported by the stylesheet.
+        photo.style.position = 'absolute';
+        frame.style.width = '1920px'; frame.style.height = '1200px';
+        win.artistPhotoCrop = async () => ({width:2660, height:1140, top:0, bottom:0});
+        win.artistGallery = async () => ({pictures:[]});
+        personalSection.after(aboutSection);
+        aboutSection.style.display = 'none';
+        const backdrop = () => win.getComputedStyle(artistPage, '::before');
+        const framing = () => [backdrop().height, backdrop().backgroundImage, backdrop().backgroundPosition,
+            backdrop().backgroundSize, backdrop().maskImage].join('|');
+        const songTop = () => firstRow.getBoundingClientRect().top - artistPage.getBoundingClientRect().top;
+        const beforePhoto = songTop();
+        await visitProfile('landscape');
+        const overviewFrame = framing();
+        check('Overview fills the wide artist pane and fades behind songs without moving them',
+            Math.abs(parseFloat(artistPage.style.getPropertyValue('--monet-artist-photo-size')) - artistPage.clientWidth) <= 1
+            && parseFloat(backdrop().height) > songTop() + firstRow.offsetHeight
+            && Math.abs(songTop() - beforePhoto) <= 1 && backdrop().pointerEvents === 'none');
+        personalSection.style.display = 'none'; aboutSection.style.display = '';
+        artistPage.dataset.monetArtistView = 'about';
+        win.checkArtistArtwork(artistPage, hero, personalSection, photo);
+        check('About and Overview use the same wide photo scale, position and fade', framing() === overviewFrame);
+        artistPage.dataset.monetArtistView = 'overview';
+        aboutSection.style.display = 'none';
+        win.checkArtistArtwork(artistPage, hero, personalSection, photo);
+        check('Overview keeps the same framing without personal listening history', framing() === overviewFrame);
+        artistPage.style.height = '650px';
+        check('A short Overview ends the fade within the page', parseFloat(backdrop().height) === 650);
+        artistPage.style.height = '';
+        personalSection.style.display = ''; personalSection.style.height = '1450px';
+        await new Promise(resolve => setTimeout(resolve, 70));
+        check('Loading more songs never zooms the landscape photo', framing() === overviewFrame);
+        personalSection.style.height = '';
+        frame.style.width = '800px';
+        await new Promise(resolve => setTimeout(resolve, 70));
+        check('Narrow Overview keeps the whole landscape without stretching',
+            Math.abs(parseFloat(backdrop().height) - artistPage.clientWidth * 1140 / 2660) <= 1);
+        win.artistPhotoCrop = async () => ({width:160, height:200, top:0, bottom:0});
+        await visitProfile('small');
+        check('A small portrait still fits above the tabs without excessive enlargement',
+            parseFloat(backdrop().height) <= hero.offsetHeight
+            && parseFloat(artistPage.style.getPropertyValue('--monet-artist-photo-size')) <= 200);
+        win.checkArtistArtwork();
+        aboutSection.remove(); photo.style.position = ''; frame.style.height = '900px';
         frame.style.width = '540px';
         await new Promise(resolve => requestAnimationFrame(resolve));
         check('narrow personal rows keep counts visible without horizontal overflow', counts.every(node => node.getBoundingClientRect().width > 0)
