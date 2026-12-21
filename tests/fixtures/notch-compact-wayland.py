@@ -39,6 +39,13 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
         # Exercise Plasma's own desktop controls instead of the offscreen suite's Basic style.
         env.pop('QT_QUICK_CONTROLS_STYLE', None)
         env.pop('QT_QPA_PLATFORMTHEME', None)
+        # This fixture runs in its own process. Connect Qt once, after
+        # selecting its private bus, so pointer checks do not start a new
+        # interpreter and load Qt for every window query.
+        os.environ.update(env)
+        from PySide6.QtCore import QCoreApplication
+        from tests.test_resume import r
+        app = QCoreApplication([])
         processes = []
         logpath = output / 'session.log'
         with logpath.open('w') as log:
@@ -67,7 +74,7 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
 
             def window_state():
                 script='reply(workspace.stackingOrder.filter(w=>!w.deleted).map(w=>({title:w.caption,dock:w.dock,hidden:w.hidden,popup:w.popupWindow,minimized:w.minimized,mode:Number(w.maximizeMode),rect:rect(w.frameGeometry),client:rect(w.clientGeometry),screen:w.output?rect(w.output.geometry):null,area:w.output?rect(workspace.clientArea(KWin.MaximizeArea,w)):null})))'
-                return json.loads(subprocess.check_output([sys.executable,'-c','import json;from tests.test_resume import r;print(json.dumps(r.kwin_script('+repr(script)+')))'],cwd=ROOT,env=env,text=True,timeout=10))
+                return r.kwin_script(script)
 
             def no_reserved_strip():
                 window=next(w for w in window_state() if w['title']=='Notch overlap fixture')
@@ -321,7 +328,7 @@ def run(output, scale, installed=False, height=25, hover=False, overlap=False, q
                     (output/'temporary-hide.json').write_text(json.dumps(dict(unmapped=True,clickReachedApp=True,explicitRestore=True,timedRestore=True,fullHeight=True,keyboardShortcut=True)))
                 if side_controls:
                     from notch_title_sides import exercise
-                    exercise(output,env,logpath,state,window_state,until,pointer,
+                    exercise(output,env,logpath,state,window_state,r.kwin_script,until,pointer,
                              lambda:launch([sys.executable,__file__,'--client',str(output/'behind-clicks.jsonl')]))
                 failures=[line for line in logpath.read_text().splitlines() if any(token in line for token in ('TypeError:','ReferenceError:','Binding loop','Cannot assign','is not a type'))]
                 assert not failures,failures

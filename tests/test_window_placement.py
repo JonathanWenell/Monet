@@ -10,4 +10,5 @@ import unittest
 class WindowPlacement(unittest.TestCase):
     def test_app_placement_survives_close_reopen_and_monitor_changes(self):
         fixture = Path(__file__).with_name("fixtures") / "window-placement.py"
-        subprocess.run([sys.executable, str(fixture)], check=True, timeout=75)
+        # Five cold compositor starts, including virtual monitor changes.
+        subprocess.run([sys.executable, str(fixture)], check=True, timeout=150)

@@ -96,8 +96,19 @@ skip warning and switching away deliberately. The final dialog recovered
 in repeated replays in the installed guest. These replays used a temporary
 account request and confirmed that skipping preserved the password.
 
-This connected test used Pro. Other Windows editions and builds may
-behave differently. Physical deployment and activation remain unverified.
+A separate connected Windows 11 Home test on build 26300.10251 reproduced
+the taskbar issue during first sign-in. Alt+Tab restored keyboard input.
+Windows confirmed a local administrator with a password, disabled automatic
+sign-in and working HTTPS. Steam installed and Monet booted again with
+Secure Boot enabled. The setup directory and one-time launch request were
+gone and the Windows status changed to installed.
+
+On a clean install with the revised dialog, confirm that a background
+window hides both password fields and offers a click or Alt+Tab to resume.
+Type a test character before entering the disposable password. Check that
+the password box receives it, erase it, then use Tab and Enter to finish.
+Other Windows editions and builds may behave differently. Physical
+deployment and activation remain unverified.
 
 ### Offline ISO baseline on 21 December 2026
 

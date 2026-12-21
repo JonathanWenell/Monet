@@ -33,6 +33,17 @@ function Set-MonetFirstPassword([string]$User, [Security.SecureString]$First, [S
     }
 }
 
+function Set-MonetAccountFieldVisibility($Fields, $Inactive, [IntPtr]$WindowHandle, [IntPtr]$Foreground) {
+    if ($WindowHandle -eq [IntPtr]::Zero -or $WindowHandle -ne $Foreground) {
+        $Fields.Visibility = 'Hidden'
+        $Inactive.Visibility = 'Visible'
+        return $false
+    }
+    $Fields.Visibility = 'Visible'
+    $Inactive.Visibility = 'Collapsed'
+    return $true
+}
+
 function Show-MonetAccountSetup([string]$RequestPath) {
     $request = Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -50,7 +61,8 @@ public static extern uint NetUserChangePassword(string domain, string user, stri
     Add-Type -Namespace Monet -Name SetupDesktop -MemberDefinition @'
 private struct LastInput { public uint size, time; }
 [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput input);
-[DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint processId);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
 private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int capacity);
@@ -81,26 +93,37 @@ public static bool DesktopHasFocus() {
         <TextBlock Name="Account" Foreground="#38685E" FontWeight="SemiBold"/>
         <TextBlock Text="Set a Windows password" FontFamily="Georgia" FontSize="30" Margin="0,10,0,10"/>
         <TextBlock Text="Use it to sign in when you switch to Windows for games. Your Monet password stays separate." TextWrapping="Wrap" Margin="0,0,0,18"/>
-        <Label Target="{Binding ElementName=First}" Padding="0,0,0,5">_Password</Label>
-        <PasswordBox Name="First" Padding="8,6" MaxLength="127" FontSize="17" BorderBrush="#75968B"/>
-        <Label Target="{Binding ElementName=Second}" Padding="0,12,0,5">_Confirm password</Label>
-        <PasswordBox Name="Second" Padding="8,6" MaxLength="127" FontSize="17" BorderBrush="#75968B"/>
-        <TextBlock Name="Feedback" TextWrapping="Wrap" Foreground="#983F25" Margin="0,10,0,0" MinHeight="44"/>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-            <Button Name="Skip" Content="Set later" Padding="18,9" Margin="0,0,12,0" Background="Transparent" BorderBrush="#75968B"/>
-            <Button Name="Save" Content="Save password" Padding="22,9" Background="#235C53" FontWeight="SemiBold" BorderThickness="0" IsDefault="True">
-                <Button.Style>
-                    <Style TargetType="Button">
-                        <Setter Property="Foreground" Value="White"/>
-                        <Style.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="#143733"/>
-                            </Trigger>
-                        </Style.Triggers>
-                    </Style>
-                </Button.Style>
-            </Button>
-        </StackPanel>
+        <Grid>
+            <Grid.Resources>
+                <Style TargetType="Button">
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="Background" Value="#235C53"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Style.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="#143733"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Resources>
+            <StackPanel Name="Fields" Visibility="Hidden">
+                <Label Target="{Binding ElementName=First}" Padding="0,0,0,5">_Password</Label>
+                <PasswordBox Name="First" Padding="8,6" MaxLength="127" FontSize="17" BorderBrush="#75968B"/>
+                <Label Target="{Binding ElementName=Second}" Padding="0,12,0,5">_Confirm password</Label>
+                <PasswordBox Name="Second" Padding="8,6" MaxLength="127" FontSize="17" BorderBrush="#75968B"/>
+                <TextBlock Name="Feedback" TextWrapping="Wrap" Foreground="#983F25" Margin="0,10,0,0" MinHeight="44"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                    <Button Name="Skip" Content="Set later" Padding="18,9" Margin="0,0,12,0" Background="Transparent"
+                            BorderBrush="#75968B" Foreground="#213E3B" BorderThickness="1" FontWeight="Normal"/>
+                    <Button Name="Save" Content="Save password" Padding="22,9" IsDefault="True"/>
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Name="Inactive" VerticalAlignment="Center">
+                <Button Name="Resume" Content="Click to enter your password" Padding="16,10" HorizontalAlignment="Left"/>
+                <TextBlock Text="Or press Alt+Tab to switch to Monet Setup." TextWrapping="Wrap" Margin="0,12,0,0"/>
+            </StackPanel>
+        </Grid>
     </StackPanel>
 </Window>
 '@)
@@ -108,18 +131,32 @@ public static bool DesktopHasFocus() {
     $first = $window.FindName('First')
     $second = $window.FindName('Second')
     $feedback = $window.FindName('Feedback')
-    # Explorer can take the foreground during first sign-in, after WPF has
-    # rendered the form. Keep logical focus in the window and apply keyboard
-    # focus once Windows has actually activated it. Never reset a user's Tab
-    # position when switching back from another app or the skip warning.
-    [Windows.Input.FocusManager]::SetFocusedElement($window, $first)
+    # During first sign-in WPF can draw a caret while Explorer still owns
+    # the keyboard. Only show password inputs when this HWND has foreground.
+    $fields = $window.FindName('Fields')
+    $inactive = $window.FindName('Inactive')
+    $resume = $window.FindName('Resume')
+    $handle = [Windows.Interop.WindowInteropHelper]::new($window)
+    $focus = @{ Target = $first; Rendered = $false; Closed = $false }
+    $fields.Add_GotKeyboardFocus({
+        param($sender, $eventArgs)
+        if ($eventArgs.NewFocus) { $focus.Target = $eventArgs.NewFocus }
+    })
     $focusField = [Action]{
-        if ($window.IsActive -and -not $window.IsKeyboardFocusWithin) {
-            $field = [Windows.Input.FocusManager]::GetFocusedElement($window)
-            if (-not $field) { $field = $first }
-            [void][Windows.Input.Keyboard]::Focus($field)
+        if ($focus.Closed -or -not $focus.Rendered) { return }
+        $foreground = [Monet.SetupDesktop]::GetForegroundWindow()
+        $ready = Set-MonetAccountFieldVisibility $fields $inactive $handle.Handle $foreground
+        if ($ready -and -not $fields.IsKeyboardFocusWithin) {
+            [void][Windows.Input.Keyboard]::Focus($focus.Target)
         }
     }
+    $resume.Add_Click({
+        [void]$window.Activate()
+        $focusField.Invoke()
+    })
+    $window.Add_Deactivated({
+        [void]$window.Dispatcher.InvokeAsync($focusField, [Windows.Threading.DispatcherPriority]::Input)
+    })
     $window.Add_Activated({
         # While we have the foreground, preserve this process's permission
         # for the shell handoff. Windows revokes it on input to another app.
@@ -129,8 +166,8 @@ public static bool DesktopHasFocus() {
         }
         [void]$window.Dispatcher.InvokeAsync($focusField, [Windows.Threading.DispatcherPriority]::Input)
     })
-    # Explorer may activate the taskbar after the first desktop is painted.
-    # Recover only from the idle shell, never from another app or after input.
+    # Only request foreground from an idle desktop. Stop on any user
+    # interaction and leave deliberate switches to another app alone.
     $initialInput = [Monet.SetupDesktop]::InputTime()
     $startup = [Diagnostics.Stopwatch]::StartNew()
     $handoff = [Windows.Threading.DispatcherTimer]::new()
@@ -139,11 +176,13 @@ public static bool DesktopHasFocus() {
         if ($startup.Elapsed.TotalSeconds -ge 30 -or $initialInput -lt 0 -or
             [Monet.SetupDesktop]::InputTime() -ne $initialInput) {
             $handoff.Stop()
-        } elseif (-not $window.IsActive -and [Monet.SetupDesktop]::DesktopHasFocus()) {
-            [void]$window.Activate()
+        } elseif ($window.IsEnabled -and [Monet.SetupDesktop]::DesktopHasFocus()) {
+            [void][Monet.SetupDesktop]::SetForegroundWindow($handle.Handle)
         }
+        $focusField.Invoke()
     })
     $window.Add_ContentRendered({
+        $focus.Rendered = $true
         $focusField.Invoke()
         $handoff.Start()
     })
@@ -181,13 +220,14 @@ public static bool DesktopHasFocus() {
             if ($eventArgs.Cancel) {
                 $entered = $first.SecurePassword
                 try {
-                    if ($entered.Length) { [void]$second.Focus() }
-                    else { [void]$first.Focus() }
+                    $focus.Target = if ($entered.Length) { $second } else { $first }
+                    $focusField.Invoke()
+                    [void]$focus.Target.Focus()
                 } finally { $entered.Dispose() }
             }
         }
     })
     try { [void]$window.ShowDialog() }
-    finally { $handoff.Stop(); $first.Clear(); $second.Clear() }
+    finally { $focus.Closed = $true; $handoff.Stop(); $first.Clear(); $second.Clear() }
     Remove-Item -LiteralPath $RequestPath -Force
 }

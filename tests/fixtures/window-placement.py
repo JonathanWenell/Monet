@@ -78,6 +78,12 @@ with private_session() as env:
                          '--width', str(width), '--height', str(height),
                          '--no-lockscreen', '--no-global-shortcuts', '--no-kactivities',
                          '--socket', 'monet-placement-fixture'])
+        # KWin can own the bus name before its scripting engine is ready.
+        # A timed-out loadScript can still run later and occupy the probe's
+        # name. Wait for the placement script with a read-only call first.
+        until(lambda: process.poll() is None and r.dbus(
+            'org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'isScriptLoaded', 'monet-work')[0],
+            'Placement script did not load', timeout=20)
         until(lambda: process.poll() is None and r.kwin_script('reply(workspace.screens.length)') == outputs,
               'Private compositor did not start')
         return process

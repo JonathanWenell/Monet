@@ -38,16 +38,17 @@ Windows handles the change locally before Bridge finishes setup. **Set
 later** requires confirmation because a blank password can open the desktop
 on the next boot. The Windows password is never transferred through Monet
 or stored in the answer file. The Pro VM required and accepted the new
-password on the next boot. A fresh connected Pro installation on the same
-build also reached the local desktop without a Microsoft account, installed
-Steam and returned to Monet. These checks do not cover activation.
+password on the next boot. Fresh connected Home and Pro installations on
+the same build also reached the local desktop without a Microsoft account,
+installed Steam and returned to Monet. These checks do not cover activation.
 
 Play on Windows shows preparation progress and keeps the restart action
 below the instructions on narrow windows. On the first desktop, the
-password dialog can recover keyboard focus if the taskbar takes it during
-startup. Switching away deliberately preserves the selected field. A
-progress window covers Bridge, Steam and the Game Profile without asking
-for terminal input.
+password dialog checks which window owns the keyboard before showing
+either password field. If the taskbar keeps focus, click the prompt or
+press Alt+Tab to enter a password. Switching away deliberately preserves
+the selected field. A progress window covers Bridge, Steam and the Game
+Profile without asking for terminal input.
 
 ## Desktop checks
 

@@ -21,6 +21,17 @@ foreach ($path in Get-ChildItem (Join-Path $root 'windows') -Filter '*.ps1') {
 . (Join-Path $root 'windows/LocalAccount.ps1')
 . (Join-Path $root 'windows/Setup-Progress.ps1')
 
+# Explorer can own the keyboard even when the WPF window still has a caret.
+$fields = [pscustomobject]@{Visibility='Hidden'}
+$inactive = [pscustomobject]@{Visibility='Visible'}
+foreach ($pair in @(@(0,0), @(7,0), @(7,8), @(7,7), @(7,8), @(7,7))) {
+    $ready = Set-MonetAccountFieldVisibility $fields $inactive $pair[0] $pair[1]
+    $active = $pair[0] -eq 7 -and $pair[1] -eq 7
+    Assert ($ready -eq $active) 'Only the actual foreground window may focus a password field'
+    Assert (($fields.Visibility -eq 'Visible') -eq $active) 'Hide inactive password inputs'
+    Assert (($inactive.Visibility -eq 'Visible') -ne $active) 'Offer activation only while another window has focus'
+}
+
 # Run the actual progress worker with no interactive desktop. It may close
 # immediately on hosts without WPF. The installer must still be able to finish.
 $panel = Start-MonetSetupProgress

@@ -2,7 +2,6 @@
 import json
 import os
 import subprocess
-import sys
 import time
 
 
@@ -17,7 +16,11 @@ def instrument(qml):
                 controls[item.objectName]={x:p.x,y:p.y,w:item.width,h:item.height,
                     visible:item.visible,enabled:item.enabled,kind:item.kind}
             }
-            const next=JSON.stringify({visible:bar.visible,open:bar.open,
+            // A clock change can resize the panel between cases. Sample the
+            // live panel and the global button bounds in the same frame.
+            const screen=bar.window?.output?.geometry
+            const dock=screen && bar.panels.find(w=>Hover.topNotch(w,screen))
+            const next=JSON.stringify({visible:bar.visible,open:bar.open,dock:dock?.frameGeometry,
                 title:bar.window?.caption,client:bar.window?.clientGeometry,
                 layout:bar.layout,controls:controls})
             if(next!==bar.lastTitleParts) {bar.lastTitleParts=next;console.warn("MONET_TITLE_PARTS "+next)}
@@ -28,7 +31,7 @@ def instrument(qml):
     qml.with_suffix('.qmlc').unlink(missing_ok=True)
 
 
-def exercise(output, env, logpath, state, window_state, until, pointer, launch_client):
+def exercise(output, env, logpath, state, window_state, kwin_script, until, pointer, launch_client):
     title = 'Notch overlap fixture'
     records = []
 
@@ -37,8 +40,7 @@ def exercise(output, env, logpath, state, window_state, until, pointer, launch_c
 
     def action(body):
         script='const w=windows().find(w=>w.caption==='+json.dumps(title)+'); if(w){'+body+'} reply(!!w);'
-        command='import json;from tests.test_resume import r;print(json.dumps(r.kwin_script('+repr(script)+')))'
-        assert json.loads(subprocess.check_output([sys.executable,'-c',command],env=env,text=True,timeout=10))
+        assert kwin_script(script)
 
     def parts():
         rows=[line.split('MONET_TITLE_PARTS ',1)[1] for line in logpath.read_text().splitlines() if 'MONET_TITLE_PARTS ' in line]
@@ -92,6 +94,9 @@ def exercise(output, env, logpath, state, window_state, until, pointer, launch_c
         time.sleep(.35)
         before=window()
         shown=reveal(name=='covered')
+        assert shown.get('dock'),shown
+        dock=shown['dock']
+        right=dock['x']+dock['width']
         layout=shown['layout']
         assert layout['main']['y']==round(before['client']['y']),shown
         if name=='left':assert layout['main']['x']<dock['x'],shown
