@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Add read-only, bounded Files metadata; never alter Dolphin's normal session files."""
 from pathlib import Path
+from textwrap import indent
 import sys
 
 root=Path(sys.argv[1])
@@ -102,33 +103,56 @@ patch('src/views/dolphinview.h','    int selectedItemsCount() const;',
 (root/'src/this-pc.h').write_bytes((here/'this-pc.h').read_bytes())
 patch('src/views/viewproperties.cpp', '#include "viewproperties.h"',
       '#include "viewproperties.h"\n#include "../this-pc.h"')
-patch('src/views/viewproperties.cpp', '    bool useDownloadsView = false;',
-      '    bool useDownloadsView = false;\n    const bool computer = MonetComputer::isLanding(url);')
-patch('src/views/viewproperties.cpp', 'm_hasOwnDefaultStyle = useSearchView ||',
-      'm_hasOwnDefaultStyle = computer || useSearchView ||')
-# Downloads starts with a plain newest-first list, Recents keeps date groups.
-patch('src/views/viewproperties.cpp', '            setGroupedSorting(true);',
-      '            setGroupedSorting(useRecentDocumentsView);')
-patch('src/views/viewproperties.cpp', '        } else if (useTrashView) {', '''
+computer_style = '''setViewMode(DolphinView::IconsView);
+setPreviewsShown(false);
+setVisibleRoles({"text"});
+setSortRole(QByteArrayLiteral("text"));
+setSortOrder(Qt::AscendingOrder);
+setGroupRole(QByteArrayLiteral("text"));
+setGroupedSorting(true);
+'''
+# Dolphin 26.12 uses the same style switch on first open and on Reset.
+# Keep the existing private preference paths when upgrading from 26.08.
+if 'enum class OwnDefaultStyle {' in (root/'src/views/viewproperties.h').read_text():
+    patch('src/views/viewproperties.h', '        Downloads,', '        Downloads,\n        ThisPC,')
+    props = 'src/views/viewproperties.cpp'
+    patch(props, '    case OwnDefaultStyle::Trash:',
+          '    case OwnDefaultStyle::ThisPC:\n' + indent(computer_style, ' ' * 8) + '        break;\n    case OwnDefaultStyle::Trash:')
+    downloads_style = '''    case OwnDefaultStyle::Downloads:
+        setSortOrder(Qt::DescendingOrder);
+        setSortFoldersFirst(false);
+        setGroupedSorting(true);'''
+    patch(props, downloads_style, downloads_style.replace('setGroupedSorting(true)', 'setGroupedSorting(false)'))
+    patch(props, 'url.toLocalFile() == QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)',
+          'QDir::cleanPath(url.toLocalFile()) == QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))')
+    global_view = '    } else if (useGlobalViewProps && m_ownDefaultStyle == OwnDefaultStyle::None) {'
+    patch(props, global_view, '''    } else if (MonetComputer::isLanding(url)) {
+        m_filePath = destinationDir(QStringLiteral("monet-this-pc"));
+        m_ownDefaultStyle = OwnDefaultStyle::ThisPC;
+    } else if (useGlobalViewProps && m_ownDefaultStyle == OwnDefaultStyle::Downloads) {
+        m_filePath = destinationDir(QStringLiteral("downloads"));
+''' + global_view)
+else:
+    patch('src/views/viewproperties.cpp', '    bool useDownloadsView = false;',
+          '    bool useDownloadsView = false;\n    const bool computer = MonetComputer::isLanding(url);')
+    patch('src/views/viewproperties.cpp', 'm_hasOwnDefaultStyle = useSearchView ||',
+          'm_hasOwnDefaultStyle = computer || useSearchView ||')
+    # Downloads starts with a plain newest-first list, Recents keeps date groups.
+    patch('src/views/viewproperties.cpp', '            setGroupedSorting(true);',
+          '            setGroupedSorting(useRecentDocumentsView);')
+    patch('src/views/viewproperties.cpp', '        } else if (useTrashView) {', '''
         } else if (computer) {
-            setViewMode(DolphinView::IconsView);
-            setPreviewsShown(false);
-            setVisibleRoles({"text"});
-            setSortRole(QByteArrayLiteral("text"));
-            setSortOrder(Qt::AscendingOrder);
-            setGroupRole(QByteArrayLiteral("text"));
-            setGroupedSorting(true);
-        } else if (useTrashView) {''')
-# Downloads is a special view even when other folders share one global view.
-# Keep its preferences in Dolphin's private data, not in the person's files.
-patch('src/views/viewproperties.cpp',
-      '    } else if (useGlobalViewProps) {\n        m_filePath = destinationDir(QStringLiteral("global"));',
-      '    } else if (computer) {\n        m_filePath = destinationDir(QStringLiteral("monet-this-pc"));\n'
-      '    } else if (useGlobalViewProps && url.isLocalFile()\n'
-      '               && QDir::cleanPath(url.toLocalFile()) == QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))) {\n'
-      '        m_filePath = destinationDir(QStringLiteral("downloads"));\n'
-      '        useDownloadsView = true;\n'
-      '    } else if (useGlobalViewProps) {\n        m_filePath = destinationDir(QStringLiteral("global"));')
+''' + indent(computer_style, ' ' * 12) + '''        } else if (useTrashView) {''')
+    # Downloads is a special view even when other folders share one global view.
+    # Keep its preferences in Dolphin's private data, not in the person's files.
+    patch('src/views/viewproperties.cpp',
+          '    } else if (useGlobalViewProps) {\n        m_filePath = destinationDir(QStringLiteral("global"));',
+          '    } else if (computer) {\n        m_filePath = destinationDir(QStringLiteral("monet-this-pc"));\n'
+          '    } else if (useGlobalViewProps && url.isLocalFile()\n'
+          '               && QDir::cleanPath(url.toLocalFile()) == QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))) {\n'
+          '        m_filePath = destinationDir(QStringLiteral("downloads"));\n'
+          '        useDownloadsView = true;\n'
+          '    } else if (useGlobalViewProps) {\n        m_filePath = destinationDir(QStringLiteral("global"));')
 # Cache the group at listing time. Sorting can run in parallel, so its
 # comparator must never read a link, consult a mount or translate a label.
 model = 'src/kitemviews/kfileitemmodel.cpp'
@@ -194,16 +218,28 @@ patch('src/kitemviews/kfileitemmodelrolesupdater.cpp', 'const int MaxBlockTimeou
 # Determining a filesystem root with Solid/QStorageInfo can block on a sleeping
 # or disconnected mounted drive. Pool exact URLs and let the existing native
 # KIO job resolve the real filesystem in its worker, including Atomic /var/home.
-patch('src/statusbar/mountpointobservercache.cpp', """    QUrl cachedObserverUrl;
-    // If the url is a local path we can extract the root dir by checking the mount points.
-    if (url.isLocalFile()) {
-        // Try to share the observer with other paths that have the same mount point.
-        // Use Solid (rather than KMountPoint) which will likely already have the info from KFilePlacesModel.
+cache = 'src/statusbar/mountpointobservercache.cpp'
+if 'KMountPoint::currentMountPointForPath(' in (root/cache).read_text():
+    lookup = '''#if KIO_VERSION >= QT_VERSION_CHECK(6, 30, 0)
+        const KMountPoint::Ptr mountPoint = KMountPoint::currentMountPointForPath(url.toLocalFile());
+#else
+        const KMountPoint::Ptr mountPoint = KMountPoint::currentMountPoints().findByPath(url.toLocalFile());
+#endif
+        if (mountPoint) {
+            cachedObserverUrl = QUrl::fromLocalFile(mountPoint->mountPoint());
+'''
+else:
+    lookup = '''        // Use Solid (rather than KMountPoint) which will likely already have the info from KFilePlacesModel.
         const auto device = Solid::Device::storageAccessFromPath(url.toLocalFile());
         const auto *deviceAccess = device.as<Solid::StorageAccess>();
         if (deviceAccess) {
             cachedObserverUrl = QUrl::fromLocalFile(deviceAccess->filePath());
-        } else {
+'''
+patch(cache, """    QUrl cachedObserverUrl;
+    // If the url is a local path we can extract the root dir by checking the mount points.
+    if (url.isLocalFile()) {
+        // Try to share the observer with other paths that have the same mount point.
+""" + lookup + """        } else {
             // Even if determining the mount point failed, the observer might still
             // be able to retrieve information about the url.
             cachedObserverUrl = url;
@@ -227,8 +263,12 @@ patch('src/statusbar/spaceinfoobserver.cpp', 'void SpaceInfoObserver::spaceInfoC
 
 # The status bar already fixes this row's height. Inheriting the style's outer
 # layout margins leaves too little room for the free-space button's text.
-patch('src/statusbar/statusbarspaceinfo.cpp',
-      '    layout->setContentsMargins(2, -1, 0, -1); // "-1" makes it so the fixed height won\'t be ignored.',
+space_info = 'src/statusbar/statusbarspaceinfo.cpp'
+margins = '''    const auto spacing = style()->pixelMetric(QStyle::PM_DefaultFrameWidth);
+    layout->setContentsMargins(2, spacing, 0, spacing);'''
+if margins not in (root/space_info).read_text():
+    margins = '    layout->setContentsMargins(2, -1, 0, -1); // "-1" makes it so the fixed height won\'t be ignored.'
+patch(space_info, margins,
       '    layout->setContentsMargins(2, 0, 0, 0); // Keep the fixed-height row available for the button text.')
 
 # Stop should cease to offer cancellation once the native load was cancelled,
@@ -274,7 +314,20 @@ patch(model, 'void KFileItemModel::insertItems(QList<ItemData *> &newItems)', ''
 }
 
 void KFileItemModel::insertItems(QList<ItemData *> &newItems)''')
-patch(model, '        return data->values;', '''        if (data->monetGroup != MonetComputer::Ordinary) {
+# 26.12 returns a SmallHash with the URL injected at read time. Add the
+# drive fields to that result so ordinary items retain their URL too.
+url_role = '        result.insert(sharedValue("url"), data->item.url());'
+if url_role in (root/model).read_text():
+    patch(model, url_role, url_role + '''
+        if (data->monetGroup != MonetComputer::Ordinary) {
+            result.insert("monetGroup", data->monetGroup);
+            if (data->monetGroup == MonetComputer::Drives) {
+                result.insert("monetFree", data->monetFree);
+                result.insert("monetUsed", data->monetUsed);
+            }
+        }''')
+else:
+    patch(model, '        return data->values;', '''        if (data->monetGroup != MonetComputer::Ordinary) {
             auto values = data->values;
             values.insert("monetGroup", data->monetGroup);
             if (data->monetGroup == MonetComputer::Drives) {
@@ -336,7 +389,7 @@ patch('src/views/dolphinview.cpp', '        int folderCount = 0;\n        int fi
         KIO::filesize_t totalFileSize = 0;
 
         // Give a summary''')
-patch('src/views/dolphinview.cpp', '        m_statJobForStatusBarText = KIO::stat(m_model->rootItem().url(),', '''        if (MonetComputer::isLanding(url())) {
+patch('src/views/dolphinview.cpp', '        m_statJobForStatusBarText = KIO::stat(', '''        if (MonetComputer::isLanding(url())) {
             int counts[MonetComputer::Other + 1] = {};
             for (int i = 0; i < m_model->count(); ++i) {
                 const int group = m_model->data(i).value("monetGroup", MonetComputer::Other).toInt();
@@ -349,7 +402,7 @@ patch('src/views/dolphinview.cpp', '        m_statJobForStatusBarText = KIO::sta
             Q_EMIT statusBarTextChanged(parts.join(QStringLiteral("   ·   ")));
             return;
         }
-        m_statJobForStatusBarText = KIO::stat(m_model->rootItem().url(),''')
+        m_statJobForStatusBarText = KIO::stat(''')
 # Keep primary operations and file-specific actions such as Extract in
 # place. Folders can have a large set of service and version-control actions.
 patch('src/dolphincontextmenu.cpp', '    m_fileItemActions->addActionsTo(this, KFileItemActions::MenuActionSource::All, additionalActions);',

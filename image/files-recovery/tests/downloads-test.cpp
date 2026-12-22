@@ -111,6 +111,10 @@ private Q_SLOTS:
             QCOMPARE(listing.fileItem(2).name(), QString("Art"));
             QCOMPARE(listing.fileItem(3).name(), QString("Archive disk"));
             QCOMPARE(listing.fileItem(4).name(), QString("Keep.txt"));
+            // Dolphin 26.12 builds the URL role on demand, alongside our drive roles.
+            for (int row = 0; row < listing.count(); ++row) {
+                QCOMPARE(listing.data(row).value("url").toUrl(), listing.fileItem(row).url());
+            }
             QVERIFY(!listing.data(0).contains("monetUsed"));
             QVERIFY(!listing.data(2).contains("monetUsed"));
             QVERIFY(!listing.data(4).contains("monetUsed"));
@@ -181,7 +185,11 @@ private Q_SLOTS:
         {
             ViewProperties download(url);download.setSortRole("size");download.save();
         }
-        ViewProperties reopened(url);QCOMPARE(reopened.sortRole(),QByteArray("size"));
+        // Opening without a trailing slash must use the same private settings.
+        ViewProperties reopened(QUrl::fromLocalFile(location));
+        QCOMPARE(reopened.sortRole(),QByteArray("size"));
+        ViewProperties recent(QUrl(QStringLiteral("recentlyused:/")));
+        QVERIFY(recent.groupedSorting());
         ViewProperties global(QUrl{});QCOMPARE(global.sortRole(),QByteArray("text"));
         QVERIFY(!QFile::exists(location+"/.directory"));
     }
