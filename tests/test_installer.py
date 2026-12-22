@@ -77,6 +77,33 @@ def pre_install():
 
 
 class StartMenu(unittest.TestCase):
+    def test_release_checks_both_finished_menus_without_rewriting_them(self):
+        workflow = (ROOT / ".github/workflows/image.yml").read_text()
+        menu = patch_grub.patch(GRUB)
+        with tempfile.TemporaryDirectory() as work:
+            for name in ("check.cfg", "efiboot.cfg"):
+                command = f"python3 tools/patch-grub.py --check {name}"
+                self.assertIn(command, workflow)
+                path = Path(work) / name
+                path.write_text(menu)
+                subprocess.run([sys.executable, ROOT / "tools/patch-grub.py", "--check", path],
+                               check=True, capture_output=True)
+                self.assertEqual(path.read_text(), menu)
+
+    def test_release_rejects_stale_or_unsafe_menus(self):
+        menu = patch_grub.patch(GRUB)
+        for bad in (
+            menu.replace('set default="0"', 'set default="1"'),
+            menu.replace(patch_grub.ERASE, "Install Monet and Windows"),
+            menu.replace(" monet.keep", ""),
+            menu.replace(" monet.reserve", " monet.keep"),
+            menu.replace(" quiet", " quiet monet.reserve", 1),
+            menu.replace(" inst.pauseatsummary", "", 1),
+            menu.replace("nomodeset quiet inst.pauseatsummary", "nomodeset quiet"),
+        ):
+            with self.assertRaises(ValueError):
+                patch_grub.check_menu(bad)
+
     def test_entries(self):
         out = patch_grub.patch(GRUB)
         titles = re.findall(r"menuentry '([^']*)'", out)

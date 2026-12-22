@@ -1,6 +1,7 @@
 """Turns the Fedora installer's start menu into Monet's.
 
     python3 tools/patch-grub.py grub.cfg [more grub.cfg files...]
+    python3 tools/patch-grub.py --check grub.cfg [more grub.cfg files...]
 
 - The first entry installs only Monet. The optional reservation adds monet.reserve.
 - A second entry, "Install Monet next to my Windows", adds `monet.keep`.
@@ -13,8 +14,9 @@
 - Installation entries wait for confirmation at Anaconda's summary screen.
 """
 
+import argparse
 import re
-import sys
+from pathlib import Path
 
 ERASE = "Install Monet only (erases this drive)"
 RESERVE = "Install Monet and save room for Windows (erases this drive)"
@@ -82,10 +84,41 @@ def patch(text):
     return require_confirmation(text)
 
 
+def check_menu(text):
+    """Verify the final menu after mkksiso has rewritten the boot arguments."""
+    if not re.search(r'^\s*set default="0"\s*$', text, re.M):
+        raise ValueError("Monet only must be the default")
+    entries = re.split(r"^[ \t]*menuentry[ \t]+", text, flags=re.M)[1:]
+    choices = [(ERASE, []), (KEEP, ["monet.keep"]), (RESERVE, ["monet.reserve"])]
+    if len(entries) < len(choices):
+        raise ValueError("Missing Monet install choices")
+    for entry, (title, flags) in zip(entries, choices):
+        if not entry.startswith(f"'{title}'"):
+            raise ValueError(f"Expected menu entry {title}")
+        lines = re.findall(r"^[ \t]*linux(?:efi)?[ \t]+(.+)$", entry, re.M)
+        if len(lines) != 1:
+            raise ValueError(f"Expected one kernel command in {title}")
+        args = lines[0].split()
+        if [arg for arg in args if arg.startswith("monet.")] != flags:
+            raise ValueError(f"Wrong partition options in {title}")
+        if args.count("inst.pauseatsummary") != 1:
+            raise ValueError(f"Missing or repeated install confirmation in {title}")
+    if require_confirmation(text) != text:
+        raise ValueError("An installation option skips confirmation")
+
+
 if __name__ == "__main__":
-    for path in sys.argv[1:]:
-        with open(path) as f:
-            patched = patch(f.read())
-        with open(path, "w") as f:
-            f.write(patched)
-        print(f"patched {path}")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="verify the installed menu without editing it")
+    parser.add_argument("paths", type=Path, nargs="+")
+    args = parser.parse_args()
+    for path in args.paths:
+        if args.check:
+            try:
+                check_menu(path.read_text())
+            except ValueError as error:
+                raise SystemExit(f"{path}: {error}") from error
+            print(f"verified {path}")
+        else:
+            path.write_text(patch(path.read_text()))
+            print(f"patched {path}")
