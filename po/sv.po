@@ -12,7 +12,7 @@ msgstr ""
 #: image/dock/MonetTaskOverflow.qml:88 linux/share/monet/games/Apps.qml:23 linux/share/monet/games/Apps.qml:340
 #: linux/share/monet/games/Apps.qml:683 linux/share/monet/panel/PanelItemsEditor.qml:30 linux/share/monet/panel/PanelItemsEditor.qml:30
 #: linux/share/monet/settings-app/SettingsNotifications.qml:178 linux/share/monet/settings-app/SettingsStorage.qml:34 image/dock/patch.py:500
-#: linux/libexec/monet-quick:2707 linux/libexec/monet-files-tools:1048
+#: linux/libexec/monet-quick:2708 linux/libexec/monet-files-tools:1048
 msgid "Apps"
 msgstr "Appar"
 
@@ -78,22 +78,22 @@ msgstr "Dölj detaljer"
 msgid "Details"
 msgstr "Detaljer"
 
-#: image/password/QuickAuthDialog.qml:361 linux/share/monet/games/Apps.qml:920 linux/share/monet/games/Games.qml:1846
-#: linux/share/monet/games/Games.qml:2020 linux/share/monet/logout/Logout.qml:425 linux/share/monet/settings-app/NotificationPositionOverlay.qml:90
-#: linux/share/monet/settings-app/OutputOrder.qml:166 linux/share/monet/settings-app/SettingsRecovery.qml:156 linux/share/monet/settings-app/SettingsSecurity.qml:120
-#: linux/share/monet/settings-app/SettingsSecurity.qml:298 linux/share/monet/settings-app/SettingsSound.qml:109 linux/share/monet/settings-app/SettingsStorage.qml:491
-#: linux/share/monet/settings-app/SettingsStorage.qml:614 linux/share/monet/settings-app/SettingsUsers.qml:113 linux/share/monet/settings-app/SettingsUsers.qml:200
-#: linux/share/monet/settings-app/SettingsWifi.qml:239 linux/share/monet/settings-app/SettingsWindows.qml:150 linux/share/monet/settings-app/StorageDetails.qml:86
-#: linux/share/monet/store-app/AppPage.qml:344 linux/share/monet/store-app/Downloads.qml:209 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:125
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/DayNoteDialog.qml:32 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:39 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:194
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:181 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:112 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:290
-#: linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:406 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:445 linux/share/plasma/plasmoids/org.monet.weather/contents/ui/main.qml:524
-#: linux/libexec/monet-leave:59 linux/share/monet/utilities/compress_page.py:146 linux/share/monet/utilities/script_page.py:47
-#: linux/share/monet/utilities/ports.py:116 crates/monet/src/main.rs:1525
+#: image/password/QuickAuthDialog.qml:361 linux/share/monet/games/Apps.qml:920 linux/share/monet/games/Games.qml:1855
+#: linux/share/monet/games/Games.qml:2029 linux/share/monet/logout/Logout.qml:425 linux/share/monet/settings-app/NotificationPositionOverlay.qml:90
+#: linux/share/monet/settings-app/OutputOrder.qml:166 linux/share/monet/settings-app/SettingsGames.qml:283 linux/share/monet/settings-app/SettingsRecovery.qml:156
+#: linux/share/monet/settings-app/SettingsSecurity.qml:120 linux/share/monet/settings-app/SettingsSecurity.qml:298 linux/share/monet/settings-app/SettingsSound.qml:109
+#: linux/share/monet/settings-app/SettingsStorage.qml:491 linux/share/monet/settings-app/SettingsStorage.qml:614 linux/share/monet/settings-app/SettingsUsers.qml:113
+#: linux/share/monet/settings-app/SettingsUsers.qml:200 linux/share/monet/settings-app/SettingsWifi.qml:239 linux/share/monet/settings-app/SettingsWindows.qml:150
+#: linux/share/monet/settings-app/StorageDetails.qml:86 linux/share/monet/store-app/AppPage.qml:344 linux/share/monet/store-app/Downloads.qml:209
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:125 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/DayNoteDialog.qml:32 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:39
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:194 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:181 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:112
+#: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:290 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:406 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:445
+#: linux/share/plasma/plasmoids/org.monet.weather/contents/ui/main.qml:524 linux/libexec/monet-leave:59 linux/share/monet/utilities/compress_page.py:146
+#: linux/share/monet/utilities/script_page.py:47 linux/share/monet/utilities/ports.py:116 crates/monet/src/main.rs:1525
 msgid "Cancel"
 msgstr "Avbryt"
 
-#: image/password/QuickAuthDialog.qml:369 linux/libexec/monet-quick:2122
+#: image/password/QuickAuthDialog.qml:369 linux/libexec/monet-quick:2123
 msgid "Allow"
 msgstr "Tillåt"
 
@@ -139,7 +139,7 @@ msgstr ""
 msgid "Other open apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1029 linux/libexec/monet-quick:10442
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1029 linux/libexec/monet-quick:10604
 #: linux/libexec/monet-files-tools:864
 msgid "Application"
 msgstr ""
@@ -187,7 +187,7 @@ msgid "Hardware statistics are unavailable."
 msgstr ""
 
 #: linux/share/ksysguard/sensorfaces/org.monet.graphics/contents/ui/FullRepresentation.qml:23 linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/FullRepresentation.qml:32 linux/share/monet/games/LibraryStatus.qml:39
-#: linux/share/monet/panel/PanelItemsEditor.qml:249 linux/share/monet/settings-app/MonetSettings.qml:2570 linux/share/monet/settings-app/MonetSettings.qml:2870
+#: linux/share/monet/panel/PanelItemsEditor.qml:249 linux/share/monet/settings-app/MonetSettings.qml:2590 linux/share/monet/settings-app/MonetSettings.qml:2890
 #: linux/share/monet/settings-app/SettingsApps.qml:42 linux/share/monet/settings-app/SettingsLight.qml:383 linux/share/monet/settings-app/SettingsNotifications.qml:47
 #: linux/share/monet/settings-app/SettingsPhone.qml:38 linux/share/monet/settings-app/SettingsSecurity.qml:444 linux/share/monet/settings-app/SettingsSound.qml:135
 #: linux/share/monet/settings-app/SettingsSound.qml:174 linux/share/monet/settings-app/SettingsSound.qml:292 linux/share/monet/settings-app/SettingsUpdates.qml:102
@@ -588,7 +588,7 @@ msgid "System Logs"
 msgstr "Systemloggar"
 
 #: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:16 linux/share/monet/settings-app/SettingsInput.qml:225 linux/share/monet/settings-app/SettingsPhone.qml:104
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:44 image/files-recovery/patch.py:58 linux/libexec/monet-quick:10354
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:44 image/files-recovery/patch.py:59 linux/libexec/monet-quick:10516
 #: linux/libexec/monet-files-tools:1002 linux/libexec/monet-file-jobs:34 linux/share/monet/utilities/actions.py:124
 #: linux/share/monet/utilities/actions.py:262
 msgid "Files"
@@ -598,15 +598,15 @@ msgstr "Filer"
 msgid "Terminal"
 msgstr "Terminal"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:18 linux/share/monet/settings-app/MonetSettings.qml:786 linux/share/monet/settings-app/MonetSettings.qml:2367
-#: linux/share/monet/settings-app/MonetSettings.qml:2801 linux/share/monet/settings-app/SettingsInput.qml:223 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSettingsButton.qml:24
-#: linux/libexec/monet-quick:10349 linux/libexec/monet-quick:11651 linux/libexec/monet-quick:11866
-#: linux/libexec/monet-quick:12346
+#: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:18 linux/share/monet/settings-app/MonetSettings.qml:806 linux/share/monet/settings-app/MonetSettings.qml:2387
+#: linux/share/monet/settings-app/MonetSettings.qml:2821 linux/share/monet/settings-app/SettingsInput.qml:223 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSettingsButton.qml:24
+#: linux/libexec/monet-quick:10511 linux/libexec/monet-quick:11813 linux/libexec/monet-quick:12028
+#: linux/libexec/monet-quick:12508
 msgid "Settings"
 msgstr "Inställningar"
 
 #: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:20 linux/share/monet/widgets/TaskManagerAction.qml:9 linux/share/plasma/plasmoids/org.monet.network/contents/ui/main.qml:52
-#: image/dock/patch.py:371 image/dock/patch.py:397 linux/libexec/monet-quick:10358
+#: image/dock/patch.py:371 image/dock/patch.py:397 linux/libexec/monet-quick:10520
 msgid "Task Manager"
 msgstr "Aktivitetshanteraren"
 
@@ -619,7 +619,7 @@ msgstr "Skrivbord"
 msgid "Window manager"
 msgstr "Fönsterhanterare"
 
-#: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:24 linux/share/monet/settings-app/MonetSettings.qml:2429 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:568
+#: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:24 linux/share/monet/settings-app/MonetSettings.qml:2449 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:568
 #: linux/share/plasma/plasmoids/org.monet.weather/contents/ui/ConfigPlace.qml:148 linux/share/monet/utilities/wheel_editor.py:21 linux/share/monet/utilities/brew_page.py:92
 msgid "Search"
 msgstr "Sök"
@@ -716,7 +716,7 @@ msgid ""
 "Choose which apps open when you sign in. Disabling an entry leaves running apps open. Session restore is managed separately."
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:150 linux/share/monet/settings-app/AppPermissions.qml:115 linux/share/monet/settings-app/MonetSettings.qml:3039
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:150 linux/share/monet/settings-app/AppPermissions.qml:115 linux/share/monet/settings-app/MonetSettings.qml:3059
 #: linux/share/monet/settings-app/OutputOrder.qml:162 linux/share/monet/settings-app/PrinterControls.qml:177 linux/share/monet/settings-app/SettingsPasswords.qml:143
 #: linux/share/monet/settings-app/SettingsRecovery.qml:93 linux/share/monet/settings-app/SettingsStorage.qml:81 linux/share/monet/settings-app/SettingsUpdates.qml:166
 #: linux/share/monet/settings-app/SettingsUpdates.qml:206 linux/share/monet/settings-app/SettingsUpdates.qml:310 linux/share/monet/settings-app/SettingsUpdates.qml:443
@@ -737,7 +737,7 @@ msgstr ""
 msgid "Add an app"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:175 linux/share/monet/games/LibraryStatus.qml:28 linux/share/monet/settings-app/MonetSettings.qml:1338
+#: linux/share/ksysguard/sensorfaces/org.monet.startup/contents/ui/Startup.qml:175 linux/share/monet/games/LibraryStatus.qml:28 linux/share/monet/settings-app/MonetSettings.qml:1358
 #: linux/share/monet/settings-app/SettingsRecovery.qml:93 linux/share/monet/settings-app/SettingsUpdates.qml:166 linux/share/monet/settings-app/SettingsUpdates.qml:310
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:86 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/FileShelf.qml:114 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandCaptures.qml:90
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQueue.qml:105 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:141 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:248
@@ -978,8 +978,8 @@ msgstr ""
 msgid "Maximize"
 msgstr ""
 
-#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:241 linux/share/monet/games/Games.qml:1150 linux/share/monet/games/Games.qml:1200
-#: linux/share/monet/games/Games.qml:1846 linux/share/monet/games/MonetWindow.qml:211 linux/share/monet/panel/WindowControls.qml:13
+#: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:241 linux/share/monet/games/Games.qml:1158 linux/share/monet/games/Games.qml:1208
+#: linux/share/monet/games/Games.qml:1855 linux/share/monet/games/MonetWindow.qml:211 linux/share/monet/panel/WindowControls.qml:13
 #: linux/share/monet/store-app/FusionSetup.qml:93 linux/share/monet/store-app/InstallerReview.qml:94 linux/share/monet/store-app/Store.qml:1330
 #: linux/share/monet/widgets/DayNotes.qml:188 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:135 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1407 linux/libexec/monet-leave:282 linux/share/monet/utilities/ports.py:75
@@ -1016,7 +1016,7 @@ msgstr ""
 msgid "Add panel"
 msgstr "Lägg till panel"
 
-#: linux/share/monet/editmode/MonetDesktopEditMode.qml:93 linux/share/monet/games/GamePage.qml:283
+#: linux/share/monet/editmode/MonetDesktopEditMode.qml:93 linux/share/monet/games/GamePage.qml:286
 msgid "More"
 msgstr "Mer"
 
@@ -1159,7 +1159,7 @@ msgstr "Följde med Monet"
 msgid "Added by you"
 msgstr "Tillagt av dig"
 
-#: linux/share/monet/games/Apps.qml:189 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:32 linux/libexec/monet-quick:10580
+#: linux/share/monet/games/Apps.qml:189 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:32 linux/libexec/monet-quick:10742
 #: linux/libexec/monet-files-tools:923
 msgid "Windows program"
 msgstr "Windows-program"
@@ -1181,8 +1181,8 @@ msgstr "Grafik"
 msgid "Sound and video"
 msgstr "Ljud och video"
 
-#: linux/share/monet/games/Apps.qml:193 linux/share/monet/games/Games.qml:28 linux/share/monet/games/Games.qml:251
-#: linux/share/monet/games/Games.qml:653 linux/share/monet/games/Games.qml:1238 linux/share/monet/settings-app/SettingsInput.qml:224
+#: linux/share/monet/games/Apps.qml:193 linux/share/monet/games/Games.qml:28 linux/share/monet/games/Games.qml:258
+#: linux/share/monet/games/Games.qml:661 linux/share/monet/games/Games.qml:1246 linux/share/monet/settings-app/SettingsInput.qml:224
 #: linux/share/monet/settings-app/SettingsStorage.qml:34 linux/share/monet/store-app/Store.qml:183 linux/share/plasma/plasmoids/org.monet.games/contents/ui/main.qml:18
 #: linux/share/plasma/plasmoids/org.monet.games/contents/ui/main.qml:56
 msgid "Games"
@@ -1205,18 +1205,18 @@ msgstr "Övrigt"
 msgid "Not opened yet"
 msgstr "Inte öppnad än"
 
-#: linux/share/monet/games/Apps.qml:203 linux/share/monet/games/Games.qml:410 linux/share/monet/widgets/DayNotes.qml:117
+#: linux/share/monet/games/Apps.qml:203 linux/share/monet/games/Games.qml:417 linux/share/monet/widgets/DayNotes.qml:117
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentStats.qml:11 linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:34 linux/share/plasma/plasmoids/org.monet.weather/contents/ui/WeatherDetails.qml:277
 #: linux/share/plasma/plasmoids/org.monet.weather/contents/ui/WeatherDetails.qml:288
 msgid "Today"
 msgstr "Idag"
 
-#: linux/share/monet/games/Apps.qml:204 linux/share/monet/games/Games.qml:411 linux/share/monet/settings-app/SettingsBackups.qml:132
+#: linux/share/monet/games/Apps.qml:204 linux/share/monet/games/Games.qml:418 linux/share/monet/settings-app/SettingsBackups.qml:132
 #: linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:34
 msgid "Yesterday"
 msgstr "I går"
 
-#: linux/share/monet/games/Apps.qml:205 linux/share/monet/games/Games.qml:412
+#: linux/share/monet/games/Apps.qml:205 linux/share/monet/games/Games.qml:419
 msgid "%1 day ago"
 msgid_plural "%1 days ago"
 msgstr[0] "för %1 dag sedan"
@@ -1254,7 +1254,7 @@ msgid_plural "%1 apps"
 msgstr[0] "%1 app"
 msgstr[1] "%1 appar"
 
-#: linux/share/monet/games/Apps.qml:605 linux/share/monet/games/Games.qml:968 linux/share/monet/store-app/Shelf.qml:86
+#: linux/share/monet/games/Apps.qml:605 linux/share/monet/games/Games.qml:976 linux/share/monet/store-app/Shelf.qml:86
 #: setup/qml/Main.qml:558 linux/share/monet/utilities/wheel_editor.py:267 linux/share/monet/utilities/wheel_editor.py:391
 #: linux/share/monet/utilities/wheel_editor.py:442 linux/share/monet/utilities/pages.py:437 linux/share/monet/monet_files/preview.py:249
 msgid "Name"
@@ -1286,7 +1286,7 @@ msgstr "Öppet"
 msgid "Open in Store"
 msgstr ""
 
-#: linux/share/monet/games/Apps.qml:864 linux/share/monet/games/Games.qml:582
+#: linux/share/monet/games/Apps.qml:864 linux/share/monet/games/Games.qml:590
 msgid "Uninstall…"
 msgstr "Avinstallera …"
 
@@ -1377,192 +1377,201 @@ msgid "Kind"
 msgstr "Kategori"
 
 #: linux/share/monet/games/GamePage.qml:27
+msgid ""
+"Check Easy Anti-Cheat and open Epic Games Launcher to install or play the Linux beta."
+msgstr ""
+
+#: linux/share/monet/games/GamePage.qml:29
 msgid "Its download is paused in %1."
 msgstr "Nedladdningen är pausad i %1."
 
-#: linux/share/monet/games/GamePage.qml:28
+#: linux/share/monet/games/GamePage.qml:30
 msgid "It's waiting its turn in %1's downloads."
 msgstr "Det väntar på sin tur bland nedladdningarna i %1."
 
-#: linux/share/monet/games/GamePage.qml:29
+#: linux/share/monet/games/GamePage.qml:31
 msgid "Steam is downloading it: %1%."
 msgstr "Steam laddar ned det: %1 %."
 
-#: linux/share/monet/games/GamePage.qml:30
+#: linux/share/monet/games/GamePage.qml:32
 msgid "%1 is downloading it."
 msgstr "%1 laddar ner det."
 
-#: linux/share/monet/games/GamePage.qml:31
+#: linux/share/monet/games/GamePage.qml:33
 msgid ""
 "You own it, and it isn't installed yet. Install opens %1, which downloads it."
 msgstr ""
 "Du äger det, men det är inte installerat än. Installera öppnar %1, som laddar ner det."
 
-#: linux/share/monet/games/GamePage.qml:33 linux/share/monet/games/Games.qml:1814
+#: linux/share/monet/games/GamePage.qml:35 linux/share/monet/games/Games.qml:1823
 msgid ""
 "Players report it doesn't run in Monet, so it plays in Windows. In Steam, move it to Windows games (Properties, Installed Files, Move install folder), and Play starts it there, with nothing to download."
 msgstr ""
 "Spelare rapporterar att det inte fungerar i Monet, så det spelas i Windows. Flytta det i Steam till ”Windows games” (Egenskaper, Installerade filer, Flytta installationsmapp), så startar Spela det där, utan något att ladda ner."
 
-#: linux/share/monet/games/GamePage.qml:35 linux/share/monet/games/Games.qml:1816
+#: linux/share/monet/games/GamePage.qml:37 linux/share/monet/games/Games.qml:1825
 msgid ""
 "Its anti-cheat only lets it play in Windows. In Steam, move it to Windows games (Properties, Installed Files, Move install folder), and Play starts it there, with nothing to download."
 msgstr ""
 "Dess fuskskydd låter det bara spelas i Windows. Flytta det i Steam till ”Windows games” (Egenskaper, Installerade filer, Flytta installationsmapp), så startar Spela det där, utan något att ladda ner."
 
-#: linux/share/monet/games/GamePage.qml:37 linux/share/monet/games/Games.qml:1818
+#: linux/share/monet/games/GamePage.qml:39 linux/share/monet/games/Games.qml:1827
 msgid ""
 "Players report it doesn't run in Monet, and it isn't installed in Windows yet. Restart in Windows and install it with %1."
 msgstr ""
 "Spelare rapporterar att det inte fungerar i Monet, och det är inte installerat i Windows än. Starta om i Windows och installera det med %1."
 
-#: linux/share/monet/games/GamePage.qml:39 linux/share/monet/games/Games.qml:1820
+#: linux/share/monet/games/GamePage.qml:41 linux/share/monet/games/Games.qml:1829
 msgid ""
 "Its anti-cheat only lets it play in Windows, and it isn't installed there yet. Restart in Windows and install it with %1."
 msgstr ""
 "Dess antifusk låter det bara köras i Windows, och där är det inte installerat än. Starta om i Windows och installera det med %1."
 
-#: linux/share/monet/games/GamePage.qml:40
+#: linux/share/monet/games/GamePage.qml:42
 msgid ""
 "Installed once, in Windows' Games folder: it plays here and in Windows."
 msgstr ""
 "Installerat en gång, i Windows Games-mapp: det spelas här och i Windows."
 
-#: linux/share/monet/games/GamePage.qml:42
+#: linux/share/monet/games/GamePage.qml:44
 msgid ""
 "Players report it doesn't run in Monet: Play restarts your PC in Windows and opens it."
 msgstr ""
 "Spelare rapporterar att det inte fungerar i Monet: Spela startar om datorn i Windows och öppnar det."
 
-#: linux/share/monet/games/GamePage.qml:44
+#: linux/share/monet/games/GamePage.qml:46
 msgid ""
 "Its anti-cheat only lets it play in Windows: Play restarts your PC in Windows and opens it."
 msgstr ""
 "Dess fuskskydd tillåter det bara i Windows: Spela startar om datorn i Windows och öppnar det."
 
-#: linux/share/monet/games/GamePage.qml:46
+#: linux/share/monet/games/GamePage.qml:48
 msgid ""
 "It's installed in Windows: Play restarts your PC in Windows and opens it, and when you quit, you're back here."
 msgstr ""
 "Det är installerat i Windows: Spela startar om datorn i Windows och öppnar det, och när du slutar är du tillbaka här."
 
-#: linux/share/monet/games/GamePage.qml:49
+#: linux/share/monet/games/GamePage.qml:51
 msgid "Plays on"
 msgstr "Spelas på"
 
-#: linux/share/monet/games/GamePage.qml:49
+#: linux/share/monet/games/GamePage.qml:51
 msgid "Monet and Windows"
 msgstr "Monet och Windows"
 
-#: linux/share/monet/games/GamePage.qml:50
+#: linux/share/monet/games/GamePage.qml:51
+msgid "Monet · Beta"
+msgstr ""
+
+#: linux/share/monet/games/GamePage.qml:52
 msgid "Last played"
 msgstr "Senast spelat"
 
-#: linux/share/monet/games/GamePage.qml:51 linux/share/monet/games/Games.qml:968
+#: linux/share/monet/games/GamePage.qml:53 linux/share/monet/games/Games.qml:976
 msgid "Play time"
 msgstr "Speltid"
 
-#: linux/share/monet/games/GamePage.qml:52
+#: linux/share/monet/games/GamePage.qml:54
 msgid "Size once installed"
 msgstr "Storlek efter installation"
 
-#: linux/share/monet/games/GamePage.qml:52
+#: linux/share/monet/games/GamePage.qml:54
 msgid "Size on disk"
 msgstr "Storlek på disken"
 
-#: linux/share/monet/games/GamePage.qml:60
+#: linux/share/monet/games/GamePage.qml:62
 msgid ""
 "Last time, FACEIT couldn't be downloaded in Windows. Check the internet connection, then try again."
 msgstr ""
 "Förra gången gick det inte att ladda ner FACEIT i Windows. Kontrollera internetanslutningen och försök sedan igen."
 
-#: linux/share/monet/games/GamePage.qml:61
+#: linux/share/monet/games/GamePage.qml:63
 msgid ""
 "Last time, Windows couldn't confirm that FACEIT made its installer, so Monet didn't run it. Try again later."
 msgstr ""
 "Förra gången kunde Windows inte bekräfta att installationsprogrammet kom från FACEIT, så Monet körde det inte. Försök igen senare."
 
-#: linux/share/monet/games/GamePage.qml:62
+#: linux/share/monet/games/GamePage.qml:64
 msgid ""
 "Last time, FACEIT's installer closed before it finished. Try again whenever you like."
 msgstr ""
 "Förra gången stängdes FACEIT:s installationsprogram innan det var klart. Försök igen när du vill."
 
-#: linux/share/monet/games/GamePage.qml:63
+#: linux/share/monet/games/GamePage.qml:65
 msgid "Last time, you came back before FACEIT was set up."
 msgstr "Förra gången kom du tillbaka innan FACEIT var installerat."
 
-#: linux/share/monet/games/GamePage.qml:66
+#: linux/share/monet/games/GamePage.qml:68
 msgid ""
 "Play on FACEIT restarts your PC in Windows and opens FACEIT, then %1. Play still plays it here, as ever."
 msgstr ""
 "Spela på FACEIT startar om datorn i Windows och öppnar FACEIT och sedan %1. Spela startar det fortfarande här, som vanligt."
 
-#: linux/share/monet/games/GamePage.qml:67
+#: linux/share/monet/games/GamePage.qml:69
 msgid "Steam in Windows installs it the first time."
 msgstr "Steam i Windows installerar det första gången."
 
-#: linux/share/monet/games/GamePage.qml:68
+#: linux/share/monet/games/GamePage.qml:70
 msgid ""
 "%1 plays here, but FACEIT's matches and anti-cheat only run in Windows. Monet can set FACEIT up there once, with FACEIT's own installers."
 msgstr ""
 "%1 spelas här, men FACEIT:s matcher och fuskskydd körs bara i Windows. Monet kan installera FACEIT där en gång, med FACEIT:s egna installationsprogram."
 
-#: linux/share/monet/games/GamePage.qml:70
+#: linux/share/monet/games/GamePage.qml:72
 msgid ""
 "Monet couldn't look in Windows at this start, so setting up checks what's there first."
 msgstr ""
 "Monet kunde inte titta i Windows vid den här starten, så installationen kontrollerar först vad som redan finns där."
 
-#: linux/share/monet/games/GamePage.qml:77 linux/share/monet/settings-app/SettingsSecurity.qml:93
+#: linux/share/monet/games/GamePage.qml:79 linux/share/monet/settings-app/SettingsSecurity.qml:93
 msgid "Secure Boot"
 msgstr "Secure Boot"
 
-#: linux/share/monet/games/GamePage.qml:78 linux/share/monet/games/GamePage.qml:84
+#: linux/share/monet/games/GamePage.qml:80 linux/share/monet/games/GamePage.qml:86
 msgctxt "a protection is"
 msgid "On"
 msgstr "På"
 
-#: linux/share/monet/games/GamePage.qml:79
+#: linux/share/monet/games/GamePage.qml:81
 msgid ""
 "Off. FACEIT needs it on: Settings, Security shows how, so Monet still starts."
 msgstr ""
 "Av. FACEIT kräver att det är på: Inställningar, Säkerhet visar hur, så att Monet fortfarande startar."
 
-#: linux/share/monet/games/GamePage.qml:80 linux/share/monet/settings-app/SettingsSecurity.qml:98
+#: linux/share/monet/games/GamePage.qml:82 linux/share/monet/settings-app/SettingsSecurity.qml:98
 msgid "This PC didn't start in UEFI mode, so Secure Boot can't be on."
 msgstr ""
 "Den här datorn startade inte i UEFI-läge, så Secure Boot kan inte vara på."
 
-#: linux/share/monet/games/GamePage.qml:81
+#: linux/share/monet/games/GamePage.qml:83
 msgid "Couldn't check."
 msgstr "Kunde inte kontrolleras."
 
-#: linux/share/monet/games/GamePage.qml:84
+#: linux/share/monet/games/GamePage.qml:86
 msgid "TPM 2.0"
 msgstr "TPM 2.0"
 
-#: linux/share/monet/games/GamePage.qml:85
+#: linux/share/monet/games/GamePage.qml:87
 msgid ""
 "Not found. FACEIT needs one: most PCs have it in the processor, turned on in the firmware settings (Intel PTT or AMD fTPM)."
 msgstr ""
 "Hittades inte. FACEIT kräver ett: de flesta datorer har det i processorn, påslaget i firmwareinställningarna (Intel PTT eller AMD fTPM)."
 
-#: linux/share/monet/games/GamePage.qml:87
+#: linux/share/monet/games/GamePage.qml:89
 msgid "Virtualization-based security"
 msgstr "Virtualiseringsbaserad säkerhet"
 
-#: linux/share/monet/games/GamePage.qml:87
+#: linux/share/monet/games/GamePage.qml:89
 msgid "On in Windows"
 msgstr "På i Windows"
 
-#: linux/share/monet/games/GamePage.qml:88
+#: linux/share/monet/games/GamePage.qml:90
 msgid ""
 "Off in Windows. FACEIT asks some players for it: turn on virtualization and IOMMU in the firmware settings, then Memory integrity in Windows Security."
 msgstr ""
 "Av i Windows. FACEIT kräver det av vissa spelare: slå på virtualisering och IOMMU i firmwareinställningarna och sedan Minnesintegritet i Windows-säkerhet."
 
-#: linux/share/monet/games/GamePage.qml:246 linux/share/monet/panel/MonetPanelConfiguration.qml:1280 linux/share/monet/store-app/AppPage.qml:114
+#: linux/share/monet/games/GamePage.qml:248 linux/share/monet/panel/MonetPanelConfiguration.qml:1280 linux/share/monet/store-app/AppPage.qml:114
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/CameraFeed.qml:149 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:128 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSearch.qml:29 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1520 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:158
 #: setup/qml/Main.qml:228 linux/share/monet/utilities/favorites_wheel.py:202 linux/share/monet/utilities/favorites_wheel.py:259
@@ -1570,52 +1579,56 @@ msgstr ""
 msgid "Back"
 msgstr "Tillbaka"
 
-#: linux/share/monet/games/GamePage.qml:265 linux/share/monet/games/Games.qml:564
+#: linux/share/monet/games/GamePage.qml:267 linux/share/monet/games/Games.qml:572
 msgid "Install with %1"
 msgstr "Installera med %1"
 
-#: linux/share/monet/games/GamePage.qml:266 linux/share/monet/games/Games.qml:563 linux/share/monet/games/Games.qml:1855
+#: linux/share/monet/games/GamePage.qml:268 linux/share/monet/games/Games.qml:570
+msgid "Fortnite setup"
+msgstr ""
+
+#: linux/share/monet/games/GamePage.qml:269 linux/share/monet/games/Games.qml:571 linux/share/monet/games/Games.qml:1864
 msgid "Review setup"
 msgstr "Visa alternativ"
 
-#: linux/share/monet/games/GamePage.qml:267 linux/share/monet/games/Games.qml:565
+#: linux/share/monet/games/GamePage.qml:270 linux/share/monet/games/Games.qml:573
 msgid "Show downloads"
 msgstr "Visa nedladdningar"
 
-#: linux/share/monet/games/GamePage.qml:268 linux/share/monet/games/Games.qml:566 linux/share/monet/games/Games.qml:570
+#: linux/share/monet/games/GamePage.qml:271 linux/share/monet/games/Games.qml:574 linux/share/monet/games/Games.qml:578
 #: linux/share/monet/settings-app/MonetSettings.qml:318 linux/share/monet/settings-app/SettingsWelcome.qml:49 linux/share/monet/settings-app/SettingsWindows.qml:46
 msgid "Play on Windows"
 msgstr "Spela i Windows"
 
-#: linux/share/monet/games/GamePage.qml:268 linux/share/monet/games/Games.qml:566 linux/share/monet/games/Games.qml:576
+#: linux/share/monet/games/GamePage.qml:271 linux/share/monet/games/Games.qml:574 linux/share/monet/games/Games.qml:584
 msgid "Play in Monet"
 msgstr "Spela i Monet"
 
-#: linux/share/monet/games/GamePage.qml:276 linux/share/monet/games/Games.qml:1512
+#: linux/share/monet/games/GamePage.qml:279 linux/share/monet/games/Games.qml:1521
 msgid "Favorite"
 msgstr "Favorit"
 
-#: linux/share/monet/games/GamePage.qml:276 linux/share/monet/games/Games.qml:577
+#: linux/share/monet/games/GamePage.qml:279 linux/share/monet/games/Games.qml:585
 msgid "Add to favorites"
 msgstr "Lägg till i favoriter"
 
-#: linux/share/monet/games/GamePage.qml:374
+#: linux/share/monet/games/GamePage.qml:377
 msgid "Ready in Windows"
 msgstr "Redo i Windows"
 
-#: linux/share/monet/games/GamePage.qml:374
+#: linux/share/monet/games/GamePage.qml:377
 msgid "Not set up in Windows yet"
 msgstr "Inte installerat i Windows än"
 
-#: linux/share/monet/games/GamePage.qml:431
+#: linux/share/monet/games/GamePage.qml:434
 msgid "Play on FACEIT"
 msgstr "Spela på FACEIT"
 
-#: linux/share/monet/games/GamePage.qml:431
+#: linux/share/monet/games/GamePage.qml:434
 msgid "Set up FACEIT"
 msgstr "Installera FACEIT"
 
-#: linux/share/monet/games/GamePage.qml:439
+#: linux/share/monet/games/GamePage.qml:442
 msgid "Security settings"
 msgstr "Säkerhetsinställningar"
 
@@ -1625,456 +1638,460 @@ msgid ""
 msgstr ""
 "Öppna Spela i Windows i Inställningar för att se dina alternativ. Om du reserverade utrymme vid installationen kan du hämta Windows där."
 
-#: linux/share/monet/games/Games.qml:223
+#: linux/share/monet/games/Games.qml:230
 msgid ""
 "Couldn't open %1. Check that its game file and Wine or Proton are still available."
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:233
+#: linux/share/monet/games/Games.qml:240
 msgid "Choose the .exe file that starts the installed game."
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:245
+#: linux/share/monet/games/Games.qml:252
 msgid "Choose the game's executable"
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:246
+#: linux/share/monet/games/Games.qml:253
 msgid "Windows executables"
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:309 linux/share/monet/settings-app/MonetSettings.qml:1251 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:78
-#: linux/libexec/monet-quick:12680
+#: linux/share/monet/games/Games.qml:316 linux/share/monet/settings-app/MonetSettings.qml:1271 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:78
+#: linux/libexec/monet-quick:12844
 msgid "Monet couldn't switch to Windows."
 msgstr "Monet kunde inte byta till Windows."
 
-#: linux/share/monet/games/Games.qml:349
+#: linux/share/monet/games/Games.qml:356
 msgid ""
 "That doesn't look like a Steam key. It's 32 letters and numbers, from Steam's key page."
 msgstr ""
 "Det där ser inte ut som en Steam-nyckel. Den består av 32 bokstäver och siffror och kommer från Steams nyckelsida."
 
-#: linux/share/monet/games/Games.qml:362
+#: linux/share/monet/games/Games.qml:369
 msgid "Monet couldn't keep the key. Try again."
 msgstr "Monet kunde inte spara nyckeln. Försök igen."
 
-#: linux/share/monet/games/Games.qml:368
+#: linux/share/monet/games/Games.qml:375
 msgid ""
 "Steam didn't accept this key. Check that it's copied whole, or make a new one."
 msgstr ""
 "Steam godtog inte den här nyckeln. Kontrollera att hela nyckeln är kopierad, eller skapa en ny."
 
-#: linux/share/monet/games/Games.qml:369 linux/share/monet/games/Games.qml:1115
+#: linux/share/monet/games/Games.qml:376 linux/share/monet/games/Games.qml:1123
 msgid ""
 "Steam didn't share the games of %1. Add a key made while signed in to that account."
 msgstr ""
 "Steam delade inte spelen på kontot %1. Lägg till en nyckel som skapades medan du var inloggad på det kontot."
 
-#: linux/share/monet/games/Games.qml:370
+#: linux/share/monet/games/Games.qml:377
 msgid ""
 "Steam couldn't be reached. The key is kept, and Games tries again when it opens."
 msgstr ""
 "Det gick inte att nå Steam. Nyckeln är sparad, och Spel försöker igen när appen öppnas."
 
-#: linux/share/monet/games/Games.qml:400 linux/share/monet/games/Games.qml:401 linux/share/monet/settings-app/SettingsAbout.qml:68
-#: linux/share/monet/settings-app/SettingsWindows.qml:93 linux/libexec/monet-quick:7656 linux/libexec/monet-quick:11304
-#: linux/libexec/monet-quick:11304 linux/libexec/monet-quick:11373
+#: linux/share/monet/games/Games.qml:407 linux/share/monet/games/Games.qml:408 linux/share/monet/settings-app/SettingsAbout.qml:68
+#: linux/share/monet/settings-app/SettingsWindows.qml:93 linux/libexec/monet-quick:7812 linux/libexec/monet-quick:11466
+#: linux/libexec/monet-quick:11466 linux/libexec/monet-quick:11535
 msgid "Windows"
 msgstr "Windows"
 
-#: linux/share/monet/games/Games.qml:401
+#: linux/share/monet/games/Games.qml:408
 msgid "Local games"
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:405 linux/share/monet/settings-app/MonetSettings.qml:2311 linux/share/monet/settings-app/SettingsPower.qml:339
+#: linux/share/monet/games/Games.qml:412 linux/share/monet/settings-app/MonetSettings.qml:2331 linux/share/monet/settings-app/SettingsPower.qml:339
 #: linux/share/monet/utilities/clipboard_expiry_page.py:28
 msgid "Never"
 msgstr "Aldrig"
 
-#: linux/share/monet/games/Games.qml:416
+#: linux/share/monet/games/Games.qml:423
 msgid "Not played yet"
 msgstr "Inte spelat än"
 
-#: linux/share/monet/games/Games.qml:417
+#: linux/share/monet/games/Games.qml:424
 msgid "%1 minute"
 msgid_plural "%1 minutes"
 msgstr[0] "%1 minut"
 msgstr[1] "%1 minuter"
 
-#: linux/share/monet/games/Games.qml:418 linux/share/monet/settings-app/MonetSettings.qml:2312
+#: linux/share/monet/games/Games.qml:425 linux/share/monet/settings-app/MonetSettings.qml:2332
 msgid "%1 hour"
 msgid_plural "%1 hours"
 msgstr[0] "%1 timme"
 msgstr[1] "%1 timmar"
 
-#: linux/share/monet/games/Games.qml:422 linux/share/monet/settings-app/MonetSettings.qml:2290 linux/share/monet/settings-app/MonetSettings.qml:2291
+#: linux/share/monet/games/Games.qml:429 linux/share/monet/settings-app/MonetSettings.qml:2310 linux/share/monet/settings-app/MonetSettings.qml:2311
 msgid "%1 GB"
 msgstr "%1 GB"
 
-#: linux/share/monet/games/Games.qml:423 linux/share/monet/settings-app/MonetSettings.qml:2291
+#: linux/share/monet/games/Games.qml:430 linux/share/monet/settings-app/MonetSettings.qml:2311
 msgid "%1 MB"
 msgstr "%1 MB"
 
-#: linux/share/monet/games/Games.qml:427
+#: linux/share/monet/games/Games.qml:434
 msgid "%1 · Download paused"
 msgstr "%1 · Nedladdning pausad"
 
-#: linux/share/monet/games/Games.qml:428
+#: linux/share/monet/games/Games.qml:435
 msgid "%1 · Downloading, %2%"
 msgstr "%1 · Laddar ner, %2 %"
 
-#: linux/share/monet/games/Games.qml:429
+#: linux/share/monet/games/Games.qml:436
 msgid "%1 · Downloading"
 msgstr "%1 · Laddar ner"
 
-#: linux/share/monet/games/Games.qml:430
+#: linux/share/monet/games/Games.qml:437
 msgid "%1 · Waiting to download"
 msgstr "%1 · Väntar på nedladdning"
 
-#: linux/share/monet/games/Games.qml:431
+#: linux/share/monet/games/Games.qml:438
 msgid "%1 · Not installed, %2"
 msgstr "%1 · Inte installerat, %2"
 
-#: linux/share/monet/games/Games.qml:432
+#: linux/share/monet/games/Games.qml:439
 msgid "%1 · Not installed"
 msgstr "%1 · Inte installerat"
 
-#: linux/share/monet/games/Games.qml:464
+#: linux/share/monet/games/Games.qml:471
 msgid "All games"
 msgstr "Alla spel"
 
-#: linux/share/monet/games/Games.qml:466 linux/share/monet/utilities/actions.py:123
+#: linux/share/monet/games/Games.qml:473 linux/share/monet/utilities/actions.py:123
 msgid "Favorites"
 msgstr "Favoriter"
 
-#: linux/share/monet/games/Games.qml:468 linux/share/plasma/plasmoids/org.monet.played/contents/ui/main.qml:253
+#: linux/share/monet/games/Games.qml:475 linux/share/plasma/plasmoids/org.monet.played/contents/ui/main.qml:253
 msgid "Recently played"
 msgstr "Senast spelat"
 
-#: linux/share/monet/games/Games.qml:469
+#: linux/share/monet/games/Games.qml:476
 msgid "Plays on Monet"
 msgstr "Spelas på Monet"
 
-#: linux/share/monet/games/Games.qml:470
+#: linux/share/monet/games/Games.qml:477
 msgid "Plays on Windows"
 msgstr "Spelas på Windows"
 
-#: linux/share/monet/games/Games.qml:568
+#: linux/share/monet/games/Games.qml:576
 msgid "Open its page"
 msgstr "Öppna dess sida"
 
-#: linux/share/monet/games/Games.qml:573
+#: linux/share/monet/games/Games.qml:581
 msgid "Install in Monet"
 msgstr "Installera i Monet"
 
-#: linux/share/monet/games/Games.qml:577 linux/share/monet/utilities/quick_panel.py:120
+#: linux/share/monet/games/Games.qml:585 linux/share/monet/utilities/quick_panel.py:120
 msgid "Remove from favorites"
 msgstr "Ta bort från favoriter"
 
-#: linux/share/monet/games/Games.qml:579 linux/share/monet/games/Games.qml:1856
+#: linux/share/monet/games/Games.qml:587 linux/share/monet/games/Games.qml:1865
 msgid "Show in Steam"
 msgstr "Visa i Steam"
 
-#: linux/share/monet/games/Games.qml:584
+#: linux/share/monet/games/Games.qml:592
 msgid "Remove shortcut from Games"
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:691 linux/share/monet/games/Games.qml:711
+#: linux/share/monet/games/Games.qml:699 linux/share/monet/games/Games.qml:719
 msgid "Find a game"
 msgstr "Hitta ett spel"
 
-#: linux/share/monet/games/Games.qml:794
+#: linux/share/monet/games/Games.qml:802
 msgid "Stores"
 msgstr "Butiker"
 
-#: linux/share/monet/games/Games.qml:883
+#: linux/share/monet/games/Games.qml:891
 msgid "Open Windows"
 msgstr "Öppna Windows"
 
-#: linux/share/monet/games/Games.qml:926
+#: linux/share/monet/games/Games.qml:934
 msgid "Games called “%1”"
 msgstr "Spel som heter ”%1”"
 
-#: linux/share/monet/games/Games.qml:937 linux/share/monet/settings-app/MonetSettings.qml:2225
+#: linux/share/monet/games/Games.qml:945 linux/share/monet/settings-app/MonetSettings.qml:2245
 msgid "%1 game"
 msgid_plural "%1 games"
 msgstr[0] "%1 spel"
 msgstr[1] "%1 spel"
 
-#: linux/share/monet/games/Games.qml:947
+#: linux/share/monet/games/Games.qml:955
 msgid "Add game"
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:962 linux/share/monet/store-app/Shelf.qml:78
+#: linux/share/monet/games/Games.qml:970 linux/share/monet/store-app/Shelf.qml:78
 msgid "Sort by"
 msgstr "Sortera efter"
 
-#: linux/share/monet/games/Games.qml:968 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:831 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:176
+#: linux/share/monet/games/Games.qml:976 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:831 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:176
 msgid "Recent"
 msgstr "Senaste"
 
-#: linux/share/monet/games/Games.qml:968 linux/share/monet/utilities/picture_options.py:28 linux/share/monet/monet_files/preview.py:249
+#: linux/share/monet/games/Games.qml:976 linux/share/monet/utilities/picture_options.py:28 linux/share/monet/monet_files/preview.py:249
 msgid "Size"
 msgstr "Storlek"
 
-#: linux/share/monet/games/Games.qml:1046 linux/share/monet/settings-app/SettingsBackups.qml:67 linux/share/monet/settings-app/SettingsGames.qml:248
-#: linux/share/monet/settings-app/SettingsGames.qml:355 linux/share/monet/settings-app/SettingsGames.qml:378 linux/share/monet/settings-app/SettingsStorage.qml:547
-#: linux/share/monet/settings-app/SettingsStorage.qml:587 setup/qml/Main.qml:1395 linux/libexec/monet-quick:5269
-#: linux/libexec/monet-quick:10197 linux/libexec/monet-quick:11373 linux/share/monet/utilities/window_switcher.py:34
+#: linux/share/monet/games/Games.qml:1054 linux/share/monet/settings-app/SettingsBackups.qml:67 linux/share/monet/settings-app/SettingsGames.qml:375
+#: linux/share/monet/settings-app/SettingsGames.qml:482 linux/share/monet/settings-app/SettingsGames.qml:505 linux/share/monet/settings-app/SettingsStorage.qml:547
+#: linux/share/monet/settings-app/SettingsStorage.qml:587 setup/qml/Main.qml:1395 linux/libexec/monet-quick:5418
+#: linux/libexec/monet-quick:10353 linux/libexec/monet-quick:11535 linux/share/monet/utilities/window_switcher.py:34
 #: linux/share/monet/passwords/app.py:183 linux/share/monet/passwords/app.py:211
 msgid "Show"
 msgstr "Visa"
 
-#: linux/share/monet/games/Games.qml:1052 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandCaptures.qml:46
+#: linux/share/monet/games/Games.qml:1060 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandCaptures.qml:46
 msgid "All"
 msgstr "Alla"
 
-#: linux/share/monet/games/Games.qml:1052 linux/share/monet/settings-app/GuidedRestore.qml:206 linux/share/monet/store-app/AppCard.qml:93
+#: linux/share/monet/games/Games.qml:1060 linux/share/monet/settings-app/GuidedRestore.qml:206 linux/share/monet/store-app/AppCard.qml:93
 #: linux/share/monet/store-app/Framed.qml:191 linux/share/monet/store-app/Home.qml:394 linux/share/monet/store-app/Store.qml:191
 #: linux/share/monet/store-app/Store.qml:495 linux/share/monet/utilities/brew_page.py:19 linux/share/monet/utilities/brew_page.py:457
 msgid "Installed"
 msgstr "Installerat"
 
-#: linux/share/monet/games/Games.qml:1052 linux/share/monet/games/Games.qml:1478
+#: linux/share/monet/games/Games.qml:1060 linux/share/monet/games/Games.qml:1487
 msgid "Not installed"
 msgstr "Inte installerat"
 
-#: linux/share/monet/games/Games.qml:1099 linux/share/monet/games/Games.qml:1977
+#: linux/share/monet/games/Games.qml:1107 linux/share/monet/games/Games.qml:1986
 msgid "Steam key"
 msgstr "Steam-nyckel"
 
-#: linux/share/monet/games/Games.qml:1099 linux/share/monet/games/Games.qml:1142
+#: linux/share/monet/games/Games.qml:1107 linux/share/monet/games/Games.qml:1150
 msgid "Add Steam key"
 msgstr "Lägg till Steam-nyckel"
 
-#: linux/share/monet/games/Games.qml:1114
+#: linux/share/monet/games/Games.qml:1122
 msgid ""
 "Steam didn't accept your key, so only the Steam games installed here are shown. Make a new key and add it again."
 msgstr ""
 "Steam godtog inte din nyckel, så bara Steam-spelen som är installerade här visas. Skapa en ny nyckel och lägg till den igen."
 
-#: linux/share/monet/games/Games.qml:1137
+#: linux/share/monet/games/Games.qml:1145
 msgid ""
 "Games shows the Steam games installed here. To see every game you own on Steam, add your Steam key once."
 msgstr ""
 "Spel visar Steam-spelen som är installerade här. Lägg till din Steam-nyckel en gång för att se alla spel du äger på Steam."
 
-#: linux/share/monet/games/Games.qml:1142
+#: linux/share/monet/games/Games.qml:1150
 msgid "Change key"
 msgstr "Byt nyckel"
 
-#: linux/share/monet/games/Games.qml:1187
+#: linux/share/monet/games/Games.qml:1195
 msgid ""
 "Install each game once: add Windows games to Steam here, and a game you install there plays in Monet and in Windows."
 msgstr ""
 "Installera varje spel en gång: lägg till Windows-spel i Steam här, så spelas ett spel du installerar där både i Monet och i Windows."
 
-#: linux/share/monet/games/Games.qml:1192 linux/share/monet/settings-app/SettingsGames.qml:235
+#: linux/share/monet/games/Games.qml:1200 linux/share/monet/settings-app/SettingsGames.qml:362
 msgid "Adding…"
 msgstr "Lägger till…"
 
-#: linux/share/monet/games/Games.qml:1192 linux/share/monet/settings-app/SettingsGames.qml:235
+#: linux/share/monet/games/Games.qml:1200 linux/share/monet/settings-app/SettingsGames.qml:362
 msgid "Add to Steam"
 msgstr "Lägg till i Steam"
 
-#: linux/share/monet/games/Games.qml:1308
+#: linux/share/monet/games/Games.qml:1316
 msgid "Continue playing"
 msgstr "Fortsätt spela"
 
-#: linux/share/monet/games/Games.qml:1544 linux/share/monet/settings-app/SettingsSecurity.qml:445 linux/share/monet/settings-app/SettingsUpdates.qml:100
+#: linux/share/monet/games/Games.qml:1486
+msgid "Linux beta"
+msgstr ""
+
+#: linux/share/monet/games/Games.qml:1553 linux/share/monet/settings-app/SettingsSecurity.qml:445 linux/share/monet/settings-app/SettingsUpdates.qml:100
 #: linux/share/monet/settings-app/SettingsUpdates.qml:615 linux/share/monet/store-app/AppPage.qml:222 linux/share/monet/store-app/Home.qml:217
 #: setup/qml/Main.qml:237 linux/libexec/monet-files-tools:720 linux/libexec/monet-files-tools:757
 #: linux/share/monet/utilities/brew_page.py:112
 msgid "Install"
 msgstr "Installera"
 
-#: linux/share/monet/games/Games.qml:1544 linux/share/monet/store-app/Store.qml:175 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:281
+#: linux/share/monet/games/Games.qml:1553 linux/share/monet/store-app/Store.qml:175 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Music.qml:281
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/MusicNowPlaying.qml:127 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchCompactMedia.qml:21 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1601
 msgid "Play"
 msgstr "Spela"
 
-#: linux/share/monet/games/Games.qml:1587
+#: linux/share/monet/games/Games.qml:1596
 msgid "No game called that"
 msgstr "Inget spel heter så"
 
-#: linux/share/monet/games/Games.qml:1588 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:249
+#: linux/share/monet/games/Games.qml:1597 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:249
 msgid "No favorites yet"
 msgstr "Inga favoriter än"
 
-#: linux/share/monet/games/Games.qml:1589
+#: linux/share/monet/games/Games.qml:1598
 msgid "Nothing played yet"
 msgstr "Inget spelat än"
 
-#: linux/share/monet/games/Games.qml:1590
+#: linux/share/monet/games/Games.qml:1599
 msgid "All installed"
 msgstr "Allt är installerat"
 
-#: linux/share/monet/games/Games.qml:1591
+#: linux/share/monet/games/Games.qml:1600
 msgid "Nothing installed here yet"
 msgstr "Inget är installerat här än"
 
-#: linux/share/monet/games/Games.qml:1592 linux/share/monet/settings-app/SettingsGames.qml:387
+#: linux/share/monet/games/Games.qml:1601 linux/share/monet/settings-app/SettingsGames.qml:514
 msgid "No games yet"
 msgstr "Inga spel än"
 
-#: linux/share/monet/games/Games.qml:1601
+#: linux/share/monet/games/Games.qml:1610
 msgid "Tap the star on a game to keep it here."
 msgstr "Tryck på stjärnan på ett spel för att ha det här."
 
-#: linux/share/monet/games/Games.qml:1602
+#: linux/share/monet/games/Games.qml:1611
 msgid "The games you play show up here, the latest first."
 msgstr "Spelen du spelar visas här, det senaste först."
 
-#: linux/share/monet/games/Games.qml:1603
+#: linux/share/monet/games/Games.qml:1612
 msgid "Every game you own here is installed."
 msgstr "Alla spel du äger här är installerade."
 
-#: linux/share/monet/games/Games.qml:1604
+#: linux/share/monet/games/Games.qml:1613
 msgid "Choose a game you own and Install, and it shows up here."
 msgstr "Välj ett spel du äger och sedan Installera, så dyker det upp här."
 
-#: linux/share/monet/games/Games.qml:1605
+#: linux/share/monet/games/Games.qml:1614
 msgid ""
 "Install games with Steam, Heroic or Lutris here, or in Windows. They show up here by themselves."
 msgstr ""
 "Installera spel med Steam, Heroic eller Lutris här, eller i Windows. De dyker upp här av sig själva."
 
-#: linux/share/monet/games/Games.qml:1613 linux/share/plasma/plasmoids/org.monet.played/contents/ui/main.qml:314
+#: linux/share/monet/games/Games.qml:1622 linux/share/plasma/plasmoids/org.monet.played/contents/ui/main.qml:314
 msgid "Open Steam"
 msgstr "Öppna Steam"
 
-#: linux/share/monet/games/Games.qml:1790 linux/share/monet/settings-app/SettingsWindows.qml:74
+#: linux/share/monet/games/Games.qml:1799 linux/share/monet/settings-app/SettingsWindows.qml:74
 msgid "Couldn't open Windows"
 msgstr "Kunde inte öppna Windows"
 
-#: linux/share/monet/games/Games.qml:1791
+#: linux/share/monet/games/Games.qml:1800
 msgid "FACEIT needs Windows"
 msgstr "FACEIT kräver Windows"
 
-#: linux/share/monet/games/Games.qml:1792 linux/share/monet/games/Games.qml:1795
+#: linux/share/monet/games/Games.qml:1801 linux/share/monet/games/Games.qml:1804
 msgid "%1 needs Windows"
 msgstr "%1 behöver Windows"
 
-#: linux/share/monet/games/Games.qml:1793 crates/monet/src/main.rs:393
+#: linux/share/monet/games/Games.qml:1802 crates/monet/src/main.rs:393
 msgid "Set up FACEIT in Windows?"
 msgstr "Installera FACEIT i Windows?"
 
-#: linux/share/monet/games/Games.qml:1794 crates/monet/src/main.rs:388
+#: linux/share/monet/games/Games.qml:1803 crates/monet/src/main.rs:388
 msgid "Play %1 on FACEIT?"
 msgstr "Spela %1 på FACEIT?"
 
-#: linux/share/monet/games/Games.qml:1796 linux/share/monet/settings-app/SettingsWindows.qml:75
+#: linux/share/monet/games/Games.qml:1805 linux/share/monet/settings-app/SettingsWindows.qml:75
 msgid "Play %1?"
 msgstr "Spela %1?"
 
-#: linux/share/monet/games/Games.qml:1797 linux/share/monet/settings-app/SettingsWindows.qml:78 crates/monet/src/main.rs:395
+#: linux/share/monet/games/Games.qml:1806 linux/share/monet/settings-app/SettingsWindows.qml:78 crates/monet/src/main.rs:395
 msgid "Restart in Windows?"
 msgstr "Starta om i Windows?"
 
-#: linux/share/monet/games/Games.qml:1810
+#: linux/share/monet/games/Games.qml:1819
 msgid ""
 "Your PC restarts in Windows and downloads FACEIT's own installers from FACEIT: its anti-cheat, then the FACEIT app. Each one opens for you, so you read its terms and accept them only if you agree. Then sign in to FACEIT and Steam, and choose Back to Monet."
 msgstr ""
 "Din dator startar om i Windows och laddar ner FACEIT:s egna installationsprogram direkt från FACEIT: först fuskskyddet, sedan FACEIT-appen. Vart och ett öppnas åt dig, så att du kan läsa villkoren och bara godkänna dem om du håller med. Logga sedan in på FACEIT och Steam och välj Tillbaka till Monet."
 
-#: linux/share/monet/games/Games.qml:1812
+#: linux/share/monet/games/Games.qml:1821
 msgid ""
 "Your PC restarts in Windows and opens FACEIT, then %1. When you quit the game, you're back here. Save your work first."
 msgstr ""
 "Din dator startar om i Windows och öppnar FACEIT och sedan %1. När du avslutar spelet är du tillbaka här. Spara ditt arbete först."
 
-#: linux/share/monet/games/Games.qml:1822
+#: linux/share/monet/games/Games.qml:1831
 msgid ""
 "Your PC restarts in Windows and opens it in the EA app. Choose Download and pick %1 as where to install it: the game is there already, so the EA app only checks it."
 msgstr ""
 "Datorn startar om i Windows och öppnar det i EA-appen. Välj Ladda ned och välj %1 som installationsplats: spelet finns redan där, så EA-appen kontrollerar det bara."
 
-#: linux/share/monet/games/Games.qml:1824
+#: linux/share/monet/games/Games.qml:1833
 msgid ""
 "Your PC restarts in Windows and opens it. If %1 there asks to install it, choose its option to locate the game instead and pick %2: it's there already."
 msgstr ""
 "Datorn startar om i Windows och öppnar det. Om %1 där vill installera det, välj i stället att hitta spelet och välj %2: det finns redan där."
 
-#: linux/share/monet/games/Games.qml:1825 linux/share/monet/settings-app/SettingsWindows.qml:121
+#: linux/share/monet/games/Games.qml:1834 linux/share/monet/settings-app/SettingsWindows.qml:121
 msgid ""
 "Your PC restarts in Windows and opens the game. When you quit, you're back here. Save your work first."
 msgstr ""
 "Din dator startar om i Windows och öppnar spelet. När du avslutar är du tillbaka här. Spara ditt arbete först."
 
-#: linux/share/monet/games/Games.qml:1826 linux/share/monet/settings-app/SettingsWindows.qml:125
+#: linux/share/monet/games/Games.qml:1835 linux/share/monet/settings-app/SettingsWindows.qml:125
 msgid "Your PC restarts in Windows. Open apps close, so save your work first."
 msgstr ""
 "Din dator startar om i Windows. Öppna appar stängs, så spara ditt arbete först."
 
-#: linux/share/monet/games/Games.qml:1832 linux/share/monet/settings-app/SettingsWindows.qml:136 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:264
+#: linux/share/monet/games/Games.qml:1841 linux/share/monet/settings-app/SettingsWindows.qml:136 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:264
 msgid ""
 "Unsaved changes and private tabs aren't captured. Downloads stop during the restart; check Store's Downloads when you return."
 msgstr ""
 
-#: linux/share/monet/games/Games.qml:1857
+#: linux/share/monet/games/Games.qml:1866
 msgid "Restart & Set up"
 msgstr "Starta om & installera"
 
-#: linux/share/monet/games/Games.qml:1858 linux/share/monet/settings-app/SettingsWindows.qml:160
+#: linux/share/monet/games/Games.qml:1867 linux/share/monet/settings-app/SettingsWindows.qml:160
 msgid "Restart & Play"
 msgstr "Starta om & spela"
 
-#: linux/share/monet/games/Games.qml:1858 linux/share/monet/logout/Logout.qml:346 linux/share/monet/logout/Logout.qml:355
-#: linux/share/monet/logout/Logout.qml:400 linux/share/monet/logout/Logout.qml:409 linux/share/monet/settings-app/MonetSettings.qml:1624
+#: linux/share/monet/games/Games.qml:1867 linux/share/monet/logout/Logout.qml:346 linux/share/monet/logout/Logout.qml:355
+#: linux/share/monet/logout/Logout.qml:400 linux/share/monet/logout/Logout.qml:409 linux/share/monet/settings-app/MonetSettings.qml:1644
 #: linux/share/monet/settings-app/SettingsSecurity.qml:131 linux/share/monet/settings-app/SettingsSecurity.qml:151 linux/share/monet/settings-app/SettingsSecurity.qml:411
 #: linux/share/monet/settings-app/SettingsWindows.qml:161 setup/qml/Main.qml:236 crates/monet/src/main.rs:407
 #: crates/monet/src/main.rs:936
 msgid "Restart"
 msgstr "Starta om"
 
-#: linux/share/monet/games/Games.qml:1924
+#: linux/share/monet/games/Games.qml:1933
 msgid "See every game you own on Steam"
 msgstr "Se alla spel du äger på Steam"
 
-#: linux/share/monet/games/Games.qml:1933
+#: linux/share/monet/games/Games.qml:1942
 msgid ""
 "Steam shares the list of games you own through a key that only you can make. Monet keeps the key on this PC and uses it only to ask Steam for that list. It never needs your password."
 msgstr ""
 "Steam delar listan över spelen du äger via en nyckel som bara du kan skapa. Monet sparar nyckeln på den här datorn och använder den bara för att be Steam om listan. Ditt lösenord behövs aldrig."
 
-#: linux/share/monet/games/Games.qml:1944
+#: linux/share/monet/games/Games.qml:1953
 msgid ""
 "Open Steam's key page and sign in as %1. Type monet as the domain name, agree, and approve it in the Steam app on your phone. Then copy the key and paste it here."
 msgstr ""
 "Öppna Steams nyckelsida och logga in som %1. Skriv monet som domännamn, godkänn villkoren och bekräfta i Steam-appen i telefonen. Kopiera sedan nyckeln och klistra in den här."
 
-#: linux/share/monet/games/Games.qml:1945
+#: linux/share/monet/games/Games.qml:1954
 msgid ""
 "Open Steam's key page and sign in. Type monet as the domain name, agree, and approve it in the Steam app on your phone. Then copy the key and paste it here."
 msgstr ""
 "Öppna Steams nyckelsida och logga in. Skriv monet som domännamn, godkänn villkoren och bekräfta i Steam-appen i telefonen. Kopiera sedan nyckeln och klistra in den här."
 
-#: linux/share/monet/games/Games.qml:1950
+#: linux/share/monet/games/Games.qml:1959
 msgid "Open Steam's key page"
 msgstr "Öppna Steams nyckelsida"
 
-#: linux/share/monet/games/Games.qml:1985
+#: linux/share/monet/games/Games.qml:1994
 msgid "A key is kept. Paste a new one to change it."
 msgstr "En nyckel är sparad. Klistra in en ny för att byta den."
 
-#: linux/share/monet/games/Games.qml:1985
+#: linux/share/monet/games/Games.qml:1994
 msgid "Paste your Steam key"
 msgstr "Klistra in din Steam-nyckel"
 
-#: linux/share/monet/games/Games.qml:2000
+#: linux/share/monet/games/Games.qml:2009
 msgid "Asking Steam…"
 msgstr "Frågar Steam…"
 
-#: linux/share/monet/games/Games.qml:2003
+#: linux/share/monet/games/Games.qml:2012
 msgid "Steam lists %1 game you own."
 msgid_plural "Steam lists %1 games you own."
 msgstr[0] "Steam listar %1 spel som du äger."
 msgstr[1] "Steam listar %1 spel som du äger."
 
-#: linux/share/monet/games/Games.qml:2013
+#: linux/share/monet/games/Games.qml:2022
 msgid "Forget key"
 msgstr "Glöm nyckeln"
 
-#: linux/share/monet/games/Games.qml:2026 linux/share/monet/settings-app/SettingsAbout.qml:119 linux/share/monet/settings-app/SettingsSound.qml:111
+#: linux/share/monet/games/Games.qml:2035 linux/share/monet/settings-app/SettingsAbout.qml:119 linux/share/monet/settings-app/SettingsSound.qml:111
 #: linux/share/monet/settings-app/SettingsUsers.qml:119 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:127 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/DayNoteDialog.qml:33
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:40 linux/share/monet/utilities/script_page.py:46
 msgid "Save"
@@ -2374,7 +2391,7 @@ msgstr ""
 msgid "Could not update this bar. Please try again."
 msgstr ""
 
-#: linux/share/monet/panel/MonetPanelConfiguration.qml:547 linux/share/monet/panel/PanelEditorWindow.qml:35 linux/share/monet/settings-app/MonetSettings.qml:1452
+#: linux/share/monet/panel/MonetPanelConfiguration.qml:547 linux/share/monet/panel/PanelEditorWindow.qml:35 linux/share/monet/settings-app/MonetSettings.qml:1472
 msgid "Desktop layout"
 msgstr ""
 
@@ -2383,7 +2400,7 @@ msgid "Taskbar"
 msgstr "Aktivitetsfält"
 
 #: linux/share/monet/panel/MonetPanelConfiguration.qml:577 linux/share/monet/settings-app/MonetSettings.qml:245 linux/share/monet/settings-app/NotchPreferences.qml:54
-#: linux/libexec/monet-quick:10267
+#: linux/libexec/monet-quick:10423
 msgid "Notch"
 msgstr "Skärmutskärning"
 
@@ -2456,8 +2473,8 @@ msgstr ""
 msgid "Bar size in pixels"
 msgstr "Fältets storlek i pixlar"
 
-#: linux/share/monet/panel/MonetPanelConfiguration.qml:800 linux/share/monet/settings-app/OutputOrder.qml:171 linux/share/monet/utilities/fan_page.py:61
-#: linux/share/monet/utilities/clipboard_expiry_page.py:37 linux/share/monet/utilities/clipboard_expiry_page.py:64
+#: linux/share/monet/panel/MonetPanelConfiguration.qml:800 linux/share/monet/settings-app/OutputOrder.qml:171 linux/share/monet/settings-app/SettingsGames.qml:289
+#: linux/share/monet/utilities/fan_page.py:61 linux/share/monet/utilities/clipboard_expiry_page.py:37 linux/share/monet/utilities/clipboard_expiry_page.py:64
 msgid "Apply"
 msgstr "Verkställ"
 
@@ -2837,7 +2854,7 @@ msgstr ""
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:33 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:574 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1569
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:180 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:57 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:32
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:819
-#: linux/libexec/monet-quick:10286 linux/share/monet/utilities/actions.py:81 linux/share/monet/utilities/actions.py:242
+#: linux/libexec/monet-quick:10448 linux/share/monet/utilities/actions.py:81 linux/share/monet/utilities/actions.py:242
 msgid "Keep awake"
 msgstr "Håll vaken"
 
@@ -2845,7 +2862,7 @@ msgstr "Håll vaken"
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:835 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:835 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:835
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandControls.qml:106 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:185 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:51
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:835 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:835 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:533
-#: linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:835 linux/libexec/monet-quick:10307
+#: linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:835 linux/libexec/monet-quick:10469
 msgid "Microphone"
 msgstr "Mikrofon"
 
@@ -3046,7 +3063,7 @@ msgid "System configuration"
 msgstr ""
 
 #: linux/share/monet/settings-app/AppPermissions.qml:25 linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:32 setup/monet_setup/app.py:60
-#: linux/libexec/monet-quick:10364
+#: linux/libexec/monet-quick:10526
 msgid "Documents"
 msgstr "Dokument"
 
@@ -3405,7 +3422,7 @@ msgid "Couldn't open this result. Try again."
 msgstr ""
 
 #: linux/share/monet/settings-app/MonetSettings.qml:242 linux/share/monet/settings-app/SettingsLight.qml:21 linux/share/monet/settings-app/SettingsWelcome.qml:54
-#: linux/libexec/monet-quick:10267
+#: linux/libexec/monet-quick:10423
 msgid "Light & Wallpaper"
 msgstr "Ljus & bakgrund"
 
@@ -3482,7 +3499,7 @@ msgstr ""
 "skärm bildskärm ljusstyrka nattljus upplösning skalning storlek hdr vrr freesync g-sync uppdateringsfrekvens tearing display screen brightness monitor"
 
 #: linux/share/monet/settings-app/MonetSettings.qml:266 linux/share/monet/settings-app/SettingsSound.qml:27 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:50
-#: linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:82 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:380 linux/libexec/monet-quick:10303
+#: linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:82 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:380 linux/libexec/monet-quick:10465
 #: linux/share/monet/utilities/actions.py:127
 msgid "Sound"
 msgstr "Ljud"
@@ -3516,8 +3533,8 @@ msgctxt "Settings search words, space-separated"
 msgid "guest visitor"
 msgstr "gäst besökare guest"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:276 linux/share/monet/settings-app/SettingsInput.qml:23 linux/libexec/monet-quick:10277
-#: linux/libexec/monet-quick:10280 linux/libexec/monet-quick:10283
+#: linux/share/monet/settings-app/MonetSettings.qml:276 linux/share/monet/settings-app/SettingsInput.qml:23 linux/libexec/monet-quick:10439
+#: linux/libexec/monet-quick:10442 linux/libexec/monet-quick:10445
 msgid "Mouse & Keyboard"
 msgstr "Mus & tangentbord"
 
@@ -3550,7 +3567,7 @@ msgid "privacy recent files history forget remember fingerprint finger"
 msgstr ""
 
 #: linux/share/monet/settings-app/MonetSettings.qml:288 linux/share/monet/settings-app/SettingsApps.qml:347 linux/share/monet/settings-app/SettingsPasswords.qml:21
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:62 linux/libexec/monet-quick:10288 linux/share/monet/passwords/app.py:304
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:62 linux/libexec/monet-quick:10450 linux/share/monet/passwords/app.py:304
 #: linux/share/monet/passwords/app.py:334 linux/share/monet/passwords/app.py:886
 msgid "Passwords"
 msgstr "Lösenord"
@@ -3615,7 +3632,7 @@ msgid ""
 msgstr ""
 "lagring disk utrymme full ledigt papperskorg nedladdningar rensa spel appar onedrive moln microsoft"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:310 linux/share/monet/settings-app/MonetSettings.qml:3016 linux/share/monet/settings-app/SettingsBackups.qml:31
+#: linux/share/monet/settings-app/MonetSettings.qml:310 linux/share/monet/settings-app/MonetSettings.qml:3036 linux/share/monet/settings-app/SettingsBackups.qml:31
 #: linux/share/monet/settings-app/SettingsSecurity.qml:453
 msgid "Backups"
 msgstr "Säkerhetskopior"
@@ -3627,7 +3644,7 @@ msgid ""
 msgstr ""
 "säkerhetskopior säkerhetskopia backup kopia återställ tidigare versioner historik ögonblicksbild ångra borttappad raderad usb enhet restore time machine"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:313 linux/share/monet/settings-app/SettingsGames.qml:31
+#: linux/share/monet/settings-app/MonetSettings.qml:313 linux/share/monet/settings-app/SettingsGames.qml:31 linux/libexec/monet-quick:10427
 msgid "Games & Controllers"
 msgstr "Spel & handkontroller"
 
@@ -3640,8 +3657,9 @@ msgstr ""
 
 #: linux/share/monet/settings-app/MonetSettings.qml:317
 msgctxt "Settings search words, space-separated"
-msgid "shared both install once folder epic gog"
-msgstr "delad båda installera en gång mapp epic gog"
+msgid ""
+"shared both install once folder epic gog fortnite easy anti-cheat anticheat eac proton discord downloads shaders"
+msgstr ""
 
 #: linux/share/monet/settings-app/MonetSettings.qml:319
 msgctxt "Settings search words, space-separated"
@@ -3755,547 +3773,548 @@ msgid ""
 "The copy could not be restored. Check free space and folder permissions, then try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:631
+#: linux/share/monet/settings-app/MonetSettings.qml:651
 msgid ""
 "Windows setup couldn't start. Wait for any current setup to finish, then try again."
 msgstr ""
 "Windows-installationen kunde inte starta. Vänta tills en pågående installation är klar och försök sedan igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:681
+#: linux/share/monet/settings-app/MonetSettings.qml:701
 msgid "The return summary couldn't load. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:700
+#: linux/share/monet/settings-app/MonetSettings.qml:720
 msgid ""
 "That action couldn't finish. Try again; your saved recovery list is still here."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:840 linux/share/monet/settings-app/MonetSettings.qml:1599
+#: linux/share/monet/settings-app/MonetSettings.qml:860 linux/share/monet/settings-app/MonetSettings.qml:1619
 msgid "Couldn’t open the restart confirmation. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1028
+#: linux/share/monet/settings-app/MonetSettings.qml:1048
 msgid "Couldn't change the notification volume."
 msgstr "Det gick inte att ändra notisvolymen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1217 linux/share/monet/settings-app/MonetSettings.qml:1235 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:305
+#: linux/share/monet/settings-app/MonetSettings.qml:1237 linux/share/monet/settings-app/MonetSettings.qml:1255 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:305
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:305 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:305 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:305
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:305 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:305 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:122
 #: linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:139 linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:305
 msgid "%1 isn't connected now. Connect it and try again."
 msgstr "%1 är inte ansluten just nu. Anslut den och försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1218 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:140
+#: linux/share/monet/settings-app/MonetSettings.qml:1238 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:140
 msgid "The microphone didn't switch to %1. Try again."
 msgstr "Mikrofonen bytte inte till %1. Försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1236 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:306 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:306
+#: linux/share/monet/settings-app/MonetSettings.qml:1256 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:306 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:306
 #: linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:306 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:306 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:306
 #: linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:306 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:123 linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:306
 msgctxt "%1 is speakers, headphones or a screen"
 msgid "Sound didn't switch to %1. Try again."
 msgstr "Ljudet bytte inte till %1. Försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1339 linux/share/monet/settings-app/MonetSettings.qml:1724
+#: linux/share/monet/settings-app/MonetSettings.qml:1359 linux/share/monet/settings-app/MonetSettings.qml:1744
 msgid "An automatic update is in progress."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1340
+#: linux/share/monet/settings-app/MonetSettings.qml:1360
 msgid "Waiting to retry an automatic update."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1341
+#: linux/share/monet/settings-app/MonetSettings.qml:1361
 msgid "Recent update results couldn't load. Try refreshing."
 msgstr ""
 "Det gick inte att läsa in de senaste uppdateringsresultaten. Försök uppdatera."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1343
+#: linux/share/monet/settings-app/MonetSettings.qml:1363
 msgid "No recent automatic update results are available."
 msgstr "Det finns inga resultat från nyliga automatiska uppdateringar."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1344
+#: linux/share/monet/settings-app/MonetSettings.qml:1364
 msgid ""
 "The last automatic update didn't finish. Check your connection, then choose Check for updates."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1345
+#: linux/share/monet/settings-app/MonetSettings.qml:1365
 msgid ""
 "The last automatic update was skipped because its conditions weren't met."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1346
+#: linux/share/monet/settings-app/MonetSettings.qml:1366
 msgid ""
 "Recent attempts saved by this PC. Older results may no longer be available."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1351
+#: linux/share/monet/settings-app/MonetSettings.qml:1371
 msgid "Updating apps installed only for your account…"
 msgstr "Uppdaterar appar som bara är installerade för ditt konto…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1352
+#: linux/share/monet/settings-app/MonetSettings.qml:1372
 msgid "Your personal app updates will be retried automatically."
 msgstr ""
 "Uppdateringarna av dina personliga appar kommer att försökas igen automatiskt."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1353
+#: linux/share/monet/settings-app/MonetSettings.qml:1373
 msgid ""
 "Your personal app updates didn't finish. Check for updates to try again."
 msgstr ""
 "Dina personliga appar kunde inte uppdateras. Sök efter uppdateringar för att försöka igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1354
+#: linux/share/monet/settings-app/MonetSettings.qml:1374
 msgid ""
 "Personal app updates are waiting for your update, network or power settings to allow them."
 msgstr ""
 "Dina personliga appar uppdateras när inställningarna för uppdateringar, nätverk och ström tillåter det."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1355
+#: linux/share/monet/settings-app/MonetSettings.qml:1375
 msgid "The last personal app update completed."
 msgstr "Den senaste uppdateringen av dina personliga appar slutfördes."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1356
+#: linux/share/monet/settings-app/MonetSettings.qml:1376
 msgid "Your personal apps update only when you ask."
 msgstr "Dina personliga appar uppdateras bara när du ber om det."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1357
+#: linux/share/monet/settings-app/MonetSettings.qml:1377
 msgid ""
 "Apps installed only for your account are included in automatic updates."
 msgstr ""
 "Appar som bara är installerade för ditt konto ingår i automatiska uppdateringar."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1358
+#: linux/share/monet/settings-app/MonetSettings.qml:1378
 msgid "Couldn't read personal app update status. Refresh to try again."
 msgstr ""
 "Kunde inte läsa uppdateringsstatus för dina personliga appar. Uppdatera för att försöka igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1380
+#: linux/share/monet/settings-app/MonetSettings.qml:1400
 msgid "Couldn't check for beta versions. Try again."
 msgstr "Det gick inte att söka efter betaversioner. Försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1451 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:32 linux/share/monet/utilities/window_switcher.py:33
+#: linux/share/monet/settings-app/MonetSettings.qml:1471 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:32 linux/share/monet/utilities/window_switcher.py:33
 msgid "Appearance"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1451
+#: linux/share/monet/settings-app/MonetSettings.qml:1471
 msgid "Windows and workspace"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1452
+#: linux/share/monet/settings-app/MonetSettings.qml:1472
 msgid "Keyboard and pointer"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1452 linux/libexec/monet-quick:10268
+#: linux/share/monet/settings-app/MonetSettings.qml:1472 linux/libexec/monet-quick:10430
 msgid "Screen locking"
 msgstr "Skärmlåsning"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1453
+#: linux/share/monet/settings-app/MonetSettings.qml:1473
 msgid "Application shortcuts"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1453
+#: linux/share/monet/settings-app/MonetSettings.qml:1473
 msgid "Other desktop preferences"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1457
+#: linux/share/monet/settings-app/MonetSettings.qml:1477
 msgid "Undone"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1458
+#: linux/share/monet/settings-app/MonetSettings.qml:1478
 msgid "Some newer choices were kept"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1459 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:53
+#: linux/share/monet/settings-app/MonetSettings.qml:1479 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:53
 msgid "Interrupted"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1460 linux/share/monet/settings-app/SettingsUpdates.qml:337
+#: linux/share/monet/settings-app/MonetSettings.qml:1480 linux/share/monet/settings-app/SettingsUpdates.qml:337
 msgid "Didn't finish"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1460 linux/share/monet/settings-app/SettingsUpdates.qml:338 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:53
+#: linux/share/monet/settings-app/MonetSettings.qml:1480 linux/share/monet/settings-app/SettingsUpdates.qml:338 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:53
 #: linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:401
 msgid "Completed"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1476
+#: linux/share/monet/settings-app/MonetSettings.qml:1496
 msgid ""
 "Desktop changes undone. Sign out and back in when you are ready to apply them everywhere."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1478
+#: linux/share/monet/settings-app/MonetSettings.qml:1498
 msgid ""
 "Newer choices and changes that could not be restored were kept. Review what remains."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1479 linux/share/monet/settings-app/SettingsRecovery.qml:101
+#: linux/share/monet/settings-app/MonetSettings.qml:1499 linux/share/monet/settings-app/SettingsRecovery.qml:101
 msgid ""
 "Desktop settings are being updated. Wait for that to finish, then refresh."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1480
+#: linux/share/monet/settings-app/MonetSettings.qml:1500
 msgid ""
 "The saved changes have changed. Refresh and review them again before undoing."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1481
+#: linux/share/monet/settings-app/MonetSettings.qml:1501
 msgid ""
 "Recovery could not finish. Some changes may already have been undone; refresh to check what remains."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1502 linux/libexec/monet-quick:1473
+#: linux/share/monet/settings-app/MonetSettings.qml:1522 linux/libexec/monet-quick:1474
 msgid "Couldn't choose the previous Monet. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1509
+#: linux/share/monet/settings-app/MonetSettings.qml:1529
 msgid "the Monet from before"
 msgstr "den Monet du hade förut"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1511
+#: linux/share/monet/settings-app/MonetSettings.qml:1531
 msgid "the previous build of Monet %1"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1511 linux/share/monet/settings-app/MonetSettings.qml:1556 linux/share/monet/settings-app/MonetSettings.qml:1718
+#: linux/share/monet/settings-app/MonetSettings.qml:1531 linux/share/monet/settings-app/MonetSettings.qml:1576 linux/share/monet/settings-app/MonetSettings.qml:1738
 #: linux/share/monet/settings-app/SettingsUpdates.qml:242
 msgid "Monet %1"
 msgstr "Monet %1"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1514 linux/share/monet/settings-app/SettingsUpdates.qml:242
+#: linux/share/monet/settings-app/MonetSettings.qml:1534 linux/share/monet/settings-app/SettingsUpdates.qml:242
 msgid "%1 beta %2"
 msgstr "%1 beta %2"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1515
+#: linux/share/monet/settings-app/MonetSettings.qml:1535
 msgid "%1 (local build)"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1519 linux/share/monet/settings-app/MonetSettings.qml:1561
+#: linux/share/monet/settings-app/MonetSettings.qml:1539 linux/share/monet/settings-app/MonetSettings.qml:1581
 msgid "Build %1"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1520
+#: linux/share/monet/settings-app/MonetSettings.qml:1540
 msgid "Built on %1"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1522
+#: linux/share/monet/settings-app/MonetSettings.qml:1542
 msgid ""
 "This saved system uses the same version number, but has different changes or settings."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1523
+#: linux/share/monet/settings-app/MonetSettings.qml:1543
 msgid ""
 "If something stopped working after an update, the previous system is still here."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1540 linux/libexec/monet-quick:2226
+#: linux/share/monet/settings-app/MonetSettings.qml:1560 linux/libexec/monet-quick:2227
 msgid "Couldn't change automatic updates. Try again."
 msgstr "Det gick inte att ändra automatiska uppdateringar. Försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1546
+#: linux/share/monet/settings-app/MonetSettings.qml:1566
 msgid "Saving the automatic update setting…"
 msgstr "Sparar inställningen för automatiska uppdateringar…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1548
+#: linux/share/monet/settings-app/MonetSettings.qml:1568
 msgid ""
 "Once a day, in the background: your apps right away, Monet at your next restart"
 msgstr ""
 "En gång om dagen, i bakgrunden: dina appar direkt, Monet vid nästa omstart"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1549
+#: linux/share/monet/settings-app/MonetSettings.qml:1569
 msgid "Monet and your apps update only when you choose Check for updates"
 msgstr ""
 "Monet och dina appar uppdateras bara när du väljer Sök efter uppdateringar"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1550
+#: linux/share/monet/settings-app/MonetSettings.qml:1570
 msgid "Automatic updates are unavailable on this system."
 msgstr "Automatiska uppdateringar är inte tillgängliga på det här systemet."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1551
+#: linux/share/monet/settings-app/MonetSettings.qml:1571
 msgid "Checking the automatic update setting…"
 msgstr "Kontrollerar inställningen för automatiska uppdateringar…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1552
+#: linux/share/monet/settings-app/MonetSettings.qml:1572
 msgid ""
 "Couldn't read the automatic update setting. Refresh its status and try again."
 msgstr ""
 "Det gick inte att läsa inställningen för automatiska uppdateringar. Uppdatera statusen och försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1557
+#: linux/share/monet/settings-app/MonetSettings.qml:1577
 msgid "Version unavailable"
 msgstr "Versionen är inte tillgänglig"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1600
+#: linux/share/monet/settings-app/MonetSettings.qml:1620
 msgid "The change didn’t go through. Check the setting below and try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1612
+#: linux/share/monet/settings-app/MonetSettings.qml:1632
 msgid "Checking this PC…"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1614
+#: linux/share/monet/settings-app/MonetSettings.qml:1634
 msgid "The firewall is off."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1614
+#: linux/share/monet/settings-app/MonetSettings.qml:1634
 msgid "Turn it on to limit connections from other devices."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1614 linux/share/monet/settings-app/SettingsSecurity.qml:411 linux/share/monet/settings-app/SettingsSecurity.qml:467
+#: linux/share/monet/settings-app/MonetSettings.qml:1634 linux/share/monet/settings-app/SettingsSecurity.qml:411 linux/share/monet/settings-app/SettingsSecurity.qml:467
 msgid "Turn on"
 msgstr "Slå på"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1616
+#: linux/share/monet/settings-app/MonetSettings.qml:1636
 msgid "Finishing disk encryption."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1616
+#: linux/share/monet/settings-app/MonetSettings.qml:1636
 msgid "Keep your recovery key somewhere safe. Check again after restarting."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1618
+#: linux/share/monet/settings-app/MonetSettings.qml:1638
 msgid "Device security needs a look."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1618
+#: linux/share/monet/settings-app/MonetSettings.qml:1638
 msgid "Check how this PC starts and protects its files."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1620
+#: linux/share/monet/settings-app/MonetSettings.qml:1640
 msgid "The sharing zone is the default."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1620 linux/share/monet/settings-app/SettingsSecurity.qml:240
+#: linux/share/monet/settings-app/MonetSettings.qml:1640 linux/share/monet/settings-app/SettingsSecurity.qml:240
 msgid "Shared ports may be open on other connections."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1622
+#: linux/share/monet/settings-app/MonetSettings.qml:1642
 msgid "Review older firewall rules."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1622
+#: linux/share/monet/settings-app/MonetSettings.qml:1642
 msgid "Some ports are open across firewall zones."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1624
+#: linux/share/monet/settings-app/MonetSettings.qml:1644
 msgid "An update is ready."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1624
+#: linux/share/monet/settings-app/MonetSettings.qml:1644
 msgid "Restart to finish installing it."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1626
+#: linux/share/monet/settings-app/MonetSettings.qml:1646
 msgid "Updates need a look."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1631
+#: linux/share/monet/settings-app/MonetSettings.qml:1651
 msgid "Some checks couldn’t be completed."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1631
+#: linux/share/monet/settings-app/MonetSettings.qml:1651
 msgid "See the details below for what Monet could verify."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1631 linux/share/monet/settings-app/SettingsSecurity.qml:214 linux/share/monet/passwords/browser_ui.py:27
+#: linux/share/monet/settings-app/MonetSettings.qml:1651 linux/share/monet/settings-app/SettingsGames.qml:264 linux/share/monet/settings-app/SettingsSecurity.qml:214
+#: linux/share/monet/passwords/browser_ui.py:27
 msgid "Check again"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1632
+#: linux/share/monet/settings-app/MonetSettings.qml:1652
 msgid "Checking for firmware updates…"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1634
+#: linux/share/monet/settings-app/MonetSettings.qml:1654
 msgid "The main checks look good."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1634
+#: linux/share/monet/settings-app/MonetSettings.qml:1654
 msgid "See what Monet checked below."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1639
+#: linux/share/monet/settings-app/MonetSettings.qml:1659
 msgid "Firewall turned on"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1640
+#: linux/share/monet/settings-app/MonetSettings.qml:1660
 msgid "Default firewall rules changed"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1641
+#: linux/share/monet/settings-app/MonetSettings.qml:1661
 msgid "Network sharing changed"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1643
+#: linux/share/monet/settings-app/MonetSettings.qml:1663
 msgid "Shared ports changed"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1644
+#: linux/share/monet/settings-app/MonetSettings.qml:1664
 msgid "Older firewall rules removed"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1645
+#: linux/share/monet/settings-app/MonetSettings.qml:1665
 msgid "Automatic update failed"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1661
+#: linux/share/monet/settings-app/MonetSettings.qml:1681
 msgid "Updating firmware…"
 msgstr "Uppdaterar firmware…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1662
+#: linux/share/monet/settings-app/MonetSettings.qml:1682
 msgid "Restart to finish the firmware"
 msgstr "Starta om för att slutföra uppdateringen"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1662
+#: linux/share/monet/settings-app/MonetSettings.qml:1682
 msgid "Firmware is up to date"
 msgstr "Firmware är uppdaterad"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1663
+#: linux/share/monet/settings-app/MonetSettings.qml:1683
 msgid "The firmware didn't update"
 msgstr "Firmware uppdaterades inte"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1664
+#: linux/share/monet/settings-app/MonetSettings.qml:1684
 msgid "%1 firmware update"
 msgid_plural "%1 firmware updates"
 msgstr[0] "En firmwareuppdatering"
 msgstr[1] "%1 firmwareuppdateringar"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1670
+#: linux/share/monet/settings-app/MonetSettings.qml:1690
 msgid "Keep the PC plugged in and switched on."
 msgstr "Låt datorn vara inkopplad och påslagen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1671
+#: linux/share/monet/settings-app/MonetSettings.qml:1691
 msgid "It installs while the PC restarts. Keep it plugged in until it's back."
 msgstr ""
 "Uppdateringen installeras medan datorn startar om. Låt datorn vara inkopplad tills den är igång igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1671
+#: linux/share/monet/settings-app/MonetSettings.qml:1691
 msgid "Everything is installed."
 msgstr "Allt är installerat."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1672
+#: linux/share/monet/settings-app/MonetSettings.qml:1692
 msgid "Try again in a moment."
 msgstr "Försök igen om en stund."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1673
+#: linux/share/monet/settings-app/MonetSettings.qml:1693
 msgid "For this PC's own parts, from their makers. Install when you're ready."
 msgstr ""
 "För datorns egna delar, från deras tillverkare. Installera när det passar dig."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1683
+#: linux/share/monet/settings-app/MonetSettings.qml:1703
 msgid "%1 · installs when the PC restarts"
 msgstr "%1 · installeras när datorn startar om"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1708
+#: linux/share/monet/settings-app/MonetSettings.qml:1728
 msgid "Fixes for Monet %1 are ready"
 msgstr "Rättelser för Monet %1 är klara"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1710
+#: linux/share/monet/settings-app/MonetSettings.qml:1730
 msgid "Monet %1 is ready"
 msgstr "Monet %1 är redo"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1711
+#: linux/share/monet/settings-app/MonetSettings.qml:1731
 msgid "A new Monet is ready"
 msgstr "En ny Monet är redo"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1714
+#: linux/share/monet/settings-app/MonetSettings.qml:1734
 msgid "%1 app update is ready"
 msgid_plural "%1 app updates are ready"
 msgstr[0] "En appuppdatering är redo"
 msgstr[1] "%1 appuppdateringar är redo"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1716 linux/share/monet/settings-app/SettingsUpdates.qml:140
+#: linux/share/monet/settings-app/MonetSettings.qml:1736 linux/share/monet/settings-app/SettingsUpdates.qml:140
 msgid "Restart to finish"
 msgstr "Starta om för att slutföra"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1717 linux/share/monet/settings-app/MonetSettings.qml:1729
+#: linux/share/monet/settings-app/MonetSettings.qml:1737 linux/share/monet/settings-app/MonetSettings.qml:1749
 msgid "Monet and your apps are up to date."
 msgstr "Monet och dina appar är uppdaterade."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1718
+#: linux/share/monet/settings-app/MonetSettings.qml:1738
 msgid "Monet"
 msgstr "Monet"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1725 linux/share/monet/settings-app/SettingsUpdates.qml:161
+#: linux/share/monet/settings-app/MonetSettings.qml:1745 linux/share/monet/settings-app/SettingsUpdates.qml:161
 msgid "Checking the installed system…"
 msgstr "Kontrollerar det installerade systemet…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1726 linux/share/monet/settings-app/SettingsUpdates.qml:141
+#: linux/share/monet/settings-app/MonetSettings.qml:1746 linux/share/monet/settings-app/SettingsUpdates.qml:141
 msgid "The new Monet starts the next time you restart."
 msgstr "Nya Monet startar vid nästa omstart."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1728 linux/share/monet/settings-app/SettingsUpdates.qml:244
+#: linux/share/monet/settings-app/MonetSettings.qml:1748 linux/share/monet/settings-app/SettingsUpdates.qml:244
 msgid "Looking for updates…"
 msgstr "Söker efter uppdateringar…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1732
+#: linux/share/monet/settings-app/MonetSettings.qml:1752
 msgid "And %1 app update. Install when you're ready."
 msgid_plural "And %1 app updates. Install when you're ready."
 msgstr[0] "Och en appuppdatering. Installera när det passar dig."
 msgstr[1] "Och %1 appuppdateringar. Installera när det passar dig."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1733
+#: linux/share/monet/settings-app/MonetSettings.qml:1753
 msgid "Install when you're ready."
 msgstr "Installera när det passar dig."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1734 linux/share/monet/settings-app/SettingsUpdates.qml:245
+#: linux/share/monet/settings-app/MonetSettings.qml:1754 linux/share/monet/settings-app/SettingsUpdates.qml:245
 msgid "Downloading and installing. You can keep using your PC."
 msgstr "Laddar ner och installerar. Du kan fortsätta använda datorn."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1736 linux/share/monet/settings-app/SettingsUpdates.qml:247 linux/libexec/monet-quick:1573
+#: linux/share/monet/settings-app/MonetSettings.qml:1756 linux/share/monet/settings-app/SettingsUpdates.qml:247 linux/libexec/monet-quick:1574
 msgid "Monet couldn't finish the update. Try again."
 msgstr "Monet kunde inte slutföra uppdateringen. Försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1737
+#: linux/share/monet/settings-app/MonetSettings.qml:1757
 msgid "Monet only updates when you ask it to."
 msgstr "Monet uppdateras bara när du ber om det."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1738
+#: linux/share/monet/settings-app/MonetSettings.qml:1758
 msgid "Automatic updates are on. You can also check now."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1814 setup/monet_setup/app.py:412
+#: linux/share/monet/settings-app/MonetSettings.qml:1834 setup/monet_setup/app.py:412
 msgid "Type your name."
 msgstr "Skriv ditt namn."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1814
+#: linux/share/monet/settings-app/MonetSettings.qml:1834
 msgid "A name can't have : or , in it."
 msgstr "Använd inte : eller , i namnet."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1821
+#: linux/share/monet/settings-app/MonetSettings.qml:1841
 msgid "Monet couldn't change your name."
 msgstr "Monet kunde inte ändra ditt namn."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1848 linux/share/monet/settings-app/MonetSettings.qml:1855
+#: linux/share/monet/settings-app/MonetSettings.qml:1868 linux/share/monet/settings-app/MonetSettings.qml:1875
 msgid "A recovery key is 48 digits, in eight groups of six."
 msgstr "En återställningsnyckel är 48 siffror i åtta grupper om sex."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1856
+#: linux/share/monet/settings-app/MonetSettings.qml:1876
 msgid "That key doesn't open Windows' drive. Check the digits and try again."
 msgstr ""
 "Den nyckeln öppnar inte Windows enhet. Kontrollera siffrorna och försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1857
+#: linux/share/monet/settings-app/MonetSettings.qml:1877
 msgid "Windows' drive couldn't be opened. Try again."
 msgstr "Windows enhet kunde inte öppnas. Försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1864
+#: linux/share/monet/settings-app/MonetSettings.qml:1884
 msgid "Type a new password."
 msgstr "Skriv ett nytt lösenord."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1864
+#: linux/share/monet/settings-app/MonetSettings.qml:1884
 msgid "The new passwords don't match."
 msgstr "De nya lösenorden stämmer inte överens."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1873 linux/share/monet/settings-app/MonetSettings.qml:1882
+#: linux/share/monet/settings-app/MonetSettings.qml:1893 linux/share/monet/settings-app/MonetSettings.qml:1902
 msgid "Monet couldn't change your password."
 msgstr "Monet kunde inte ändra ditt lösenord."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1874
+#: linux/share/monet/settings-app/MonetSettings.qml:1894
 msgid "That password is too long."
 msgstr "Lösenordet är för långt."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1939
+#: linux/share/monet/settings-app/MonetSettings.qml:1959
 msgid "Keep awake couldn't be changed. Try again."
 msgstr "Det gick inte att ändra Håll vaken. Försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1943 linux/share/monet/settings-app/MonetSettings.qml:2860 linux/share/monet/settings-app/SettingsDisplay.qml:127
+#: linux/share/monet/settings-app/MonetSettings.qml:1963 linux/share/monet/settings-app/MonetSettings.qml:2880 linux/share/monet/settings-app/SettingsDisplay.qml:127
 #: linux/share/monet/settings-app/SettingsSound.qml:72 linux/share/monet/settings-app/SettingsSound.qml:274 linux/share/monet/settings-app/SettingsUsers.qml:207
 #: linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:359 linux/share/plasma/plasmoids/org.monet.battery/contents/ui/main.qml:1005 linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:359
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:1005 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:359 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:1005
@@ -4306,261 +4325,261 @@ msgstr "Det gick inte att ändra Håll vaken. Försök igen."
 msgid "Changing…"
 msgstr "Ändrar…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1945
+#: linux/share/monet/settings-app/MonetSettings.qml:1965
 msgid "Keep awake stopped unexpectedly. Choose a duration to start it again."
 msgstr ""
 "Håll vaken avslutades oväntat. Välj en tid för att starta funktionen igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1946 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:18
+#: linux/share/monet/settings-app/MonetSettings.qml:1966 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:18
 msgid "Keep awake is unavailable. Choose a duration to try again."
 msgstr "Håll vaken är inte tillgängligt. Välj en tid för att försöka igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1947 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:19
+#: linux/share/monet/settings-app/MonetSettings.qml:1967 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:19
 msgid "Uses your screen, lock and sleep settings"
 msgstr "Använder dina inställningar för skärm, låsning och vila"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1949 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:20
+#: linux/share/monet/settings-app/MonetSettings.qml:1969 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:20
 msgid "An automatic rule is keeping this PC awake"
 msgstr "En automatisk regel håller datorn vaken"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1950 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:21
+#: linux/share/monet/settings-app/MonetSettings.qml:1970 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:21
 msgid "Until turned off or you sign out"
 msgstr "Tills du stänger av funktionen eller loggar ut"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1951 linux/share/monet/store-app/Store.qml:496
+#: linux/share/monet/settings-app/MonetSettings.qml:1971 linux/share/monet/store-app/Store.qml:496
 msgid "Finishing…"
 msgstr "Slutför…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1954
+#: linux/share/monet/settings-app/MonetSettings.qml:1974
 msgctxt "%1 is a countdown such as 29:59"
 msgid "%1 remaining"
 msgstr "%1 kvar"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1959
+#: linux/share/monet/settings-app/MonetSettings.qml:1979
 msgctxt "%1 is a time like 1:20"
 msgid "Charging, full in %1"
 msgstr "Laddar, fulladdat om %1"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1959 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:265
+#: linux/share/monet/settings-app/MonetSettings.qml:1979 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:265
 msgid "Charging"
 msgstr "Laddar"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1961
+#: linux/share/monet/settings-app/MonetSettings.qml:1981
 msgctxt "%1 is a time like 2:15"
 msgid "About %1 left at current usage"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1961
+#: linux/share/monet/settings-app/MonetSettings.qml:1981
 msgid "On battery · estimating time remaining…"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1963
+#: linux/share/monet/settings-app/MonetSettings.qml:1983
 msgid "Plugged in · charging paused · %1% limit"
 msgstr "Ansluten till ström · laddningen är pausad · gräns %1 %"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1964
+#: linux/share/monet/settings-app/MonetSettings.qml:1984
 msgid "Plugged in · fully charged"
 msgstr "Ansluten till ström · fulladdat"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1965
+#: linux/share/monet/settings-app/MonetSettings.qml:1985
 msgid "Plugged in · not charging"
 msgstr "Ansluten till ström · laddar inte"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1992
+#: linux/share/monet/settings-app/MonetSettings.qml:2012
 msgid "Choose a battery saver level above the critical battery level."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1993
+#: linux/share/monet/settings-app/MonetSettings.qml:2013
 msgid "The power setting couldn't be changed. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2026
+#: linux/share/monet/settings-app/MonetSettings.qml:2046
 msgid "Saved. The change will take effect at your next sign-in."
 msgstr "Sparat. Ändringen börjar gälla nästa gång du loggar in."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2027
+#: linux/share/monet/settings-app/MonetSettings.qml:2047
 msgid "Couldn’t save the window focus setting."
 msgstr "Det gick inte att spara inställningen för fönsterfokus."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2041
+#: linux/share/monet/settings-app/MonetSettings.qml:2061
 msgid "This touchpad disconnected."
 msgstr "Styrplattan kopplades från."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2042
+#: linux/share/monet/settings-app/MonetSettings.qml:2062
 msgid "The touchpad could not apply that choice."
 msgstr "Det gick inte att göra den ändringen på styrplattan."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2098
+#: linux/share/monet/settings-app/MonetSettings.qml:2118
 msgid "The test notification could not be sent. Try again."
 msgstr "Det gick inte att skicka testaviseringen. Försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2099
+#: linux/share/monet/settings-app/MonetSettings.qml:2119
 msgid "Test sent. Do not disturb is on, so the popup may be hidden."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2100
+#: linux/share/monet/settings-app/MonetSettings.qml:2120
 msgid "Test notification sent"
 msgstr "Testavisering skickad"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2103
+#: linux/share/monet/settings-app/MonetSettings.qml:2123
 msgid "That change could not be saved. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2103 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:142
+#: linux/share/monet/settings-app/MonetSettings.qml:2123 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:142
 msgid "Saved"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2109
+#: linux/share/monet/settings-app/MonetSettings.qml:2129
 msgid "Notifications pop up as they come"
 msgstr "Notiser dyker upp när de kommer"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2110
+#: linux/share/monet/settings-app/MonetSettings.qml:2130
 msgid "Quiet until you turn it off"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2111
+#: linux/share/monet/settings-app/MonetSettings.qml:2131
 msgid "Quiet until %1"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2161
+#: linux/share/monet/settings-app/MonetSettings.qml:2181
 msgid "Folder sizes couldn't be measured. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2175
+#: linux/share/monet/settings-app/MonetSettings.qml:2195
 msgid "Couldn't read the drives. Try refreshing."
 msgstr "Det gick inte att läsa enheterna. Försök uppdatera."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2186
+#: linux/share/monet/settings-app/MonetSettings.qml:2206
 msgid "The disk operation couldn't finish."
 msgstr "Diskåtgärden kunde inte slutföras."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2204
+#: linux/share/monet/settings-app/MonetSettings.qml:2224
 msgid "Password settings couldn't finish. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2229 linux/share/monet/settings-app/SettingsStorage.qml:322 image/files-recovery/patch.py:312
-#: image/files-recovery/patch.py:328
+#: linux/share/monet/settings-app/MonetSettings.qml:2249 linux/share/monet/settings-app/SettingsStorage.qml:322 image/files-recovery/patch.py:365
+#: image/files-recovery/patch.py:381
 msgid "%1 free"
 msgstr "%1 ledigt"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2283
+#: linux/share/monet/settings-app/MonetSettings.qml:2303
 msgid "The screen size couldn't be changed. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2290
+#: linux/share/monet/settings-app/MonetSettings.qml:2310
 msgid "%1 TB"
 msgstr "%1 TB"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2292
+#: linux/share/monet/settings-app/MonetSettings.qml:2312
 msgid "%1 KB"
 msgstr "%1 KB"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2300
+#: linux/share/monet/settings-app/MonetSettings.qml:2320
 msgid "Today, %1"
 msgstr "I dag, %1"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2300
+#: linux/share/monet/settings-app/MonetSettings.qml:2320
 msgid "Yesterday, %1"
 msgstr "I går, %1"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2301 linux/share/monet/settings-app/SettingsDisplay.qml:129
+#: linux/share/monet/settings-app/MonetSettings.qml:2321 linux/share/monet/settings-app/SettingsDisplay.qml:129
 msgid "%1, %2"
 msgstr "%1, %2"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2311 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:17 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:148
+#: linux/share/monet/settings-app/MonetSettings.qml:2331 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchAwake.qml:17 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:148
 msgid "%1 min"
 msgstr "%1 min"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2406
+#: linux/share/monet/settings-app/MonetSettings.qml:2426
 msgid "Search settings"
 msgstr "Sök inställningar"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2562
+#: linux/share/monet/settings-app/MonetSettings.qml:2582
 msgid "Searching…"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2651
+#: linux/share/monet/settings-app/MonetSettings.qml:2671
 msgid "Opens in a separate window"
 msgstr "Öppnas i ett eget fönster"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2664
+#: linux/share/monet/settings-app/MonetSettings.qml:2684
 msgid "Nothing here by that name. Try More settings."
 msgstr "Inget här heter så. Prova Fler inställningar."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2692
+#: linux/share/monet/settings-app/MonetSettings.qml:2712
 msgid "More settings ›"
 msgstr "Fler inställningar ›"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2702 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQuickSettings.qml:81
+#: linux/share/monet/settings-app/MonetSettings.qml:2722 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQuickSettings.qml:81
 msgid "More settings"
 msgstr "Fler inställningar"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2800
+#: linux/share/monet/settings-app/MonetSettings.qml:2820
 msgid "This page couldn’t open. Choose another page and try again."
 msgstr "Det gick inte att öppna sidan. Välj en annan sida och försök igen."
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2801
+#: linux/share/monet/settings-app/MonetSettings.qml:2821
 msgid "Opening %1…"
 msgstr "Öppnar %1…"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2883
+#: linux/share/monet/settings-app/MonetSettings.qml:2903
 msgid "Choose a photo to paint"
 msgstr "Välj ett foto att måla"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2884 linux/share/monet/settings-app/SettingsApps.qml:21 setup/monet_setup/app.py:59
+#: linux/share/monet/settings-app/MonetSettings.qml:2904 linux/share/monet/settings-app/SettingsApps.qml:21 setup/monet_setup/app.py:59
 msgid "Photos"
 msgstr "Bilder"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2955
+#: linux/share/monet/settings-app/MonetSettings.qml:2975
 msgid "After your last restart"
 msgstr "Efter din senaste omstart"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2955
+#: linux/share/monet/settings-app/MonetSettings.qml:2975
 msgid "After your last return"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2964
+#: linux/share/monet/settings-app/MonetSettings.qml:2984
 msgid "Reopening your work…"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2965
+#: linux/share/monet/settings-app/MonetSettings.qml:2985
 msgid ""
 "What opened, and what still needs attention. Open app uses its normal startup settings."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2966
+#: linux/share/monet/settings-app/MonetSettings.qml:2986
 msgid ""
 "After a trip to Windows, your recovery summary appears here. Save your work before leaving; unsaved changes and private tabs aren't captured."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2973
+#: linux/share/monet/settings-app/MonetSettings.qml:2993
 msgid "Retry pending"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2981 linux/share/monet/store-app/AppPage.qml:367 linux/share/monet/store-app/Downloads.qml:233
+#: linux/share/monet/settings-app/MonetSettings.qml:3001 linux/share/monet/store-app/AppPage.qml:367 linux/share/monet/store-app/Downloads.qml:233
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:193
 msgid "Dismiss"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2994
+#: linux/share/monet/settings-app/MonetSettings.qml:3014
 msgid "Unavailable: %1"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:3001
+#: linux/share/monet/settings-app/MonetSettings.qml:3021
 msgid "Retry documents"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:3001 linux/share/monet/store-app/AppPage.qml:357 linux/share/monet/store-app/Downloads.qml:221
+#: linux/share/monet/settings-app/MonetSettings.qml:3021 linux/share/monet/store-app/AppPage.qml:357 linux/share/monet/store-app/Downloads.qml:221
 #: linux/share/monet/widgets/LaunchFeedback.qml:43 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:288 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:446
 #: image/launcher/coordinator.cpp:363 linux/share/monet/utilities/clipboard_expiry_page.py:80
 msgid "Retry"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:3009
+#: linux/share/monet/settings-app/MonetSettings.qml:3029
 msgid "Open app"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:3026
+#: linux/share/monet/settings-app/MonetSettings.qml:3046
 msgid ""
 "Dismiss forgets this recovery list, not your files. Apps already running are left alone."
 msgstr ""
@@ -4719,7 +4738,7 @@ msgid ""
 msgstr ""
 "Det gick inte att använda den valda ordningen. Kontrollera att ljudtjänsten körs och försök igen."
 
-#: linux/share/monet/settings-app/OutputOrder.qml:82 linux/libexec/monet-quick:10305
+#: linux/share/monet/settings-app/OutputOrder.qml:82 linux/libexec/monet-quick:10467
 msgid "Preferred output order"
 msgstr "Prioriterade ljudutgångar"
 
@@ -4747,7 +4766,7 @@ msgid ""
 msgstr ""
 "Den första tillgängliga utgången används. Ett manuellt val gäller tills en enhet ansluts eller kopplas från."
 
-#: linux/share/monet/settings-app/OutputOrder.qml:100 linux/libexec/monet-quick:10303
+#: linux/share/monet/settings-app/OutputOrder.qml:100 linux/libexec/monet-quick:10465
 msgid "Lower speakers when headphones disconnect"
 msgstr "Sänk högtalarvolymen när hörlurarna kopplas från"
 
@@ -4983,7 +5002,7 @@ msgstr "%1 s"
 msgid "Save a report"
 msgstr "Spara en rapport"
 
-#: linux/share/monet/settings-app/SettingsAbout.qml:115 linux/libexec/monet-quick:10198
+#: linux/share/monet/settings-app/SettingsAbout.qml:115 linux/libexec/monet-quick:10354
 msgid "In Documents, as %1."
 msgstr "I Dokument, som %1."
 
@@ -5031,7 +5050,7 @@ msgstr "Normal"
 msgid "Larger"
 msgstr "Större"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:50 linux/libexec/monet-quick:10297
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:50 linux/libexec/monet-quick:10459
 msgid "Reduce motion"
 msgstr "Minska rörelser"
 
@@ -5085,15 +5104,15 @@ msgstr "PDF-dokument"
 msgid "Text files"
 msgstr "Textfiler"
 
-#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:10338
+#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:10500
 msgid "Presentations"
 msgstr "Presentationer"
 
-#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:10341
+#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:10503
 msgid "Spreadsheets"
 msgstr "Kalkylblad"
 
-#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:10344
+#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:10506
 msgid "Word documents"
 msgstr "Word-dokument"
 
@@ -5249,7 +5268,7 @@ msgstr "Bokmärken från Windows"
 msgid "Choose HTML file"
 msgstr "Välj HTML-fil"
 
-#: linux/share/monet/settings-app/SettingsApps.qml:233 linux/share/monet/settings-app/SettingsApps.qml:337 linux/libexec/monet-quick:11374
+#: linux/share/monet/settings-app/SettingsApps.qml:233 linux/share/monet/settings-app/SettingsApps.qml:337 linux/libexec/monet-quick:11536
 msgid "From Windows"
 msgstr "Från Windows"
 
@@ -5316,7 +5335,7 @@ msgid "Checking…"
 msgstr "Kontrollerar…"
 
 #: linux/share/monet/settings-app/SettingsApps.qml:282 linux/share/monet/settings-app/SettingsSecurity.qml:61 linux/share/monet/settings-app/SettingsSecurity.qml:287
-#: linux/libexec/monet-quick:11154
+#: linux/libexec/monet-quick:11316
 msgid "Review"
 msgstr "Granska"
 
@@ -5734,7 +5753,7 @@ msgstr "Försätt skärmen i vila"
 msgid "Wake display"
 msgstr "Väck skärmen"
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:142 linux/share/monet/settings-app/SettingsDisplay.qml:148 linux/libexec/monet-quick:10292
+#: linux/share/monet/settings-app/SettingsDisplay.qml:142 linux/share/monet/settings-app/SettingsDisplay.qml:148 linux/libexec/monet-quick:10454
 msgid "Display colors"
 msgstr "Skärmfärger"
 
@@ -5861,7 +5880,7 @@ msgstr "Medan du spelar"
 msgid "Game boost"
 msgstr "Spelförstärkning"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:123 linux/share/monet/settings-app/SettingsGames.qml:151
+#: linux/share/monet/settings-app/SettingsGames.qml:123 linux/share/monet/settings-app/SettingsGames.qml:167
 msgid "Could not save this setting. Try again."
 msgstr "Det gick inte att spara inställningen. Försök igen."
 
@@ -5876,230 +5895,398 @@ msgid "Plug in before pressing Play to use %1. Steam can stay open."
 msgstr ""
 "Anslut strömkabeln innan du trycker på Spela för att använda %1. Steam kan vara öppet."
 
+#: linux/share/monet/settings-app/SettingsGames.qml:148 linux/libexec/monet-quick:10427
+msgid "Steam downloads and voice chat"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:149 linux/share/monet/settings-app/SettingsGames.qml:319
+msgid "Couldn’t open Steam. Try again."
+msgstr ""
+
 #: linux/share/monet/settings-app/SettingsGames.qml:150
+msgid ""
+"Monet gives voice apps priority during busy downloads and shader processing. If calls still break up, limit download speed in Steam."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:154
+msgid "Downloads…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:166
 msgid "Steam on battery"
 msgstr "Steam på batteri"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:152
+#: linux/share/monet/settings-app/SettingsGames.qml:168
 msgid ""
 "Use %1 for new games even if Steam starts on battery. This can shorten battery life. Changes apply when Steam starts."
 msgstr ""
 "Använd %1 för nya spel även om Steam startas på batteri. Det kan förkorta batteritiden. Ändringar gäller nästa gång Steam startas."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:176
+#: linux/share/monet/settings-app/SettingsGames.qml:192
 msgid "Performance overlay"
 msgstr "Prestandaöverlägg"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:177
+#: linux/share/monet/settings-app/SettingsGames.qml:193
 msgid ""
 "Frames per second and what the PC is doing, over every game, from your next sign-in. Right Shift+F12 hides it while you play."
 msgstr ""
 "Bilder per sekund och vad datorn gör, ovanpå varje spel, från och med nästa inloggning. Högra Skift+F12 döljer det medan du spelar."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:192 linux/share/monet/settings-app/SettingsInput.qml:236
+#: linux/share/monet/settings-app/SettingsGames.qml:208 linux/share/monet/settings-app/SettingsInput.qml:236
 msgid "Save the last 30 seconds"
 msgstr "Spara de senaste 30 sekunderna"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:193
+#: linux/share/monet/settings-app/SettingsGames.qml:209
 msgid "Getting it ready…"
 msgstr "Gör klart…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:194
+#: linux/share/monet/settings-app/SettingsGames.qml:210
 msgid ""
 "It couldn't be installed. Check the internet connection, then try again."
 msgstr ""
 "Det gick inte att installera. Kontrollera internetanslutningen och försök igen."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:195
+#: linux/share/monet/settings-app/SettingsGames.qml:211
 msgid ""
 "Windows key + Alt + G keeps the last 30 seconds on screen in Videos. The first time, choose the screen to record."
 msgstr ""
 "Windows-tangenten + Alt + G sparar de senaste 30 sekunderna på skärmen i Videoklipp. Första gången väljer du skärmen som ska spelas in."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:208 linux/share/monet/settings-app/SettingsGames.qml:351 linux/libexec/monet-quick:8132
+#: linux/share/monet/settings-app/SettingsGames.qml:222 linux/libexec/monet-quick:10424
+msgid "Easy Anti-Cheat"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:238
+msgid "Fortnite on Monet · Beta"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:239
+msgid "Checking this PC. Approve the system prompt to continue."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:240
+msgid "Checking again and preparing the next boot…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:242
+msgid ""
+"Secure Boot is off. Open Security to check that this PC trusts Monet’s key before enabling Secure Boot in the firmware. Then return here."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:243
+msgid ""
+"Secure Boot could not be verified. Review this PC’s startup settings in Security."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:244
+msgid "TPM 2.0 is unavailable. Check your PC’s firmware settings."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:245
+msgid "This device is unsupported. Leave its firmware settings unchanged."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:246
+msgid "The system checker is unavailable. Check for Monet updates."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:247
+msgid ""
+"This PC passed the Easy Anti-Cheat Linux v2 checks. Open Epic to install or play Fortnite."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:248
+msgid "Restart to apply the startup changes, then check again here."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:249
+msgid ""
+"Could not safely adjust the current boot configuration. Review the requirements in the guide."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:250
+msgid ""
+"This PC needs startup changes for Easy Anti-Cheat Linux v2. Review them before continuing."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:251
+msgid "The system check did not finish. You can try again."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:252
+msgid "Couldn’t confirm the result. Check again before playing."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:253
+msgid "Some requirements are still missing. %1"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:254
+msgid ""
+"Check Secure Boot, TPM 2.0 and the Linux v2 requirements. The system asks for administrator approval. Checking makes no changes."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:261
+msgid "Player guide"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:261
+msgid "Open Security"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:262
+msgid "Review…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:263
+msgid "Restart…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:264
+msgid "Check PC"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:277
+msgid "Change startup settings for this PC?"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:278
+msgid ""
+"The system will configure kernel integrity lockdown, IOMMU, BPF and kexec for the next boot. Hibernation, undervolting and some fan tools may stop working. If startup fails, select the previous entry in the boot menu."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:301
+msgid "Epic Games Launcher"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:302
+msgid "Downloading the Linux launcher from Epic…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:303
+msgid ""
+"Couldn’t install the launcher. Check your connection and free space, then try again."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:304
+msgid "Couldn’t start the Epic Games Launcher."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:305
+msgid ""
+"Sign in to Epic and install Fortnite from your library. Use Epic’s launcher for the Linux beta."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:306
+msgid ""
+"Download the Linux launcher from Epic for this account. Fortnite downloads separately."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:311
+msgid "Open Epic"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:311
+msgid "Install Epic"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:318
+msgid "Proton EasyAntiCheat Runtime"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:320
+msgid ""
+"If a supported Steam game asks for the runtime, install it here. The publisher must enable Proton support."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:325
+msgid "Open in Steam"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsGames.qml:335 linux/share/monet/settings-app/SettingsGames.qml:478 linux/libexec/monet-quick:8288
 msgid "Shared with Windows"
 msgstr "Delas med Windows"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:220 linux/libexec/monet-quick:5154
+#: linux/share/monet/settings-app/SettingsGames.qml:347 linux/libexec/monet-quick:5155
 msgid "Windows games"
 msgstr "Windows-spel"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:221
+#: linux/share/monet/settings-app/SettingsGames.qml:348
 msgid "Install each game once"
 msgstr "Installera varje spel en gång"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:222
+#: linux/share/monet/settings-app/SettingsGames.qml:349
 msgid ""
 "Windows didn't shut down fully, so its drive isn't open to Monet this time. It is again after your next trip to Windows."
 msgstr ""
 "Windows stängdes inte av helt, så dess enhet är inte öppen för Monet den här gången. Det är den igen efter ditt nästa besök i Windows."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:223
+#: linux/share/monet/settings-app/SettingsGames.qml:350
 msgid ""
 "Windows wants to check its drive first. It does that by itself the next time it starts."
 msgstr ""
 "Windows vill kontrollera sin enhet först. Det gör det av sig självt nästa gång det startar."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:225
+#: linux/share/monet/settings-app/SettingsGames.qml:352
 msgid ""
 "Windows' drive is encrypted with BitLocker. Start Windows once, and Monet Bridge hands its recovery key over: Monet opens it by itself from then on. Or type the key here."
 msgstr ""
 "Windows-enheten är krypterad med BitLocker. Starta Windows en gång, så lämnar Monet Bridge över återställningsnyckeln: Monet öppnar den själv från och med då. Eller skriv nyckeln här."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:226
+#: linux/share/monet/settings-app/SettingsGames.qml:353
 msgid ""
 "Windows' drive is encrypted with BitLocker. Type its recovery key once, and Monet opens it at every start, for games, files and Wi-Fi in both."
 msgstr ""
 "Windows enhet är krypterad med BitLocker. Skriv dess återställningsnyckel en gång, så öppnar Monet den vid varje start, för spel, filer och Wi-Fi i båda."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:227
+#: linux/share/monet/settings-app/SettingsGames.qml:354
 msgid ""
 "Windows' drive is open. Monet Bridge installs itself the next time Windows starts, and from then on games, files and Wi-Fi work in both."
 msgstr ""
 "Windows enhet är öppen. Monet Bridge installerar sig själv nästa gång Windows startar, och från och med då fungerar spel, filer och Wi-Fi i båda."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:228
+#: linux/share/monet/settings-app/SettingsGames.qml:355
 msgid "Windows' drive couldn't be opened this time."
 msgstr "Windows enhet kunde inte öppnas den här gången."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:229
+#: linux/share/monet/settings-app/SettingsGames.qml:356
 msgid ""
 "Steam here and Steam in Windows both play from it. When you install a game, choose Windows games, and it's ready on both."
 msgstr ""
 "Steam här och Steam i Windows spelar båda därifrån. Välj ”Windows games” när du installerar ett spel, så är det redo på båda."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:230
+#: linux/share/monet/settings-app/SettingsGames.qml:357
 msgid ""
 "Steam here can keep games in Windows' Games folder, where Windows plays them too. Steam closes for a moment to add it."
 msgstr ""
 "Steam här kan lägga spel i Windows Games-mapp, där Windows spelar dem också. Steam stängs en kort stund för att lägga till den."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:231
+#: linux/share/monet/settings-app/SettingsGames.qml:358
 msgid ""
 "Steam keeps games for both in Windows' Games folder for the person who set up this PC."
 msgstr ""
 "Steam lägger spel för båda i Windows Games-mapp, för personen som konfigurerade den här datorn."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:267
+#: linux/share/monet/settings-app/SettingsGames.qml:394
 msgid "Recovery key, 48 digits"
 msgstr "Återställningsnyckel, 48 siffror"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:273
+#: linux/share/monet/settings-app/SettingsGames.qml:400
 msgid "Unlocking…"
 msgstr "Låser upp …"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:273
+#: linux/share/monet/settings-app/SettingsGames.qml:400
 msgid "Unlock"
 msgstr "Lås upp"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:281
+#: linux/share/monet/settings-app/SettingsGames.qml:408
 msgid ""
 "It's in your Microsoft account, or in Windows: search for Manage BitLocker, then Back up your recovery key."
 msgstr ""
 "Den finns på ditt Microsoft-konto, eller i Windows: sök efter Hantera BitLocker och välj Säkerhetskopiera återställningsnyckeln."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:288
+#: linux/share/monet/settings-app/SettingsGames.qml:415
 msgid "Find my key"
 msgstr "Hitta min nyckel"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:296 linux/share/monet/settings-app/SettingsGames.qml:303 setup/monet_setup/app.py:50
+#: linux/share/monet/settings-app/SettingsGames.qml:423 linux/share/monet/settings-app/SettingsGames.qml:430 setup/monet_setup/app.py:50
 msgid "Epic and GOG games"
 msgstr "Spel från Epic och GOG"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:297
+#: linux/share/monet/settings-app/SettingsGames.qml:424
 msgid ""
 "In Heroic, choose Windows games as the folder when you install one, and Windows plays it too: Epic's launcher there takes it over, and GOG's games start by themselves."
 msgstr ""
 "Välj ”Windows games” som mapp i Heroic när du installerar ett spel, så spelar Windows det också: Epics startprogram där tar över det, och GOG-spel startar av sig själva."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:304
+#: linux/share/monet/settings-app/SettingsGames.qml:431
 msgid ""
 "Get Heroic for your Epic and GOG games. One you install in Windows games plays in Windows too."
 msgstr ""
 "Skaffa Heroic för dina Epic- och GOG-spel. Ett spel du installerar i ”Windows games” fungerar även i Windows."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:307
+#: linux/share/monet/settings-app/SettingsGames.qml:434
 msgid "Getting Heroic…"
 msgstr "Hämtar Heroic…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:307
+#: linux/share/monet/settings-app/SettingsGames.qml:434
 msgid "Get Heroic"
 msgstr "Skaffa Heroic"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:322
+#: linux/share/monet/settings-app/SettingsGames.qml:449
 msgid "Battle.net, Ubisoft and EA games"
 msgstr "Spel från Battle.net, Ubisoft och EA"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:323
+#: linux/share/monet/settings-app/SettingsGames.qml:450
 msgid ""
 "In Battle.net, Ubisoft Connect or the EA app here, install to drive W: (Windows games), and Windows plays it too. The first time, its launcher there may ask where it is: Play says what to pick."
 msgstr ""
 "Installera på enhet W: (Windows-spel) i Battle.net, Ubisoft Connect eller EA-appen här, så spelar Windows det också. Första gången kan startprogrammet där fråga var det finns: Spela säger vad du ska välja."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:332
+#: linux/share/monet/settings-app/SettingsGames.qml:459
 msgid "Getting %1…"
 msgstr "Hämtar %1…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:333 linux/share/monet/store-app/Downloads.qml:199 linux/share/monet/store-app/Store.qml:1080
+#: linux/share/monet/settings-app/SettingsGames.qml:460 linux/share/monet/store-app/Downloads.qml:199 linux/share/monet/store-app/Store.qml:1080
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchQueue.qml:110
 msgid "Open %1"
 msgstr "Öppna %1"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:334
+#: linux/share/monet/settings-app/SettingsGames.qml:461
 msgid "Get %1"
 msgstr "Skaffa %1"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:352
+#: linux/share/monet/settings-app/SettingsGames.qml:479
 msgid ""
 "A folder Windows has too, as Shared with Monet: save a download, a mod or an installer there once, and it's in both. Files lists it with your places."
 msgstr ""
 "En mapp som Windows också har, som ”Shared with Monet”: spara en nedladdning, en mod eller ett installationsprogram där en gång, så finns det i båda. Filer visar den bland dina platser."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:362
+#: linux/share/monet/settings-app/SettingsGames.qml:489
 msgid "Where your games are"
 msgstr "Var dina spel finns"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:388
+#: linux/share/monet/settings-app/SettingsGames.qml:515
 msgid "Steam, Heroic and Lutris keep theirs here once you install one"
 msgstr ""
 "Steam, Heroic och Lutris lägger sina spel här när du installerar någon av dem"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:395
+#: linux/share/monet/settings-app/SettingsGames.qml:522
 msgid "Needs Windows"
 msgstr "Kräver Windows"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:409
+#: linux/share/monet/settings-app/SettingsGames.qml:536
 msgid ""
 "Its anti-cheat only allows Windows. It's in Windows games, ready there."
 msgstr ""
 "Dess fuskskydd tillåter bara Windows. Det ligger i ”Windows games”, redo där."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:410
+#: linux/share/monet/settings-app/SettingsGames.qml:537
 msgid "Its anti-cheat only allows Windows. It's there too."
 msgstr "Dess anti-fusk tillåter bara Windows. Det finns där också."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:411
+#: linux/share/monet/settings-app/SettingsGames.qml:538
 msgid ""
 "Its anti-cheat only allows Windows. In Steam, move it to Windows games (Properties, Installed Files, Move install folder), and it's ready there."
 msgstr ""
 "Dess fuskskydd tillåter bara Windows. Flytta det i Steam till ”Windows games” (Egenskaper, Installerade filer, Flytta installationsmapp), så är det redo där."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:412
+#: linux/share/monet/settings-app/SettingsGames.qml:539
 msgid ""
 "Its anti-cheat only allows Windows. Install it in Windows' Steam to play."
 msgstr ""
 "Dess anti-fusk tillåter bara Windows. Installera det i Steam i Windows för att spela."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:416
+#: linux/share/monet/settings-app/SettingsGames.qml:543
 msgid "Play on Windows…"
 msgstr "Spela i Windows…"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:429
+#: linux/share/monet/settings-app/SettingsGames.qml:556
 msgid "Which games need Windows comes from AreWeAntiCheatYet and ProtonDB."
 msgstr ""
 "Vilka spel som kräver Windows kommer från AreWeAntiCheatYet och ProtonDB."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:436
+#: linux/share/monet/settings-app/SettingsGames.qml:563
 msgid "More controller settings…"
 msgstr "Fler inställningar för handkontroller…"
 
@@ -6151,7 +6338,7 @@ msgstr "Av medan du skriver"
 msgid "A palm on it won't move the pointer"
 msgstr "En handflata på den flyttar inte pekaren"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:89 linux/libexec/monet-quick:10277 linux/share/monet/utilities/actions.py:85
+#: linux/share/monet/settings-app/SettingsInput.qml:89 linux/libexec/monet-quick:10439 linux/share/monet/utilities/actions.py:85
 msgid "Window switcher"
 msgstr "Fönsterväxlare"
 
@@ -6268,7 +6455,7 @@ msgid "Next keyboard layout"
 msgstr "Nästa tangentbordslayout"
 
 #: linux/share/monet/settings-app/SettingsInput.qml:235 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1571 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:41
-#: linux/libexec/monet-quick:10360
+#: linux/libexec/monet-quick:10522
 msgid "Screenshot"
 msgstr "Skärmbild"
 
@@ -6641,7 +6828,7 @@ msgstr "Appar visas här när de har skickat en notis."
 msgid "More notification settings…"
 msgstr "Fler notisinställningar…"
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:22 linux/share/monet/settings-app/SettingsPrivacy.qml:63 linux/libexec/monet-quick:10288
+#: linux/share/monet/settings-app/SettingsPasswords.qml:22 linux/share/monet/settings-app/SettingsPrivacy.qml:63 linux/libexec/monet-quick:10450
 msgid "Saved logins, app access and vault unlocking"
 msgstr ""
 
@@ -7189,7 +7376,7 @@ msgstr "Släck skärmen"
 msgid "When you restart"
 msgstr "När du startar om"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:415 linux/share/monet/settings-app/SettingsWindows.qml:422 linux/libexec/monet-quick:10335
+#: linux/share/monet/settings-app/SettingsPower.qml:415 linux/share/monet/settings-app/SettingsWindows.qml:422 linux/libexec/monet-quick:10497
 msgid "Reopen your work"
 msgstr "Öppna ditt arbete igen"
 
@@ -7375,7 +7562,7 @@ msgstr ""
 msgid "Copy report"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsRecovery.qml:82 linux/libexec/monet-quick:10331
+#: linux/share/monet/settings-app/SettingsRecovery.qml:82 linux/libexec/monet-quick:10493
 msgid "Undo desktop changes"
 msgstr ""
 
@@ -7794,7 +7981,7 @@ msgstr ""
 msgid "No speakers or headphones"
 msgstr "Inga högtalare eller hörlurar"
 
-#: linux/share/monet/settings-app/SettingsSound.qml:28 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:394 linux/libexec/monet-quick:11863
+#: linux/share/monet/settings-app/SettingsSound.qml:28 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:394 linux/libexec/monet-quick:12025
 msgid "Playing through %1"
 msgstr "Spelas upp via %1"
 
@@ -7802,7 +7989,7 @@ msgstr "Spelas upp via %1"
 msgid "Play sound through"
 msgstr "Spela upp ljud via"
 
-#: linux/share/monet/settings-app/SettingsSound.qml:50 linux/libexec/monet-quick:10299
+#: linux/share/monet/settings-app/SettingsSound.qml:50 linux/libexec/monet-quick:10461
 msgid "Headphones and speakers"
 msgstr "Hörlurar och högtalare"
 
@@ -7836,7 +8023,7 @@ msgstr "Visa bara vald utgång"
 msgid "Show all %1 outputs"
 msgstr "Visa alla %1 utgångar"
 
-#: linux/share/monet/settings-app/SettingsSound.qml:156 linux/libexec/monet-quick:10325
+#: linux/share/monet/settings-app/SettingsSound.qml:156 linux/libexec/monet-quick:10487
 msgid "Notification volume"
 msgstr "Notisvolym"
 
@@ -7865,7 +8052,7 @@ msgid "Couldn't play the test sound."
 msgstr "Testljudet kunde inte spelas upp."
 
 #: linux/share/monet/settings-app/SettingsSound.qml:203 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:267 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:298
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:58 linux/libexec/monet-quick:10301 linux/share/monet/utilities/actions.py:90
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:58 linux/libexec/monet-quick:10463 linux/share/monet/utilities/actions.py:90
 #: linux/share/monet/utilities/actions.py:224
 msgid "Volume mixer"
 msgstr "Volymmixer"
@@ -7942,7 +8129,7 @@ msgstr ""
 msgid "More storage settings"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:74 linux/libexec/monet-quick:10272
+#: linux/share/monet/settings-app/SettingsStorage.qml:74 linux/libexec/monet-quick:10434
 msgid "Disks and partitions"
 msgstr "Diskar och partitioner"
 
@@ -8103,7 +8290,7 @@ msgstr "Storlek i MiB"
 msgid "%1 selected · %2 available"
 msgstr "%1 valt · %2 tillgängligt"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:286 linux/libexec/monet-quick:10317
+#: linux/share/monet/settings-app/SettingsStorage.qml:286 linux/libexec/monet-quick:10479
 msgid "Windows files"
 msgstr ""
 
@@ -8330,7 +8517,7 @@ msgstr "Monet och dina appar håller sig själva uppdaterade."
 msgid "Choose when Monet and your apps update."
 msgstr "Välj när Monet och dina appar uppdateras."
 
-#: linux/share/monet/settings-app/SettingsUpdates.qml:103 linux/libexec/monet-quick:10329
+#: linux/share/monet/settings-app/SettingsUpdates.qml:103 linux/libexec/monet-quick:10491
 msgid "Check for updates"
 msgstr "Sök efter uppdateringar"
 
@@ -8590,7 +8777,7 @@ msgstr "Administratör"
 msgid "Standard account"
 msgstr "Standardkonto"
 
-#: linux/share/monet/settings-app/SettingsUsers.qml:254 linux/libexec/monet-quick:12147
+#: linux/share/monet/settings-app/SettingsUsers.qml:254 linux/libexec/monet-quick:12309
 msgid "Guest"
 msgstr "Gäst"
 
@@ -8835,7 +9022,7 @@ msgstr "Windows är redo att installeras"
 msgid "Getting Windows ready"
 msgstr "Förbereder Windows"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:81 linux/libexec/monet-quick:9995
+#: linux/share/monet/settings-app/SettingsWindows.qml:81 linux/libexec/monet-quick:10151
 msgid "Windows setup did not finish"
 msgstr "Windows-installationen slutfördes inte"
 
@@ -9216,7 +9403,7 @@ msgstr ""
 msgid "Disk Usage couldn't open. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/TouchpadClicks.qml:53 linux/libexec/monet-quick:10283
+#: linux/share/monet/settings-app/TouchpadClicks.qml:53 linux/libexec/monet-quick:10445
 msgid "Touchpad clicks"
 msgstr "Klick på styrplattan"
 
@@ -9427,7 +9614,7 @@ msgstr ""
 msgid "Checking saved VPNs…"
 msgstr ""
 
-#: linux/share/monet/settings-app/WindowFocus.qml:20 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:49 linux/libexec/monet-quick:10280
+#: linux/share/monet/settings-app/WindowFocus.qml:20 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:49 linux/libexec/monet-quick:10442
 msgid "Window focus"
 msgstr "Fönsterfokus"
 
@@ -9493,7 +9680,7 @@ msgstr "Ge bara fokus"
 msgid "Advanced window behavior"
 msgstr "Avancerat fönsterbeteende"
 
-#: linux/share/monet/store-app/AppCard.qml:82 linux/libexec/monet-quick:8084
+#: linux/share/monet/store-app/AppCard.qml:82 linux/libexec/monet-quick:8240
 msgid "Opens in Windows"
 msgstr "Öppnas i Windows"
 
@@ -9780,7 +9967,7 @@ msgstr "Alla"
 msgid "No apps here yet."
 msgstr "Inga appar här än."
 
-#: linux/share/monet/store-app/Store.qml:23 linux/share/monet/store-app/Store.qml:688 linux/libexec/monet-quick:10366
+#: linux/share/monet/store-app/Store.qml:23 linux/share/monet/store-app/Store.qml:688 linux/libexec/monet-quick:10528
 msgid "Store"
 msgstr "Butik"
 
@@ -11399,7 +11586,7 @@ msgstr ""
 msgid "No output connected"
 msgstr "Ingen ljudutgång ansluten"
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:69 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:131 linux/libexec/monet-quick:11866
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:69 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:131 linux/libexec/monet-quick:12028
 msgid "Sound output"
 msgstr "Ljudutgång"
 
@@ -11705,7 +11892,7 @@ msgstr "Senaste inspelningar och skärmbilder"
 msgid "File shelf"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293 linux/libexec/monet-quick:10590 linux/share/monet/monet_files/computer.py:103
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293 linux/libexec/monet-quick:10752 linux/share/monet/monet_files/computer.py:103
 #: linux/share/monet/monet_files/usage_window.py:200
 msgid "Home"
 msgstr "Hemmapp"
@@ -12534,7 +12721,7 @@ msgstr ""
 msgid "A Windows installer"
 msgstr "Ett installationsprogram för Windows"
 
-#: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:228 linux/libexec/monet-quick:7779
+#: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:228 linux/libexec/monet-quick:7935
 msgid "A Windows program"
 msgstr "Ett Windows-program"
 
@@ -12633,7 +12820,7 @@ msgstr "Appar som spelar upp ljud"
 msgid "Sound settings…"
 msgstr "Ljudinställningar…"
 
-#: linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:32 linux/libexec/monet-quick:10362
+#: linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:32 linux/libexec/monet-quick:10524
 msgid "Archives"
 msgstr ""
 
@@ -12717,7 +12904,7 @@ msgstr ""
 msgid "Reading drive space…"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.storage/contents/ui/main.qml:77 linux/libexec/monet-quick:11668
+#: linux/share/plasma/plasmoids/org.monet.storage/contents/ui/main.qml:77 linux/libexec/monet-quick:11830
 msgid "Open Files"
 msgstr "Öppna Filer"
 
@@ -13376,18 +13563,18 @@ msgstr ""
 msgid "Devices and drives"
 msgstr "Enheter och diskar"
 
-#: image/files-recovery/patch.py:70 linux/libexec/monet-quick:12722
+#: image/files-recovery/patch.py:71 linux/libexec/monet-quick:12886
 msgid "This PC"
 msgstr "Den här datorn"
 
-#: image/files-recovery/patch.py:330
+#: image/files-recovery/patch.py:383
 msgctxt "@info:status"
 msgid "1 item selected"
 msgid_plural "%1 items selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: image/files-recovery/patch.py:358
+#: image/files-recovery/patch.py:411
 msgid "Advanced"
 msgstr "Avancerat"
 
@@ -13451,7 +13638,7 @@ msgstr ""
 msgid "Opening %1 wasn't confirmed"
 msgstr "Det gick inte att bekräfta att %1 öppnades"
 
-#: image/launcher/coordinator.cpp:360 linux/libexec/monet-quick:7648 linux/libexec/monet-quick:7670
+#: image/launcher/coordinator.cpp:360 linux/libexec/monet-quick:7804 linux/libexec/monet-quick:7826
 msgid "Couldn't open %1"
 msgstr "Det gick inte att öppna %1"
 
@@ -13599,7 +13786,7 @@ msgstr "Fråga igen och starta om"
 msgid "You're online"
 msgstr "Du är uppkopplad"
 
-#: setup/qml/Main.qml:456 linux/libexec/monet-quick:10311
+#: setup/qml/Main.qml:456 linux/libexec/monet-quick:10473
 msgid "Connect to Wi-Fi"
 msgstr "Anslut till Wi-Fi"
 
@@ -14425,1024 +14612,1038 @@ msgid ""
 msgstr ""
 "Installationen kunde inte verifiera nedladdningsserverns certifikat. Kontrollera datorns datum och tid, eller prova ett annat nätverk."
 
-#: linux/libexec/monet-quick:744
+#: linux/libexec/monet-quick:745
 msgid "Bluetooth headphones"
 msgstr ""
 
-#: linux/libexec/monet-quick:744
+#: linux/libexec/monet-quick:745
 msgid "Bluetooth audio"
 msgstr ""
 
-#: linux/libexec/monet-quick:746
+#: linux/libexec/monet-quick:747
 msgid "USB headset"
 msgstr ""
 
-#: linux/libexec/monet-quick:746
+#: linux/libexec/monet-quick:747
 msgid "USB audio"
 msgstr ""
 
-#: linux/libexec/monet-quick:750
+#: linux/libexec/monet-quick:751
 msgid "Display audio"
 msgstr ""
 
-#: linux/libexec/monet-quick:751
+#: linux/libexec/monet-quick:752
 msgid "HDMI / DisplayPort"
 msgstr ""
 
-#: linux/libexec/monet-quick:753
+#: linux/libexec/monet-quick:754
 msgid "Headphones"
 msgstr ""
 
-#: linux/libexec/monet-quick:753
+#: linux/libexec/monet-quick:754
 msgid "Headphone jack"
 msgstr ""
 
-#: linux/libexec/monet-quick:755
+#: linux/libexec/monet-quick:756
 msgid "Speakers"
 msgstr ""
 
-#: linux/libexec/monet-quick:755
+#: linux/libexec/monet-quick:756
 msgid "Built-in audio"
 msgstr ""
 
-#: linux/libexec/monet-quick:1039
+#: linux/libexec/monet-quick:1040
 msgid "Input %1"
 msgstr "Ingång %1"
 
-#: linux/libexec/monet-quick:1039
+#: linux/libexec/monet-quick:1040
 msgid "Inputs %1–%2"
 msgstr "Ingångar %1–%2"
 
-#: linux/libexec/monet-quick:1350
+#: linux/libexec/monet-quick:1351
 msgid "Could not read the current appearance."
 msgstr "Kunde inte läsa det aktuella utseendet."
 
-#: linux/libexec/monet-quick:1355
+#: linux/libexec/monet-quick:1356
 msgid "Could not change the desktop appearance."
 msgstr "Kunde inte ändra skrivbordets utseende."
 
-#: linux/libexec/monet-quick:1356
+#: linux/libexec/monet-quick:1357
 msgid "Following the hours."
 msgstr "Följer dygnets timmar."
 
-#: linux/libexec/monet-quick:1356
+#: linux/libexec/monet-quick:1357
 msgid "Mist selected."
 msgstr "Dis har valts."
 
-#: linux/libexec/monet-quick:1356
+#: linux/libexec/monet-quick:1357
 msgid "Smoke selected."
 msgstr "Rök har valts."
 
-#: linux/libexec/monet-quick:1362
+#: linux/libexec/monet-quick:1363
 msgid "No adjustable keyboard backlight was found."
 msgstr "Ingen justerbar tangentbordsbelysning hittades."
 
-#: linux/libexec/monet-quick:1371
+#: linux/libexec/monet-quick:1372
 msgid "Could not change the keyboard backlight."
 msgstr "Kunde inte ändra tangentbordsbelysningen."
 
-#: linux/libexec/monet-quick:1375
+#: linux/libexec/monet-quick:1376
 msgid "Keyboard backlight on."
 msgstr "Tangentbordsbelysningen är på."
 
-#: linux/libexec/monet-quick:1375
+#: linux/libexec/monet-quick:1376
 msgid "Keyboard backlight off."
 msgstr "Tangentbordsbelysningen är av."
 
-#: linux/libexec/monet-quick:1378
+#: linux/libexec/monet-quick:1379
 msgid "The screen locker is unavailable."
 msgstr "Skärmlåset är inte tillgängligt."
 
-#: linux/libexec/monet-quick:1394
+#: linux/libexec/monet-quick:1395
 msgid "Could not turn off the displays."
 msgstr "Kunde inte stänga av skärmarna."
 
-#: linux/libexec/monet-quick:1477
+#: linux/libexec/monet-quick:1478
 msgid ""
 "Choosing the previous Monet took too long. Refresh Updates before trying again."
 msgstr ""
 
-#: linux/libexec/monet-quick:1485
+#: linux/libexec/monet-quick:1486
 msgid ""
 "Couldn't verify which Monet starts next. Refresh Updates before restarting."
 msgstr ""
 
-#: linux/libexec/monet-quick:1508
+#: linux/libexec/monet-quick:1509
 msgid "Monet couldn't check for updates. Try again."
 msgstr "Monet kunde inte söka efter uppdateringar. Försök igen."
 
-#: linux/libexec/monet-quick:1513
+#: linux/libexec/monet-quick:1514
 msgid "Checking for updates took too long. Try again."
 msgstr "Sökningen efter uppdateringar tog för lång tid. Försök igen."
 
-#: linux/libexec/monet-quick:1529
+#: linux/libexec/monet-quick:1530
 msgid "The beta information could not be verified. Try again."
 msgstr "Informationen om betaversionen kunde inte verifieras. Försök igen."
 
-#: linux/libexec/monet-quick:1551
+#: linux/libexec/monet-quick:1552
 msgid "Installing updates"
 msgstr "Installerar uppdateringar"
 
-#: linux/libexec/monet-quick:2123
+#: linux/libexec/monet-quick:2124
 msgid "Keep blocked"
 msgstr "Fortsätt blockera"
 
-#: linux/libexec/monet-quick:2123
+#: linux/libexec/monet-quick:2124
 msgid "%1 wants to accept connections"
 msgstr "%1 vill ta emot anslutningar"
 
-#: linux/libexec/monet-quick:2124
+#: linux/libexec/monet-quick:2125
 msgid ""
 "Allow TCP port %1 on networks you share with? Other apps can also use this port."
 msgstr ""
 
-#: linux/libexec/monet-quick:2234
+#: linux/libexec/monet-quick:2235
 msgid ""
 "Changing automatic updates took too long. Refresh their status before trying again."
 msgstr ""
 "Det tog för lång tid att ändra automatiska uppdateringar. Uppdatera statusen innan du försöker igen."
 
-#: linux/libexec/monet-quick:2240
+#: linux/libexec/monet-quick:2241
 msgid ""
 "Couldn't confirm the automatic update setting. Refresh its status and try again."
 msgstr ""
 "Det gick inte att bekräfta inställningen för automatiska uppdateringar. Uppdatera statusen och försök igen."
 
-#: linux/libexec/monet-quick:2575 linux/libexec/monet-files-tools:664
+#: linux/libexec/monet-quick:2576 linux/libexec/monet-files-tools:664
 msgid "Choose an executable application file."
 msgstr ""
 
-#: linux/libexec/monet-quick:2579
+#: linux/libexec/monet-quick:2580
 msgid ""
 "Choose a Linux application or script. Windows programs use Run in Monet."
 msgstr ""
 
-#: linux/libexec/monet-quick:2586
+#: linux/libexec/monet-quick:2587
 msgid "Use a single line of launch options, up to 8,192 bytes."
 msgstr ""
 
-#: linux/libexec/monet-quick:2590
+#: linux/libexec/monet-quick:2591
 msgid "Close each quote in the launch options."
 msgstr ""
 
-#: linux/libexec/monet-quick:2592
+#: linux/libexec/monet-quick:2593
 msgid "Use no more than 64 launch options."
 msgstr ""
 
-#: linux/libexec/monet-quick:2599
+#: linux/libexec/monet-quick:2600
 msgid "Choose a short application name without line breaks."
 msgstr ""
 
-#: linux/libexec/monet-quick:2624
+#: linux/libexec/monet-quick:2625
 msgid ""
 "A shortcut for this application already exists. Edit it in the application menu."
 msgstr ""
 
-#: linux/libexec/monet-quick:2705 linux/libexec/monet-files-tools:682 linux/libexec/monet-files-tools:720
+#: linux/libexec/monet-quick:2706 linux/libexec/monet-files-tools:682 linux/libexec/monet-files-tools:720
 msgid "Add to apps"
 msgstr ""
 
-#: linux/libexec/monet-quick:2708
+#: linux/libexec/monet-quick:2709
 msgid "Added to apps"
 msgstr ""
 
-#: linux/libexec/monet-quick:2718
+#: linux/libexec/monet-quick:2719
 msgid "Launch options are too long."
 msgstr ""
 
-#: linux/libexec/monet-quick:2723
+#: linux/libexec/monet-quick:2724
 msgid "Launch options are invalid. Add the application again."
 msgstr ""
 
-#: linux/libexec/monet-quick:2727
+#: linux/libexec/monet-quick:2728
 msgid "Application couldn't open"
 msgstr ""
 
-#: linux/libexec/monet-quick:2728
+#: linux/libexec/monet-quick:2729
 msgid ""
 "Check that the application folder is still in place, then add it to apps again."
 msgstr ""
 
-#: linux/libexec/monet-quick:3322
+#: linux/libexec/monet-quick:3323
 msgid "Imported bookmarks"
 msgstr ""
 
-#: linux/libexec/monet-quick:4051
+#: linux/libexec/monet-quick:4052
 msgid "Test notification"
 msgstr "Testavisering"
 
-#: linux/libexec/monet-quick:4052
+#: linux/libexec/monet-quick:4053
 msgid "This is where your notifications appear."
 msgstr "Här visas dina aviseringar."
 
-#: linux/libexec/monet-quick:4156
+#: linux/libexec/monet-quick:4157
 msgid "Choose a separate folder for downloads."
 msgstr ""
 
-#: linux/libexec/monet-quick:4158
+#: linux/libexec/monet-quick:4159
 msgid "Choose a writable folder for downloads."
 msgstr ""
 
-#: linux/libexec/monet-quick:4160
+#: linux/libexec/monet-quick:4161
 msgid "Choose a folder without line breaks in its name."
 msgstr ""
 
-#: linux/libexec/monet-quick:4361
+#: linux/libexec/monet-quick:4362
 msgid "The disk changed. Refresh the list and choose it again."
 msgstr "Disken har ändrats. Uppdatera listan och välj den igen."
 
-#: linux/libexec/monet-quick:4363
+#: linux/libexec/monet-quick:4364
 msgid "This drive is in use by the system or is read-only."
 msgstr "Den här enheten används av systemet eller är skrivskyddad."
 
-#: linux/libexec/monet-quick:4367
+#: linux/libexec/monet-quick:4368
 msgid "Unmount the volumes on this drive first."
 msgstr "Avmontera volymerna på den här enheten först."
 
-#: linux/libexec/monet-quick:4374
+#: linux/libexec/monet-quick:4375
 msgid "Choose a size that fits the free space."
 msgstr "Välj en storlek som får plats i det lediga utrymmet."
 
-#: linux/libexec/monet-quick:4385
+#: linux/libexec/monet-quick:4386
 msgid "This volume changed, is in use, or is read-only."
 msgstr "Den här volymen har ändrats, används eller är skrivskyddad."
 
-#: linux/libexec/monet-quick:4391
+#: linux/libexec/monet-quick:4392
 msgid "Unmount this volume before making changes."
 msgstr "Avmontera volymen innan du gör ändringar."
 
-#: linux/libexec/monet-quick:4404
+#: linux/libexec/monet-quick:4405
 msgid "The disk service did not respond."
 msgstr "Disktjänsten svarade inte."
 
-#: linux/libexec/monet-quick:4406
+#: linux/libexec/monet-quick:4407
 msgid "Check the selected disk, format, size and volume name."
 msgstr "Kontrollera vald disk, format, storlek och volymnamn."
 
-#: linux/libexec/monet-quick:4584
+#: linux/libexec/monet-quick:4585
 msgid "Recovered installations"
 msgstr ""
 
-#: linux/libexec/monet-quick:4952
+#: linux/libexec/monet-quick:4953
 msgid "Send to your phone"
 msgstr "Skicka till din telefon"
 
-#: linux/libexec/monet-quick:5154
+#: linux/libexec/monet-quick:5155
 msgid "Steam on %1"
 msgstr "Steam på %1"
 
-#: linux/libexec/monet-quick:5159
+#: linux/libexec/monet-quick:5160
 msgid "Games folder"
 msgstr "Spelmappen"
 
-#: linux/libexec/monet-quick:5269 linux/share/monet/utilities/monitor_alerts.py:129 linux/share/monet/utilities/tool_search.py:28
+#: linux/libexec/monet-quick:5418 linux/share/monet/utilities/monitor_alerts.py:129 linux/share/monet/utilities/tool_search.py:28
 #: linux/share/monet/utilities/tool_search.py:155 linux/share/monet/utilities/tool_search.py:157 linux/share/monet/utilities/plain_paste.py:212
 #: linux/share/monet/utilities/window.py:129 linux/share/monet/utilities/window.py:190
 msgid "Monet Utilities"
 msgstr "Monet-verktyg"
 
-#: linux/libexec/monet-quick:5270
+#: linux/libexec/monet-quick:5419
 msgid "Saved the last 30 seconds"
 msgstr "De senaste 30 sekunderna är sparade"
 
-#: linux/libexec/monet-quick:5270
+#: linux/libexec/monet-quick:5419
 msgid "In Videos."
 msgstr "I Videoklipp."
 
-#: linux/libexec/monet-quick:7649
+#: linux/libexec/monet-quick:7805
 msgid "The Windows app launcher couldn't start. Try again from Files."
 msgstr ""
 "Startprogrammet för Windows-appar kunde inte starta. Försök igen från Filer."
 
-#: linux/libexec/monet-quick:7672
+#: linux/libexec/monet-quick:7828
 msgid "The program or installer is missing."
 msgstr "Programmet eller installationsprogrammet saknas."
 
-#: linux/libexec/monet-quick:7675
+#: linux/libexec/monet-quick:7831
 msgid ""
 "Windows app support is missing. You can open the file in Windows instead."
 msgstr "Stöd för Windows-appar saknas. Du kan öppna filen i Windows i stället."
 
-#: linux/libexec/monet-quick:7683
+#: linux/libexec/monet-quick:7839
 msgid "Starting %1"
 msgstr "Startar %1"
 
-#: linux/libexec/monet-quick:7684
+#: linux/libexec/monet-quick:7840
 msgid "Preparing Windows app support can take a few minutes the first time."
 msgstr ""
 "Det kan ta några minuter att förbereda stödet för Windows-appar första gången."
 
-#: linux/libexec/monet-quick:7693
+#: linux/libexec/monet-quick:7849
 msgid "Windows app support couldn't start. Try opening the file in Windows."
 msgstr ""
 "Stödet för Windows-appar kunde inte starta. Försök öppna filen i Windows."
 
-#: linux/libexec/monet-quick:7700
+#: linux/libexec/monet-quick:7856
 msgid ""
 "Proton exited with code %1. Check the file and your connection, or try opening it in Windows."
 msgstr ""
 "Proton avslutades med kod %1. Kontrollera filen och anslutningen, eller försök öppna den i Windows."
 
-#: linux/libexec/monet-quick:8774
+#: linux/libexec/monet-quick:8930
 msgid "Open it again"
 msgstr "Öppna igen"
 
-#: linux/libexec/monet-quick:8774
+#: linux/libexec/monet-quick:8930
 msgid "%1 closed unexpectedly"
 msgstr "%1 stängdes oväntat"
 
-#: linux/libexec/monet-quick:9456
+#: linux/libexec/monet-quick:9612
 msgid "Choose a connected screen and a supported size."
 msgstr ""
 
-#: linux/libexec/monet-quick:9461
+#: linux/libexec/monet-quick:9617
 msgid ""
 "The screen size couldn't be changed. Check the display connection and try again."
 msgstr ""
 
-#: linux/libexec/monet-quick:10078
+#: linux/libexec/monet-quick:10234
 msgid "%1 GB free of %2 GB"
 msgstr "%1 GB ledigt av %2 GB"
 
-#: linux/libexec/monet-quick:10198
+#: linux/libexec/monet-quick:10354
 msgid "Saved a report"
 msgstr "Rapporten är sparad"
 
-#: linux/libexec/monet-quick:10267
+#: linux/libexec/monet-quick:10423
 msgid "Customize Home Bar"
 msgstr "Anpassa hemfältet"
 
-#: linux/libexec/monet-quick:10268
+#: linux/libexec/monet-quick:10424
+msgid "Games & Controllers · Fortnite and Steam"
+msgstr ""
+
+#: linux/libexec/monet-quick:10425
+msgid ""
+"fortnite; easy anti cheat; easyanticheat; eac; epic games launcher; proton runtime; install fortnite"
+msgstr ""
+
+#: linux/libexec/monet-quick:10428
+msgid ""
+"discord lag; steam downloads; shader processing; download speed; stuttering games"
+msgstr ""
+
+#: linux/libexec/monet-quick:10430
 msgid "Power & Sleep · Automatic screen locking"
 msgstr "Ström & vila · Automatisk skärmlåsning"
 
-#: linux/libexec/monet-quick:10269
+#: linux/libexec/monet-quick:10431
 msgid ""
 "stop screen locking; screen keeps locking; automatic screen lock; screen lock timer; disable screen lock; lock the screen"
 msgstr ""
 "sluta låsa skärmen; skärmen låser sig; automatisk skärmlåsning; skärmlåstimer; stäng av skärmlåsning; lås skärmen"
 
-#: linux/libexec/monet-quick:10270
+#: linux/libexec/monet-quick:10432
 msgid "Download folder"
 msgstr "Nedladdningsmapp"
 
-#: linux/libexec/monet-quick:10270
+#: linux/libexec/monet-quick:10432
 msgid "Storage · Where downloads are saved"
 msgstr "Lagring · Här sparas nedladdningar"
 
-#: linux/libexec/monet-quick:10271
+#: linux/libexec/monet-quick:10433
 msgid ""
 "download folder; downloads folder; download path; download location; where downloads go; save downloads"
 msgstr ""
 "nedladdningsmapp; hämtningsmapp; sökväg för nedladdningar; plats för nedladdningar; var nedladdningar hamnar; spara nedladdningar"
 
-#: linux/libexec/monet-quick:10272
+#: linux/libexec/monet-quick:10434
 msgid "Storage · Manage physical drives"
 msgstr "Lagring · Hantera fysiska enheter"
 
-#: linux/libexec/monet-quick:10273
+#: linux/libexec/monet-quick:10435
 msgid ""
 "disks; disk management; format disk; erase disk; create partition; partition manager; external drive"
 msgstr ""
 "diskar; diskhantering; formatera disk; radera disk; skapa partition; partitionshanterare; extern enhet; extern hårddisk"
 
-#: linux/libexec/monet-quick:10275
+#: linux/libexec/monet-quick:10437
 msgid "Battery charge limit"
 msgstr "Batteriets laddgräns"
 
-#: linux/libexec/monet-quick:10275
+#: linux/libexec/monet-quick:10437
 msgid "Power & Sleep · Protect the battery"
 msgstr "Ström & vila · Skydda batteriet"
 
-#: linux/libexec/monet-quick:10276
+#: linux/libexec/monet-quick:10438
 msgid ""
 "battery limit; battery charge limit; charge limit; protect battery; stop charging at 80; battery protection"
 msgstr ""
 "batterigräns; batteriets laddgräns; laddgräns; laddningsgräns; skydda batteriet; sluta ladda vid 80; batteriskydd"
 
-#: linux/libexec/monet-quick:10278
+#: linux/libexec/monet-quick:10440
 msgid ""
 "Alt Tab; switch apps; open windows; window previews; current monitor; display filter"
 msgstr ""
 "Alt Tabb; växla program; öppna fönster; förhandsvisning av fönster; aktuell bildskärm; bildskärmsfilter"
 
-#: linux/libexec/monet-quick:10281
+#: linux/libexec/monet-quick:10443
 msgid ""
 "focus follows mouse; focus follows pointer; click to focus; hover delay; first click; inactive window"
 msgstr ""
 "fokus följer musen; fokus följer pekaren; klicka för fokus; hovringsfördröjning; första klicket; inaktivt fönster"
 
-#: linux/libexec/monet-quick:10284
+#: linux/libexec/monet-quick:10446
 msgid ""
 "touchpad clicks; trackpad; three finger middle click; two finger tap; clickfinger; tap and drag; test clicks"
 msgstr ""
 "styrplatteklick; styrplatta; mittenklick med tre fingrar; tryck med två fingrar; fingerklick; tryck och dra; testa klick"
 
-#: linux/libexec/monet-quick:10286
+#: linux/libexec/monet-quick:10448
 msgid "Power & Sleep · Temporarily prevent idle sleep and locking"
 msgstr "Ström & vila · Förhindra tillfälligt vila och låsning vid inaktivitet"
 
-#: linux/libexec/monet-quick:10287
+#: linux/libexec/monet-quick:10449
 msgid ""
 "keep awake; stay awake; prevent sleep temporarily; presentation mode; keep screen on; prevent sleep on battery; stay awake unplugged; keep laptop awake"
 msgstr ""
 "håll vaken; håll datorn vaken; förhindra viloläge tillfälligt; presentationsläge; håll skärmen på; förhindra viloläge på batteri; håll datorn vaken utan laddare"
 
-#: linux/libexec/monet-quick:10289
+#: linux/libexec/monet-quick:10451
 msgid ""
 "password; passwords; wallet; vault; autofill; save passwords; password manager"
 msgstr ""
 
-#: linux/libexec/monet-quick:10290
+#: linux/libexec/monet-quick:10452
 msgid "Make text and windows bigger"
 msgstr ""
 
-#: linux/libexec/monet-quick:10290
+#: linux/libexec/monet-quick:10452
 msgid "Accessibility · Size of everything"
 msgstr ""
 
-#: linux/libexec/monet-quick:10291
+#: linux/libexec/monet-quick:10453
 msgid ""
 "make text bigger; larger text; bigger fonts; text size; screen scaling; small writing; zoom display"
 msgstr ""
 
-#: linux/libexec/monet-quick:10292
+#: linux/libexec/monet-quick:10454
 msgid "Display · Color profiles and test patterns"
 msgstr "Skärm · Färgprofiler och testmönster"
 
-#: linux/libexec/monet-quick:10293
+#: linux/libexec/monet-quick:10455
 msgid ""
 "color profile; colour profile; ICC; OLED; color calibration; colour calibration; display test; monitor test; colors look wrong"
 msgstr ""
 "färgprofil; färgprofiler; ICC; OLED; färgkalibrering; skärmtest; bildskärmstest; färgerna ser fel ut"
 
-#: linux/libexec/monet-quick:10295
+#: linux/libexec/monet-quick:10457
 msgid "Make the pointer easier to see"
 msgstr ""
 
-#: linux/libexec/monet-quick:10295
+#: linux/libexec/monet-quick:10457
 msgid "Accessibility · Pointer size"
 msgstr ""
 
-#: linux/libexec/monet-quick:10296
+#: linux/libexec/monet-quick:10458
 msgid "mouse pointer; cursor size; bigger cursor; larger pointer; find mouse"
 msgstr ""
 
-#: linux/libexec/monet-quick:10297
+#: linux/libexec/monet-quick:10459
 msgid "Accessibility · Animation and movement"
 msgstr ""
 
-#: linux/libexec/monet-quick:10298
+#: linux/libexec/monet-quick:10460
 msgid "reduce motion; stop animations; less movement; disable animation"
 msgstr ""
 
-#: linux/libexec/monet-quick:10299
+#: linux/libexec/monet-quick:10461
 msgid "Sound · Choose where sound plays"
 msgstr ""
 
-#: linux/libexec/monet-quick:10300
+#: linux/libexec/monet-quick:10462
 msgid ""
 "headphones; earphones; earbuds; speakers; no sound; change audio output; play sound through"
 msgstr ""
 
-#: linux/libexec/monet-quick:10301
+#: linux/libexec/monet-quick:10463
 msgid "Sound · App volume and output"
 msgstr "Ljud · Appvolym och ljudutgång"
 
-#: linux/libexec/monet-quick:10302
+#: linux/libexec/monet-quick:10464
 msgid "volume mixer; mute an app; route app audio; per-app sound"
 msgstr "volymmixer; tysta en app; välj ljudutgång för en app; ljud per app"
 
-#: linux/libexec/monet-quick:10304
+#: linux/libexec/monet-quick:10466
 msgid "speaker limit; unplug headphones; headphone disconnect volume"
 msgstr ""
 "volymgräns för högtalare; koppla ur hörlurar; volym när hörlurarna kopplas från"
 
-#: linux/libexec/monet-quick:10305
+#: linux/libexec/monet-quick:10467
 msgid "Sound · Automatic output switching"
 msgstr "Ljud · Automatiskt byte av ljudutgång"
 
-#: linux/libexec/monet-quick:10306
+#: linux/libexec/monet-quick:10468
 msgid ""
 "preferred output order; audio device priority; automatically switch sound outputs"
 msgstr ""
 "prioriterade ljudutgångar; prioritera ljudenheter; byt ljudutgång automatiskt"
 
-#: linux/libexec/monet-quick:10307
+#: linux/libexec/monet-quick:10469
 msgid "Sound · Microphone volume"
 msgstr ""
 
-#: linux/libexec/monet-quick:10308
+#: linux/libexec/monet-quick:10470
 msgid "microphone; mic; people cannot hear me; input volume; recording sound"
 msgstr ""
 
-#: linux/libexec/monet-quick:10309
+#: linux/libexec/monet-quick:10471
 msgid "Connect a Bluetooth device"
 msgstr ""
 
-#: linux/libexec/monet-quick:10309
+#: linux/libexec/monet-quick:10471
 msgid "Bluetooth · Pair headphones, a mouse or a controller"
 msgstr ""
 
-#: linux/libexec/monet-quick:10310
+#: linux/libexec/monet-quick:10472
 msgid ""
 "bluetooth; pair headphones; connect wireless headphones; pair controller; wireless mouse"
 msgstr ""
 
-#: linux/libexec/monet-quick:10311
+#: linux/libexec/monet-quick:10473
 msgid "Internet · Wireless networks"
 msgstr "Internet · Trådlösa nätverk"
 
-#: linux/libexec/monet-quick:10312
+#: linux/libexec/monet-quick:10474
 msgid ""
 "wifi; wi-fi; wireless internet; connect internet; no internet; network connection"
 msgstr ""
 
-#: linux/libexec/monet-quick:10313
+#: linux/libexec/monet-quick:10475
 msgid "LAN settings"
 msgstr "LAN-inställningar"
 
-#: linux/libexec/monet-quick:10313
+#: linux/libexec/monet-quick:10475
 msgid "Internet · Ethernet and IP settings"
 msgstr "Internet · Ethernet- och IP-inställningar"
 
-#: linux/libexec/monet-quick:10314
+#: linux/libexec/monet-quick:10476
 msgid "lan; ethernet; wired network; network cable; ip address; gateway; dns"
 msgstr ""
 "lan; ethernet; trådbundet nätverk; nätverkskabel; ip-adress; gateway; dns"
 
-#: linux/libexec/monet-quick:10315
+#: linux/libexec/monet-quick:10477
 msgid "Birthdays and repeating notes"
 msgstr ""
 
-#: linux/libexec/monet-quick:10315
+#: linux/libexec/monet-quick:10477
 msgid "Calendar · Notes that repeat every year, month, week or day"
 msgstr ""
 
-#: linux/libexec/monet-quick:10316
+#: linux/libexec/monet-quick:10478
 msgid ""
 "birthday; birthdays; anniversary; anniversaries; calendar; repeat a note; repeating notes; yearly reminder; monthly reminder; weekly reminder; daily reminder"
 msgstr ""
 
-#: linux/libexec/monet-quick:10317
+#: linux/libexec/monet-quick:10479
 msgid "Storage · Your shared folder and access to Windows files"
 msgstr ""
 
-#: linux/libexec/monet-quick:10318
+#: linux/libexec/monet-quick:10480
 msgid ""
 "windows files; files from windows; shared with windows; shared folder; windows documents"
 msgstr ""
 
-#: linux/libexec/monet-quick:10319
+#: linux/libexec/monet-quick:10481
 msgid "Quiet notifications"
 msgstr "Tysta notiser"
 
-#: linux/libexec/monet-quick:10319
+#: linux/libexec/monet-quick:10481
 msgid "Notifications · Do Not Disturb"
 msgstr "Notiser · Stör ej"
 
-#: linux/libexec/monet-quick:10320
+#: linux/libexec/monet-quick:10482
 msgid "do not disturb; quiet notifications; stop notifications; focus time"
 msgstr "stör ej; tysta notiser; stoppa notiser; tysta aviseringar; fokustid"
 
-#: linux/libexec/monet-quick:10321
+#: linux/libexec/monet-quick:10483
 msgid "App notifications"
 msgstr "Appnotiser"
 
-#: linux/libexec/monet-quick:10321
+#: linux/libexec/monet-quick:10483
 msgid "Notifications · Popups and taskbar badges"
 msgstr "Notiser · Popupfönster och märkningar i aktivitetsfältet"
 
-#: linux/libexec/monet-quick:10322
+#: linux/libexec/monet-quick:10484
 msgid ""
 "mute app; app popups; popups; taskbar badge; badge count; notification badges"
 msgstr ""
 "tysta app; notiser från appar; popupfönster; märkning i aktivitetsfältet; antal notiser; aviseringsmärken"
 
-#: linux/libexec/monet-quick:10323
+#: linux/libexec/monet-quick:10485
 msgid "Notification sounds"
 msgstr "Notisljud"
 
-#: linux/libexec/monet-quick:10323
+#: linux/libexec/monet-quick:10485
 msgid "Notifications · Sounds for individual apps"
 msgstr "Notiser · Ljud för enskilda appar"
 
-#: linux/libexec/monet-quick:10324
+#: linux/libexec/monet-quick:10486
 msgid "notification sound; app sounds; change alert sound"
 msgstr "notisljud; aviseringsljud; appljud; ändra aviseringsljud"
 
-#: linux/libexec/monet-quick:10325
+#: linux/libexec/monet-quick:10487
 msgid "Sound · Adjust notification volume"
 msgstr "Ljud · Justera notisvolymen"
 
-#: linux/libexec/monet-quick:10326
+#: linux/libexec/monet-quick:10488
 msgid ""
 "notification volume; alert volume; quieter notifications; louder notifications"
 msgstr "notisvolym; aviseringsvolym; tystare notiser; högre notisljud"
 
-#: linux/libexec/monet-quick:10327
+#: linux/libexec/monet-quick:10489
 msgid "Back up or restore files"
 msgstr ""
 
-#: linux/libexec/monet-quick:10327
+#: linux/libexec/monet-quick:10489
 msgid "Backups · Copies and earlier versions"
 msgstr ""
 
-#: linux/libexec/monet-quick:10328
+#: linux/libexec/monet-quick:10490
 msgid ""
 "backup; back up; restore files; lost file; deleted document; earlier version; undo file changes; file history; time machine; deja dup"
 msgstr ""
 
-#: linux/libexec/monet-quick:10329
+#: linux/libexec/monet-quick:10491
 msgid "Updates · New versions and recovery"
 msgstr ""
 
-#: linux/libexec/monet-quick:10330
+#: linux/libexec/monet-quick:10492
 msgid ""
 "update; updates; upgrade; new version; system rollback; previous working version"
 msgstr ""
 
-#: linux/libexec/monet-quick:10331
+#: linux/libexec/monet-quick:10493
 msgid "Recovery · Review saved settings and shortcuts"
 msgstr ""
 
-#: linux/libexec/monet-quick:10332
+#: linux/libexec/monet-quick:10494
 msgid ""
 "recovery; undo desktop changes; restore settings; undo settings update; repair desktop preferences"
 msgstr ""
 
-#: linux/libexec/monet-quick:10333
+#: linux/libexec/monet-quick:10495
 msgid "Restore work after Windows"
 msgstr ""
 
-#: linux/libexec/monet-quick:10333
+#: linux/libexec/monet-quick:10495
 msgid "Play on Windows · Reopen apps when you return"
 msgstr ""
 
-#: linux/libexec/monet-quick:10334
+#: linux/libexec/monet-quick:10496
 msgid ""
 "restore browser tabs; reopen documents; remember windows; restore session; return from windows; switching systems"
 msgstr ""
 
-#: linux/libexec/monet-quick:10335
+#: linux/libexec/monet-quick:10497
 msgid "Power & Sleep · Your apps come back after a restart"
 msgstr "Ström & vila · Dina appar kommer tillbaka efter en omstart"
 
-#: linux/libexec/monet-quick:10336
+#: linux/libexec/monet-quick:10498
 msgid ""
 "reopen apps after restart; apps after reboot; open apps again after restart; remember open apps; restore apps after shutdown; windows where they were"
 msgstr ""
 "öppna appar igen efter omstart; appar efter omstart; kom ihåg öppna appar; återställ appar efter avstängning; fönster där de var; återställ session"
 
-#: linux/libexec/monet-quick:10338
+#: linux/libexec/monet-quick:10500
 msgid "Default Apps · Open PowerPoint and OpenDocument slides"
 msgstr ""
 "Standardappar · Öppna presentationer i PowerPoint- och OpenDocument-format"
 
-#: linux/libexec/monet-quick:10339
+#: linux/libexec/monet-quick:10501
 msgid ""
 "ppt; pptx; ppsx; odp; powerpoint; impress; slide deck; default presentation app; open slides; powerpoint opens as zip"
 msgstr ""
 "ppt; pptx; ppsx; odp; powerpoint; impress; bildspel; presentationer; öppna presentation; powerpoint öppnas som zip"
 
-#: linux/libexec/monet-quick:10341
+#: linux/libexec/monet-quick:10503
 msgid "Default Apps · Open Excel and OpenDocument spreadsheets"
 msgstr "Standardappar · Öppna kalkylblad i Excel- och OpenDocument-format"
 
-#: linux/libexec/monet-quick:10342
+#: linux/libexec/monet-quick:10504
 msgid ""
 "xls; xlsx; ods; excel; calc; default spreadsheet app; open workbook; open excel files"
 msgstr ""
 "xls; xlsx; ods; excel; calc; kalkylblad; öppna arbetsbok; öppna excelfiler"
 
-#: linux/libexec/monet-quick:10344
+#: linux/libexec/monet-quick:10506
 msgid "Default Apps · Open Word and OpenDocument text"
 msgstr "Standardappar · Öppna dokument i Word- och OpenDocument-format"
 
-#: linux/libexec/monet-quick:10345
+#: linux/libexec/monet-quick:10507
 msgid ""
 "doc; docx; odt; microsoft word; writer; word processor; default document app; open word files"
 msgstr ""
 "doc; docx; odt; microsoft word; writer; ordbehandlare; standardapp för dokument; öppna wordfiler"
 
-#: linux/libexec/monet-quick:10347
+#: linux/libexec/monet-quick:10509
 msgid "Choose default apps"
 msgstr ""
 
-#: linux/libexec/monet-quick:10347
+#: linux/libexec/monet-quick:10509
 msgid "Default Apps · Browser, email and files"
 msgstr ""
 
-#: linux/libexec/monet-quick:10348
+#: linux/libexec/monet-quick:10510
 msgid ""
 "default apps; change default browser; open with; email app; pdf app; office apps; file associations; choose app by file type"
 msgstr ""
 "standardappar; byt standardwebbläsare; öppna med; e-postapp; pdf-app; kontorsappar; filassociationer; välj app efter filtyp"
 
-#: linux/libexec/monet-quick:10349
+#: linux/libexec/monet-quick:10511
 msgid "Personalize Monet and manage your devices"
 msgstr ""
 
-#: linux/libexec/monet-quick:10350
+#: linux/libexec/monet-quick:10512
 msgid ""
 "control panel; system preferences; system settings; gnome settings; kde settings"
 msgstr ""
 
-#: linux/libexec/monet-quick:10354
+#: linux/libexec/monet-quick:10516
 msgid "Browse folders and connected drives"
 msgstr ""
 
-#: linux/libexec/monet-quick:10355
+#: linux/libexec/monet-quick:10517
 msgid ""
 "file explorer; windows explorer; finder; file manager; dolphin; nautilus; nemo; thunar"
 msgstr ""
 
-#: linux/libexec/monet-quick:10356
+#: linux/libexec/monet-quick:10518
 msgid "Text Editor"
 msgstr ""
 
-#: linux/libexec/monet-quick:10356
+#: linux/libexec/monet-quick:10518
 msgid "Edit plain text and code"
 msgstr ""
 
-#: linux/libexec/monet-quick:10357
+#: linux/libexec/monet-quick:10519
 msgid ""
 "notepad; notepad++; textedit; text editor; kate; gedit; gnome text editor; mousepad"
 msgstr ""
 
-#: linux/libexec/monet-quick:10358
+#: linux/libexec/monet-quick:10520
 msgid "See running apps, CPU, graphics, memory, network and temperatures"
 msgstr ""
 
-#: linux/libexec/monet-quick:10359
+#: linux/libexec/monet-quick:10521
 msgid ""
 "task manager; activity monitor; system monitor; running apps; cpu usage; memory usage; processes; performance; graphics; gpu; temperature; fans; network; disk activity"
 msgstr ""
 
-#: linux/libexec/monet-quick:10360
+#: linux/libexec/monet-quick:10522
 msgid "Capture your screen or a selected area"
 msgstr ""
 
-#: linux/libexec/monet-quick:10361
+#: linux/libexec/monet-quick:10523
 msgid ""
 "snipping tool; snip and sketch; screenshot; screen capture; spectacle; gnome screenshot"
 msgstr ""
 
-#: linux/libexec/monet-quick:10362
+#: linux/libexec/monet-quick:10524
 msgid "Open and extract compressed files"
 msgstr ""
 
-#: linux/libexec/monet-quick:10363
+#: linux/libexec/monet-quick:10525
 msgid ""
 "7-zip; 7zip; winrar; archive utility; archive manager; file roller; extract zip; unzip"
 msgstr ""
 
-#: linux/libexec/monet-quick:10364
+#: linux/libexec/monet-quick:10526
 msgid "Read PDFs and annotate documents"
 msgstr ""
 
-#: linux/libexec/monet-quick:10365
+#: linux/libexec/monet-quick:10527
 msgid ""
 "preview; adobe reader; acrobat reader; pdf reader; document viewer; okular; evince"
 msgstr ""
 
-#: linux/libexec/monet-quick:10366
+#: linux/libexec/monet-quick:10528
 msgid "Find and install apps for Monet"
 msgstr ""
 
-#: linux/libexec/monet-quick:10367
+#: linux/libexec/monet-quick:10529
 msgid ""
 "app store; microsoft store; software center; software centre; gnome software; discover; bazaar"
 msgstr ""
 
-#: linux/libexec/monet-quick:10395
+#: linux/libexec/monet-quick:10557
 msgid "how can i do please my the a an to where is are find open"
 msgstr ""
 
-#: linux/libexec/monet-quick:10580
+#: linux/libexec/monet-quick:10742
 msgid "Windows installer"
 msgstr "Windows-installationsprogram"
 
-#: linux/libexec/monet-quick:10581
+#: linux/libexec/monet-quick:10743
 msgid "Linux package"
 msgstr "Linux-paket"
 
-#: linux/libexec/monet-quick:10582 linux/libexec/monet-files-tools:923
+#: linux/libexec/monet-quick:10744 linux/libexec/monet-files-tools:923
 msgid "Linux application"
 msgstr ""
 
-#: linux/libexec/monet-quick:10582
+#: linux/libexec/monet-quick:10744
 msgid "Downloaded app"
 msgstr "Nedladdad app"
 
-#: linux/libexec/monet-quick:10626
+#: linux/libexec/monet-quick:10788
 msgid "Open application?"
 msgstr "Öppna programmet?"
 
-#: linux/libexec/monet-quick:10627
+#: linux/libexec/monet-quick:10789
 msgid "Open this downloaded application?"
 msgstr "Öppna det här nedladdade programmet?"
 
-#: linux/libexec/monet-quick:11073
+#: linux/libexec/monet-quick:11235
 msgid "Waiting to reopen."
 msgstr ""
 
-#: linux/libexec/monet-quick:11074
+#: linux/libexec/monet-quick:11236
 msgid ""
 "The Windows trip hasn't been confirmed. Your saved recovery checkpoint is still available."
 msgstr ""
 
-#: linux/libexec/monet-quick:11075
+#: linux/libexec/monet-quick:11237
 msgid "Opening and checking its window…"
 msgstr ""
 
-#: linux/libexec/monet-quick:11076
+#: linux/libexec/monet-quick:11238
 msgid "Opened a window. The app controls its own tabs and documents."
 msgstr ""
 
-#: linux/libexec/monet-quick:11077
+#: linux/libexec/monet-quick:11239
 msgid "Already running; left as it was. Its saved work was not opened again."
 msgstr ""
 
-#: linux/libexec/monet-quick:11078
+#: linux/libexec/monet-quick:11240
 msgid ""
 "Opening wasn't confirmed. Retry checks an existing launch before opening another."
 msgstr ""
 
-#: linux/libexec/monet-quick:11079
+#: linux/libexec/monet-quick:11241
 msgid ""
 "A previous version left this app closed because the password vault was locked."
 msgstr ""
 
-#: linux/libexec/monet-quick:11080
+#: linux/libexec/monet-quick:11242
 msgid "This app is no longer installed. Install it again, then retry."
 msgstr ""
 
-#: linux/libexec/monet-quick:11081
+#: linux/libexec/monet-quick:11243
 msgid "Saved folder tabs and split views reopened."
 msgstr ""
 
-#: linux/libexec/monet-quick:11082
+#: linux/libexec/monet-quick:11244
 msgid ""
 "Folder tabs could not be confirmed. Reconnect any missing drives, then retry."
 msgstr ""
 
-#: linux/libexec/monet-quick:11083
+#: linux/libexec/monet-quick:11245
 msgid "Files reopened. Its previous folders and tabs could not be saved."
 msgstr "Filer öppnades igen. Tidigare mappar och flikar kunde inte sparas."
 
-#: linux/libexec/monet-quick:11084
+#: linux/libexec/monet-quick:11246
 msgid "The browser reopened its saved normal tabs. Private tabs stay closed."
 msgstr ""
 
-#: linux/libexec/monet-quick:11085
+#: linux/libexec/monet-quick:11247
 msgid "Browser opened normally, following its own tab-restore preference."
 msgstr ""
 
-#: linux/libexec/monet-quick:11086
+#: linux/libexec/monet-quick:11248
 msgid ""
 "The saved browser session is no longer available. You can open the browser normally."
 msgstr ""
 
-#: linux/libexec/monet-quick:11087
+#: linux/libexec/monet-quick:11249
 msgid ""
 "Private or unsupported browser session left closed. You can open the browser normally."
 msgstr ""
 
-#: linux/libexec/monet-quick:11088
+#: linux/libexec/monet-quick:11250
 msgid ""
 "Some windows or browser profiles reopened. Others are unavailable or still waiting to be confirmed."
 msgstr ""
 
-#: linux/libexec/monet-quick:11089
+#: linux/libexec/monet-quick:11251
 msgid ""
 "The app opened with requests for its saved documents. Check the app for any unsaved changes."
 msgstr ""
 
-#: linux/libexec/monet-quick:11090
+#: linux/libexec/monet-quick:11252
 msgid ""
 "Some saved documents are unavailable. Reconnect their drive, then choose Retry documents, or check Backups."
 msgstr ""
 
-#: linux/libexec/monet-quick:11091
+#: linux/libexec/monet-quick:11253
 msgid ""
 "The editor's final document list could not be confirmed. Files saved under new names during switching may need to be opened from the editor's recent files."
 msgstr ""
 
-#: linux/libexec/monet-quick:11092
+#: linux/libexec/monet-quick:11254
 msgid "This recovery checkpoint has expired. You can open the app normally."
 msgstr ""
 
-#: linux/libexec/monet-quick:11096
+#: linux/libexec/monet-quick:11258
 msgid "Private browsing stays closed. You can open the browser normally."
 msgstr "Privat surfning förblir stängd. Du kan öppna webbläsaren som vanligt."
 
-#: linux/libexec/monet-quick:11152
+#: linux/libexec/monet-quick:11314
 msgid "Some apps didn't reopen"
 msgstr "Vissa appar öppnades inte igen"
 
-#: linux/libexec/monet-quick:11153
+#: linux/libexec/monet-quick:11315
 msgid ""
 "Everything else is back where it was. Review what's missing and try again."
 msgstr "Allt annat är tillbaka där det var. Se vad som saknas och försök igen."
 
-#: linux/libexec/monet-quick:11157
+#: linux/libexec/monet-quick:11319
 msgid "Back in Monet"
 msgstr ""
 
-#: linux/libexec/monet-quick:11157
+#: linux/libexec/monet-quick:11319
 msgid "Review return"
 msgstr ""
 
-#: linux/libexec/monet-quick:11158
+#: linux/libexec/monet-quick:11320
 msgid "Some work needs attention. Review what opened and what you can retry."
 msgstr ""
 
-#: linux/libexec/monet-quick:11159
+#: linux/libexec/monet-quick:11321
 msgid "Review which apps reopened and how they handled your saved work."
 msgstr ""
 
-#: linux/libexec/monet-quick:11367
+#: linux/libexec/monet-quick:11529
 msgid "Your screenshots and clips from Windows are in Pictures and Videos."
 msgstr "Dina skärmbilder och klipp från Windows finns i Bilder och Videoklipp."
 
-#: linux/libexec/monet-quick:11369
+#: linux/libexec/monet-quick:11531
 msgid "Your screenshots from Windows are in Pictures › Screenshots."
 msgstr "Dina skärmbilder från Windows finns i Bilder › Screenshots."
 
-#: linux/libexec/monet-quick:11371
+#: linux/libexec/monet-quick:11533
 msgid "Your clips from Windows are in Videos."
 msgstr "Dina klipp från Windows finns i Videoklipp."
 
-#: linux/libexec/monet-quick:11582
+#: linux/libexec/monet-quick:11744
 msgid "The drive couldn't be opened. Try plugging it in again."
 msgstr "Enheten kunde inte öppnas. Försök ansluta den igen."
 
-#: linux/libexec/monet-quick:11586
+#: linux/libexec/monet-quick:11748
 msgid "earlier"
 msgstr "tidigare"
 
-#: linux/libexec/monet-quick:11590
+#: linux/libexec/monet-quick:11752
 msgid "Monet can't write on this drive."
 msgstr "Monet kan inte skriva till den här enheten."
 
-#: linux/libexec/monet-quick:11610 linux/libexec/monet-quick:11635
+#: linux/libexec/monet-quick:11772 linux/libexec/monet-quick:11797
 msgid ""
 "The copy didn't finish. Monet tries again the next time the drive is plugged in."
 msgstr ""
 "Kopieringen blev inte klar. Monet försöker igen nästa gång enheten ansluts."
 
-#: linux/libexec/monet-quick:11651
+#: linux/libexec/monet-quick:11813
 msgid "Your last backup was over a week ago"
 msgstr "Den senaste säkerhetskopian är över en vecka gammal"
 
-#: linux/libexec/monet-quick:11652
+#: linux/libexec/monet-quick:11814
 msgid "Plug in %1 and Monet copies them."
 msgstr "Anslut %1 så kopierar Monet dem."
 
-#: linux/libexec/monet-quick:11652
+#: linux/libexec/monet-quick:11814
 msgid "your backup drive"
 msgstr "din säkerhetskopieringsenhet"
 
-#: linux/libexec/monet-quick:11669
+#: linux/libexec/monet-quick:11831
 msgid "Your files from Windows are here"
 msgstr "Dina filer från Windows är här"
 
-#: linux/libexec/monet-quick:11670
+#: linux/libexec/monet-quick:11832
 msgid "In Documents, Pictures, Music, Videos, Downloads and on the desktop."
 msgstr ""
 "I Dokument, Bilder, Musik, Videoklipp, Hämtade filer och på skrivbordet."
 
-#: linux/libexec/monet-quick:11857
+#: linux/libexec/monet-quick:12019
 msgid "Only one sound output is available."
 msgstr "Endast en ljudutgång är tillgänglig."
 
-#: linux/libexec/monet-quick:11857
+#: linux/libexec/monet-quick:12019
 msgid "No sound output is available."
 msgstr "Ingen ljudutgång är tillgänglig."
 
-#: linux/libexec/monet-quick:11864
+#: linux/libexec/monet-quick:12026
 msgid "The sound output could not be changed."
 msgstr "Det gick inte att byta ljudutgång."
 
-#: linux/libexec/monet-quick:12174
+#: linux/libexec/monet-quick:12336
 msgid "Choose a complete Windows 11 ISO file on this PC or a connected drive."
 msgstr ""
 "Välj en komplett Windows 11-ISO-fil på den här datorn eller en ansluten enhet."
 
-#: linux/libexec/monet-quick:12346
+#: linux/libexec/monet-quick:12508
 msgid "Low accessory battery"
 msgstr ""
 
-#: linux/libexec/monet-quick:12347
+#: linux/libexec/monet-quick:12509
 msgid "%1 has %2% battery remaining."
 msgstr ""
 
-#: linux/libexec/monet-quick:12416
+#: linux/libexec/monet-quick:12578
 msgid "Couldn't check phones. Try again."
 msgstr ""
 
-#: linux/libexec/monet-quick:12676
+#: linux/libexec/monet-quick:12840
 msgid "Windows can't get this program this time."
 msgstr "Windows kan inte få det här programmet den här gången."
 

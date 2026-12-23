@@ -59,6 +59,39 @@ class Fixture(unittest.TestCase):
 
 
 class Background(Fixture):
+    def test_only_steam_depot_threads_yield_and_recover_with_their_original_identity(self):
+        threads = {50: "steam", 51: "Depot Download", 52: "CFileWriterThre", 53: "Steam Audio",
+                   54: "Depot Download", 55: "Depot Download", 56: "Depot Download"}
+        masks = {tid: set(range(20)) for tid in (0, *threads, 61, 71)}
+        masks[54] = {0, 1}
+        for pid, uid, exe, workers in [(50, ME, STEAM + "/ubuntu12_32/steam", threads),
+                                      (60, SOMEONE, STEAM + "/ubuntu12_32/steam", {61: "Depot Download"}),
+                                      (70, ME, "/games/cs2", {71: "Depot Download"})]:
+            folder = self.process(pid, "steam", threads=workers, uid=uid, exe=exe)
+            for tid, name in workers.items():
+                (folder / "task" / str(tid) / "stat").write_text((folder / "stat").read_text().replace("steam", name))
+        with mock.patch.object(priority.os, 'sched_getaffinity', side_effect=masks.__getitem__), \
+                mock.patch.object(priority.os, 'sched_setaffinity', side_effect=masks.__setitem__), \
+                mock.patch.object(priority, 'shader_cpus', return_value=frozenset(range(12, 20))):
+            self.watch.look()
+            self.assertEqual(masks[51], masks[0])
+            self.watch.set_gaming(True)
+            self.watch.look()
+            self.assertEqual({tid for tid, mask in masks.items() if len(mask) == 8}, {51, 52, 55, 56})
+            masks[52] = {7}
+            new = self.proc / "50/task/55/stat"
+            new.write_text(new.read_text().replace("1000", "9999"))
+            reused = self.proc / "50/task/56/stat"
+            reused.write_text(reused.read_text().replace("Depot Download", "Steam Audio"))
+            self.watch.look()
+            self.assertEqual(masks[56], masks[0])
+            self.watch.set_gaming(False)
+            self.assertEqual(masks[51], masks[0])
+            self.assertEqual(masks[52], {7})
+            self.assertEqual(masks[54], {0, 1})
+            self.assertEqual(len(masks[55]), 8)
+            self.assertEqual(self.done(), [])
+
     def test_in_game_fallback_spreads_only_old_processes_and_handles_missed_ticks(self):
         for pid in range(100, 170):
             self.process(pid, 'app', exe='/usr/bin/app')
@@ -457,6 +490,38 @@ class GamesFirstFixture(unittest.TestCase):
 
 
 class GamesFirst(GamesFirstFixture):
+    def test_silent_voice_chat_survives_focus_changes_and_crash(self):
+        name = "app-flatpak-com.discordapp.Discord-8.scope"
+        self.unit(name, {20: 'Discord'})
+        cpu, io = (self.apps / name / key for key in ("cpu.weight", "io.weight"))
+        cpu.write_text("100\n")
+        io.write_text("default 100\n")
+        self.assertTrue(self.first.protect_voice())
+        self.front(0, active=42)
+        self.first.step(priority.SETTLE)
+        self.assertNotIn(name, self.first.lowered)
+        self.front(5, active=20)
+        self.assertEqual(cpu.read_text(), "250\n")
+        self.assertEqual(io.read_text(), "default 250\n")
+        cpu.write_text("375\n")
+        self.games_first().recover()
+        self.assertEqual(cpu.read_text(), "375\n")
+        self.assertEqual(io.read_text(), "default 100\n")
+        self.assertFalse(self.saved.exists())
+
+    def test_voice_weights_respect_user_policy_and_unrelated_apps(self):
+        name = "app-dev.vencord.Vesktop@autostart.service"
+        self.unit(name, {70: "vesktop"})
+        folder = self.apps / name
+        (folder / "cpu.weight").write_text("175\n")
+        (folder / "io.weight").write_text("default 100\n8:0 40\n")
+        self.assertTrue(self.first.protect_voice())
+        self.assertFalse(self.first.voices)
+        self.assertFalse(priority.budget_app("app-flatpak-dev.vencord.Vesktop-4.scope"))
+        self.assertFalse(priority.voice_app("app-discordance-42.scope"))
+        self.assertFalse(priority.voice_app("app-discord/../other.scope"))
+        self.assertFalse(self.saved.exists())
+
     def test_audio_watch_follows_focus_and_does_not_lower_on_an_incomplete_read(self):
         audio = self.first.audio = mock.Mock()
         audio.current.return_value = ({10}, set())
@@ -571,15 +636,15 @@ class GamesFirst(GamesFirstFixture):
         self.front(0, active=42)
         self.first.step(priority.SETTLE)
         self.systemd.sets()
-        self.unit('app-discord-8.scope', {80: 'Discord'})  # started
+        self.unit('app-player-8.scope', {80: 'Player'})  # started
         shutil.rmtree(self.apps / ZEN)                     # closed
         del self.systemd.units[ZEN]
         self.first.step(12)
-        self.assertEqual(self.systemd.sets(), self.lowered('app-discord-8.scope'))
+        self.assertEqual(self.systemd.sets(), self.lowered('app-player-8.scope'))
         self.assertNotIn(ZEN, self.first.lowered)
-        self.playing = ({80}, set())  # a call begins: back at once
+        self.playing = ({80}, set())  # music begins: back at once
         self.first.step(22)
-        self.assertEqual(self.systemd.sets(), [('app-discord-8.scope', 'CPUWeight=', 'IOWeight=')])
+        self.assertEqual(self.systemd.sets(), [('app-player-8.scope', 'CPUWeight=', 'IOWeight=')])
         self.first.restore()
         self.assertEqual(self.systemd.sets(), [(CHROMIUM, 'CPUWeight=', 'IOWeight=')])
 
@@ -1073,7 +1138,32 @@ class OnTheBus(unittest.TestCase):
         self.addCleanup(lambda: self.Bus.disconnectFromBus('second-priority'))
         self.assertIsNone(priority.serve(shaders, first, bus=again))  # One per sign-in.
 
-    def test_only_during_play_check_for_compilers_between_full_looks(self):
+    def test_voice_chat_keeps_compiler_protection_on_alt_tab_without_requesting_game_power(self):
+        bus = self.Bus.connectToBus(os.environ['DBUS_SESSION_BUS_ADDRESS'], 'voice-compiler')
+        self.addCleanup(lambda: self.Bus.disconnectFromBus('voice-compiler'))
+        first, power = mock.Mock(), mock.Mock()
+        first.gaming = first.boost = False
+        first.since = None
+        first.report.return_value = None
+        first.protect_voice.return_value = True
+        first.shader_groups.return_value = ["steam"]
+        shaders = priority.Shaders('/nonexistent')
+        with mock.patch.object(priority, "turn", return_value=priority.LOOK):
+            timers = priority.serve(shaders, first, bus=bus, power=power)
+            for name in ("looks", "workers", "steps"):
+                self.addCleanup(timers[name].stop)
+            self.assertTrue(self.wait(lambda: timers["workers"].isActive()))
+            self.assertTrue(shaders.gaming)
+            timers["service"].Front('{"active":0}')
+            power.update.assert_called_once_with(False)
+            self.assertTrue(timers["workers"].isActive())
+            self.assertFalse(timers["budget"].isActive())
+            first.protect_voice.return_value = False
+            timers["looks"].start(0)
+            self.assertTrue(self.wait(lambda: not shaders.gaming))
+            self.assertFalse(timers["workers"].isActive())
+
+    def test_during_play_check_for_compilers_between_full_looks(self):
         bus = self.Bus.connectToBus(os.environ['DBUS_SESSION_BUS_ADDRESS'], 'shader-windows')
         self.addCleanup(lambda: self.Bus.disconnectFromBus('shader-windows'))
         first, power = mock.Mock(), mock.Mock()

@@ -23,6 +23,8 @@ class EverydaySearch(unittest.TestCase):
 
     def test_everyday_phrases_reach_the_intended_destinations(self):
         for query, target in (("make text bigger", "accessibility#size"),
+                              ("install Fortnite", "games#eac"), ("Proton runtime", "games#eac"),
+                              ("Discord lag", "games#downloads"),
                               ("headphones", "sound#output"), ("volume mixer", "sound#mixer"),
                               ("mute app", "notifications#apps"), ("taskbar badge", "notifications#apps"),
                               ("do not disturb", "notifications#quiet"), ("notification sound", "notifications#sounds"),

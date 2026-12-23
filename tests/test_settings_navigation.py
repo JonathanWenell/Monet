@@ -134,6 +134,48 @@ class SettingsNavigation(unittest.TestCase):
                 self.assertIsNotNone(self.window.findChild(QObject, "settingsPageLoader").property("item"))
                 self.assertFalse(self.errors, "\n".join(self.errors))
 
+    def test_fortnite_setup_no_automatic_auth_or_boot_changes(self):
+        self.helper.replies['gaming'] = json.dumps({'eac': {'status': 'security', 'secureBoot': 'off',
+                                                          'x64': True, 'epic': False, 'steam': True}})
+        self.window.open("games#eac")
+        QTest.qWait(300)
+        self.assertEqual(self.window.property('page'), 'games')
+        self.assertIn("Secure Boot", self.window.findChild(QObject, 'eacReadiness').property('detail'))
+        self.assertNotIn("game-eac", [cmd[1] for cmd in self.helper.commands])
+        epic = self.window.findChild(QObject, "eacEpic")
+        self.helper.replies["game-eac"] = '{"ok":true}'
+        QMetaObject.invokeMethod(epic, "clicked")
+        QTest.qWait(50)
+        self.assertEqual(self.helper.commands[-1][1:], ["game-eac", "install-epic"])
+        self.assertEqual(epic.property("text"), "Open Epic")
+        QMetaObject.invokeMethod(self.window.findChild(QObject, "eacAction"), "clicked")
+        QTest.qWait(120)
+        self.assertEqual(self.window.property("page"), "security")
+        self.assertFalse(any("apply" in cmd or "restart" in cmd for cmd in self.helper.commands))
+
+    def test_fortnite_requires_a_review_before_applying_and_a_separate_restart(self):
+        self.helper.replies["gaming"] = '{"eac":{"status":"check","steam":true}}'
+        select_settings_page(self.window, "games")
+        QTest.qWait(150)
+        action = self.window.findChild(QObject, "eacAction")
+        confirm = self.window.findChild(QObject, "eacConfirm")
+        self.assertFalse(confirm.isVisible())
+        self.helper.replies["game-eac"] = '{"status":"review"}'
+        QMetaObject.invokeMethod(action, "clicked")
+        QTest.qWait(50)
+        self.assertEqual(self.helper.commands[-1][1:], ["game-eac", "check"])
+        self.assertFalse(confirm.isVisible())
+        QMetaObject.invokeMethod(action, "clicked")
+        QTest.qWait(50)
+        self.assertTrue(confirm.isVisible())
+        self.assertNotIn(["helper", "game-eac", "apply"], self.helper.commands)
+        self.helper.replies["game-eac"] = '{"status":"restart"}'
+        QMetaObject.invokeMethod(confirm, "clicked")
+        QTest.qWait(50)
+        self.assertEqual(self.helper.commands[-1][1:], ["game-eac", "apply"])
+        self.assertIn("Restart", action.property("text"))
+        self.assertNotIn(["helper", "restart"], self.helper.commands)
+
     def test_game_boost_only_on_supported_pcs_and_keeps_saved_choice_on_error(self):
         self.helper.replies['gaming'] = json.dumps({'boost': None})
         select_settings_page(self.window, 'games')

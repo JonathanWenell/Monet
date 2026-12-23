@@ -9,13 +9,13 @@ niceness 5 or keeps its existing lower priority, and best-effort I/O priority 7.
 interactive work ahead while allowing compilation to make progress when other apps are busy.
 SCHED_IDLE and idle-class I/O can starve the compiler even when the person is waiting for a
 game to open. On larger PCs leave some CPUs free of compiler work, even when Steam
-starts a worker on every processor. During play, reserve more of those cores
-for the game. New helpers inherit the limit until the game leaves the front.
-Only this account's own processes, and only Steam's
-shader tool: Linux lets anyone lower their own programs' priority, so nothing needs an
-administrator. While Steam runs it looks every two seconds. During play it also
+starts a worker on every processor. Reserve more cores while playing or when
+a voice app is open. Named Steam depot threads use that smaller pool too,
+without changing the client or game process as a whole. Voice apps get
+extra CPU and disk shares under contention, even between audio streams.
+Only this account's own processes. While Steam runs it looks every two seconds. During play or voice chat it also
 checks the game's and Steam's own groups between those looks, so a new compiler
-doesn't get two seconds on all CPUs. Otherwise it only checks whether Steam has started.
+doesn't get two seconds on all CPUs. Otherwise it only checks app scopes and Steam startup.
 
 Games first, as Windows' Game Mode does it. A browser with dozens of tabs could take most of the
 processors while a game ran, and the game stuttered. While a game's window is in front (the
@@ -57,10 +57,14 @@ import time
 PROC = "/proc"
 STEAM_PID = Path.home() / ".steam/steam.pid"
 LOOK = 2                    # seconds between looks while Steam runs
-PLAY_LOOK_MS = 250          # only Steam and the foreground game's groups during play
+PLAY_LOOK_MS = 250          # only Steam and foreground game groups while gaming or chatting
 REST = 5                    # catch a cold launch before the game starts
 NAME = "fossilize_repla"    # fossilize_replay as the kernel names a process (15 letters at most)
 TOOL = "fossilize_replay"
+# Steam's depot workers, truncated to Linux task names. Its main, audio,
+# network, generic job pools and game-launching threads must stay unrestricted.
+DEPOT_THREADS = {name[:15] for name in ("CFileWriterThread", "CFileSectionChunkerThread", "Depot Download")}
+STEAM_CLIENT = ("/ubuntu12_32/steam", "/ubuntu12_64/steam")
 IOPRIO_SET = {"x86_64": 251, "aarch64": 30}.get(platform.machine())  # the system call's number
 IOPRIO_WHO_PROCESS = 1      # one thread, by its id
 SHADER_NICE = 5
@@ -219,6 +223,8 @@ class Shaders:
         self.known = {}  # pid: (start, ids of its threads given background priority)
         self.gaming = False
         self.limited = {}  # (pid, tid): (thread start time, prior mask, temporary mask)
+        self.clients = set()
+        self.depots = {}
         self.previous = set()
         self.pending = []
 
@@ -252,6 +258,44 @@ class Shaders:
         except OSError:
             pass  # The worker ended, or its sandbox disallows affinity changes.
 
+    def downloads(self, *, stop=False):
+        """Only pin known Steam file workers. No inherited cap on the game
+        or the launcher, even when they share the very same systemd unit."""
+        for pid in list(self.clients):
+            tasks = f"{self.proc}/{pid}/task"
+            try:
+                exe = os.readlink(f"{self.proc}/{pid}/exe").removesuffix(" (deleted)")
+                if not exe.endswith(STEAM_CLIENT) or owners(pid, self.proc) != {self.uid}:
+                    self.clients.discard(pid)
+                    continue
+                available = frozenset(os.sched_getaffinity(0))
+                pool = shader_cpus(available, gaming=True)
+                threads = {int(t) for t in os.listdir(tasks) if t.isdigit()} - {pid}
+            except OSError:
+                self.clients.discard(pid)
+                continue
+            for tid in threads:
+                worker = process(tid, tasks)
+                if not worker:
+                    continue
+                previous = self.depots.get((pid, tid))
+                wanted = not stop and self.gaming and worker[0] in DEPOT_THREADS and pool < available
+                try:
+                    if previous and previous[0] == worker[2]:
+                        if not wanted:
+                            if os.sched_getaffinity(tid) == previous[2]:
+                                os.sched_setaffinity(tid, previous[1] & available)
+                            del self.depots[pid, tid]
+                    elif wanted and os.sched_getaffinity(tid) == available:
+                        os.sched_setaffinity(tid, pool)
+                        self.depots[pid, tid] = (worker[2], available, pool)
+                except OSError:
+                    continue
+            for owner, tid in list(self.depots):
+                if owner == pid and tid not in threads:
+                    del self.depots[owner, tid]
+        self.depots = {key: value for key, value in self.depots.items() if key[0] in self.clients}
+
     def restore_pool(self):
         """A recycled thread ID or a new user mask must never be widened."""
         for (pid, tid), (start, normal, pool) in self.limited.items():
@@ -264,6 +308,9 @@ class Shaders:
             except OSError:
                 pass
         self.limited.clear()
+        self.downloads(stop=True)
+        self.clients.clear()
+        self.depots.clear()
 
     def set_gaming(self, active):
         if self.gaming == active:
@@ -283,12 +330,16 @@ class Shaders:
                     self.limit(pid, tid)
 
     def shader_tool(self, pid):
-        """Whether a process named like it is Steam's shader tool, and this account's."""
+        """Check the compiler and remember Steam clients for the slower depot scan.
+        Reuse the executable lookup so large process lists only need one pass."""
         try:
             exe = os.readlink(f"{self.proc}/{pid}/exe")
         except OSError:
             return False  # gone, or not this account's
-        return exe.removesuffix(" (deleted)").endswith("/" + TOOL) and owners(pid, self.proc) == {self.uid}
+        exe = exe.removesuffix(" (deleted)")
+        if self.gaming and exe.endswith(STEAM_CLIENT):
+            self.clients.add(pid)
+        return exe.endswith("/" + TOOL) and owners(pid, self.proc) == {self.uid}
 
     def reset_sweep(self):
         self.previous.clear()
@@ -335,6 +386,8 @@ class Shaders:
                 alive.add(pid)
         if not full:
             return
+        if self.gaming:
+            self.downloads()
         for pid in set(self.known) - alive:
             del self.known[pid]
         for pid, tid in list(self.limited):
@@ -569,9 +622,25 @@ class GamePower:
             say(f"Game power profile unavailable: {error.message}")
 
 
+def voice_app(name):
+    """Include silent calls, push-to-talk and the gaps between audio streams."""
+    if not unit_name(name) or not name.startswith("app-"):
+        return False
+    app = name.lower().replace("\\x2d", "-").removeprefix("app-").removeprefix("flatpak-")
+    return any(app.startswith(prefix + end) for end in ("-", "@", ".", ":") for prefix in (
+        "discord", "discordcanary", "discordptb", "com.discordapp.discord", "vesktop", "dev.vencord.vesktop",
+        "teamspeak", "com.teamspeak.teamspeak", "mumble", "info.mumble.mumble", "zoom", "us.zoom.zoom",
+        "teams-for-linux", "com.github.ismaelmartinez.teams-for-linux"))
+
+
+# Relative shares only. No CPU ceiling, priority change for game threads or
+# persistent systemd overrides. Never replace custom per-device I/O policies.
+VOICE_WEIGHTS = {"cpu.weight": (b"100", b"250"), "io.weight": (b"default 100", b"default 250")}
+
+
 def budget_app(name):
     """Only desktop apps. Keep launchers, voice chat and capture out of the budget."""
-    if not unit_name(name) or not name.startswith("app-") or name.endswith("@autostart.service") or desktop(name):
+    if not unit_name(name) or not name.startswith("app-") or name.endswith("@autostart.service") or desktop(name) or voice_app(name):
         return False
     return not any(word in name.lower() for word in (
         "steam", "lutris", "heroic", "gamescope", "discord", "teamspeak", "mumble", "obsproject", "obs-studio",
@@ -645,6 +714,7 @@ class GamesFirst:
         self.lowered = {}    # unit: {weight: as it was}; {} when it was as low already
         self.samples = {}    # unit: (time, usage_usec, cgroup inode)
         self.limits = {}     # unit: [cgroup inode, CPU equivalents]
+        self.voices = {}     # unit: {control: cgroup inode}
         self.throttle_time = None
         self.hot_until = 0
         self.kept = None
@@ -727,7 +797,7 @@ class GamesFirst:
         front = games | self.in_front()
         wanted = set()
         for name, folder in found.items():
-            if playing is None or name in front or desktop(name) or not unit_name(name):
+            if playing is None or name in front or desktop(name) or not unit_name(name) or voice_app(name):
                 continue
             pids = self.rest.pids_of(folder)
             if not pids or self.rest.heard(name, pids, playing):
@@ -756,6 +826,47 @@ class GamesFirst:
             self.say(f"Games first: {sum(bool(v) for v in self.lowered.values())} other apps give way to "
                      + ", ".join(sorted(games)))
         self.keep()
+
+    def protect_voice(self, *, stop=False):
+        """Check app scopes on the existing Steam timer, without opening the microphone."""
+        active = {} if stop else {name: path for name, path in self.rest.units(self.apps).items() if voice_app(name)}
+        for name in set(self.voices) | active.keys():
+            path = self.apps / name
+            try:
+                inode = path.stat().st_ino
+            except FileNotFoundError:
+                self.voices.pop(name, None)
+                continue
+            except OSError:
+                continue
+            owned = self.voices.setdefault(name, {})
+            for key, (default, boosted) in VOICE_WEIGHTS.items():
+                if key in owned and owned[key] != inode:
+                    del owned[key]
+                restore = name not in active
+                if restore != (key in owned):
+                    continue
+                try:
+                    with (path / key).open("r+b", buffering=0) as control:
+                        if path.stat().st_ino != inode or control.read(128).strip() != (boosted if restore else default):
+                            owned.pop(key, None)
+                            continue
+                        if not restore:
+                            owned[key] = inode
+                            if not self.keep():
+                                del owned[key]
+                                continue
+                        control.seek(0)
+                        control.write((default if restore else boosted) + b"\n")
+                        if restore:
+                            del owned[key]
+                except OSError:
+                    if not restore:
+                        owned.pop(key, None)
+            if not owned:
+                del self.voices[name]
+        self.keep()
+        return bool(active)
 
     def change_limit(self, name, inode, cpus, *, restore=False):
         """Only change the same live cgroup, and only if its limit still matches.
@@ -895,6 +1006,8 @@ class GamesFirst:
     def keep(self):
         """What's lowered, noted in the runtime folder, so a crash can still put it back."""
         state = dict(self.lowered)
+        if self.voices:
+            state["voice"] = self.voices
         if self.limits:
             state["cpu.max"] = self.limits
         text = json.dumps(state, sort_keys=True) if state else ""
@@ -923,6 +1036,11 @@ class GamesFirst:
         except ValueError:
             left = None
         if isinstance(left, dict):
+            voices = left.pop("voice", None)
+            if isinstance(voices, dict):
+                self.voices = {name: {key: inode for key, inode in controls.items()
+                                      if key in VOICE_WEIGHTS and type(inode) is int and inode > 0}
+                               for name, controls in voices.items() if voice_app(name) and isinstance(controls, dict)}
             limits = left.pop("cpu.max", None)
             if isinstance(limits, dict):
                 self.limits = {name: pair for name, pair in limits.items()
@@ -931,6 +1049,7 @@ class GamesFirst:
             self.lowered = {name: {key: weight(before.get(key)) for key in WEIGHTS if key in before}
                             for name, before in left.items() if unit_name(name) and isinstance(before, dict)}
         self.kept = "?"
+        self.protect_voice(stop=True)
         self.restore()
 
 
@@ -956,6 +1075,7 @@ def serve(shaders, first, bus=None, keys=None, power=None):
     workers = QTimer()
     workers.setInterval(PLAY_LOOK_MS)
     groups = []
+    voice = playing = False
     budget = QTimer()
     budget.setInterval(SAMPLE * 1000)
     budget.timeout.connect(lambda: first.sample(time.monotonic()))
@@ -981,6 +1101,9 @@ def serve(shaders, first, bus=None, keys=None, power=None):
         shaders.look(pids)
 
     def check_steam():
+        nonlocal voice
+        voice = first.protect_voice() is True
+        shaders.set_gaming(playing or voice)
         delay = turn(shaders, apps=first.apps)
         if shaders.gaming and delay == LOOK:
             groups[:] = first.shader_groups()
@@ -991,15 +1114,17 @@ def serve(shaders, first, bus=None, keys=None, power=None):
         looks.start(int(delay * 1000))
 
     def schedule(delay):
+        nonlocal playing
         # A first frame can arrive before Steam's next poll and before the
         # Alt+Tab delay. Reserve the game cores immediately and bring the
         # existing timer forward once to catch newly started workers.
+        entering = not playing and first.since is not None
         playing = first.since is not None
-        if playing and not shaders.gaming:
+        if entering:
             looks.start(0)
-        if not playing:
+        if not playing and not voice:
             workers.stop()
-        shaders.set_gaming(playing)
+        shaders.set_gaming(playing or voice)
         if power is not None:
             power.update(first.boost)
             sync_budget()
@@ -1078,6 +1203,7 @@ def main():
         shaders.restore_pool()
         if keys is not None:
             keys.close()
+        first.protect_voice(stop=True)
         first.restore()
 
 

@@ -110,7 +110,7 @@ ColumnLayout {
     SettingsControls.Card {
         id: playCard
         tone: look
-        visible: gamesColumn.hasBoost || gamesColumn.hasOverlay || gamesColumn.hasReplay
+        visible: gamesColumn.hasBoost || gamesColumn.hasOverlay || gamesColumn.hasReplay || eacCard.info.steam === true
         SettingsControls.SettingRow {
             objectName: "gameBoostSetting"
             tone: look
@@ -138,6 +138,22 @@ ColumnLayout {
             SettingsControls.Switch {
                 tone: look
                 active: sheet.gameInfo.boost === true
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            objectName: "search-downloads"
+            visible: eacCard.info.steam === true
+            divider: gamesColumn.hasBoost
+            title: i18n("Steam downloads and voice chat")
+            detail: sheet.eacError === "steam-downloads" ? i18n("Couldn’t open Steam. Try again.")
+                : i18n("Monet gives voice apps priority during busy downloads and shader processing. If calls still break up, limit download speed in Steam.")
+            SettingsControls.Pill {
+                tone: look
+                objectName: "steamDownloadSettings"
+                text: i18n("Downloads…")
+                enabledPill: !eacCard.busy
+                onClicked: sheet.gameAction("steam-downloads")
             }
         }
         SettingsControls.SettingRow {
@@ -197,6 +213,117 @@ ColumnLayout {
             SettingsControls.Switch {
                 tone: look
                 active: sheet.gameInfo.replay === true
+            }
+        }
+    }
+    SettingsControls.Caption {
+        tone: look
+        visible: eacCard.visible
+        text: i18n("Easy Anti-Cheat")
+    }
+    SettingsControls.Card {
+        id: eacCard
+        objectName: "search-eac"
+        tone: look
+        visible: !!sheet.gameInfo.eac
+        readonly property var info: sheet.gameInfo.eac || {}
+        readonly property string stage: sheet.eacCheck.status || info.status || ""
+        readonly property bool busy: sheet.eacBusy !== ""
+        readonly property string missing: (sheet.eacCheck.missing || []).join(", ")
+        property bool confirming: false
+        SettingsControls.SettingRow {
+            objectName: "eacReadiness"
+            tone: look
+            divider: false
+            title: i18n("Fortnite on Monet · Beta")
+            detail: sheet.eacBusy === "check" ? i18n("Checking this PC. Approve the system prompt to continue.")
+                : sheet.eacBusy === "apply" ? i18n("Checking again and preparing the next boot…")
+                : eacCard.stage === "security" ? (eacCard.info.secureBoot === "off"
+                    ? i18n("Secure Boot is off. Open Security to check that this PC trusts Monet’s key before enabling Secure Boot in the firmware. Then return here.")
+                    : i18n("Secure Boot could not be verified. Review this PC’s startup settings in Security."))
+                : eacCard.stage === "tpm" ? i18n("TPM 2.0 is unavailable. Check your PC’s firmware settings.")
+                : eacCard.stage === "unsupported" ? i18n("This device is unsupported. Leave its firmware settings unchanged.")
+                : eacCard.stage === "unavailable" ? i18n("The system checker is unavailable. Check for Monet updates.")
+                : eacCard.stage === "ready" ? i18n("This PC passed the Easy Anti-Cheat Linux v2 checks. Open Epic to install or play Fortnite.")
+                : eacCard.stage === "restart" ? i18n("Restart to apply the startup changes, then check again here.")
+                : eacCard.stage === "custom" ? i18n("Could not safely adjust the current boot configuration. Review the requirements in the guide.")
+                : eacCard.stage === "review" ? i18n("This PC needs startup changes for Easy Anti-Cheat Linux v2. Review them before continuing.")
+                : eacCard.stage === "cancelled" ? i18n("The system check did not finish. You can try again.")
+                : eacCard.stage === "unknown" ? i18n("Couldn’t confirm the result. Check again before playing.")
+                : eacCard.stage === "blocked" ? i18n("Some requirements are still missing. %1", eacCard.missing)
+                : i18n("Check Secure Boot, TPM 2.0 and the Linux v2 requirements. The system asks for administrator approval. Checking makes no changes.")
+            SettingsControls.Pill {
+                objectName: "eacAction"
+                tone: look
+                enabledPill: !eacCard.busy
+                visible: !eacCard.confirming
+                readonly property bool guide: ["blocked", "custom", "unavailable", "unsupported", "tpm"].indexOf(eacCard.stage) !== -1
+                text: guide ? i18n("Player guide") : eacCard.stage === "security" ? i18n("Open Security")
+                    : eacCard.stage === "review" ? i18n("Review…")
+                    : eacCard.stage === "restart" ? i18n("Restart…")
+                    : eacCard.stage === "check" ? i18n("Check PC") : i18n("Check again")
+                onClicked: {
+                    if (guide) sheet.gameAction("guide")
+                    else if (eacCard.stage === "security") sheet.open("security#security-device")
+                    else if (eacCard.stage === "review") eacCard.confirming = true
+                    else if (eacCard.stage === "restart") sheet.ask("restart")
+                    else sheet.gameAction("check")
+                }
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            visible: eacCard.confirming
+            title: i18n("Change startup settings for this PC?")
+            detail: i18n("The system will configure kernel integrity lockdown, IOMMU, BPF and kexec for the next boot. Hibernation, undervolting and some fan tools may stop working. If startup fails, select the previous entry in the boot menu.")
+            RowLayout {
+                spacing: 8
+                SettingsControls.Pill {
+                    tone: look
+                    text: i18n("Cancel")
+                    onClicked: eacCard.confirming = false
+                }
+                SettingsControls.Pill {
+                    objectName: "eacConfirm"
+                    tone: look
+                    text: i18n("Apply")
+                    enabledPill: !eacCard.busy && eacCard.stage === "review"
+                    onClicked: {
+                        eacCard.confirming = false
+                        sheet.gameAction("apply")
+                    }
+                }
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            visible: eacCard.info.x64 === true
+            title: i18n("Epic Games Launcher")
+            detail: sheet.eacBusy === "install-epic" ? i18n("Downloading the Linux launcher from Epic…")
+                : sheet.eacError === "install-epic" ? i18n("Couldn’t install the launcher. Check your connection and free space, then try again.")
+                : sheet.eacError === "open-epic" ? i18n("Couldn’t start the Epic Games Launcher.")
+                : eacCard.info.epic ? i18n("Sign in to Epic and install Fortnite from your library. Use Epic’s launcher for the Linux beta.")
+                : i18n("Download the Linux launcher from Epic for this account. Fortnite downloads separately.")
+            SettingsControls.Pill {
+                objectName: "eacEpic"
+                tone: look
+                enabledPill: !eacCard.busy
+                text: eacCard.info.epic ? i18n("Open Epic") : i18n("Install Epic")
+                onClicked: sheet.gameAction(eacCard.info.epic ? "open-epic" : "install-epic")
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            visible: eacCard.info.steam === true
+            title: i18n("Proton EasyAntiCheat Runtime")
+            detail: sheet.eacError === "steam-runtime" ? i18n("Couldn’t open Steam. Try again.")
+                : i18n("If a supported Steam game asks for the runtime, install it here. The publisher must enable Proton support.")
+            SettingsControls.Pill {
+                objectName: "eacSteam"
+                tone: look
+                enabledPill: !eacCard.busy
+                text: i18n("Open in Steam")
+                onClicked: sheet.gameAction("steam-runtime")
             }
         }
     }

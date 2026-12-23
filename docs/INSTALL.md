@@ -338,6 +338,20 @@ started before you plugged in. This can shorten battery life. If you turn
 it off, start Steam while plugged in to get that default. Changes take
 effect when Steam starts. A running game keeps its GPU until it closes.
 
+**Fortnite and Easy Anti-Cheat.** Search Settings for **Fortnite** or open
+**Games & Controllers → Easy Anti-Cheat**. For [Epic’s Linux beta](https://onlineservices.epicgames.com/news/eac-linux-v2-brings-fortnite-to-linux-in-beta),
+use **Install Epic** and open the launcher to sign in and install Fortnite.
+If Secure Boot is off, use **Open Security** to verify that this PC trusts
+Monet’s key before enabling Secure Boot in the firmware. Return to **Check PC**
+and review any changes to startup. If you apply them, restart and check again.
+See the [player guide](https://www.easy.ac/support/articles#linux-setup) for
+hardware requirements. Steam games have separate requirements. Use **Open in
+Steam** if a supported game needs the Proton EasyAntiCheat Runtime.
+
+**Calls break up during downloads.** Monet gives voice apps priority over busy
+background work. If Steam fills your connection, open **Settings → Games &
+Controllers → Downloads** and lower the download speed in Steam.
+
 **A game is missing.** Monet finds Steam, Epic, and Riot games. Add others in
 `C:\ProgramData\Monet\custom-games.json` in Windows:
 

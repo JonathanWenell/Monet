@@ -314,7 +314,7 @@ Shared.MonetWindow {
           glyph: "M7.5 8h9a4.5 4.5 0 0 1 4.5 4.5v1a3.5 3.5 0 0 1-6.4 2L14 14.5h-4l-.6 1A3.5 3.5 0 0 1 3 13.5v-1A4.5 4.5 0 0 1 7.5 8zM8 10.5v3M6.5 12h3M15.5 11.5h.01M17.5 13h.01",
           words: i18nc("Settings search words, space-separated",
                       "games controller gamepad joystick xbox playstation dualsense battery pair test buttons overlay fps mangohud performance steam library installed heroic lutris")
-              + " " + i18nc("Settings search words, space-separated", "shared both install once folder epic gog") },
+              + " " + i18nc("Settings search words, space-separated", "shared both install once folder epic gog fortnite easy anti-cheat anticheat eac proton discord downloads shaders") },
         { id: "windows", name: i18n("Play on Windows"), glyph: "M9 6.5L18 12l-9 5.5z", filled: true,
           words: i18nc("Settings search words, space-separated",
                       "windows games play anti-cheat steam restart boot doctor check")
@@ -559,6 +559,26 @@ Shared.MonetWindow {
     }
     // Games & Controllers: { controllers, overlay, pair, libraries }.
     property var gameInfo: ({})
+    // Keep an outstanding download or administrator check alive across page changes.
+    property string eacBusy: ""
+    property string eacError: ""
+    property var eacCheck: ({})
+    function gameAction(action) {
+        if (eacBusy) return
+        eacBusy = action
+        eacError = ""
+        ask("game-eac " + action, (out, code) => {
+            const result = sheet.json(out, {})
+            sheet.eacBusy = ""
+            if (action === "check" || action === "apply") {
+                sheet.eacCheck = result.status ? result : {status: "unknown"}
+            } else if (code !== 0 || !result.ok) {
+                sheet.eacError = action
+            } else if (action === "install-epic") {
+                sheet.gameInfo = sheet.changed(sheet.gameInfo, ["eac", "epic"], true)
+            }
+        })
+    }
     // What's new in this Monet: { version, headline, items: [{ title, text }] }.
     property var whatsNew: ({})
     // Privacy: { remember, fingerprint }; Printers: { printers, cups }.

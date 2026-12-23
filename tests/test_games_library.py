@@ -930,6 +930,21 @@ class TheWindowItself(unittest.TestCase):
     def shown(self):
         return [g["id"] for g in self.window.property("shown").toVariant()]
 
+    def test_fortnite_uses_the_linux_setup_even_with_an_old_windows_only_mark(self):
+        self.open({"steam": True, "key": True, "state": "ok"})
+        self.window.setProperty("windowsHere", False)
+        title = game("epic:Fortnite", "Fortnite", "ready", launcher="heroic", plays="windows",
+                     why="anticheat", here="heroic:legendary:Fortnite")
+        self.window.setProperty("games", [title])
+        self.window.openPage(title)
+        QTest.qWait(240)
+        self.assertIn("Fortnite setup", self.visible_texts())
+        self.assertNotIn("Review setup", self.visible_texts())
+        self.window.play(title)
+        self.assertIn(["helper", "open", "games#eac"], self.helper.calls)
+        self.assertFalse(self.window.property("sheetOpen"))
+        self.assertFalse(any(call[:2] in (["monet", "play"], ["helper", "play"]) for call in self.helper.calls))
+
     def test_windows_only_game_opens_settings_without_a_restart_or_download(self):
         self.open({"steam": True, "key": True, "state": "ok"})
         self.window.setProperty("windowsHere", False)

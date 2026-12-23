@@ -18,12 +18,14 @@ Flickable {
     property var app
     property var tone
     property var game: ({})
-    readonly property bool both: app.windowsHere && game.plays === "monet" && game.windows !== ""
+    readonly property bool fortnite: app.fortnite(game)
+    readonly property bool both: app.windowsHere && (fortnite || game.plays === "monet") && game.windows !== ""
     readonly property bool needsWindows: app.needsWindows(game)
     // Owned, not installed: Install opens its launcher's installer.
-    readonly property bool toInstall: !needsWindows && game.state === "owned" && !!game.install
+    readonly property bool toInstall: !fortnite && !needsWindows && game.state === "owned" && !!game.install
     // What's worth knowing about where it plays, how its download is going, or how to get it.
-    readonly property string note: needsWindows ? app.windowsSetupHint
+    readonly property string note: fortnite ? i18n("Check Easy Anti-Cheat and open Epic Games Launcher to install or play the Linux beta.")
+        : needsWindows ? app.windowsSetupHint
         : game.state === "paused" ? i18n("Its download is paused in %1.", app.launcherName(game))
         : game.state === "waiting" ? i18n("It's waiting its turn in %1's downloads.", app.launcherName(game))
         : typeof game.progress === "number" ? i18n("Steam is downloading it: %1%.", game.progress)
@@ -46,7 +48,7 @@ Flickable {
             ? i18n("It's installed in Windows: Play restarts your PC in Windows and opens it, and when you quit, you're back here.")
         : ""
     readonly property var stats: [
-        [i18n("Plays on"), both ? i18n("Monet and Windows") : game.plays === "monet" ? "Monet" : "Windows"],
+        [i18n("Plays on"), both ? i18n("Monet and Windows") : fortnite ? i18n("Monet · Beta") : game.plays === "monet" ? "Monet" : "Windows"],
         [i18n("Last played"), app.lastText(game.last)],
         [i18n("Play time"), app.timeText(game.minutes)],
         [game.state === "owned" ? i18n("Size once installed") : i18n("Size on disk"), app.sizeText(game.size)]
@@ -263,6 +265,7 @@ Flickable {
                     size: 17
                     speed: page.tone.speed
                     text: page.toInstall ? i18n("Install with %1", page.app.launcherName(page.game))
+                        : page.fortnite ? i18n("Fortnite setup")
                         : page.needsWindows ? i18n("Review setup")
                         : page.app.busy(page.game) && page.game.launcher ? i18n("Show downloads")
                         : page.game.plays === "windows" ? i18n("Play on Windows") : i18n("Play in Monet")

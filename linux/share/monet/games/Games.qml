@@ -207,11 +207,18 @@ MonetWindow {
     // Play, or what stands in for it: a game not installed goes to its launcher's installer, one
     // on its way to the launcher's downloads.
     readonly property string windowsSetupHint: i18n("Open Play on Windows in Settings to review your options. If you saved room during setup, you can download Windows there.")
+    // Neither Heroic's installed copy nor a legacy compatibility report
+    // describes Epic's Linux launcher. Keep the Windows copy in More.
+    function fortnite(game) {
+        return game.id === "epic:Fortnite"
+    }
     function needsWindows(game) {
-        return !windowsHere && game.plays === "windows" && !(busy(game) && game.launcher)
+        return !fortnite(game) && !windowsHere && game.plays === "windows" && !(busy(game) && game.launcher)
     }
     function play(game) {
-        if (needsWindows(game))
+        if (fortnite(game))
+            run(["helper", "open", "games#eac"])
+        else if (needsWindows(game))
             ask(game)
         else if (notInstalled(game) && game.install)
             install(game)
@@ -455,11 +462,11 @@ MonetWindow {
         return which === "all" ? true
             : which === "favorites" ? g.favorite === true
             : which === "recent" ? g.last > 0
-            : which === "monet" ? g.plays === "monet"
-            : which === "windows" ? g.plays === "windows" || g.windows !== ""
+            : which === "monet" ? g.plays === "monet" || fortnite(g)
+            : which === "windows" ? (!fortnite(g) && g.plays === "windows") || g.windows !== ""
             : g.store === which.slice(6)
     }
-    readonly property bool bothSides: games.some(g => g.plays === "monet") && games.some(g => g.plays === "windows" || g.windows !== "")
+    readonly property bool bothSides: games.some(g => inSection(g, "monet")) && games.some(g => inSection(g, "windows"))
     readonly property var sections: [
         { id: "all", name: i18n("All games"), swatch: "games",
           glyph: "M7.5 8h9a4.5 4.5 0 0 1 4.5 4.5v1a3.5 3.5 0 0 1-6.4 2L14 14.5h-4l-.6 1A3.5 3.5 0 0 1 3 13.5v-1A4.5 4.5 0 0 1 7.5 8zM8 10.5v3M6.5 12h3M15.5 11.5h.01M17.5 13h.01" },
@@ -560,16 +567,17 @@ MonetWindow {
 
     // Under the item it's for (a cover, or a page's "more"), or where the pointer is.
     function showMenu(game, item, below) {
-        const items = [needsWindows(game) ? ["play", i18n("Review setup")]
+        const items = [fortnite(game) ? ["play", i18n("Fortnite setup")]
+            : needsWindows(game) ? ["play", i18n("Review setup")]
             : notInstalled(game) && game.install ? ["play", i18n("Install with %1", launcherName(game))]
             : busy(game) && game.launcher ? ["play", i18n("Show downloads")]
             : ["play", game.plays === "windows" ? i18n("Play on Windows") : i18n("Play in Monet")]]
         if (current === null)
             items.push(["page", i18n("Open its page")])
-        if (windowsHere && game.plays === "monet" && game.windows !== "")
+        if (windowsHere && (fortnite(game) || game.plays === "monet") && game.windows !== "")
             items.push(["windows", i18n("Play on Windows")])
         // Installed in Windows, and it can play here too once installed.
-        if (!notInstalled(game) && game.here === "" && game.install)
+        if (!fortnite(game) && !notInstalled(game) && game.here === "" && game.install)
             items.push(["install", i18n("Install in Monet")])
         // Players' reports can be out of date: try it here all the same.
         if (game.plays === "windows" && game.why === "reports")
@@ -1465,7 +1473,7 @@ MonetWindow {
                             anchors.left: tileCover.left
                             anchors.top: tileCover.top
                             anchors.margins: 8
-                            visible: tile.modelData.plays === "windows" || tile.both || root.notInstalled(tile.modelData)
+                            visible: root.fortnite(tile.modelData) || tile.modelData.plays === "windows" || tile.both || root.notInstalled(tile.modelData)
                             width: sideText.implicitWidth + 16
                             height: 22
                             radius: 11
@@ -1475,7 +1483,8 @@ MonetWindow {
                                 horizontalAlignment: Text.AlignLeft
                                 anchors.centerIn: parent
                                 // Monet and Windows are names, the same in every language.
-                                text: root.notInstalled(tile.modelData) ? i18n("Not installed") : tile.both ? "Monet · Windows" : "Windows"
+                                text: root.fortnite(tile.modelData) ? i18n("Linux beta")
+                                    : root.notInstalled(tile.modelData) ? i18n("Not installed") : tile.both ? "Monet · Windows" : "Windows"
                                 color: "#FFFFFF"
                                 font.pixelSize: 11
                                 font.weight: Font.DemiBold

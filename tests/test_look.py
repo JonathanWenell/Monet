@@ -4202,18 +4202,18 @@ class WhichSideAGamePlaysOn(unittest.TestCase):
         started = []
         with mock.patch.object(quick.shutil, "which", lambda name: name in ("xdg-open", "steam")), \
                 mock.patch.object(quick.subprocess, "Popen", lambda command, **kw: started.append(command)):
-            for game in ("730", "steam:730", "heroic:legendary:Fortnite", "heroic:gog:1207658924"):
+            for game in ("730", "steam:730", "heroic:legendary:Quail", "heroic:gog:1207658924"):
                 self.assertTrue(quick.PLAYABLE.fullmatch(game))
                 quick.play(game)
         # Quietly: Steam in the tray if it wasn't running, Heroic without its window when it's here.
         self.assertEqual(started, [["steam", "-silent", "steam://rungameid/730"], ["steam", "-silent", "steam://rungameid/730"],
-                                   ["xdg-open", "heroic://launch?appName=Fortnite&runner=legendary"],
+                                   ["xdg-open", "heroic://launch?appName=Quail&runner=legendary"],
                                    ["xdg-open", "heroic://launch?appName=1207658924&runner=gog"]])
         started.clear()
         with mock.patch.object(quick.shutil, "which", lambda name: name == "heroic"), \
                 mock.patch.object(quick.subprocess, "Popen", lambda command, **kw: started.append(command)):
-            quick.play("heroic:legendary:Fortnite")
-        self.assertEqual(started, [["heroic", "--no-gui", "heroic://launch?appName=Fortnite&runner=legendary"]])
+            quick.play("heroic:legendary:Quail")
+        self.assertEqual(started, [["heroic", "--no-gui", "heroic://launch?appName=Quail&runner=legendary"]])
         for game in ("heroic:legendary:a b", "heroic:wine:x", "heroic:gog:..", "epic:Fortnite", "steam:73o", "heroic:gog:a&b=c",
                      "lutris:x1", "lutris:1;rm"):
             self.assertIsNone(quick.PLAYABLE.fullmatch(game))
