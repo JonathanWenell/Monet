@@ -244,14 +244,14 @@ ColumnLayout {
                 : eacCard.stage === "tpm" ? i18n("TPM 2.0 is unavailable. Check your PC’s firmware settings.")
                 : eacCard.stage === "unsupported" ? i18n("This device is unsupported. Leave its firmware settings unchanged.")
                 : eacCard.stage === "unavailable" ? i18n("The system checker is unavailable. Check for Monet updates.")
-                : eacCard.stage === "ready" ? i18n("This PC passed the Easy Anti-Cheat Linux v2 checks. Open Epic to install or play Fortnite.")
+                : eacCard.stage === "ready" ? i18n("This PC passed the Easy Anti-Cheat checks. Open Epic to install or play Fortnite.")
                 : eacCard.stage === "restart" ? i18n("Restart to apply the startup changes, then check again here.")
                 : eacCard.stage === "custom" ? i18n("Could not safely adjust the current boot configuration. Review the requirements in the guide.")
-                : eacCard.stage === "review" ? i18n("This PC needs startup changes for Easy Anti-Cheat Linux v2. Review them before continuing.")
+                : eacCard.stage === "review" ? i18n("This PC needs startup changes for Easy Anti-Cheat. Review them before continuing.")
                 : eacCard.stage === "cancelled" ? i18n("The system check did not finish. You can try again.")
                 : eacCard.stage === "unknown" ? i18n("Couldn’t confirm the result. Check again before playing.")
                 : eacCard.stage === "blocked" ? i18n("Some requirements are still missing. %1", eacCard.missing)
-                : i18n("Check Secure Boot, TPM 2.0 and the Linux v2 requirements. The system asks for administrator approval. Checking makes no changes.")
+                : i18n("Check Secure Boot, TPM 2.0 and other Easy Anti-Cheat requirements. The system asks for administrator approval. Checking makes no changes.")
             SettingsControls.Pill {
                 objectName: "eacAction"
                 tone: look
@@ -299,11 +299,11 @@ ColumnLayout {
             tone: look
             visible: eacCard.info.x64 === true
             title: i18n("Epic Games Launcher")
-            detail: sheet.eacBusy === "install-epic" ? i18n("Downloading the Linux launcher from Epic…")
+            detail: sheet.eacBusy === "install-epic" ? i18n("Downloading the Epic Games Launcher…")
                 : sheet.eacError === "install-epic" ? i18n("Couldn’t install the launcher. Check your connection and free space, then try again.")
                 : sheet.eacError === "open-epic" ? i18n("Couldn’t start the Epic Games Launcher.")
-                : eacCard.info.epic ? i18n("Sign in to Epic and install Fortnite from your library. Use Epic’s launcher for the Linux beta.")
-                : i18n("Download the Linux launcher from Epic for this account. Fortnite downloads separately.")
+                : eacCard.info.epic ? i18n("Sign in to Epic and install Fortnite from your library. Use Epic’s launcher to play the beta.")
+                : i18n("Download the launcher from Epic for this account. Fortnite downloads separately.")
             SettingsControls.Pill {
                 objectName: "eacEpic"
                 tone: look

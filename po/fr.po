@@ -5969,7 +5969,7 @@ msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:247
 msgid ""
-"This PC passed the Easy Anti-Cheat Linux v2 checks. Open Epic to install or play Fortnite."
+"This PC passed the Easy Anti-Cheat checks. Open Epic to install or play Fortnite."
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:248
@@ -5983,7 +5983,7 @@ msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:250
 msgid ""
-"This PC needs startup changes for Easy Anti-Cheat Linux v2. Review them before continuing."
+"This PC needs startup changes for Easy Anti-Cheat. Review them before continuing."
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:251
@@ -6000,7 +6000,7 @@ msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:254
 msgid ""
-"Check Secure Boot, TPM 2.0 and the Linux v2 requirements. The system asks for administrator approval. Checking makes no changes."
+"Check Secure Boot, TPM 2.0 and other Easy Anti-Cheat requirements. The system asks for administrator approval. Checking makes no changes."
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:261
@@ -6037,7 +6037,7 @@ msgid "Epic Games Launcher"
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:302
-msgid "Downloading the Linux launcher from Epic…"
+msgid "Downloading the Epic Games Launcher…"
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:303
@@ -6051,12 +6051,12 @@ msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:305
 msgid ""
-"Sign in to Epic and install Fortnite from your library. Use Epic’s launcher for the Linux beta."
+"Sign in to Epic and install Fortnite from your library. Use Epic’s launcher to play the beta."
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:306
 msgid ""
-"Download the Linux launcher from Epic for this account. Fortnite downloads separately."
+"Download the launcher from Epic for this account. Fortnite downloads separately."
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsGames.qml:311
