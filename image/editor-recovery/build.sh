@@ -39,10 +39,13 @@ QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$work/texteditor-build/bin" \
 QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$work/texteditor-build/bin" \
     "$work/texteditor-build/bin/multicursortest"
 install -m 755 "$work/texteditor-build/bin/libKF6TextEditor.so.$engine_version" "$out/libKF6TextEditor.so.$engine_version"
-curl --fail --location --retry 3 \
-    "https://invent.kde.org/utilities/kate/-/archive/v$version/kate-v$version.tar.gz" -o "$work/upstream.tar.gz"
-tar -xzf "$work/upstream.tar.gz" -C "$work"
+curl --fail --location --retry 3 --proto '=https' -o "$work/upstream.tar.gz" \
+    "https://codeload.github.com/KDE/kate/tar.gz/refs/tags/v$version" ||
+    curl --fail --location --retry 3 --proto '=https' -o "$work/upstream.tar.gz" \
+        "https://invent.kde.org/utilities/kate/-/archive/v$version/kate-v$version.tar.gz"
 source="$work/kate-v$version"
+mkdir "$source"
+tar -xzf "$work/upstream.tar.gz" --strip-components=1 -C "$source"
 python3 "$here/patch.py" "$source"
 cmake -S "$source" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_SKIP_INSTALL_RPATH=ON \

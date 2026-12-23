@@ -16,7 +16,8 @@ dnf5 -y install --setopt=install_weak_deps=False git cmake gcc-c++ extra-cmake-m
     qt6-qtbase-devel qt6-qtdeclarative-devel polkit-qt6-1-devel kf6-ki18n-devel \
     kf6-kwindowsystem-devel kf6-knotifications-devel kf6-kdbusaddons-devel \
     kf6-kcoreaddons-devel kf6-kcrash-devel
-git clone --quiet --depth 1 --branch "v$version" https://invent.kde.org/plasma/polkit-kde-agent-1.git /tmp/agent
+git clone --quiet --depth 1 --branch "v$version" https://github.com/KDE/polkit-kde-agent-1.git /tmp/agent ||
+    git clone --quiet --depth 1 --branch "v$version" https://invent.kde.org/plasma/polkit-kde-agent-1.git /tmp/agent
 cd /tmp/agent
 
 mv qml/QuickAuthDialog.qml qml/KdeQuickAuthDialog.qml

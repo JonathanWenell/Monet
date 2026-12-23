@@ -19,11 +19,14 @@ dnf5 -y install --setopt=install_weak_deps=False \
 python3 "$here/bundle.py" verify "$out/runtime.json"
 
 work="$(mktemp -d /tmp/monet-dock.XXXXXX)"
-curl --fail --location --retry 3 \
-    "https://invent.kde.org/plasma/plasma-desktop/-/archive/v$version/plasma-desktop-v$version.tar.gz" \
-    -o "$work/upstream.tar.gz"
-tar -xzf "$work/upstream.tar.gz" -C "$work"
+# Invent can refuse CI runners. Both hosts serve KDE's exact runtime tag.
+curl --fail --location --retry 3 --proto '=https' -o "$work/upstream.tar.gz" \
+    "https://codeload.github.com/KDE/plasma-desktop/tar.gz/refs/tags/v$version" ||
+    curl --fail --location --retry 3 --proto '=https' -o "$work/upstream.tar.gz" \
+        "https://invent.kde.org/plasma/plasma-desktop/-/archive/v$version/plasma-desktop-v$version.tar.gz"
 source="$work/plasma-desktop-v$version"
+mkdir "$source"
+tar -xzf "$work/upstream.tar.gz" --strip-components=1 -C "$source"
 python3 "$here/patch.py" "$source"
 # Exercise the exact patched audio bridge against a private sound server in CI.
 mkdir -p "$out/tests/audio"

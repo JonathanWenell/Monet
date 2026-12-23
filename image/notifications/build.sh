@@ -19,11 +19,14 @@ dnf5 -y install --setopt=install_weak_deps=False \
 python3 "$here/bundle.py" verify "$out/runtime.json"
 
 work="$(mktemp -d /tmp/monet-notifications.XXXXXX)"
-curl --fail --location --retry 3 \
-    "https://invent.kde.org/plasma/plasma-workspace/-/archive/v$version/plasma-workspace-v$version.tar.gz" \
-    -o "$work/upstream.tar.gz"
-tar -xzf "$work/upstream.tar.gz" -C "$work"
+# Keep the packaged directory name identical across KDE's two archive layouts.
+curl --fail --location --retry 3 --proto '=https' -o "$work/upstream.tar.gz" \
+    "https://codeload.github.com/KDE/plasma-workspace/tar.gz/refs/tags/v$version" ||
+    curl --fail --location --retry 3 --proto '=https' -o "$work/upstream.tar.gz" \
+        "https://invent.kde.org/plasma/plasma-workspace/-/archive/v$version/plasma-workspace-v$version.tar.gz"
 source="$work/plasma-workspace-v$version"
+mkdir "$source"
+tar -xzf "$work/upstream.tar.gz" --strip-components=1 -C "$source"
 python3 "$here/patch.py" "$source"
 cmake -S "$here" -B "$work/build" \
     -DUPSTREAM_SOURCE="$source" -DUPSTREAM_VERSION="$version" \
