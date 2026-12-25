@@ -7,6 +7,11 @@ from unittest.mock import patch
 
 from tests.test_store_downloads import store, APP
 
+try:
+    from PySide6 import QtCore
+except ImportError:
+    QtCore = None
+
 
 @unittest.skipUnless(os.name == "posix", "Monet desktop")
 class InstallerFiles(unittest.TestCase):
@@ -78,11 +83,8 @@ class InstallerFiles(unittest.TestCase):
             self.assertEqual(store.instead(name, {})["name"], "Autodesk Fusion")
         self.assertEqual(store.instead("SolidWorks", {})["name"], "SolidWorks")
 
+    @unittest.skipUnless(QtCore, "Qt desktop")
     def test_review_is_explicit_single_use_and_rechecks_the_file(self):
-        try:
-            from PySide6 import QtCore
-        except ImportError:
-            self.skipTest("Qt desktop")
         shop = store.shop_type(None)(None)
         with patch.object(store.subprocess, "Popen") as start:
             path = self.root / "Example.flatpak"
@@ -107,6 +109,7 @@ class InstallerFiles(unittest.TestCase):
             self.assertFalse(shop.continueInstaller("monet"))
             start.assert_called_once()
 
+    @unittest.skipUnless(QtCore, "Qt desktop")
     def test_direct_review_uses_one_literal_file_and_never_a_shared_panel_slot(self):
         from tests.test_look import quick_helper
         q = quick_helper()
@@ -133,6 +136,7 @@ class InstallerFiles(unittest.TestCase):
                 self.assertEqual(q.program_proton(str(path), revision=old), 1)
                 run.assert_not_called()
 
+    @unittest.skipUnless(QtCore, "Qt desktop")
     def test_protected_game_installers_open_settings_and_never_run_the_download(self):
         with patch.object(store.subprocess, "Popen") as start:
             for name in ("EpicInstaller-18.2.0-fortnite.msi", "EpicGamesLauncherInstaller.msi",

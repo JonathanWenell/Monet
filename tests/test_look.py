@@ -3124,6 +3124,7 @@ class Scripts(unittest.TestCase):
         # On a machine without Wi-Fi, Bluetooth or sound tools it still answers.
         out = subprocess.run(["python3", str(ROOT / "linux/libexec/monet-quick"), "status"],
                              capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+        self.assertEqual(out.returncode, 0, out.stderr)
         status = json.loads(out.stdout)
         self.assertIn(status["light"], ("hours", "mist", "smoke"))
         self.assertIn("mic", status)

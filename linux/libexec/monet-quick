@@ -13110,9 +13110,9 @@ def main(argv):
     elif cmd == "windows-setup-download-page":
         return 0 if ok("xdg-open", WINDOWS_ISO_PAGE) else 1
     elif cmd == "open-windows":
-        status = read_text(WINDOWS_SETUP_STATUS)
-        if (status in WINDOWS_SETUP_RETRYABLE | {"preparing", "pending", "not-found"}
-                or not status and not re.search(r"^\s*Windows\s+Ready\s*$", run(f"{BINDIR}/monet") or "", re.M)):
+        setup_status = read_text(WINDOWS_SETUP_STATUS)
+        if (setup_status in WINDOWS_SETUP_RETRYABLE | {"preparing", "pending", "not-found"}
+                or not setup_status and not re.search(r"^\s*Windows\s+Ready\s*$", run(f"{BINDIR}/monet") or "", re.M)):
             open_settings("windows")
         else:
             executable = f"{BINDIR}/monet"

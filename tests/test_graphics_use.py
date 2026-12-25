@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -388,7 +389,13 @@ class Watching(Fixture):
         def wait(_):
             if node.exists() or node.is_symlink(): node.unlink()
             else: node.symlink_to('/dev/nvidia0')
+        # procfs reports the open descriptor count. A fixture on ext4 can
+        # stay at 4096 bytes as handles appear and disappear between scans.
+        fstat = os.fstat
+        def proc_fd_stat(fd):
+            return SimpleNamespace(st_ino=fstat(fd).st_ino, st_size=len(os.listdir(fd)))
         with mock.patch.object(use, 'desktop_policy', return_value={'sleepingDevices':['gpu1']}), \
+                mock.patch.object(use.os, 'fstat', side_effect=proc_fd_stat), \
                 mock.patch.object(use, 'nvidia_awake', return_value=True), \
                 mock.patch.object(use, 'NvidiaStream', Stream):
             result = []
