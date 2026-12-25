@@ -121,11 +121,13 @@ class BuildCleanup(unittest.TestCase):
                   dict(monet, Created="2099-01-01T00:00:00+00:00"),
                   dict(monet, Labels={"org.monet.local-source": "installed"}),
                   dict(monet, Labels=None), dict(monet, Labels=None, History=[
-                      {"created_by": "COPY /tmp/monet-native-runtime /usr"}])]
+                      {"created_by": "COPY /tmp/monet-native-runtime /usr"}]),
+                  dict(monet, Labels=None, History=[
+                      {"created_by": "RUN python3 /monet-native-runtime/refresh-native-runtime.py --upgrade"}])]
         for i, image in enumerate(images):
             image["Id"] = f"{i:064x}"
         ids = "".join("sha256:" + i["Id"] + "\n" for i in images)
         with patch.object(cleanup.shutil, "which", return_value="/usr/bin/podman"), \
                 patch.object(cleanup.subprocess, "check_output", side_effect=[ids, json.dumps(images)]) as run:
-            self.assertEqual(cleanup.old_images(self.cutoff), [images[0]["Id"], images[-1]["Id"]])
+            self.assertEqual(cleanup.old_images(self.cutoff), [images[i]["Id"] for i in (0, 5, 6)])
         self.assertIn("dangling=true", run.call_args_list[0].args[0])

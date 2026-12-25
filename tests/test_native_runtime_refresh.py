@@ -29,11 +29,15 @@ class NativeRuntimeRefresh(unittest.TestCase):
     def test_builders_share_verified_metadata_and_only_retry_before_installing(self):
         recipe = (ROOT / "image/Containerfile").read_text()
         command = recipe.split("FROM ${BASE} AS repositories\nRUN ", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("COPY --from=repositories /var/cache/libdnf5/ /var/cache/libdnf5/", recipe)
+        export = recipe.split("FROM ${BASE} AS repositories\n", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn("RUN mv -T /var/cache/libdnf5 /out", export)
+        self.assertIn("COPY --from=repositories /out/ /var/cache/libdnf5/", recipe)
         self.assertIn("FROM native-base AS password", recipe)
         for stage in ("FROM ${BASE} AS runtime", "FROM runtime\n"):
             body = recipe.split(stage, 1)[1].split("\nFROM ", 1)[0]
-            self.assertIn("from=repositories,source=/var/cache/libdnf5,target=/tmp/monet-repos,ro", body)
+            self.assertIn("from=repositories,source=/out,target=/monet-repos,ro", body)
+            self.assertLess(body.index("cp -a /monet-repos/. /var/cache/libdnf5/"), body.index("dnf5 -y install"))
+            self.assertNotIn("target=/tmp/", body.split("dnf5 -y install", 1)[0])
             self.assertLess(body.rindex("dnf5 -y install"), body.index("dnf5 clean all"))
         for failures, attempts, success in [(0, 1, True), (2, 3, True), (3, 3, False)]:
             with self.subTest(failures=failures):

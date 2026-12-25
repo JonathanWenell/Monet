@@ -163,7 +163,8 @@ def monet_image(image, cutoff):
     if labels.get("org.opencontainers.image.title") == "Monet":
         return True
     # Intermediate stages inherit the base distribution's title.
-    return any(re.search(r"/tmp/monet-native-runtime\b|/usr/local/bin/monet-|\bMONET_[A-Z_]+=",
+    return any(re.search(r"/tmp/monet-native-runtime\b|/monet-native-runtime/refresh-native-runtime\.py\b|"
+                         r"/usr/local/bin/monet-|\bMONET_[A-Z_]+=",
                          step.get("created_by", "")) for step in (image.get("History") or []))
 
 
