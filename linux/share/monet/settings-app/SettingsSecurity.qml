@@ -20,6 +20,22 @@ ColumnLayout {
     readonly property var rules: network.sharing || ({ apps: [], ports: [] })
     readonly property bool canChangeNetwork: s.networkActions === true
     readonly property bool confirmingFirmware: sheet.securityConfirmation === "firmware"
+    readonly property bool confirmingBoot: ["certificate", "enable"].includes(sheet.securityConfirmation)
+    readonly property bool bootBusy: sheet.securityFixing !== "" || sheet.securityChecking || sheet.systemChangeBusy
+        || sheet.firmwareState === "installing" || (sheet.firmwareState === "done" && sheet.firmwareRestart)
+    property bool recoverySaved: false
+    property bool recheckingBoot: false
+    onBootBusyChanged: {
+        if (bootBusy || !recheckingBoot) return
+        recheckingBoot = false
+        Qt.callLater(() => {
+            if (bootRow.activeFocus && bootRecheck.visible && bootRecheck.enabled)
+                bootRecheck.forceActiveFocus(Qt.OtherFocusReason)
+        })
+    }
+    readonly property bool recoveryReady: s.encrypted === false
+        || (s.encrypted === true && s.encryptionSetup === "complete" && recoverySaved)
+    onSChanged: recoverySaved = false
     readonly property bool confirmingLegacy: sheet.securityConfirmation === "legacy"
     readonly property var overview: sheet.securityOverview()
     readonly property var apps: [
@@ -32,7 +48,8 @@ ColumnLayout {
 
     function cancelConfirmation() {
         if (!sheet.securityConfirmation) return false
-        const review = confirmingFirmware ? firmwareReview : legacyReview
+        const review = confirmingBoot ? bootReview : confirmingFirmware ? firmwareReview : legacyReview
+        if (confirmingFirmware || confirmingBoot) recoverySaved = false
         sheet.securityConfirmation = ""
         if (review.visible && review.enabled) review.forceActiveFocus(Qt.OtherFocusReason)
         return true
@@ -50,6 +67,7 @@ ColumnLayout {
             objectName: "security-overview"
             tone: look
             divider: false
+            wrapTitle: true
             title: safetyCard.overview.title
             detail: safetyCard.overview.detail || ""
             SettingsControls.Pill {
@@ -74,7 +92,7 @@ ColumnLayout {
             }
         }
         SettingsControls.SettingRow {
-            visible: sheet.securityProblem !== "" || sheet.securityFixing !== ""
+            visible: !sheet.requestingBoot && !sheet.bootRequestFailed && (sheet.securityProblem !== "" || sheet.securityFixing !== "")
             tone: look
             title: sheet.securityProblem || i18n("Waiting for the change…")
         }
@@ -82,81 +100,322 @@ ColumnLayout {
 
     SettingsControls.Caption { tone: look; text: i18n("Device security") }
     SettingsControls.Card {
+        id: deviceCard
         tone: look
-        // Secure Boot: only signed software starts. Before it goes on, the firmware has
-        // to trust Monet's key (its blue screen), or Monet wouldn't start.
+        // Firmware authenticates shim. Shim must also trust Monet's kernel key.
         SettingsControls.SettingRow {
             id: bootRow
             objectName: "search-security-device"
             tone: look
             divider: false
+            minimumTextWidth: 350
             title: i18n("Secure Boot")
             readonly property bool needsKey: safetyCard.s.secureBoot === "off" && safetyCard.s.keyTrusted !== true
             readonly property bool canRestartToFirmware: safetyCard.s.firmwareRestartAvailable === true
-            detail: !sheet.securityChecked ? ""
+            readonly property string stage: safetyCard.s.secureBootStage || ""
+            readonly property bool pending: stage === "pending"
+            // A failed check is different from hardware without a Settings
+            // control. Don't steer someone into the BIOS to skip that check.
+            readonly property string hold: {
+                if (sheet.keyAsked) return ""
+                switch (stage) {
+                case "requesting":
+                    return i18n("A Secure Boot request is in progress. Finish any approval prompt, then check again.")
+                case "check-controls":
+                    return i18n("Monet couldn’t read the Secure Boot settings. Check again before changing the firmware.")
+                case "check-certificate":
+                    return i18n("Monet couldn’t verify Microsoft’s third-party UEFI certificate. Leave Secure Boot off and check again.")
+                case "update":
+                    return i18n("An OS update is waiting. Save your work and restart normally. Then return here to set up Secure Boot.")
+                case "check-update":
+                    return i18n("Monet couldn’t check for a pending OS update. Check again before changing Secure Boot.")
+                case "check-recovery":
+                    return safetyCard.s.encryptionSetup === "pending"
+                        ? i18n("Finish setting up disk encryption before changing Secure Boot.")
+                        : i18n("Monet couldn’t verify disk recovery. Check again before changing Secure Boot.")
+                case "check-firmware":
+                    return i18n("Monet couldn’t confirm that the firmware is ready for changes. This PC may be managed by an administrator.")
+                case "check-boot":
+                    return i18n("Monet couldn’t verify the normal startup path and signed kernel. Leave Secure Boot off until these checks pass.")
+                default:
+                    if (safetyCard.s.secureBoot === "unknown") return i18n("Couldn’t check Secure Boot.")
+                    if (bootRow.needsKey && safetyCard.s.keyTrusted !== false)
+                        return i18n("Couldn’t verify Monet’s kernel key. Leave Secure Boot off until you can confirm enrollment.")
+                    return ""
+                }
+            }
+            readonly property bool direct: (stage === "certificate" || stage === "enable")
+                && safetyCard.s.keyTrusted === true && !sheet.keyAsked
+                && (safetyCard.s.encrypted === false || (safetyCard.s.encrypted === true && safetyCard.s.encryptionSetup === "complete"))
+            function review(step) {
+                safetyCard.recoverySaved = false
+                sheet.securityConfirmation = step
+                firmwareCancel.forceActiveFocus(Qt.OtherFocusReason)
+                // Keep the entire warning in view, even when the button was
+                // reached by scrolling up from the recovery key controls.
+                Qt.callLater(() => {
+                    if (sheet.securityConfirmation === step && bootRow.visible)
+                        sheet.scrollToRow(deviceCard)
+                })
+            }
+            readonly property string directions: safetyCard.s.thirdPartyCA === false
+                ? (safetyCard.s.thinkPad
+                    ? i18n("Leave Secure Boot off. Under Security → Secure Boot, enable only Allow Microsoft 3rd Party UEFI CA. Press F10 to save, then return to Security in Monet.")
+                    : i18n("Leave Secure Boot off. If available, allow the Microsoft third-party UEFI CA. Save and restart, then return to Security in Monet."))
+                : i18n("Find Secure Boot in the firmware settings, turn it on, then save and exit.")
+            // The page summary can be offscreen when a request finishes.
+            // Keep the result with the control, including on narrow screens.
+            detail: sheet.requestingBoot
+                ? (sheet.securityChecking ? i18n("Checking the firmware response…")
+                    : stage === "certificate" ? i18n("Requesting permission to allow Microsoft’s third-party UEFI certificate…")
+                    : i18n("Requesting permission to enable Secure Boot…"))
+                : sheet.bootRequestFailed && !safetyCard.confirmingBoot && !safetyCard.confirmingFirmware
+                    ? sheet.securityProblem + "\n" + statusText : statusText
+            readonly property string statusText: !sheet.securityChecked ? ""
                 : safetyCard.s.secureBoot === "on" ? i18n("On. The PC checks the boot software against keys it trusts.")
                 : safetyCard.s.secureBoot === "unavailable" ? i18n("This PC didn't start in UEFI mode, so Secure Boot can't be on.")
                 : safetyCard.s.secureBoot !== "off" ? i18n("Couldn’t check Secure Boot.")
-                : sheet.keyAsked ? i18n("At the next restart a blue screen asks to trust Monet: choose Enroll MOK, Continue and Yes, type monetsetup and choose Reboot. Then turn Secure Boot on in the firmware settings.")
+                : hold ? hold
+                : sheet.keyAsked ? i18n("On the blue screen, choose Enroll MOK, Continue and Yes. Type monetsetup and choose Reboot. Return here to check enrollment before changing Secure Boot.")
                 : bootRow.needsKey ? i18n("Off. Before it goes on, the PC has to trust Monet, or Monet won't start: a blue screen asks once, at the next restart.")
-                : !bootRow.canRestartToFirmware ? i18n("Off. Open the PC’s firmware settings at startup to turn it on.")
-                : safetyCard.confirmingFirmware ? i18n("Your PC restarts into its firmware settings. Find Secure Boot (often under Boot or Security), turn it on, then save and exit.")
+                : safetyCard.s.encrypted !== true && safetyCard.s.encrypted !== false
+                    ? i18n("Couldn’t check disk encryption. Confirm how to unlock your disk before changing the firmware.")
+                : pending && safetyCard.s.secureBootRequested === "certificate"
+                    ? i18n("Certificate requested. Save your work and restart. Then return here to check the certificate and enable Secure Boot.")
+                : pending && safetyCard.s.secureBootRequested === "enable"
+                    ? i18n("Secure Boot requested. Save your work and restart. Monet will check whether Secure Boot is on when you sign in.")
+                : pending ? i18n("A firmware change is pending. Save your work and restart normally. Then return to Security to check Secure Boot and finish any remaining step.")
+                : safetyCard.confirmingBoot ? (stage === "certificate"
+                    ? i18n("Allow the Microsoft third-party UEFI certificate? This also trusts other bootloaders it signs. Restart, then return here to enable Secure Boot.")
+                    : i18n("Enable Secure Boot at the next restart? Boot software that the firmware does not trust may stop working."))
+                    + " " + i18n("Keep recovery keys for all encrypted drives, including Windows, outside this PC. The system will ask for approval. You choose when to restart.")
+                : safetyCard.confirmingFirmware ? directions
                     + "\n" + i18n("Open apps close, so save your work first.")
-                : i18n("Off. Games with anti-cheat in Windows need it too. It's turned on in the PC's firmware settings.")
+                : direct ? (stage === "certificate"
+                    ? i18n("Off. First allow Microsoft’s third-party UEFI certificate. Restart and return here to turn on Secure Boot. Each step needs a restart.")
+                    : i18n("Off. You can enable Secure Boot here. Restart afterwards to verify it."))
+                : i18n("Off. Monet’s kernel key is enrolled.")
+                    + (safetyCard.s.thirdPartyCA === false ? " " + i18n("Microsoft’s third-party UEFI certificate is missing.") : "")
+                    + (!bootRow.canRestartToFirmware ? " " + i18n("Open the PC’s firmware settings at startup.") : "")
+                    + (safetyCard.s.thirdPartyCA === false || !bootRow.canRestartToFirmware ? " " + directions : "")
             lead: SettingsControls.Mark {
                 tone: look
+                visible: !safetyCard.confirmingBoot && !safetyCard.confirmingFirmware
+                width: visible ? implicitWidth : 0
                 known: safetyCard.s.secureBoot === "on" || safetyCard.s.secureBoot === "off"
                 good: safetyCard.s.secureBoot === "on"
             }
-            Row {
+            Grid {
+                // SettingRow sizes its slot from childrenRect, including hidden items.
+                width: visible ? implicitWidth : 0
+                height: visible ? implicitHeight : 0
+                readonly property real pairWidth: bootReview.implicitWidth + firmwareReview.implicitWidth
+                columns: pairWidth + spacing <= parent.controlsAvailableWidth ? 2 : 1
                 spacing: 8
-                visible: safetyCard.s.secureBoot === "off"
-                         && (sheet.keyAsked || bootRow.needsKey || bootRow.canRestartToFirmware)
+                visible: !sheet.requestingBoot && !firmwareCancel.visible && ((safetyCard.s.secureBoot === "unknown" && !!bootRow.hold)
+                         || (safetyCard.s.secureBoot === "off"
+                         && (!!bootRow.hold || sheet.keyAsked || bootRow.needsKey || bootRow.canRestartToFirmware || bootRow.direct || bootRow.pending)))
                 SettingsControls.Pill {
-                    id: firmwareCancel
-                    objectName: "security-firmware-cancel"
+                    id: bootRecheck
+                    objectName: "security-boot-recheck"
                     tone: look
-                    visible: safetyCard.confirmingFirmware && !sheet.keyAsked && !bootRow.needsKey
-                    text: i18n("Cancel")
-                    onClicked: safetyCard.cancelConfirmation()
+                    visible: !!bootRow.hold
+                    enabledPill: !safetyCard.bootBusy
+                    text: bootRow.stage === "update" ? i18n("View update") : i18n("Check again")
+                    onClicked: {
+                        if (!visible || !enabledPill) return
+                        if (bootRow.stage === "update") {
+                            sheet.pendingAnchor = "security-updates"
+                            sheet.revealSearchTarget()
+                        } else {
+                            // Disabling a focused button can scroll to the next
+                            // section. Keep the whole explanation in view while
+                            // the check runs. Never focus a new firmware action.
+                            bootRow.forceActiveFocus(Qt.OtherFocusReason)
+                            safetyCard.recheckingBoot = true
+                            sheet.loadSecurity()
+                        }
+                    }
+                }
+                SettingsControls.Pill {
+                    id: bootReview
+                    objectName: "security-boot-review"
+                    confirmationButton: bootConfirm
+                    tone: look
+                    kind: "sun"
+                    visible: (bootRow.direct || bootRow.pending) && !safetyCard.confirmingBoot && !safetyCard.confirmingFirmware
+                    enabledPill: !safetyCard.bootBusy
+                    text: bootRow.pending ? i18n("Restart…") : bootRow.stage === "certificate" ? i18n("Set up…") : i18n("Enable…")
+                    onClicked: {
+                        if (!visible || !enabledPill) return
+                        if (bootRow.pending) {
+                            sheet.fixSecurity("restart")
+                            return
+                        }
+                        bootRow.review(bootRow.stage)
+                    }
                 }
                 SettingsControls.Pill {
                     id: firmwareReview
                     objectName: "security-firmware-review"
+                    confirmationButton: firmwareConfirm
                     tone: look
-                    visible: !firmwareCancel.visible
+                    visible: !bootRow.pending && !bootRow.hold
+                             && (sheet.keyAsked || bootRow.needsKey || bootRow.canRestartToFirmware)
                     kind: sheet.keyAsked ? "sun" : "plain"
-                    enabledPill: sheet.securityFixing === ""
+                    enabledPill: !safetyCard.bootBusy
+                        && (!(bootRow.needsKey || sheet.keyAsked) || safetyCard.recoveryReady)
                     text: sheet.securityFixing === "trust-key" ? i18n("Asking…")
                         : sheet.keyAsked ? i18n("Restart")
                         : bootRow.needsKey ? i18n("Trust Monet…")
                         : i18n("Firmware settings…")
                     onClicked: {
+                        if (!visible || !enabledPill) return
                         if (sheet.keyAsked) {
                             sheet.fixSecurity("restart")
                         } else if (bootRow.needsKey) {
                             sheet.fixSecurity("trust-key")
                         } else {
-                            sheet.securityConfirmation = "firmware"
-                            firmwareCancel.forceActiveFocus(Qt.OtherFocusReason)
+                            bootRow.review("firmware")
                         }
-                    }
-                }
-                SettingsControls.Pill {
-                    objectName: "security-firmware-confirm"
-                    tone: look
-                    kind: "sun"
-                    visible: firmwareCancel.visible
-                    enabledPill: sheet.securityFixing === ""
-                    text: i18n("Restart")
-                    onClicked: {
-                        safetyCard.cancelConfirmation()
-                        sheet.fixSecurity("firmware-setup")
                     }
                 }
             }
         }
+        // Keep Cancel first in the tab order. The recovery checkbox enables
+        // the next action, so it must precede that action in the focus chain.
+        GridLayout {
+            id: reviewGrid
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.bottomMargin: reviewing ? 14 : 0
+            readonly property bool reviewing: (safetyCard.confirmingFirmware || safetyCard.confirmingBoot)
+                && !sheet.keyAsked && !bootRow.needsKey
+            readonly property bool needsRecovery: safetyCard.s.secureBoot === "off" && safetyCard.s.encrypted === true
+                && !bootRow.hold && safetyCard.s.encryptionSetup === "complete" && (bootRow.needsKey || reviewing)
+            readonly property bool stacked: firmwareCancel.implicitWidth + columnSpacing
+                + (bootConfirm.visible ? bootConfirm.implicitWidth : firmwareConfirm.implicitWidth) > width - 36
+            columns: stacked ? 2 : 3
+            rowSpacing: stacked ? 8 : 0
+            columnSpacing: 8
+            visible: reviewing || needsRecovery
+            Item {
+                visible: firmwareCancel.visible
+                Layout.fillWidth: true
+                Layout.row: 1
+                Layout.column: 0
+            }
+            SettingsControls.Pill {
+                id: firmwareCancel
+                Layout.row: 1
+                Layout.column: 1
+                Layout.alignment: Qt.AlignRight
+                Layout.rightMargin: reviewGrid.stacked ? 18 : 0
+                objectName: "security-firmware-cancel"
+                tone: look
+                visible: reviewGrid.reviewing
+                text: i18n("Cancel")
+                onClicked: safetyCard.cancelConfirmation()
+            }
+            SettingsControls.SettingRow {
+                objectName: "security-recovery-saved"
+                Layout.row: 0
+                Layout.column: 0
+                Layout.columnSpan: reviewGrid.columns
+                divider: bootRow.needsKey
+                tone: look
+                visible: reviewGrid.needsRecovery
+                title: i18n("I have my disk recovery key outside this PC")
+                checkable: true
+                tappable: true
+                checked: safetyCard.recoverySaved
+                onTapped: safetyCard.recoverySaved = !safetyCard.recoverySaved
+                lead: SettingsControls.Check { tone: look; active: safetyCard.recoverySaved }
+            }
+            SettingsControls.Pill {
+                id: firmwareConfirm
+                Layout.row: reviewGrid.stacked ? 2 : 1
+                Layout.column: reviewGrid.columns - 1
+                Layout.rightMargin: 18
+                Layout.alignment: Qt.AlignRight
+                objectName: "security-firmware-confirm"
+                tone: look
+                kind: "sun"
+                visible: firmwareCancel.visible && safetyCard.confirmingFirmware
+                enabledPill: !safetyCard.bootBusy && !bootRow.hold
+                    && safetyCard.recoveryReady && safetyCard.s.keyTrusted === true && bootRow.canRestartToFirmware
+                text: i18n("Restart")
+                onClicked: {
+                    if (!visible || !enabledPill) return
+                    safetyCard.cancelConfirmation()
+                    sheet.fixSecurity("firmware-setup")
+                }
+            }
+            SettingsControls.Pill {
+                id: bootConfirm
+                Layout.row: reviewGrid.stacked ? 2 : 1
+                Layout.column: reviewGrid.columns - 1
+                Layout.rightMargin: 18
+                Layout.alignment: Qt.AlignRight
+                objectName: "security-boot-confirm"
+                tone: look
+                kind: "sun"
+                visible: safetyCard.confirmingBoot && bootRow.direct && sheet.securityConfirmation === bootRow.stage
+                enabledPill: !safetyCard.bootBusy && safetyCard.recoveryReady
+                text: bootRow.stage === "certificate" ? i18n("Allow certificate") : i18n("Enable Secure Boot")
+                onClicked: {
+                    if (!visible || !enabledPill) return
+                    const review = safetyCard.s.encrypted ? "recovery-confirmed" : "unencrypted"
+                    const stage = bootRow.stage
+                    // The review button disappears while fwupd runs. Focusing
+                    // it here would move the viewport to the next enabled row.
+                    bootRow.forceActiveFocus(Qt.OtherFocusReason)
+                    safetyCard.recoverySaved = false
+                    sheet.securityConfirmation = ""
+                    sheet.fixSecurity("secure-boot-apply " + stage + " " + review)
+                }
+            }
+        }
         SettingsControls.SettingRow {
+            id: recoveryRow
+            objectName: "search-security-recovery"
+            tone: look
+            minimumTextWidth: 330
+            visible: safetyCard.s.encrypted === true && safetyCard.s.encryptionSetup === "complete"
+            title: i18n("Disk recovery key")
+            detail: i18n("Changing Secure Boot can stop automatic unlock. Keep the eight groups of letters from Monet Setup outside this PC. Enter them with the dashes if asked at startup.")
+                + (safetyCard.s.canAddRecovery ? " " + i18n("If you lost the original, you can add another key without replacing it.") : "")
+            function openWindow(command) {
+                safetyCard.cancelConfirmation()
+                safetyCard.recoverySaved = false
+                sheet.fixSecurity(command)
+            }
+            Grid {
+                columns: checkRecovery.implicitWidth + addRecovery.implicitWidth + spacing
+                         <= parent.controlsAvailableWidth ? 2 : 1
+                spacing: 8
+                SettingsControls.Pill {
+                    id: checkRecovery
+                    objectName: "security-check-recovery"
+                    tone: look
+                    visible: safetyCard.s.canCheckRecovery === true
+                    enabledPill: sheet.securityFixing === "" && !sheet.securityChecking
+                    text: i18n("Check key…")
+                    onClicked: if (visible && enabledPill) recoveryRow.openWindow("disk-recovery-check")
+                }
+                SettingsControls.Pill {
+                    id: addRecovery
+                    objectName: "security-add-recovery"
+                    tone: look
+                    visible: safetyCard.s.canAddRecovery === true
+                    enabledPill: sheet.securityFixing === "" && !sheet.securityChecking
+                    text: i18n("Add key…")
+                    onClicked: if (visible && enabledPill) recoveryRow.openWindow("disk-recovery")
+                }
+            }
+        }
+        SettingsControls.SettingRow {
+            objectName: "search-security-encryption"
             tone: look
             title: i18n("Encryption")
             detail: !sheet.securityChecked ? ""
@@ -280,6 +539,7 @@ ColumnLayout {
                 visible: safetyCard.canChangeNetwork
                 SettingsControls.Pill {
                     id: legacyReview
+                    confirmationButton: legacyConfirm
                     objectName: "security-legacy-review"
                     tone: look
                     visible: !safetyCard.confirmingLegacy
@@ -299,6 +559,7 @@ ColumnLayout {
                     onClicked: safetyCard.cancelConfirmation()
                 }
                 SettingsControls.Pill {
+                    id: legacyConfirm
                     objectName: "security-legacy-confirm"
                     tone: look
                     visible: safetyCard.confirmingLegacy

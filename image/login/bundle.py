@@ -18,9 +18,9 @@ def capture():
     binary=Path('/usr/libexec/plasma-login-greeter')
     linked=run('ldd',str(binary))
     if 'not found' in linked: raise ValueError('sign-in screen runtime is incomplete')
-    names=set()
-    for path in {str(binary),*re.findall(r'(?:=>\s+|^\s*)(/\S+)',linked,re.M)}:
-        names.update(run('rpm','-qf','--qf','%{NAME}.%{ARCH}\n',str(Path(path).resolve())).splitlines())
+    paths = {str(binary),*re.findall(r'(?:=>\s+|^\s*)(/\S+)',linked,re.M)}
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    names = set(run('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n', *resolved).splitlines())
     return dict(original=digest(binary),package_names=sorted(names),packages=packages(sorted(names)))
 def verify(manifest):
     names=manifest.get('package_names')

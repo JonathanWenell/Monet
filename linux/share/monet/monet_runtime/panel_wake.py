@@ -9,6 +9,8 @@ MANAGER = LOGIN + '.Manager'
 ROOT = '/org/freedesktop/login1'
 POWER = 'org.freedesktop.UPower'
 INTERNAL = re.compile(rb'(?:eDP|LVDS|DSI)-[0-9]+')
+# Retry early while retaining the last attempt at 1.4s and teardown at 1.75s.
+RETRY_MS = (90, 210, 400, 700, 350)
 
 
 class PanelWake:
@@ -43,14 +45,20 @@ class PanelWake:
         self.attempt = 0
         self.check()
 
+    def session_ready(self):
+        # A session switch on its own must never turn on a sleeping display.
+        if self.timer is not None and not self.connection and not self.sleeping and self.allowed():
+            self.stop()
+            self.wake()
+
     def check(self):
         self.timer = None
-        if self.attempt >= 5:
+        if self.attempt >= len(RETRY_MS):
             self.stop()
             return False
         self.attempt += 1
         self.requested = False
-        self.timer = self.loop.timeout_add(350, self.check)
+        self.timer = self.loop.timeout_add(RETRY_MS[self.attempt - 1], self.check)
         if not self.allowed():
             return False  # The session or lid state may still be catching up.
         if not self.connection:
@@ -89,7 +97,7 @@ class PanelWake:
             identifier, name, on = panels[0]
             if on:
                 # Allow time for an old output to disappear and be replaced.
-                if self.attempt >= 3 or self.requested:
+                if self.attempt >= 4 or self.requested:
                     self.stop()
                     return
             elif not self.requested:
@@ -157,6 +165,11 @@ def observe(Gio, GLib):
             closed = values['LidIsClosed']
             panel.lid_changed(closed)
 
+    def active_changed(_proxy, fields, _invalid):
+        if fields.unpack().get('Active') is True:
+            panel.session_ready()
+
+    session.connect('g-properties-changed', active_changed)
     power.connect('g-properties-changed', changed)
     bus.signal_subscribe(LOGIN, MANAGER, 'PrepareForSleep', ROOT, None,
                          Gio.DBusSignalFlags.NONE, preparing)

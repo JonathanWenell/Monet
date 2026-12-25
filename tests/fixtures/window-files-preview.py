@@ -81,7 +81,8 @@ def run(bundles,output):
         private=Path(env['XDG_DATA_HOME'])/'monet-desktop-preview'
         games=(private/'own-windows/libexec/monet-games').read_text()
         assert f'LIBEXECDIR = "{private}/settings-preview/libexec"' in games
-        assert 'def game_graphics(' in (private/'settings-preview/libexec/monet-quick').read_text()
+        assert 'def game_graphics(' in (private/'settings-preview/libexec/monet_quick.py').read_text()
+        assert (private/'settings-preview/libexec/monet-quick').read_bytes() == (ROOT/'linux/launchers/monet-quick').read_bytes()
         probe=home/'probe.py'
         probe.write_text('import sys,ctypes,json\nsys.path.insert(0,'+repr(str(helpers))+')\n'
             'import monet_native_preview as n\nn.prepare_process()\n'

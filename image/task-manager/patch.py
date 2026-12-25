@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Small, fail-closed QML patch to the distribution's native Task Manager."""
+"""Guarded patches to the distribution's native Task Manager."""
+import json
 from pathlib import Path
+import re
 import sys
 
 
-def patch(source):
+def patch(source, runtime):
     path = Path(source) / 'src/Main.qml'
     text = path.read_text()
     def replace(old, new):
@@ -165,7 +167,8 @@ def patch(source):
     code = main.read_text()
     anchor = '    auto sessionManager = new SessionManager(&app);'
     if code.count(anchor) != 1: raise ValueError('Task Manager startup source changed')
-    code = '#include <QDir>\n#include <QFileInfo>\n#include <QProcess>\n#include <QStandardPaths>\n' + code
+    code = '#include <QDir>\n#include <QFile>\n#include <QFileInfo>\n#include <QProcess>\n#include <QStandardPaths>\n' + code
+    code = '#include <QCryptographicHash>\n#include <QLibrary>\n' + code
     code = code.replace(anchor, '''    // Reset before PageManager can read or cache an older customized layout.
     const QString receipt = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
         + QStringLiteral("/monet/task-manager-backups/0.9.8-8/complete.json");
@@ -185,6 +188,39 @@ def patch(source):
     }
 
 ''' + anchor)
+    # KSysGuard probes every process provider when its model is created,
+    # even with only Monet's GPU column enabled. Keep the executable used
+    # by KWin and scope the inventory check to this application's children.
+    if not re.fullmatch(r'/usr/lib64/libprocesscore\.so\.\d+', runtime['corePath']) or not re.fullmatch(
+            r'[a-f0-9]{64}', runtime['originalCore']):
+        raise ValueError('Unexpected process library identity')
+    startup = '''    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString tools = appDir == QStringLiteral("/usr/bin")
+        ? QStringLiteral("/usr/libexec/monet-monitor")
+        : appDir + QStringLiteral("/monet-monitor");
+    // Load the matching backend before QML imports the process plugin.
+    // An account preview can survive a system upgrade. Fall back to the
+    // distribution plugin if the library it was built for has changed.
+    QFile originalCore(QStringLiteral("@CORE_PATH@"));
+    QLibrary processCore(tools + QStringLiteral("/libmonet-processcore.so"));
+    processCore.setLoadHints(QLibrary::PreventUnloadHint);
+    if (!originalCore.open(QIODevice::ReadOnly)
+        || QCryptographicHash::hash(originalCore.readAll(), QCryptographicHash::Sha256).toHex() != QByteArrayLiteral("@CORE_DIGEST@")
+        || !processCore.load()) {
+        qWarning("Using the system process library. Rebuild the Monet Task Manager preview.");
+    }
+    originalCore.close();
+    if (QStandardPaths::findExecutable(QStringLiteral("nvidia-smi")) == QStringLiteral("/usr/bin/nvidia-smi")) {
+        const QByteArray directory = QFile::encodeName(tools);
+        const QByteArray path = qgetenv("PATH");
+        if (!directory.contains(':') && !path.isEmpty() && QFileInfo(tools + QStringLiteral("/nvidia-smi")).isExecutable()) {
+            qputenv("PATH", directory + ':' + path);
+        }
+    }
+
+'''
+    code = code.replace(anchor, startup.replace('@CORE_PATH@', runtime['corePath'])
+                        .replace('@CORE_DIGEST@', runtime['originalCore']) + anchor)
     main.write_text(code)
     check_faces(source)
     path.write_text(text)
@@ -323,4 +359,4 @@ def check_faces(source):
 
 
 if __name__ == '__main__':
-    patch(sys.argv[1])
+    patch(sys.argv[1], json.loads(Path(sys.argv[2]).read_text()))

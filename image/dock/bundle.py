@@ -43,8 +43,8 @@ def capture():
         raise ValueError("The base dock applet has missing libraries")
     paths = {*map(str, originals), *re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M)}
     names = {"plasma-desktop", "plasma-workspace-libs", "libplasma"}
-    for path in paths:
-        names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", str(Path(path).resolve())).splitlines())
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", *resolved).splitlines())
     return {"schema": 2, "path": str(plugin), "original_sha256": digest(plugin),
             "originals": {str(p): digest(p) for p in originals},
             "package_names": sorted(names), "packages": packages(sorted(names))}

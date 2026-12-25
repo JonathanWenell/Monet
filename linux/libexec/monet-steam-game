@@ -3,8 +3,25 @@
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import sys
+
+
+def steam_umu_id(argv, env):
+    """Supply the ID that umu-run would pass when Steam calls UMU-Proton directly."""
+    app = env.get("SteamAppId") or env.get("SteamGameId", "")
+    if "UMU_ID" in env or "GAMEID" in env or not re.fullmatch(r"[1-9][0-9]{0,9}", app):
+        return None
+    if int(app) >= 2**31:  # Non-Steam shortcuts use the high bit.
+        return None
+    # Match the runner and verb, including inside the Steam Linux Runtime.
+    # Normal Proton, native games and the original Steam IDs stay untouched.
+    for arg, verb in zip(argv, argv[1:]):
+        if (verb in ("run", "waitforexitandrun")
+                and re.fullmatch(r"(?:.*/)?UMU-Proton-[0-9][^/]*/proton", arg)):
+            return f"umu-{app}"
+    return None
 
 
 def cs2_client(argv):
@@ -32,12 +49,17 @@ def main(argv):
     game = os.environ.copy()
     game.pop("MONET_STEAM_GAME", None)
     inherited = game.pop("MONET_STEAM_AUTO_GPU", "{}")
+    umu = steam_umu_id(argv, game)
+    if umu:
+        game["UMU_ID"] = umu
     try:
         # Keep Steam's overlay and runtime libraries for the game, but let
         # the host's power and graphics queries use their own libraries.
         for key in ("LD_PRELOAD", "LD_LIBRARY_PATH"):
             os.environ.pop(key, None)
         quick = runpy.run_path(str(Path(__file__).with_name("monet-quick")))
+        if "game_overlay" in quick:  # Older preview helpers only select the GPU.
+            game.update(quick["game_overlay"]())
         automatic = json.loads(inherited)
         # Discard only selectors Monet supplied to the original client.
         # An override applied since then takes precedence.

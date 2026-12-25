@@ -58,7 +58,9 @@ class WindowIdentityBundle(unittest.TestCase):
             if args == ("ldd",bundle.EXECUTABLE):
                 return ("libkwin.so.6 => /usr/lib64/libkwin.so.6.7.5 (0x1)\n"
                         "libQt6Core.so.6 => /usr/lib64/libQt6Core.so.6.11.2 (0x2)")
-            return owners[args[-1]]
+            self.assertEqual(args[:4], ("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n"))
+            self.assertEqual(list(args[4:]), sorted(owners))
+            return "\n".join(owners[path] for path in args[4:])
         with patch.object(bundle,"run",side_effect=run), patch.object(bundle.Path,"resolve",lambda path:path):
             manifest = bundle.capture()
         self.assertEqual(manifest["library"],self.manifest["library"])

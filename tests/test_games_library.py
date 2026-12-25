@@ -347,6 +347,18 @@ class TheWholeLibrary(Fixture):
         with mock.patch("urllib.request.urlopen", side_effect=AssertionError("the library never waits on the network")):
             return {g["id"]: g for g in self.q.library(lasts={}, minutes={}, now=1700000100)}
 
+    def test_rob_run_defaults_to_windows_and_follows_the_shared_manifest(self):
+        def find(**options):
+            return self.q.library(steam={"4262460": "ROB RUN"}, heroic=[], lutris=[], windows=[],
+                                  movable=True, **options)[0]
+        game = find(marks={}, shared=set())
+        self.assertEqual((game["plays"], game["move"], game["windows"]), ("windows", True, ""))
+        self.assertEqual(game["why"], "")
+        self.assertEqual(find(marks={}, reports={"4262460": "here"}, shared=set())["plays"], "monet")
+        shared = find(marks={}, shared={"4262460"})
+        self.assertEqual((shared["shared"], shared["windows"], shared["move"]), (True, "steam:4262460", False))
+        self.assertEqual(find(marks={"4262460": "here"}, shared=set())["plays"], "monet")
+
     def test_every_game_you_own_once_marked_installed_or_not(self):
         found = self.library()
         g = found["steam:620"]
@@ -450,6 +462,50 @@ class TheWholeLibrary(Fixture):
 
 
 class SteamGraphics(Fixture):
+    def test_direct_umu_proton_launch_has_a_valid_id_without_changing_steam_or_gpu_overrides(self):
+        game = runpy.run_path(str(self.q.STEAM_GAME_HELPER))
+        runner = "/Steam Library/compatibilitytools.d/UMU-Proton-11.0-2e-x86_64/proton"
+        game_exe = "C:/Program Files/Test Game/game.exe"
+        command = ["steam-launch-wrapper", "--", "/runtime/_v2-entry-point", "--", runner,
+                   "waitforexitandrun", game_exe, "-fullscreen"]
+        env = {"SteamAppId": "123456", "SteamGameId": "123456", "DRI_PRIME": "0",
+               "MONET_STEAM_GAME": "helper", "MONET_STEAM_AUTO_GPU": "{}"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(os, "execvpe") as execute:
+            game["main"](command)
+        self.assertEqual(execute.call_args.args, (command[0], command, {
+            "SteamAppId": "123456", "SteamGameId": "123456", "DRI_PRIME": "0", "UMU_ID": "umu-123456"}))
+        choose = game["steam_umu_id"]
+        self.assertEqual(choose([runner, "run", game_exe], {"SteamGameId": "77"}), "umu-77")
+        for override in ({"UMU_ID": "umu-custom"}, {"GAMEID": "umu-default"},
+                         {"SteamAppId": "0"}, {"SteamAppId": "2147483648"},
+                         {"SteamAppId": "123\n"}, {"SteamAppId": "9" * 100}):
+            self.assertIsNone(choose(command, env | override))
+        for args in (["cs2.sh", "-steam"], [runner, "runinprefix", game_exe],
+                     ["/Proton Experimental/proton", "run", game_exe],
+                     ["/GE-Proton11-5/proton", "run", game_exe], [game_exe, runner]):
+            self.assertIsNone(choose(args, env))
+
+    def test_games_only_overlay_on_one_gpu_uses_the_game_helper_not_the_steam_client(self):
+        q = self.q
+        q.OVERLAY = self.tmp / "environment.d/monet-mangohud.conf"
+        q.MANGOHUD_CONF = self.tmp / "MangoHud.conf"
+        q.GAME_BOOST_OFF = self.tmp / "off"
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}, clear=True), \
+                mock.patch.object(q, "game_graphics", return_value={}), \
+                mock.patch.object(q, "game_cards", return_value=[]), \
+                mock.patch.object(q, "prepare_steam_games") as prepare:
+            q.steam_command(["/usr/bin/steam"])
+            prepare.assert_not_called()
+            q.set_overlay(True)
+            _, client = q.steam_command(["/usr/bin/steam"])
+            prepare.assert_called_once_with()
+            self.assertNotIn("MANGOHUD", client)
+            self.assertEqual(client["MONET_STEAM_GAME"], str(q.STEAM_GAME_HELPER))
+            q.GAME_BOOST_OFF.touch()
+            q.steam_command(["/usr/bin/steam"])
+            prepare.assert_called_once_with()
+
     def test_game_installed_after_steam_started_inherits_gpu_without_live_profile_edits(self):
         q = self.q
         prepare = q.prepare_steam_games
@@ -605,6 +661,30 @@ class SteamGraphics(Fixture):
         self.assertIsNone(play(dict(client, DRI_PRIME="1", MONET_STEAM_AUTO_GPU='{"DRI_PRIME":"1"}'))[0])
         self.assertIsNone(play(env)[0])  # Stock Steam, outside Monet.
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Steam's Linux launch options")
+    def test_same_client_reads_overlay_at_play_and_preserves_explicit_overrides(self):
+        q = self.q
+        config = self.tmp / "game settings"
+        q.OVERLAY = config / "environment.d/monet-mangohud.conf"
+        q.MANGOHUD_CONF = config / "MangoHud/MangoHud.conf"
+        client = {"HOME": str(self.tmp), "PATH": "/usr/bin:/bin", "XDG_CONFIG_HOME": str(config),
+                  "SteamAppId": "730", "MONET_STEAM_GAME": str(q.STEAM_GAME_HELPER),
+                  "MONET_STEAM_AUTO_GPU": "{}"}
+        def play(**extras):
+            code = "import os;print(os.getenv('MANGOHUD', '-'))"
+            return subprocess.check_output([q.STEAM_GAME_HELPER, sys.executable, "-c", code],
+                                           env=dict(client, **extras), text=True, timeout=6).strip()
+        self.assertEqual(play(), "-")
+        q.set_overlay(True)
+        self.assertEqual(play(), "1")
+        self.assertEqual(play(MANGOHUD="0"), "0")
+        self.assertEqual(play(DISABLE_MANGOHUD="1"), "-")
+        q.set_overlay(False)
+        self.assertEqual(play(), "-")
+        self.assertEqual(play(MANGOHUD="1"), "1")
+        self.assertEqual(play(MANGOHUD="1", MONET_MANGOHUD="all"), "0")
+        self.assertNotIn("MANGOHUD", client)
+
     def test_frame_timers_only_follow_automatic_cs2_client_offload(self):
         main = runpy.run_path(str(self.q.STEAM_GAME_HELPER))["main"]
         slack = self.tmp / "timerslack_ns"
@@ -740,6 +820,14 @@ class SteamGraphics(Fixture):
 
 
 class Installing(Fixture):
+    def test_store_result_only_opens_a_numeric_steam_product_page(self):
+        with mock.patch.object(self.q, "hand_to", return_value=True) as launch, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.q.main(["steam-store", "4262460"]), 0)
+            for value in ("0", "steam:4262460", "4262460/extra", "12345678901"):
+                self.q.main(["steam-store", value])
+            launch.assert_called_once_with("steam", "steam://store/4262460")
+
     def test_each_launchers_own_installer(self):
         started = []
         with mock.patch.object(self.q.shutil, "which", lambda name: name in ("steam", "xdg-open")), \
@@ -962,6 +1050,52 @@ class TheWindowItself(unittest.TestCase):
         self.assertFalse(any(call[:2] in (["monet", "windows"], ["monet", "play"], ["helper", "windows-setup-start"])
                              for call in self.helper.calls))
         self.assertFalse(self.window.property("sheetOpen"))
+
+    def test_rob_run_search_and_download_do_not_restart_or_claim_ownership(self):
+        self.open({"steam": True, "key": True, "state": "ok"})
+        self.window.setProperty("windowsHere", False)
+        self.window.setProperty("games", [])
+        self.window.setProperty("query", "rob run")
+        QTest.qWait(120)
+        self.assertEqual(self.shown(), ["steam:4262460"])
+        self.assertTrue(any(i.objectName() == "gamesWindows" and i.isVisible() for i in self.items()))
+        found = self.window.property("shown").toVariant()[0]
+        self.window.openPage(found)
+        self.window.play(found)
+        QTest.qWait(230)
+        self.assertIn("Open Steam store", self.visible_texts())
+        self.window.downloadForWindows(found)
+        self.assertIn(["helper", "steam-store", "4262460"], self.helper.calls)
+        self.window.setProperty("query", "")
+        self.assertEqual(self.shown(), [])
+        owned = game("steam:4262460", "ROB RUN", "owned", plays="windows")
+        self.window.setProperty("games", [owned])
+        self.window.setProperty("query", "robrun")
+        self.assertEqual(self.shown(), ["steam:4262460"])
+        self.window.setProperty("windowsHere", True)
+        self.window.setProperty("shared", {"state": "open", "mine": True, "steam": True})
+        self.window.play(owned)
+        QTest.qWait(250)
+        self.assertIn("Download in Monet", self.visible_texts())
+        self.assertTrue(any("Choose Windows games" in t for t in self.visible_texts()))
+        self.window.downloadForWindows(owned)
+        self.assertIn(["helper", "install", "steam:4262460"], self.helper.calls)
+        self.assertFalse(any(c[:2] in (["monet", "windows"], ["monet", "play"]) for c in self.helper.calls))
+        self.assertFalse(self.errors, self.errors)
+
+    def test_restart_and_install_passes_the_selected_steam_id_to_bridge(self):
+        self.open({"steam": True, "key": True, "state": "ok"})
+        self.window.setProperty("windowsHere", True)
+        title = game("steam:4262460", "ROB RUN", "owned", plays="windows")
+        self.window.play(title)
+        QTest.qWait(230)
+        self.assertIn("Restart & Install", self.visible_texts())
+        self.assertNotIn(["monet", "play", title["id"]], self.helper.calls)
+        self.window.go()
+        QTest.qWait(1400)
+        self.assertIn(["monet", "play", title["id"]], self.helper.calls)
+        self.assertNotIn(["monet", "windows"], self.helper.calls)
+        self.assertFalse(self.errors, self.errors)
 
     def test_all_installed_and_not_installed(self):
         self.open({"steam": True, "name": "Ben", "key": True, "hint": True, "state": "ok", "count": 2, "changed": False})

@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from tests.settings_support import select_settings_page
 import unittest
 from unittest.mock import Mock, patch
@@ -26,20 +27,23 @@ if QT:
 
         def __init__(self):
             super().__init__(); self.ticket = 0; self.calls = []; self.reply = {}
+            self.defaults = None
 
         @Slot("QVariantList", result=int)
         def run(self, command):
             self.ticket += 1; ticket = self.ticket
-            result = {}; delay = 40
+            result = {}
             if command[1] == "windows-browsers":
                 result = {"profiles": [{"id": "one", "name": "Personal"}, {"id": "two", "name": "Work"}]}
             elif command[1] == "defaults":
-                delay = 350
                 result = [{"id": str(n), "name": "Default app " + str(n), "current": "fixture", "apps": []} for n in range(8)]
+                # The test controls when the slow inventory arrives, even on a busy runner.
+                self.defaults = lambda: self.done.emit(ticket, json.dumps(result), 0, "")
+                return ticket
             elif command[1].startswith("bookmarks-"):
                 self.calls.append((command[1], json.loads(bytes.fromhex(command[2]))))
                 result = self.reply
-            QTimer.singleShot(delay, lambda: self.done.emit(ticket, json.dumps(result), 0, ""))
+            QTimer.singleShot(40, lambda: self.done.emit(ticket, json.dumps(result), 0, ""))
             return ticket
 
 
@@ -233,27 +237,44 @@ class BookmarkImportUI(unittest.TestCase):
             context.setContextProperty(name, value)
         self.engine.load(QUrl.fromLocalFile(str(root / "linux/share/monet/settings-app/MonetSettings.qml")))
         self.assertTrue(self.engine.rootObjects())
-        self.window = self.engine.rootObjects()[0]; QTest.qWait(150)
+        self.window = self.engine.rootObjects()[0]
         select_settings_page(self.window, self.window.property("page"))
         self.card = self.item("search-bookmarks")
+        self.wait_for(lambda: self.helper.defaults and self.item_or_none("bookmarkProfile-two") is not None)
 
     def tearDown(self):
         self.window.close(); self.engine.deleteLater(); QTest.qWait(1)
 
-    def item(self, name):
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 3
+        while not condition() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(condition())
+
+    def item_or_none(self, name):
         pending = [self.window.contentItem()]
         while pending:
             item = pending.pop()
             if item.objectName() == name: return item
             pending.extend(item.childItems())
-        self.fail("Missing " + name)
+        return None
+
+    def item(self, name):
+        result = self.item_or_none(name)
+        self.assertIsNotNone(result, "Missing " + name)
+        return result
 
     def click(self, name, reply):
         self.helper.reply = reply
         QMetaObject.invokeMethod(self.item(name), "clicked")
+        self.assertTrue(self.card.property("busy"))
+
+    def wait_for_reply(self):
+        self.wait_for(lambda: not self.card.property("busy"))
 
     def test_review_is_required_and_preparation_never_claims_import_success(self):
-        QTest.qWait(300)
+        self.helper.defaults()
+        self.wait_for(lambda: not self.window.property("pendingAnchor"))
         self.assertFalse(self.item("bookmarkReview").property("enabledPill"))
         self.card.setProperty("source", "file:///tmp/bookmarks.html")
         self.window.requestActivate(); QTest.qWait(20)
@@ -265,23 +286,26 @@ class BookmarkImportUI(unittest.TestCase):
         self.click("bookmarkReview", {"ok": True, "token": "reviewed", "new": 1, "duplicates": 2, "unsupported": 1, "sample": []})
         self.assertTrue(self.card.property("busy"))
         self.assertFalse(self.item("bookmarkPrepare").property("enabledPill"))
-        QTest.qWait(80)
+        self.wait_for_reply()
         self.assertTrue(self.item("bookmarkPrepare").property("enabledPill"))
         self.click("bookmarkPrepare", {"ok": True, "state": "prepared", "id": "a" * 32, "file": "/tmp/prepared.html", "folder": "Imported", "opened": True})
         QMetaObject.invokeMethod(self.item("bookmarkPrepare"), "clicked")
-        QTest.qWait(80)
+        self.wait_for_reply()
         self.assertEqual(len(self.helper.calls), 2)
         self.assertEqual(self.helper.calls[-1][1], {"profile": "two", "source": "file:///tmp/bookmarks.html", "token": "reviewed"})
         self.assertEqual(self.card.property("checkedState"), "")
-        self.click("bookmarkVerify", {"ok": False, "error": "busy"}); QTest.qWait(80)
+        self.click("bookmarkVerify", {"ok": False, "error": "busy"})
+        self.wait_for_reply()
         self.assertIn("Close this Zen profile", self.card.property("message"))
         self.assertTrue(self.item("bookmarkVerify").property("enabledPill"))
-        self.click("bookmarkVerify", {"ok": True, "state": "verified", "count": 1, "expected": 1, "duplicates": 0}); QTest.qWait(80)
+        self.click("bookmarkVerify", {"ok": True, "state": "verified", "count": 1, "expected": 1, "duplicates": 0})
+        self.wait_for_reply()
         self.assertEqual(self.card.property("checkedState"), "verified")
 
     def test_direct_link_waits_for_slow_default_apps_above_the_import_card(self):
         self.assertEqual(self.window.property("pendingAnchor"), "bookmarks")
-        QTest.qWait(400)
+        self.helper.defaults()
+        self.wait_for(lambda: not self.window.property("pendingAnchor"))
         self.assertEqual(self.window.property("pendingAnchor"), "")
         view = self.item("settingsScroller")
         top = self.card.mapToItem(view, QPointF(0, 0)).y()
@@ -291,7 +315,8 @@ class BookmarkImportUI(unittest.TestCase):
     def test_failed_review_stays_retryable_and_disables_preparation(self):
         self.card.setProperty("source", "file:///tmp/bookmarks.html"); self.card.setProperty("profile", "one")
         for code in ("invalid", "changed", "storage"):
-            self.click("bookmarkReview", {"ok": False, "error": code}); QTest.qWait(80)
+            self.click("bookmarkReview", {"ok": False, "error": code})
+            self.wait_for_reply()
             self.assertFalse(self.card.property("busy"))
             self.assertTrue(self.card.property("message"))
             self.assertFalse(self.item("bookmarkPrepare").property("enabledPill"))

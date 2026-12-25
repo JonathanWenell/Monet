@@ -53,10 +53,18 @@ def review(path, entry, home, data_home, run=None):
     elif path.parent == data_home / 'applications' and path.name.startswith('monet-local-'):
         try:
             command = shlex.split(entry.get('Exec', ''))
-            if len(command) not in (3, 4) or Path(command[0]).name != 'monet-quick' or command[1] != 'native-run':
+            if entry.get('X-Monet-Epic') == 'true':
+                # The desktop delivers Epic links directly to the AppImage.
+                # Only this exact location and the normal local ID are managed.
+                target = data_home / 'monet/epic/EpicGamesLauncher-x86_64.AppImage'
+                if command not in ([str(target)], [str(target), '%u']) or entry.get('TryExec') != str(target):
+                    raise ValueError('not the installed Epic launcher')
+                options = ''
+            elif len(command) in (3, 4) and Path(command[0]).name == 'monet-quick' and command[1] == 'native-run':
+                target = Path(bytes.fromhex(command[2]).decode('utf-8'))
+                options = bytes.fromhex(command[3]).decode('utf-8') if len(command) == 4 else ''
+            else:
                 raise ValueError('not a registered native application')
-            target = Path(bytes.fromhex(command[2]).decode('utf-8'))
-            options = bytes.fromhex(command[3]).decode('utf-8') if len(command) == 4 else ''
             # Added applications name their launcher by the full executable path.
             identity = str(target) + ('\0' + options if options else '')
             ident = 'monet-local-' + hashlib.sha256(identity.encode()).hexdigest()[:24] + '.desktop'

@@ -82,6 +82,10 @@ class SettingsNavigation(unittest.TestCase):
         self.engine.load(QUrl.fromLocalFile(str(ROOT / "linux/share/monet/settings-app/MonetSettings.qml")))
         self.assertTrue(self.engine.rootObjects(), self.errors)
         self.window = self.engine.rootObjects()[0]; self.area.watch(self.window)
+        if getattr(self, "keep_window_size", False):
+            # A native display must expose the restored window before Qt can
+            # incubate its first page on the render loop.
+            self.assertTrue(QTest.qWaitForWindowExposed(self.window, 5000), self.errors)
         select_settings_page(self.window, self.window.property("page"))
         if not getattr(self, "keep_window_size", False): self.window.resize(760, 520)
         QTest.qWait(350)
@@ -143,15 +147,33 @@ class SettingsNavigation(unittest.TestCase):
         self.assertIn("Secure Boot", self.window.findChild(QObject, 'eacReadiness').property('detail'))
         self.assertNotIn("game-eac", [cmd[1] for cmd in self.helper.commands])
         epic = self.window.findChild(QObject, "eacEpic")
-        self.helper.replies["game-eac"] = '{"ok":true}'
+        self.helper.replies["game-eac"] = '{"ok":true,"epicShortcut":true}'
         QMetaObject.invokeMethod(epic, "clicked")
         QTest.qWait(50)
         self.assertEqual(self.helper.commands[-1][1:], ["game-eac", "install-epic"])
         self.assertEqual(epic.property("text"), "Open Epic")
+        self.assertFalse(self.window.findChild(QObject, "eacEpicShortcut").isVisible())
         QMetaObject.invokeMethod(self.window.findChild(QObject, "eacAction"), "clicked")
         QTest.qWait(120)
         self.assertEqual(self.window.property("page"), "security")
         self.assertFalse(any("apply" in cmd or "restart" in cmd for cmd in self.helper.commands))
+
+    def test_epic_shortcut_can_be_retried_without_reinstall_or_launch(self):
+        self.helper.replies["gaming"] = '{"eac":{"status":"security","x64":true,"epic":true,"epicShortcut":false}}'
+        self.window.open("games#eac")
+        QTest.qWait(300)
+        shortcut = self.window.findChild(QObject, "eacEpicShortcut")
+        self.assertTrue(shortcut.isVisible())
+        self.helper.replies["game-eac"] = '{"ok":false}'
+        QMetaObject.invokeMethod(shortcut, "clicked")
+        QTest.qWait(60)
+        self.assertTrue(shortcut.isVisible())
+        self.assertEqual(self.window.property("eacError"), "epic-shortcut")
+        self.helper.replies["game-eac"] = '{"ok":true}'
+        QMetaObject.invokeMethod(shortcut, "clicked")
+        QTest.qWait(60)
+        self.assertFalse(shortcut.isVisible())
+        self.assertEqual([cmd[2] for cmd in self.helper.commands if cmd[1] == "game-eac"], ["epic-shortcut"] * 2)
 
     def test_fortnite_requires_a_review_before_applying_and_a_separate_restart(self):
         self.helper.replies["gaming"] = '{"eac":{"status":"check","steam":true}}'
@@ -175,6 +197,156 @@ class SettingsNavigation(unittest.TestCase):
         self.assertEqual(self.helper.commands[-1][1:], ["game-eac", "apply"])
         self.assertIn("Restart", action.property("text"))
         self.assertNotIn(["helper", "restart"], self.helper.commands)
+
+    def test_managed_game_startup_has_a_reviewed_undo_and_battleye_is_separate(self):
+        self.helper.replies["gaming"] = '{"eac":{"status":"check","steam":true,"canUndo":true,"x64":true}}'
+        select_settings_page(self.window, "games")
+        QTest.qWait(150)
+        undo = self.window.findChild(QObject, "eacUndo")
+        self.assertTrue(undo.isVisible())
+        self.helper.replies["game-eac"] = '{"ok":true}'
+        QMetaObject.invokeMethod(self.window.findChild(QObject, "battleyeSteam"), "clicked")
+        QTest.qWait(50)
+        self.assertEqual(self.helper.commands[-1][1:], ["game-eac", "battleye-runtime"])
+        QMetaObject.invokeMethod(undo, "clicked")
+        self.assertNotIn(["helper", "game-eac", "undo"], self.helper.commands)
+        self.assertFalse(undo.isVisible())
+        self.wait_for(self.item("eacRestoreCancel").hasActiveFocus)
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(undo.hasActiveFocus)
+        self.assertTrue(self.window.isVisible())
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(self.item("eacRestoreCancel").hasActiveFocus)
+        self.assertFalse(self.item("eacEpic").isEnabled())
+        self.helper.replies["game-eac"] = '{"status":"restored","canUndo":false}'
+        # A second activation of the old button must never submit a restore.
+        QMetaObject.invokeMethod(undo, "clicked")
+        self.assertNotIn(["helper", "game-eac", "undo"], self.helper.commands)
+        QMetaObject.invokeMethod(self.item("eacRestore"), "clicked")
+        QTest.qWait(50)
+        self.assertEqual(self.helper.commands[-1][1:], ["game-eac", "undo"])
+        self.assertFalse(undo.isVisible())
+        self.assertNotIn(["helper", "restart"], self.helper.commands)
+
+    def test_double_click_when_scrolling_cannot_accept_a_startup_restore(self):
+        self.helper.replies["gaming"] = '{"boost":true,"eac":{"status":"check","canUndo":true,"x64":true,"steam":true}}'
+        self.open("games#eac")
+        view = self.item("settingsScroller")
+        origin, confirm = self.item("eacUndo"), self.item("eacRestore")
+        def center(button):
+            return button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
+
+        view.setProperty("contentY", view.property("contentY") + origin.mapToItem(view, QPointF()).y() - 130)
+        QTest.qWait(40)
+        pos = center(origin)
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, pos)
+        self.wait_for(confirm.isVisible)
+        QTest.qWait(60)
+        # Reproduce the review moving under the pointer independently of font metrics.
+        view.setProperty("contentY", view.property("contentY") + center(confirm).y() - pos.y())
+        QTest.qWait(20)
+        self.assertTrue(confirm.contains(confirm.mapFromScene(QPointF(pos))))
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, pos)
+        self.assertNotIn(["helper", "game-eac", "undo"], self.helper.commands)
+        self.assertTrue(confirm.isVisible())
+        # A separate tap away from the original point can confirm right away.
+        tap = center(confirm) + QPoint(-int(confirm.width() / 4), 0)
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, tap)
+        self.assertEqual(self.helper.commands.count(["helper", "game-eac", "undo"]), 1)
+
+    def test_game_setup_ignores_outdated_scans_and_waits_for_current_card(self):
+        state = {"status": "check", "x64": True, "epic": False}
+        self.helper.held_commands.add("gaming")
+        self.open("games#eac")
+        old = self.helper.pending_commands.pop()
+        self.window.loadGaming()
+        QTest.qWait(1060)  # Beyond the normal deep link retry window.
+        self.assertEqual(self.window.property("pendingAnchor"), "eac")
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps({"eac": state}))
+        self.wait_for(lambda: self.window.property("pendingAnchor") == "")
+        self.helper.complete(old, '{"eac":{"status":"security","secureBoot":"off"}}')
+        self.assertEqual(self.item("eacAction").property("text"), "Check PC")
+        self.helper.held_commands.add("game-eac")
+        QMetaObject.invokeMethod(self.item("eacEpic"), "clicked")
+        install = self.helper.pending_commands.pop()
+        self.window.loadGaming()
+        self.helper.complete(install, '{"ok":true,"epicShortcut":true}')
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps({"eac": dict(state, status="security")}))
+        self.assertEqual(self.item("eacEpic").property("text"), "Open Epic")
+        self.assertEqual(self.item("eacAction").property("text"), "Open Security")
+
+    def test_returning_to_game_setup_rechecks_passive_requirements(self):
+        self.helper.replies["gaming"] = '{"eac":{"status":"check","secureBoot":"on"}}'
+        self.helper.replies["game-eac"] = '{"status":"ready"}'
+        self.open("games#eac")
+        QMetaObject.invokeMethod(self.item("eacAction"), "clicked")
+        self.wait_for(lambda: "passed" in self.item("eacReadiness").property("detail"))
+        self.open("security")
+        self.helper.replies["gaming"] = '{"eac":{"status":"security","secureBoot":"off"}}'
+        self.open("games#eac")
+        self.assertEqual(self.item("eacAction").property("text"), "Open Security")
+        self.assertEqual([cmd[2] for cmd in self.helper.commands if cmd[1] == "game-eac"], ["check"])
+
+    def test_game_setup_review_is_visible_and_escape_cancels(self):
+        self.helper.replies["gaming"] = '{"eac":{"status":"check","x64":true,"steam":true}}'
+        self.helper.replies["game-eac"] = '{"status":"review","reversible":false}'
+        self.open("games#eac")
+        action = self.item("eacAction")
+        QMetaObject.invokeMethod(action, "clicked")
+        self.wait_for(lambda: "Review" in action.property("text"))
+        action.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(self.item("eacCancel").hasActiveFocus)
+        review, view = self.item("eacReview"), self.item("settingsScroller")
+        self.wait_for(lambda: 0 <= review.mapToItem(view, QPointF()).y() <= view.height() - review.height())
+        self.assertIn("cannot undo", review.property("detail"))
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(action.hasActiveFocus)
+        self.assertFalse(review.isVisible())
+        QMetaObject.invokeMethod(self.item("eacConfirm"), "clicked")
+        self.assertEqual([cmd[2] for cmd in self.helper.commands if cmd[1] == "game-eac"], ["check"])
+        QMetaObject.invokeMethod(action, "clicked")
+        self.helper.replies["game-eac"] = '{"status":"review","reversible":true}'
+        QMetaObject.invokeMethod(self.item("eacConfirm"), "clicked")
+        self.wait_for(lambda: not self.window.property("eacBusy"))
+        self.assertFalse(review.isVisible())
+        self.assertEqual(self.helper.commands[-1][1:], ["game-eac", "apply-custom"])
+        QMetaObject.invokeMethod(action, "clicked")
+        self.assertNotIn("cannot undo", review.property("detail"))
+
+    def test_last_game_refreshes_without_replacing_preferences_or_polling(self):
+        self.helper.replies["gaming"] = '{"boost":true}'
+        self.helper.replies["game-session"] = '[]'
+        select_settings_page(self.window, "games")
+        QTest.qWait(150)
+        row = self.window.findChild(QObject, "gameSessionSummary")
+        self.assertFalse(row.isVisible())
+        self.helper.replies["game-session"] = '["tracked","boost","voice","downloads","shaders","budget","heat","gpu:NVIDIA RTX A500"]'
+        self.window.loadGameSession()
+        QTest.qWait(100)
+        self.assertTrue(row.isVisible())
+        for label in ("Game boost", "cool off", "NVIDIA RTX A500"):
+            self.assertIn(label, row.property("detail"))
+        toggle = self.window.findChild(QObject, "gameSessionToggle")
+        extra = self.window.findChild(QObject, "gameSessionDetails")
+        self.assertTrue(toggle.isVisible())
+        self.assertFalse(extra.isVisible())
+        QMetaObject.invokeMethod(toggle, "clicked")
+        QTest.qWait(50)
+        self.assertTrue(extra.isVisible())
+        self.assertEqual(len(row.property("actions").toVariant()), 4)
+        QMetaObject.invokeMethod(toggle, "clicked")
+        self.assertFalse(extra.isVisible())
+        self.assertTrue(self.window.findChild(QObject, "gameBoostSetting").property("checked"))
+        self.helper.replies["game-session"] = '["tracked"]'
+        self.window.loadGameSession()
+        QTest.qWait(100)
+        self.assertEqual(row.property("detail"), "No automatic boost recorded")
+        self.assertFalse(toggle.isVisible())
+        self.helper.replies["game-session"] = "{}"
+        self.window.loadGameSession()
+        QTest.qWait(100)
+        self.assertFalse(row.isVisible())
 
     def test_game_boost_only_on_supported_pcs_and_keeps_saved_choice_on_error(self):
         self.helper.replies['gaming'] = json.dumps({'boost': None})
@@ -221,6 +393,118 @@ class SettingsNavigation(unittest.TestCase):
         self.assertEqual(self.helper.commands[-1][1:], ['game-boost', 'on'])
         self.assertFalse(row.property('checked'))
         self.assertIn('Try again', row.property('detail'))
+
+    def test_game_preferences_survive_slow_replies_after_leaving_the_page(self):
+        state = dict(steamBatteryGpu=True, boost=True, overlay=False)
+        self.helper.replies["gaming"] = json.dumps(state)
+        self.open("games")
+        self.helper.held_commands.update(["steam-battery-gpu", "game-boost"])
+        for control in ("steamBatteryGpuSetting", "gameBoostSetting"):
+            QMetaObject.invokeMethod(self.item(control), "tapped")
+        self.open("about")
+        self.helper.held_commands.add("gaming")
+        self.open("games")
+        refill = self.helper.pending_commands.pop()
+        for control in ("steamBatteryGpuSetting", "gameBoostSetting"):
+            self.assertFalse(self.item(control).property("tappable"))
+        self.assertEqual(len(self.helper.pending_commands), 2)
+        for ticket in self.helper.pending_commands[:]:
+            self.helper.complete(ticket, '{"saved":true,"enabled":false}')
+        self.helper.complete(refill, json.dumps(state))
+        QTest.qWait(80)
+        self.assertFalse(self.item("gameBoostSetting").property("checked"))
+        self.assertFalse(self.item("steamBatteryGpuSetting").property("checked"))
+
+    def test_overlay_tracks_saved_state_and_accepts_a_retry(self):
+        self.helper.replies["gaming"] = '{"overlay":false}'
+        self.open("games")
+        row = self.item("gameOverlaySetting")
+        self.helper.held_commands.update(["overlay", "gaming"])
+        for output, code in [('{"saved":false,"enabled":false}', 0), ("bad reply", 1)]:
+            QMetaObject.invokeMethod(row, "tapped")
+            QMetaObject.invokeMethod(row, "tapped")
+            self.assertFalse(row.property("checked"))
+            self.assertFalse(row.property("tappable"))
+            self.assertEqual(len(self.helper.pending_commands), 1)
+            self.helper.complete(self.helper.pending_commands.pop(), output, code)
+            self.assertTrue(row.property("tappable"))
+            self.assertFalse(row.property("checked"))
+            self.assertIn("Try again", row.property("detail"))
+        self.window.loadGaming()
+        refill = self.helper.pending_commands.pop()
+        for on in (True, False):
+            QMetaObject.invokeMethod(row, "tapped")
+            self.assertEqual(self.helper.commands[-1][1:], ["overlay", "on" if on else "off"])
+            self.helper.complete(self.helper.pending_commands.pop(), json.dumps(dict(saved=True, enabled=on)))
+            self.assertEqual(row.property("checked"), on)
+            self.assertNotIn("Try again", row.property("detail"))
+        # A scan can read the intermediate state even when both clicks have finished.
+        self.helper.complete(refill, '{"overlay":true}')
+        self.assertFalse(row.property("checked"))
+
+    def test_overlay_scope_stays_with_its_switch_through_a_save_and_a_slow_scan(self):
+        state = dict(overlay=False, overlayAll=False)
+        self.helper.replies["gaming"] = json.dumps(state)
+        self.open("games")
+        base = self.item("gameOverlaySetting")
+        extra = self.item("gameOverlayAllSetting")
+        self.assertFalse(extra.isVisible())
+        self.helper.held_commands.update(["overlay", "overlay-all", "gaming"])
+        def tap(item, command):
+            QMetaObject.invokeMethod(item, "tapped")
+            self.assertEqual(self.helper.commands[-1][1:], command)
+            self.assertFalse(base.property("tappable"))
+            self.assertFalse(extra.property("tappable"))
+            return self.helper.pending_commands.pop()
+        self.helper.complete(tap(base, ["overlay", "on"]), '{"saved":true,"enabled":true}')
+        self.assertTrue(extra.isVisible())
+        self.assertFalse(extra.property("checked"))
+        self.window.loadGaming()
+        scan = self.helper.pending_commands.pop()
+        request = tap(extra, ["overlay-all", "on"])
+        QMetaObject.invokeMethod(base, "tapped")
+        self.assertFalse(self.helper.pending_commands)
+        self.helper.complete(request, '{"saved":true,"enabled":true}')
+        self.helper.complete(scan, json.dumps(state))
+        self.assertTrue(base.property("checked") and extra.property("checked"))
+        self.helper.complete(tap(extra, ["overlay-all", "off"]), '{"saved":false,"enabled":true}')
+        self.assertIn("Try again", extra.property("detail"))
+        self.assertTrue(extra.property("checked"))
+        self.helper.complete(tap(base, ["overlay", "off"]), '{"saved":true,"enabled":false}')
+        self.assertFalse(extra.isVisible())
+        self.helper.complete(tap(base, ["overlay", "on"]), '{"saved":true,"enabled":true}')
+        self.assertFalse(extra.property("checked"))
+        self.assertNotIn("Try again", extra.property("detail"))
+
+    def test_game_switches_keep_changes_made_during_device_discovery(self):
+        keys = dict(ready=True, supported=True, enabled=False)
+        info = dict(functionKeys=keys, replay=True, boost=True, eac=dict(status="security", epic=True))
+        self.helper.replies["gaming"] = json.dumps(info)
+        self.open("games")
+        replay, function = self.item("gameReplaySetting"), self.item("gameFunctionKeysSetting")
+        self.helper.held_commands.update(["replay", "game-function-keys", "gaming"])
+        for control in (function, replay):
+            QMetaObject.invokeMethod(control, "tapped")
+            QMetaObject.invokeMethod(control, "tapped")
+            self.assertFalse(control.property("tappable"))
+        self.assertTrue(replay.property("checked"))
+        self.assertFalse(function.property("checked"))
+        self.assertEqual(len(self.helper.pending_commands), 2)
+        self.window.loadGaming()
+        refill = self.helper.pending_commands.pop()
+        self.helper.complete(self.helper.pending_commands.pop(), '{"replay":false}')
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps({"functionKeys": dict(keys, enabled=True)}))
+        self.helper.complete(refill, json.dumps(info))
+        self.assertFalse(replay.property("checked"))
+        self.assertTrue(function.property("checked"))
+        self.assertTrue(self.window.property("gameInfo").toVariant()["eac"]["epic"])
+        for control in (function, replay):
+            QMetaObject.invokeMethod(control, "tapped")
+            self.helper.complete(self.helper.pending_commands.pop(), 'broken', 1)
+            self.assertTrue(control.property("tappable"))
+        self.assertFalse(replay.property("checked"))
+        self.assertTrue(function.property("checked"))
+        self.assertIn("Could not save", function.property("detail"))
 
     def test_game_function_keys_show_actual_readiness_and_use_saved_preference(self):
         self.helper.replies['gaming'] = json.dumps({'functionKeys': {'supported': True, 'ready': False, 'enabled': True}})
@@ -311,6 +595,62 @@ class SettingsNavigation(unittest.TestCase):
         self.assertFalse(delay.isVisible())
         self.assertEqual(first.property("current"), "custom")
         self.assertIn(["helper", "window-focus", "policy", "click"], self.helper.commands)
+
+    def test_disk_key_search_waits_for_security_and_only_navigates(self):
+        from PySide6.QtQuick import QQuickItem
+        self.window.resize(640, 450)
+        self.helper.held_commands.add("security")
+        self.open("security#security-recovery")
+        self.wait_for(lambda: self.helper.pending_commands)
+        QTest.qWait(1100)
+        self.assertEqual(self.window.property("pendingAnchor"), "security-recovery")
+        self.assertEqual(self.window.property("anchorAttempts"), 0)
+        # Simulate a result arriving during page entry without racing a
+        # timer. The outline should track the row throughout the slide.
+        loader = self.item("settingsPageLoader")
+        loader.setProperty("shift", 8.0)
+        state = dict(secureBoot="off", secureBootStage="certificate", keyTrusted=True,
+                     encrypted=True, encryptionSetup="complete", canCheckRecovery=True, canAddRecovery=True)
+        self.helper.held_commands.remove("security")
+        self.helper.done.emit(self.helper.pending_commands.pop(), json.dumps(state), 0, "")
+        row = self.window.findChild(QQuickItem, "search-security-recovery")
+        self.wait_for(row.hasActiveFocus)
+        self.assertFalse(self.window.property("pendingAnchor"))
+        outline = self.item("searchHighlightOutline")
+        self.assertTrue(outline.isVisible())
+        for offset in (8.0, 3.5, 0.0):
+            loader.setProperty("shift", offset)
+            self.assertAlmostEqual(outline.mapToItem(row, QPointF()).y(), -2.0, delta=0.1)
+        scroller = self.window.findChild(QQuickItem, "settingsScroller")
+        for key in ("security-check-recovery", "security-add-recovery"):
+            button = self.window.findChild(QQuickItem, key)
+            self.assertTrue(button.isVisible())
+            y = button.mapToItem(scroller, QPointF()).y()
+            self.assertGreaterEqual(y, 0)
+            self.assertLessEqual(y + button.height(), scroller.height())
+        self.assertFalse(self.window.property("securityConfirmation"))
+        for encrypted, setup in ((False, "complete"), (True, "pending"), (None, "unknown")):
+            with self.subTest(encrypted=encrypted, setup=setup):
+                self.helper.replies["security"] = json.dumps(dict(
+                    state, encrypted=encrypted, encryptionSetup=setup))
+                self.open("security#security-recovery")
+                self.wait_for(self.window.findChild(QQuickItem, "search-security-encryption").hasActiveFocus)
+                self.assertFalse(row.isVisible())
+        self.assertFalse({"disk-recovery", "disk-recovery-check", "secure-boot-apply",
+                          "restart", "firmware-setup", "trust-key"} & {c[1] for c in self.helper.commands})
+
+    def test_late_disk_reply_does_not_follow_the_user_to_another_page(self):
+        self.helper.held_commands.add("security")
+        self.open("security#security-recovery")
+        self.wait_for(lambda: self.helper.pending_commands)
+        self.open("light")
+        self.helper.done.emit(self.helper.pending_commands.pop(),
+                              '{"secureBoot":"off","encrypted":true,"encryptionSetup":"complete"}', 0, "")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        QTest.qWait(120)
+        self.assertEqual(self.window.property("page"), "light")
+        self.assertFalse(self.window.property("pendingAnchor"))
+        self.assertIsNone(self.window.property("highlightedItem"))
 
     def test_window_focus_link_waits_for_device_rows_before_scrolling(self):
         from PySide6.QtQuick import QQuickItem
@@ -497,7 +837,7 @@ class SettingsNavigation(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Return)
         self.wait_for(lambda: ["helper", "kde", "wifi"] in self.helper.commands)
 
-    def test_monet_only_offers_neither_download_nor_restart(self):
+    def test_monet_only_checks_the_drive_before_offering_windows_setup(self):
         self.helper.replies.update({"about": '{"windows":"Not found","setup":"not-found"}', "library": "[]",
                                     "windows-setup-status": '{"status":"not-found"}'})
         self.open("windows")
@@ -505,6 +845,39 @@ class SettingsNavigation(unittest.TestCase):
         self.assertFalse(self.item("startWindowsSetup").isVisible())
         self.assertFalse(self.item("chooseWindowsIso").isVisible())
         self.assertNotIn(["helper", "windows-setup-start"], self.helper.commands)
+        check = self.item("checkWindowsSpace")
+        self.assertTrue(check.isVisible())
+        self.assertNotIn(["helper", "windows-check-space"], self.helper.commands)
+        for space in ({"state": "short", "availableGiB": 4}, {"state": "unsupported"}, {"state": "existing"},
+                      {"state": "update"}, {"state": "available", "token": "bad"}):
+            self.helper.replies["windows-check-space"] = json.dumps(space)
+            count = self.helper.commands.count(["helper", "windows-check-space"])
+            check.forceActiveFocus()
+            QTest.keyClick(self.window, Qt.Key_Return)
+            self.wait_for(lambda: self.helper.commands.count(["helper", "windows-check-space"]) > count)
+            self.wait_for(lambda: check.property("enabledPill"))
+            self.assertFalse(self.item("startWindowsSetup").isVisible())
+            switch = self.item("windowsSwitch")
+            self.assertEqual(switch.isVisible(), space["state"] == "existing")
+            if switch.isVisible():
+                switch.forceActiveFocus()
+                QTest.keyClick(self.window, Qt.Key_Return)
+                self.assertFalse(check.isVisible())
+                QTest.keyClick(self.window, Qt.Key_Escape)
+                self.assertTrue(check.isVisible())
+                self.assertNotIn(["monet", "windows"], self.helper.commands)
+        self.helper.replies["windows-check-space"] = json.dumps({"state": "available", "windowsGiB": 123,
+            "setupGiB": 10, "drive": "/dev/sda", "token": "a" * 64})
+        check.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(self.item("startWindowsSetup").isVisible)
+        self.assertIn("123", self.item("windowsSetupDetail").property("text"))
+        self.assertIn("/dev/sda", self.item("windowsSetupDetail").property("text"))
+        self.assertFalse(any("windows-setup-start" in c for c in self.helper.commands))
+        self.item("startWindowsSetup").forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: ["helper", "windows-setup-start", "--space", "a" * 64] in self.helper.commands)
+        self.assertNotIn(["monet", "windows"], self.helper.commands)
 
     def test_reserved_windows_waits_for_explicit_download(self):
         self.helper.replies.update({"about": '{"windows":"Not found","setup":"reserved"}', "library": "[]",
@@ -1087,6 +1460,161 @@ class SettingsNavigation(unittest.TestCase):
             self.item("powerMode-performance").forceActiveFocus(Qt.TabFocusReason); QTest.qWait(40)
             self.capture("readable-power-" + str(width))
 
+    def test_late_power_snapshot_cannot_undo_a_confirmed_mode(self):
+        helper = self.helper
+        old = helper.replies["power"]
+        self.open("power")
+        helper.held_commands.update(["power", "power-mode"])
+        self.window.reloadPower()
+        stale = helper.pending_commands.pop()
+        button = self.item("powerMode-performance")
+        button.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Space)
+        job = helper.pending_commands.pop()
+        state = dict(json.loads(old), mode="performance", activeMode="performance")
+        helper.complete(job, json.dumps(dict(ok=True, state=state)))
+        for ticket in helper.pending_commands[:]:
+            helper.complete(ticket, json.dumps(state))
+        helper.complete(stale, old)
+        self.assertTrue(button.property("picked"))
+        self.assertTrue(button.hasActiveFocus())
+
+    def test_power_timers_coalesce_repeated_choices_and_keep_edits_across_pages(self):
+        helper = self.helper
+        state = dict(json.loads(helper.replies["power"]), hasBattery=True, hasLid=True,
+                     ac=dict(screen=600, sleep=900), battery=dict(screen=300, sleep=600), lidAction=1)
+        helper.replies["power"] = json.dumps(state)
+        self.open("power")
+        helper.commands.clear()
+        helper.held_commands.update(["power", "power-time", "power-lid"])
+        self.window.powerTime("ac", "screen", 300)
+        self.window.powerTime("ac", "screen", 900)
+        self.window.powerAction("lid", 32)
+        self.window.powerTime("ac", "screen", 1800)
+        self.window.powerTime("battery", "sleep", 300)
+        self.assertEqual(len(helper.pending_commands), 1)
+        self.open("light")
+        self.open("power")
+        self.window.reloadPower()
+        for _ in range(4):
+            self.assertEqual(len(helper.pending_commands), 1)
+            helper.complete(helper.pending_commands.pop(), '{"ok":true}')
+        self.assertEqual([cmd[2:] for cmd in helper.commands if cmd[1] == "power-time"],
+                         [["ac", "screen", "300"], ["ac", "screen", "1800"], ["battery", "sleep", "300"]])
+        self.assertEqual(helper.commands.count(["helper", "power-lid", "32"]), 1)
+        self.assertEqual(helper.commands.count(["helper", "power"]), 1)
+        state["ac"]["screen"] = 1800
+        state["battery"]["sleep"] = 300
+        state["lidAction"] = 32
+        helper.complete(helper.pending_commands.pop(), json.dumps(state))
+        self.assertEqual(self.item("lidActionChoices").property("current"), 32)
+        self.assertEqual(self.item("ac-screen").property("current"), 1800)
+        self.assertEqual(self.item("battery-sleep").property("current"), 300)
+
+    def test_screen_timer_keeps_keyboard_focus_after_a_save_and_refresh(self):
+        state = dict(json.loads(self.helper.replies["power"]), hasBattery=True, ac=dict(screen=600))
+        self.helper.replies["power"] = json.dumps(state)
+        self.open("power")
+        self.helper.held_commands.update(["power-time", "power"])
+        control = self.item("ac-screen")
+        flow = next(child for child in control.childItems() if len(child.childItems()) >= 5)
+        choice = next(child for child in flow.childItems() if child.activeFocusOnTab())
+        choice.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Space)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":true}')
+        state["ac"]["screen"] = 300
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps(state))
+        QTest.qWait(120)
+        self.assertIs(control, self.item("ac-screen"))
+        self.assertTrue(choice.hasActiveFocus())
+        self.assertEqual(control.property("current"), 300)
+
+    def test_lock_switch_waits_for_confirmation_and_recovers_after_a_failed_write(self):
+        helper = self.helper
+        state = dict(json.loads(helper.replies["power"]), lockAfter=5, lockOnResume=False)
+        helper.held_commands.update(["lock-resume", "power"])
+        self.open("power#lock")
+        row = self.item("lockOnResumeRow")
+        self.assertFalse(row.property("checkable"))
+        self.assertFalse(row.property("tappable"))
+        helper.complete(helper.pending_commands.pop(), json.dumps(state))
+        self.assertTrue(row.property("checkable"))
+        self.assertFalse(row.property("checked"))
+        QMetaObject.invokeMethod(row, "tapped")
+        QMetaObject.invokeMethod(row, "tapped")
+        self.assertFalse(row.property("checked"))
+        self.assertFalse(row.property("tappable"))
+        self.assertEqual(len(helper.pending_commands), 1)
+        helper.complete(helper.pending_commands.pop(), '{"ok":false}', 1)
+        helper.complete(helper.pending_commands.pop(), json.dumps(state))
+        self.assertIn("Try again", row.property("detail"))
+        self.assertFalse(row.property("checked"))
+        QMetaObject.invokeMethod(row, "tapped")
+        helper.complete(helper.pending_commands.pop(), '{"ok":true}')
+        self.assertTrue(row.property("checked"))
+        self.assertNotIn("Try again", row.property("detail"))
+
+    def test_charging_limit_only_reports_what_the_battery_confirmed(self):
+        helper = self.helper
+        self.open("power#battery-limit")
+        helper.held_commands.update(["battery-care", "battery-limit"])
+        self.open("light")
+        self.open("power#battery-limit")
+        stale = helper.pending_commands.pop()
+        row = self.item("search-battery-limit")
+        self.assertTrue(row.property("checked"))
+        QMetaObject.invokeMethod(row, "tapped")
+        QMetaObject.invokeMethod(row, "tapped")
+        self.assertFalse(row.property("tappable"))
+        self.assertTrue(row.property("checked"))
+        self.assertEqual(len(helper.pending_commands), 1)
+        helper.complete(helper.pending_commands.pop(), '{"ok":false,"state":{"supported":true,"limit":80}}', 1)
+        self.assertIn("Try again", row.property("detail"))
+        self.assertTrue(row.property("checked"))
+        self.assertTrue(row.property("tappable"))
+        QMetaObject.invokeMethod(row, "tapped")
+        helper.complete(helper.pending_commands.pop(), '{"ok":true,"state":{"supported":true,"limit":100}}')
+        helper.complete(stale, helper.replies["battery-care"])
+        self.assertFalse(row.property("checked"))
+        self.assertNotIn("Try again", row.property("detail"))
+
+    def test_limit_is_reachable_without_a_battery_percentage(self):
+        self.helper.replies["status"] = "{}"
+        self.open("power")
+        self.assertFalse(self.item("batteryStatusRow").isVisible())
+        charge = self.item("search-battery-limit")
+        self.assertTrue(charge.isVisible())
+        self.assertTrue(charge.property("tappable"))
+
+    def test_late_search_jump_respects_a_new_keyboard_selection(self):
+        self.helper.replies["power"] = json.dumps(dict(lockOnResume=True, lockAfter=5))
+        self.open("power")
+        self.window.open("power#lock")
+        row = self.item("lockOnResumeRow")
+        row.forceActiveFocus(Qt.TabFocusReason)
+        QTest.qWait(240)
+        self.assertTrue(row.hasActiveFocus())
+        self.assertEqual(self.window.property("pendingAnchor"), "")
+
+    def test_power_choices_fill_the_last_row_as_the_window_resizes(self):
+        self.open("power")
+        for width in (608, 1000, 608):
+            self.engine.rootContext().setContextProperty("windowArea", dict(width=width+32, height=800))
+            self.window.resize(width, 700)
+            first, second, last = (self.item("powerMode-" + mode) for mode in
+                                   ("power-saver", "balanced", "performance"))
+            # The layout can take another frame after its column count changes.
+            self.wait_for(lambda: self.window.width() == width
+                          and last.parentItem().property("columns") == (2 if width == 608 else 3)
+                          and (last.y() > first.y() if width == 608 else abs(last.y() - first.y()) <= 1))
+            self.assertAlmostEqual(first.y(), second.y(), delta=1)
+            if width == 608:
+                self.assertGreater(last.y(), first.y())
+                self.assertAlmostEqual(last.width(), last.parentItem().width(), delta=1)
+            else:
+                self.assertAlmostEqual(last.y(), first.y(), delta=1)
+                self.assertAlmostEqual(last.width(), first.width(), delta=2)
+
     def test_power_choice_keeps_keyboard_focus_through_its_reply_and_refresh(self):
         self.open("power")
         choice = self.item("powerMode-power-saver"); choice.forceActiveFocus(Qt.TabFocusReason)
@@ -1102,6 +1630,46 @@ class SettingsNavigation(unittest.TestCase):
         self.wait_for(lambda: replies.count() > before)
         self.assertIs(self.item("powerMode-power-saver"), choice)
         self.assertTrue(choice.hasActiveFocus())
+
+    def test_windows_graphics_preference_ignores_stale_reads_and_failed_saves(self):
+        helper = self.helper
+        helper.replies["program-graphics"] = '{"ok":false}'
+        self.open("power")
+        controls = self.item("windowsGraphicsOptions")
+        self.assertFalse(controls.isVisible())
+        helper.replies["program-graphics"] = '{"ok":true,"mode":"power-saver"}'
+        self.open("light")
+        self.open("power")
+        controls = self.item("windowsGraphicsOptions")
+        self.assertTrue(controls.isVisible())
+        self.assertEqual(controls.property("current"), "power-saver")
+        helper.held_commands.add("program-graphics")
+        self.open("light")
+        self.open("power")
+        read = helper.pending_commands.pop()
+        controls = self.item("windowsGraphicsOptions")
+        def pick(value):
+            buttons = [item for item in controls.childItems()[0].childItems() if item.property("modelData")]
+            button = next(item for item in buttons if item.property("modelData")[0] == value)
+            button.forceActiveFocus(Qt.TabFocusReason)
+            QTest.keyClick(self.window, Qt.Key_Space)
+            self.assertEqual(helper.commands[-1][1:], ["program-graphics", value])
+            self.assertFalse(controls.isEnabled())
+            return helper.pending_commands.pop()
+        save = pick("on")
+        self.open("light")
+        self.open("power")
+        self.assertFalse(helper.pending_commands)
+        helper.complete(save, '{"ok":true,"mode":"on"}')
+        helper.complete(read, '{"ok":true,"mode":"power-saver"}')
+        controls = self.item("windowsGraphicsOptions")
+        self.assertEqual(controls.property("current"), "on")
+        helper.complete(pick("off"), '{"ok":false}', 1)
+        self.assertIn("Try again", self.item("windowsGraphicsRow").property("detail"))
+        self.assertEqual(controls.property("current"), "on")
+        helper.complete(pick("off"), '{"ok":true,"mode":"off"}')
+        self.assertEqual(controls.property("current"), "off")
+        self.assertNotIn("Try again", self.item("windowsGraphicsRow").property("detail"))
 
     def test_automatic_battery_saver_is_available_from_the_keyboard(self):
         state = dict(mode="automatic", activeMode="balanced", modes=["automatic", "power-saver", "performance"],

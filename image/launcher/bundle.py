@@ -37,10 +37,8 @@ def libdir():
 
 
 def owners(paths):
-    names = set()
-    for path in paths:
-        names.update(run('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n', str(Path(path).resolve())).splitlines())
-    return names
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    return set(run('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n', *resolved).splitlines()) if resolved else set()
 
 
 def linked_paths(path):

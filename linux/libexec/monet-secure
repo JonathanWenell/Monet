@@ -200,16 +200,20 @@ def save_sharing(rules, policy=SHARING_POLICY, state=SHARING_STATE):
     return apply_rules({state: (json.dumps(rules) + "\n").encode(), policy: xml})
 
 
-def runtime_policy(method, *args):
+def runtime_read(interface, method, *args):
     bus = "org.fedoraproject.FirewallD1"
     out = said("busctl", "--system", "--json=short", "--timeout=3s", "--auto-start=no",
                "--allow-interactive-authorization=no", "call", bus, "/org/fedoraproject/FirewallD1",
-               bus + ".policy", method, *args)
+               bus + interface, method, *args)
     try:
-        data, = json.loads(out)["data"]
+        data = json.loads(out)["data"]
     except (KeyError, TypeError, ValueError):
         return None
-    return data
+    return data[0] if isinstance(data, list) and len(data) == 1 else None
+
+
+def runtime_policy(method, *args):
+    return runtime_read(".policy", method, *args)
 
 
 def verified_sharing(policies):
@@ -259,7 +263,18 @@ def configured_zone(uuid):
     return said("nmcli", "-g", "connection.zone", "connection", "show", "uuid", uuid)
 
 
+def names(values):
+    return isinstance(values, list) and all(isinstance(value, str) and value.strip() for value in values)
+
+
 def active_zones():
+    # Read the same runtime state as firewall-cmd without starting another
+    # Python client for every field. Keep the existing CLI for older systems.
+    zones = runtime_read(".zone", "getActiveZones")
+    if isinstance(zones, dict) and all(
+            zone and isinstance(info, dict) and names(info.get("interfaces")) and names(info.get("sources"))
+            for zone, info in zones.items()):
+        return zones
     out = said("firewall-cmd", "--get-active-zones")
     if out is None:
         return None
@@ -275,9 +290,29 @@ def active_zones():
     return zones
 
 
+def zone_ports(zone):
+    ports = runtime_read(".zone", "getPorts", "s", zone)
+    if isinstance(ports, list) and all(
+            names(row) and len(row) == 2 and re.fullmatch(r"[0-9]{1,5}(-[0-9]{1,5})?", row[0])
+            and row[1] in ("tcp", "udp", "sctp", "dccp") for row in ports):
+        # Match the order and spelling shown by firewall-cmd --list-ports.
+        ports.sort(key=lambda row: (row[1], int(row[0].partition("-")[0])))
+        return " ".join(port + "/" + protocol for port, protocol in ports)
+    return said("firewall-cmd", "--zone=" + zone, "--list-ports")
+
+
+def zone_services(zone):
+    services = runtime_read(".zone", "getServices", "s", zone)
+    if names(services):
+        return " ".join(sorted(services))
+    return said("firewall-cmd", "--zone=" + zone, "--list-services")
+
+
 def network_status():
     zones, connections = active_zones(), active_connections()
-    default_zone = said("firewall-cmd", "--get-default-zone")
+    default_zone = runtime_read("", "getDefaultZone")
+    if not isinstance(default_zone, str) or not default_zone.strip():
+        default_zone = said("firewall-cmd", "--get-default-zone")
     policies = runtime_policy("getPolicies")
     if not isinstance(policies, list) or not all(isinstance(name, str) for name in policies):
         policies = None
@@ -285,8 +320,8 @@ def network_status():
     details_known = True
     if zones is not None:
         for zone, info in zones.items():
-            ports = said("firewall-cmd", "--zone=" + zone, "--list-ports")
-            services = said("firewall-cmd", "--zone=" + zone, "--list-services")
+            ports = zone_ports(zone)
+            services = zone_services(zone)
             if ports is None or services is None:
                 details_known = False
             for interface in info["interfaces"]:
@@ -308,6 +343,7 @@ def network_status():
     complete = (zones is not None and connections is not None and bool(default_zone)
                 and sharing is not None and details_known and all("zone" in row for row in devices))
     return {"known": zones is not None, "complete": complete, "devices": devices,
+            "strictDefault": default_zone == STRICT if default_zone else None,
             "sharingAsDefault": default_zone == SHARED if default_zone else None,
             "sharing": sharing, "legacy": legacy,
             "legacyApps": allowed(), "legacyPorts": allowed_ports(),

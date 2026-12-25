@@ -48,7 +48,9 @@ def worker(output):
     from PySide6.QtTest import QTest
     from tests.test_resume import r
     print('Creating native task observer', flush=True)
-    app = QApplication([]); app.setDesktopFileName('org.monet.fixture.monitor')
+    app = QApplication([])
+    app.setApplicationName('plasma-systemmonitor')
+    app.setDesktopFileName('org.kde.plasma-systemmonitor')
     print('Created Qt application', flush=True)
     class Words(QObject):
         @Slot(str, str, result=str)
@@ -66,6 +68,8 @@ import "PERFORMANCE" as Performance
 ApplicationWindow {
     id: scene
     visible: true; width: 720; height: 360; title: "Task Manager fixture"
+    Performance.WindowActivity { id: activity; item: fixtureTable }
+    readonly property bool sampling: activity.active
     property var resourceRows: []
     onResourceRowsChanged: resourceModel.modelReset()
     function states() {
@@ -131,6 +135,21 @@ ApplicationWindow {
         first, second = state('Beta editor one')['key'], state('Beta editor two')['key']
         initial = states()
 
+        # A fullscreen window hides only the table on the covered output.
+        monitor = '''const monitor=windows().find(w=>w.caption==="Task Manager fixture"),
+            player=windows().find(w=>w.caption==="Beta player");'''
+        assert r.kwin_script(monitor + '''
+            monitor.frameGeometry={x:50,y:50,width:740,height:400};
+            player.frameGeometry={x:50,y:50,width:320,height:180};
+            workspace.activeWindow=player; player.fullScreen=true; reply(true);''')
+        wait(lambda: not window.property('sampling'), 'Covered monitor kept sampling')
+        assert r.kwin_script(monitor + '''
+            const g=workspace.screens[1].geometry;
+            monitor.frameGeometry={x:g.x+50,y:g.y+50,width:740,height:400}; reply(true);''')
+        wait(lambda: window.property('sampling'), 'Monitor on second output stopped sampling')
+        assert r.kwin_script(monitor + '''
+            player.fullScreen=false; monitor.frameGeometry={x:50,y:50,width:740,height:400}; reply(true);''')
+
         # A window on another desktop/output must remain visible in Applications.
         assert r.kwin_script('''workspace.createDesktop(1, "Second fixture desktop");
             const editor=windows().find(w=>w.caption==="Beta editor two");
@@ -142,6 +161,9 @@ ApplicationWindow {
         window.act(second, False)
         wait(lambda: active() == 'Beta editor two' and not state('Beta editor two').get('minimized'), 'Switch to did not restore the correct window')
         assert r.kwin_script('reply(workspace.currentDesktop===workspace.desktops[1])')
+        wait(lambda: not window.property('sampling'), 'Other desktop kept sampling')
+        assert r.kwin_script(monitor + 'monitor.onAllDesktops=true; reply(true)')
+        wait(lambda: window.property('sampling'), 'Pinned monitor failed to resume')
 
         # Native rows can arrive later. Removing them restores the extra entries.
         window.setRows([dict(appName='Fixture editor', menuId='org.monet.fixture.editor.desktop', pids=[clients[0].pid])])
@@ -179,6 +201,7 @@ ApplicationWindow {
         assert window.grabWindow().save(str(output / 'applications.png'))
         result = dict(ok=True, initial=initial, final=states(), title_controls=title_state,
             checks=['real Wayland discovery', 'distinct stable window IDs', 'other desktop and output',
+                    'fullscreen cover', 'sampling on second output', 'pin across desktops',
                     'minimize and restore', 'late and removed resource rows', 'comma-separated search',
                     'bare/CSD/Bambu main and dialog eligibility', 'close one sibling and reject stale IDs'],
             scope='Private KWin and Qt clients; injected cgroup rows; Bambu window identity fixture, not the Bambu application')

@@ -35,12 +35,13 @@ def capture():
         raise ValueError('Expected the installed Files library and complete dependencies')
     library=Path(paths[0]).resolve()
     targets=['/usr/bin/dolphin',str(library)]
-    names=set()
+    dependencies = set()
     for target in targets:
         linked=run('ldd',target)
         if 'not found' in linked: raise ValueError('Files runtime has missing dependencies')
-        for path in {target,*re.findall(r'(?:=>\s+|^\s*)(/\S+)',linked,re.M)}:
-            names.update(run('rpm','-qf','--qf','%{NAME}.%{ARCH}\n',str(Path(path).resolve())).splitlines())
+        dependencies.update({target,*re.findall(r'(?:=>\s+|^\s*)(/\S+)',linked,re.M)})
+    resolved = sorted({str(Path(path).resolve()) for path in dependencies})
+    names = set(run('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n', *resolved).splitlines())
     return {'schema':1,'targets':[{'path':p,'original_sha256':digest(p)} for p in targets],
             'package_names':sorted(names),'packages':packages(sorted(names))}
 

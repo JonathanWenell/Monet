@@ -1,0 +1,15 @@
+[Unit]
+Description=Check the result of a Monet Secure Boot request
+PartOf=graphical-session.target
+After=plasma-plasmashell.service
+ConditionPathExists=%S/monet/secure-boot-request.json
+
+[Service]
+Type=exec
+ExecStart="@LIBEXECDIR@/monet-quick" secure-boot-result
+Slice=background.slice
+NoNewPrivileges=yes
+TimeoutStopSec=3
+
+[Install]
+WantedBy=graphical-session.target

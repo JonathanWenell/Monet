@@ -43,7 +43,9 @@
                         <button data-testid="cover-art-button"><div><div aria-hidden="true" style="width:56px;height:56px"><img data-testid="cover-art-image"></div></div></button>
                     </div></div>
                     <div data-monet-transport><div data-testid="player-controls">
-                        <div data-testid="general-controls"><button data-testid="control-button-playpause">Play</button></div>
+                        <div data-testid="general-controls">
+                            <button data-testid="control-button-playpause" data-encore-id="buttonPrimary"><span>Play</span></button>
+                        </div>
                         <div><span data-testid="playback-position">0:52</span></div>
                     </div></div>
                     <div data-monet-player-tools><div><div data-testid="volume-bar">Volume</div></div></div>
@@ -56,6 +58,28 @@
         const page = get('[data-monet-artist-view]'), personal = get('.monet-personal'), popular = get('#popular');
         const row = get('.monet-personal-track'), plays = get('.monet-track-plays'), time = get('.monet-track-duration');
         const native = get('.native-row');
+        const style = node => win.getComputedStyle(node);
+        const tab = get('.monet-artist-tabs button[aria-current]'), play = get('[data-testid=control-button-playpause] span');
+        const geometry = () => JSON.stringify([tab, row, native, play, time, get('.monet-personal-add')].map(box));
+        // Read final colors synchronously without sampling a transition in progress.
+        root.dataset.monetPerformance = 'reduced';
+        root.dataset.monetLight = 'mist';
+        const before = geometry();
+        root.dataset.monetLight = 'smoke';
+        check('Ember changes no tab, track or transport bounds', geometry() === before);
+        check('Ember pairs cream type and muted times with warm charcoal',
+            style(page).backgroundColor === 'rgb(33, 30, 27)' && style(doc.body).color === 'rgb(252, 244, 231)'
+            && style(time).color === 'rgb(179, 167, 154)');
+        check('Ember pairs apricot playback with dark ink and a matching active tab',
+            style(play).backgroundColor === 'rgb(255, 186, 135)' && style(play).color === 'rgb(37, 26, 20)'
+            && style(tab).color === win.getComputedStyle(tab, '::after').backgroundColor);
+        const originalTab = style(tab).color;
+        page.style.setProperty('--monet-art-color', 'rgb(62, 116, 223)');
+        check('Cover tint reaches active details without recoloring playback',
+            style(tab).color !== originalTab && style(play).backgroundColor === 'rgb(255, 186, 135)');
+        page.style.removeProperty('--monet-art-color');
+        check('No artwork restores the default accent', style(tab).color === originalTab);
+        delete root.dataset.monetPerformance;
         check('Wide artist pane pairs both live lists', Math.abs(box(personal).top - box(popular).top) <= 1
             && box(personal).right < box(popular).left && box(personal).width > 580);
         check('Plays sit near durations at either end of the paired lists', box(time).left - box(plays).right <= 18

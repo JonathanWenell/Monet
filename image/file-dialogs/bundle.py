@@ -19,8 +19,8 @@ def capture():
     original=library();linked=run('ldd',str(original))
     if 'not found' in linked:raise ValueError('Incomplete KIO runtime')
     paths={str(original),*re.findall(r'(?:=>\s+|^\s*)(/\S+)',linked,re.M)}
-    names=set()
-    for path in paths:names.update(run('rpm','-qf','--qf','%{NAME}.%{ARCH}\n',str(Path(path).resolve())).splitlines())
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    names = set(run('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n', *resolved).splitlines())
     names=sorted(names)
     return dict(schema=1,path=str(original),original_sha256=digest(original),package_names=names,packages=packages(names))
 

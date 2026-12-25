@@ -36,13 +36,14 @@ def capture():
         raise ValueError("Expected one installed Okular document engine")
     generator = Path(parts[0]).parents[2] / "okular_generators/okularGenerator_poppler.so"
     targets = ["/usr/bin/okular", parts[0], str(Path(core[0]).resolve()), str(generator)]
-    names = set()
+    dependencies = set()
     for target in targets:
         linked = run("ldd", target)
         if "not found" in linked:
             raise ValueError("PDF runtime has missing dependencies")
-        for path in {target, *re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M)}:
-            names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", str(Path(path).resolve())).splitlines())
+        dependencies.update({target, *re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M)})
+    resolved = sorted({str(Path(path).resolve()) for path in dependencies})
+    names = set(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", *resolved).splitlines())
     return {"schema": 1, "targets": [{"path": p, "original_sha256": digest(p)} for p in targets],
             "package_names": sorted(names), "packages": packages(sorted(names))}
 

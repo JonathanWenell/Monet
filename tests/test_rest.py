@@ -288,12 +288,45 @@ class Kernel(Fixture):
         unit = self.apps / 'app-steam.scope'
         worker = unit / 'game' / 'helpers'
         worker.mkdir(parents=True)
+        (worker.parent / 'cgroup.procs').write_text('')
         (worker / 'cgroup.procs').write_text('41\n42\n')
         read = Path.read_text
         with mock.patch.object(Path, 'read_text', autospec=True, side_effect=read) as files:
             self.assertEqual(rest.pids_of(unit), {40, 41, 42})
-        self.assertCountEqual([c.args[0] for c in files.call_args_list],
-                              [unit / 'cgroup.procs', worker / 'cgroup.procs'])
+        self.assertCountEqual([c.args[0] for c in files.call_args_list if c.args[0].name == 'cgroup.procs'],
+                              [unit / 'cgroup.procs', worker.parent / 'cgroup.procs', worker / 'cgroup.procs'])
+
+    def test_skip_leaf_listing_only_while_kernel_reports_no_children(self):
+        self.unit('app-steam.scope', [40], 1)
+        unit = self.apps / 'app-steam.scope'
+        info = unit / 'cgroup.stat'
+        info.write_text('nr_descendants 0\nnr_dying_descendants 1\n')
+        with mock.patch.object(rest.os, 'scandir', side_effect=AssertionError('listed a leaf')):
+            self.assertEqual(rest.pids_of(unit), {40})
+        child = unit / 'runtime'
+        child.mkdir()
+        (child / 'cgroup.procs').write_text('41\n')
+        for value in ('nr_descendants 1', 'nr_descendants unknown', 'nr_dying_descendants 0'):
+            info.write_text(value + '\n')
+            self.assertEqual(rest.pids_of(unit), {40, 41})
+        shutil.rmtree(child)
+        self.assertEqual(rest.pids_of(unit), {40})
+
+    def test_unreadable_process_list_does_not_hide_nested_workers_or_follow_links(self):
+        self.unit('app-steam.scope', [40], 1)
+        unit = self.apps / 'app-steam.scope'
+        child = unit / 'runtime'
+        child.mkdir()
+        (child / 'cgroup.procs').write_text('41\n')
+        self.unit('app-other.scope', [60], 1)
+        (unit / 'link').symlink_to(self.apps / 'app-other.scope', target_is_directory=True)
+        read = Path.read_text
+        def guarded(path):
+            if path == unit / 'cgroup.procs':
+                raise PermissionError
+            return read(path)
+        with mock.patch.object(Path, 'read_text', autospec=True, side_effect=guarded):
+            self.assertEqual(rest.pids_of(unit), {41})
 
     def test_room_older_pcs_keep_more_free(self):
         self.assertEqual(rest.room_wanted(memory(32, 0), False), int(32 * GIB * 0.20))
@@ -304,6 +337,8 @@ class Kernel(Fixture):
         self.unit('app-a-1.scope', [10], 100)
         self.unit('monet-backup.service', [11], 100)
         (self.apps / 'nested.slice').mkdir()
+        (self.apps / 'app-link.scope').symlink_to(self.apps / 'app-a-1.scope', target_is_directory=True)
+        (self.apps / 'app-file.service').touch()
         self.assertEqual(sorted(rest.units(self.apps)), ['app-a-1.scope'])
         self.assertEqual(rest.unit_of(10, self.proc), 'app-a-1.scope')
         self.assertEqual(rest.unit_of(12345, self.proc), '')
@@ -311,6 +346,8 @@ class Kernel(Fixture):
     def test_partial_audio_reads_are_not_reusable_snapshots(self):
         output = mock.Mock(returncode=0, stdout='[{"properties":{"application.process.id":"42"}}]')
         for missing in (mock.Mock(returncode=1, stdout="[]"), mock.Mock(returncode=0, stdout="{}"),
+                        mock.Mock(returncode=0, stdout="[null]"),
+                        mock.Mock(returncode=0, stdout='[{"properties":"bad"}]'),
                         mock.Mock(returncode=0, stdout=""), OSError()):
             with mock.patch.object(rest.shutil, 'which', return_value='/usr/bin/pactl'), \
                     mock.patch.object(rest.subprocess, 'run', side_effect=[output, missing] * 2):

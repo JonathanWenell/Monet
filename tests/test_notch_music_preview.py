@@ -51,6 +51,35 @@ class MusicPreview(unittest.TestCase):
         QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, item.mapToScene(QPointF(item.width()/2,item.height()/2)).toPoint())
         QTest.qWait(40)
 
+    def test_opaque_panel_fill_meets_the_curves_and_keeps_the_gradient(self):
+        view, panel = self.scene('''Monet.IslandSurface {
+            width: 463; height: 251; shoulder: 8; chin: 22
+            topColor: "#050506"; bottomColor: "#121214"
+            splitFill: true; outlineWidth: 0
+        }''')
+        self.assertTrue(panel.property('fillCenter'))
+        view.setColor(Qt.transparent)
+        QTest.qWait(40)
+        image = view.grabWindow()
+        self.assertFalse(image.isNull())
+        ratio = image.devicePixelRatio()
+        def pixel(x, y):
+            return image.pixelColor(round(x*ratio), round(y*ratio))
+        self.assertLess(pixel(231, 2).red(), pixel(231, 245).red())
+        for y in (1, 4, 115, 235):
+            middle = pixel(231, y)
+            for x in (28, 29, 30, 31, 431, 432, 433, 434):
+                colour = pixel(x, y)
+                self.assertEqual(colour.alpha(), 255, (x, y))
+                self.assertLessEqual(abs(colour.red()-middle.red()), 1, (x, y))
+        for key, value in (('splitFill', False), ('outlineWidth', 1), ('opacity', .75),
+                           ('topColor', '#77000000'), ('bottomColor', '#77000000'), ('width', 31)):
+            previous = panel.property(key)
+            self.assertTrue(panel.setProperty(key, value), key)
+            self.assertFalse(panel.property('fillCenter'), key)
+            panel.setProperty(key, previous)
+            self.assertTrue(panel.property('fillCenter'), key)
+
     def test_edit_glow_follows_notch_and_preserves_native_click_target(self):
         view, root = self.scene('''Item {
             id: panel; width: 260; height: 80

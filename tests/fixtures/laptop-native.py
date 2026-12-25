@@ -161,6 +161,29 @@ def performance():
     engine = QQmlEngine(); words = Words(); engine.rootContext().setContextObject(words)
     folder = ROOT / "linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui"
     source = CONFIG / "PerformanceFixture.qml"
+    # Control exactly when a reading finishes. A slow GPU must not overwrite
+    # another device's list or a frozen page.
+    helper = CONFIG / "sample graphics"
+    helper.write_text('''#!/usr/bin/python3
+import json, sys, time
+from pathlib import Path
+here = Path(__file__).parent
+if sys.argv[1:] == ["--devices"]:
+    print(json.dumps({"version": 1, "devices": [
+        {"id": "gpu0", "name": "Intel", "maker": "Intel"},
+        {"id": "gpu1", "name": "NVIDIA", "maker": "NVIDIA"}]}))
+else:
+    assert sys.argv[1] == "--device" and len(sys.argv) == 3
+    gpu = sys.argv[2]
+    (here / ("started-" + gpu)).touch()
+    for _ in range(500):
+        if (here / ("release-" + gpu)).exists(): break
+        time.sleep(.02)
+    print(json.dumps({"version": 1, "ok": True, "device": gpu,
+                      "apps": [{"name": "App on " + gpu, "percent": 30}]}))
+''')
+    helper.chmod(0o700)
+    engine.rootContext().setContextProperty("graphicsFixture", str(helper))
     source.write_text('''import QtQuick
 import QtQuick.Controls
 import "''' + folder.as_uri() + '''" as Monitor
@@ -168,6 +191,7 @@ ApplicationWindow {
     width: 820; height: 680; visible: true
     Monitor.Performance {
         anchors.fill: parent; anchors.margins: 24
+        helper: graphicsFixture
         availableSensors: ["cpu/all/maximumTemperature", "gpu/gpu0/usage", "gpu/gpu1/usage", "cpu/cpu0/usage", "cpu/cpu0/frequency", "cpu/cpu1/usage", "cpu/cpu1/frequency"]
     }
 }
@@ -213,19 +237,39 @@ ApplicationWindow {
     assert view.property("section") == 1
     view.setProperty("availableSensors", engine.toScriptValue(original)); QTest.qWait(30)
     click("resourceTab2")
+    apps = find("graphicsApps")
+
+    def wait_for(check):
+        for _ in range(200):
+            if check(): return
+            QTest.qWait(20)
+        raise AssertionError((apps.property("device"), apps.property("sampling"),
+                              apps.property("busy"), apps.property("measured")))
+
+    wait_for(lambda: (CONFIG / "started-gpu0").exists())
     find("graphicsDevice").forceActiveFocus()
     QTest.keyClick(window, Qt.Key_End); QTest.keyClick(window, Qt.Key_Return); QTest.qWait(30)
     assert view.property("gpu") == "gpu/gpu1"
     assert data.property("sensors") == ["gpu/gpu1/usage"]
+    assert apps.property("device") == "gpu1"
+    (CONFIG / "release-gpu0").touch()
+    wait_for(lambda: (CONFIG / "started-gpu1").exists())
+    assert not apps.property("measured") and not apps.property("apps").toVariant()
     click("pausePerformance")
     assert view.property("paused") and not data.property("enabled")
+    (CONFIG / "release-gpu1").touch()
+    wait_for(lambda: not apps.property("busy"))
+    assert not apps.property("measured") and not apps.property("apps").toVariant()
     click("pausePerformance")
     assert not view.property("paused") and data.property("enabled")
+    wait_for(lambda: apps.property("measured"))
+    assert apps.property("apps").toVariant()[0]["name"] == "App on gpu1"
     view.setProperty("availableSensors", engine.toScriptValue(["gpu/gpu0/usage"])); QTest.qWait(30)
     assert view.property("graphicsIndex") == 0 and data.property("sensors") == ["gpu/gpu0/usage"]
     # Missing GPU support has an explicit empty state, without an invalid sensor request.
     view.setProperty("availableSensors", engine.toScriptValue([])); QTest.qWait(30)
     assert view.property("gpu") == "" and data.property("sensors") == []
+    assert not apps.property("sampling") and not apps.property("apps").toVariant()
     window.setWidth(540); QTest.qWait(30)
     selector = find("resourceSelector")
     assert selector.isVisible() and not find("resourceTabs").isVisible()
@@ -509,9 +553,9 @@ def activity():
     item.setParentItem(window.contentItem())
     window.show(); QTest.qWait(30)
     assert activity.property('active')
-    activity.setProperty('compositorMinimized', True); QTest.qWait(10)
+    activity.setProperty('compositorHidden', True); QTest.qWait(10)
     assert not activity.property('active')
-    activity.setProperty('compositorMinimized', False); QTest.qWait(10)
+    activity.setProperty('compositorHidden', False); QTest.qWait(10)
     assert activity.property('active')
     item.setVisible(False); QTest.qWait(10)
     assert not activity.property('active')
@@ -524,7 +568,9 @@ def activity():
     assert not activity.property('active')
     window.close(); activity.deleteLater(); QTest.qWait(10)
     c = QQmlComponent(engine)
-    c.setData(b"import QtQuick\nQtObject { function hidden(windows) { return MonitorWindows.allMinimized(windows) } }", QUrl.fromLocalFile(str(folder / "WindowsFixture.qml")))
+    c.setData(b"""import QtQuick
+        QtObject { function hidden(windows, cover) { return MonitorWindows.allHidden(windows, cover) } }
+        """, QUrl.fromLocalFile(str(folder / "WindowsFixture.qml")))
     state = c.create()
     assert state is not None, [e.toString() for e in c.errors()]
     check = engine.newQObject(state).property('hidden')
@@ -533,6 +579,26 @@ def activity():
     for windows, expected in [([],False), ([task()],True), ([task('plasma-systemmonitor')],True),
                               ([task(),task(minimized=False)],False), ([task('unrelated')],False)]:
         assert check.call([engine.toScriptValue(windows)]).toBool() == expected
+    screen = dict(x=0, y=0, width=1280, height=800)
+    cover = dict(frame=screen, order=7)
+    behind = dict(task(minimized=False), active=False, above=False, order=6, frame=screen)
+    elsewhere = dict(behind, desktop='home', memberships=['work'], pinned=False)
+    for windows, front, expected in [
+            ([behind], cover, True),
+            ([task(), behind], cover, True),
+            ([behind, dict(behind, frame=dict(screen, x=1280))], cover, False),
+            ([dict(behind, frame=dict(screen, x=-1))], cover, False),
+            ([dict(behind, frame=None)], cover, False),
+            ([dict(behind, above=True)], cover, False),
+            ([dict(behind, active=True)], cover, False),
+            ([behind], dict(cover, order=5), False),
+            ([elsewhere], None, True),
+            ([dict(elsewhere, desktop=None)], None, False),
+            ([dict(elsewhere, memberships=[])], None, False),
+            ([dict(elsewhere, memberships=['home', 'work'])], None, False),
+            ([dict(elsewhere, pinned=True)], None, False)]:
+        result = check.call([engine.toScriptValue(windows), engine.toScriptValue(front)])
+        assert not result.isError() and result.toBool() == expected, (windows, front, result.toString())
     state.deleteLater(); QTest.qWait(10)
 
 

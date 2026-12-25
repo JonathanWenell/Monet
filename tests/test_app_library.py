@@ -224,6 +224,19 @@ class Window(unittest.TestCase):
         self.assertIn(["helper", "menu-app-open", "app.zen_browser.zen.desktop".encode().hex()], self.helper.asked)
         self.assertIn(["helper", "store-app", "app.zen_browser.zen"], self.helper.asked)
 
+    def test_epic_setup_opens_the_check_without_launching_a_game(self):
+        self.window.setProperty("pageId", "org.kde.dolphin.desktop")
+        QTest.qWait(80)
+        self.assertFalse(self.item("appFortniteSetup").isVisible())
+        self.library[-1].update(name="Epic Games Launcher", fortniteSetup=True)
+        self.window.refresh()
+        QTest.qWait(80)
+        self.window.setProperty("pageId", self.library[-1]["id"])
+        QTest.qWait(80)
+        self.press("appFortniteSetup")
+        self.assertIn(["helper", "open", "games#eac"], self.helper.asked)
+        self.assertFalse(any(c[1] == "menu-app-open" for c in self.helper.asked))
+
     def test_a_shortcut_added_here_is_removed_after_asking(self):
         self.window.setProperty("pageId", "monet-local-0123456789abcdef01234567.desktop"); QTest.qWait(80)
         self.assertFalse(self.item("appStore").isVisible())

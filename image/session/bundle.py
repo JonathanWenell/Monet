@@ -34,9 +34,9 @@ def capture():
     originals = (GREETER, SHUTDOWN, library, menu)
     linked = '\n'.join(run('ldd', str(path)) for path in originals)
     if 'not found' in linked: raise ValueError('session transition runtime is incomplete')
-    names=set()
-    for path in {*originals, *re.findall(r'(?:=>\s+|^\s*)(/\S+)',linked,re.M)}:
-        names.update(run('rpm','-qf','--qf','%{NAME}.%{ARCH}\n',str(Path(path).resolve())).splitlines())
+    paths = {*originals, *re.findall(r'(?:=>\s+|^\s*)(/\S+)',linked,re.M)}
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    names = set(run('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n', *resolved).splitlines())
     return dict(original=digest(GREETER), shutdown_original=digest(SHUTDOWN), context_menu_original=digest(menu),
                 package_names=sorted(names), packages=packages(sorted(names)))
 def verify(manifest):

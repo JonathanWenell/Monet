@@ -493,6 +493,7 @@ Exec=@LIBEXECDIR@/monet-settings power
 
 [Desktop Action privacy]
 Name=Privacy
+Name[sv]=Integritet
 Exec=@LIBEXECDIR@/monet-settings privacy
 
 [Desktop Action passwords]

@@ -4,8 +4,7 @@
     monet-store [WHAT]            open the Store (or bring the open one forward) at WHAT: an
                                   app's id, installer file, Flathub link, search:WORDS, or a section
     monet-store --windows-program PATH
-                                  offer matching Store apps for familiar installers, otherwise
-                                  pass the file straight to the existing Windows program sheet
+                                  review a local download without loading the catalog
     monet-store --worker          drain the saved download queue, outside the Store window
     monet-store --do install|remove REF
                                   one app in or out, saying how far it
@@ -29,6 +28,7 @@ import os
 import queue
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -520,6 +520,15 @@ FLATHUB_REPOS = {"https://dl.flathub.org/repo", "https://flathub.org/repo"}
 # A filename is a hint for an alternative, never proof of a publisher.
 WINDOWS_INSTALLERS = (
     (r"fusion (?:(?:360 )?client downloader|admin install)\.exe", "fusion"),
+    (r"epic(?:gameslauncher(?:installer)?|installer(?:-[\d.]+)?(?:-fortnite)?)\.(?:msi|exe)", "protected-games"),
+    (r"(?:easyanticheat(?:_eos)?_setup|install_battleye)\.exe", "protected-games"),
+    (r"blender-[\d.]+-windows-x64\.msi", "org.blender.Blender"),
+    (r"obs-studio-[\d.]+-windows(?:-x64)?-installer\.exe", "com.obsproject.Studio"),
+    (r"gimp-[\d.]+-setup(?:-\d+)?\.exe", "org.gimp.GIMP"),
+    (r"libreoffice_[\d.]+_win_x86-64\.msi", "org.libreoffice.LibreOffice"),
+    (r"krita-x64-[\d.]+-setup\.exe", "org.kde.krita"),
+    (r"audacity-win-[\d.]+-64bit\.exe", "org.audacityteam.Audacity"),
+    (r"slacksetup(?:-x64)?\.exe", "com.slack.Slack"),
     (r"spotify(?:full)?setup\.exe", "com.spotify.Client"),
     (r"discordsetup\.exe", "com.discordapp.Discord"),
     (r"steamsetup\.exe", "com.valvesoftware.Steam"),
@@ -592,7 +601,9 @@ def installer(value, apps):
         if ext in (".exe", ".msi"):
             result = {"kind": "windows", "name": path.name}
             offer = windows_offer(path)
-            if offer == "fusion":
+            if offer == "protected-games":
+                result["games"] = True
+            elif offer == "fusion":
                 result["fusion"] = True
             elif offer and offer in apps:
                 result.update(offer=offer, title=apps[offer]["name"])
@@ -1116,11 +1127,138 @@ def jobs_module():
 
 # ---------------------------------------------------------------- the window
 
+def review_type():
+    """The same single-use review in the Store and the independent Files dialog."""
+    from PySide6.QtCore import QObject, QProcess, QTimer, Signal, Slot
+
+    class Review(QObject):
+        windowsChecked = Signal(str)
+
+        def __init__(self):
+            super().__init__()
+            self.apps = {}
+            self.review = None
+            self.probe = None
+            self.windows_status = ""
+
+        @Slot()
+        def cancelWindowsCheck(self):
+            self.windows_status = ""
+            if self.probe:
+                probe, self.probe = self.probe, None
+                probe.kill()
+
+        @Slot()
+        def discardInstaller(self):
+            self.review = None
+            self.cancelWindowsCheck()
+
+        @Slot(str, result="QVariant")
+        def reviewInstaller(self, value):
+            self.discardInstaller()
+            revision = installer_revision(value)
+            request = installer(value, self.apps)
+            self.review = (value, revision, request)
+            info = dict(request)
+            if info["kind"] == "windows":
+                info["here"] = bool(shutil.which("umu-run"))
+                info["folder"] = str(installer_path(value).parent)
+                info["suggest"] = bool(windows_offer(installer_path(value)))
+            return info
+
+        def reviewed(self):
+            if not self.review:
+                return None
+            value, revision, request = self.review
+            if not revision or revision != installer_revision(value) or request != installer(value, self.apps):
+                return None
+            return installer_path(value), ":".join(map(str, revision)), request
+
+        @Slot()
+        def checkWindows(self):
+            """Ask about this download only. Closing the review invalidates late replies."""
+            if self.probe:
+                return
+            self.windows_status = ""
+            checked = self.reviewed()
+            if not checked or checked[2]["kind"] != "windows" or checked[2].get("games"):
+                self.windowsChecked.emit("changed")
+                return
+            path, revision, _ = checked
+            self.probe = probe = QProcess(self)
+            timer = QTimer(probe, singleShot=True)
+            timer.timeout.connect(probe.kill)
+
+            def finish(*_):
+                timer.stop()
+                probe.deleteLater()
+                if self.probe is not probe:
+                    return
+                self.probe = None
+                status = "failed"
+                if self.reviewed() != checked:
+                    status = "changed"
+                elif probe.exitStatus() == QProcess.NormalExit and probe.exitCode() == 0:
+                    try:
+                        info = json.loads(bytes(probe.readAllStandardOutput()))
+                        if isinstance(info, dict) and info.get("path") == str(path):
+                            if info.get("windows") in ("ok", "closed", "full", "not-yours", "no-windows"):
+                                status = info["windows"]
+                    except ValueError:
+                        pass
+                self.windows_status = status
+                self.windowsChecked.emit(status)
+
+            probe.finished.connect(finish)
+            probe.errorOccurred.connect(lambda error: finish() if error == QProcess.FailedToStart else None)
+            timer.start(8000)
+            probe.start(f"{LIBEXECDIR}/monet-quick", ["program-options", str(path), revision])
+
+        @Slot(result=bool)
+        @Slot(str, result=bool)
+        def continueInstaller(self, action="options"):
+            checked = self.reviewed()
+            status = self.windows_status
+            self.discardInstaller()
+            if not checked:
+                return False
+            path, revision, request = checked
+            if request["kind"] == "windows":
+                offer = windows_offer(path)
+                if request.get("games") and action != "alternative":
+                    return False
+                if action == "monet" and shutil.which("umu-run"):
+                    command = [f"{LIBEXECDIR}/monet-quick", "program-here", str(path), revision]
+                elif action == "windows" and status == "ok":
+                    command = [f"{LIBEXECDIR}/monet-quick", "program-windows", str(path), revision]
+                elif action == "settings" and status in ("no-windows", "closed", "full"):
+                    command = [f"{LIBEXECDIR}/monet-settings", "windows"]
+                elif action == "alternative" and offer == "protected-games":
+                    command = [f"{LIBEXECDIR}/monet-settings", "games#eac"]
+                elif action == "alternative" and offer:
+                    target = "search:Autodesk Fusion" if offer == "fusion" else offer
+                    command = [f"{LIBEXECDIR}/monet-store", target]
+                else:
+                    return False
+            elif action == "options" and request["kind"] in ("bundle", "external"):
+                # The desktop aliases for Bazaar open Monet. Use the actual reviewer.
+                command = ["/usr/bin/bazaar-daemon", path.as_uri()]
+            else:
+                return False
+            try:
+                subprocess.Popen(command, start_new_session=True)
+            except OSError:
+                return False
+            return True
+
+    return Review
+
+
 def shop_type(games):
     # Keep the catalog/worker entry points usable without importing Qt.
     from PySide6.QtCore import QObject, Signal, Slot
 
-    class Shop(QObject):
+    class Shop(review_type()):
         """The catalog, the PC's apps and Windows', for the window; and what the window asks of them."""
 
         loaded = Signal()
@@ -1318,36 +1456,6 @@ def shop_type(games):
             return app_id if APP_ID.fullmatch(app_id) else ""
 
         @Slot(str, result="QVariant")
-        def reviewInstaller(self, value):
-            revision = installer_revision(value)
-            request = installer(value, self.apps)
-            self.review = (value, revision, request)
-            return request
-
-        @Slot(result=bool)
-        def continueInstaller(self):
-            if not getattr(self, "review", None):
-                return False
-            value, revision, request = self.review
-            self.review = None
-            if not revision or revision != installer_revision(value) or request != installer(value, self.apps):
-                return False
-            path = installer_path(value)
-            if request["kind"] == "windows":
-                command = [f"{LIBEXECDIR}/monet-quick", "windows-program", str(path)]
-            elif request["kind"] in ("bundle", "external"):
-                # The desktop aliases for Bazaar open Monet. Use the actual
-                # package reviewer directly to avoid recursively reopening us.
-                command = ["/usr/bin/bazaar-daemon", path.as_uri()]
-            else:
-                return False
-            try:
-                subprocess.Popen(command, start_new_session=True)
-            except OSError:
-                return False
-            return True
-
-        @Slot(str, result="QVariant")
         def app(self, app_id):
             app = self.apps.get(app_id)
             if app is None:
@@ -1477,7 +1585,7 @@ def shop_type(games):
     return Shop
 
 
-def main():
+def main(download=None, *, options=False):
     from PySide6.QtCore import QObject, QTimer, QUrl, Slot, Qt, QMetaObject
     from PySide6.QtGui import QGuiApplication, QIcon
     from PySide6.QtNetwork import QLocalServer, QNetworkAccessManager, QNetworkDiskCache
@@ -1498,13 +1606,24 @@ def main():
             return manager
 
     asked = sys.argv[1] if len(sys.argv) > 1 else ""
-    app = QGuiApplication(sys.argv)
+    app = QGuiApplication(sys.argv if download is None else sys.argv[:1])
     app.setDesktopFileName("monet-store")
     app.setApplicationName("store")
     app.setOrganizationName("monet")
     words = games.Words()
     app.setApplicationDisplayName(words.i18n("Store"))
     app.setWindowIcon(QIcon.fromTheme("monet-store"))
+    if download is not None:
+        # Keep each file in its own review. Never use the shared panel request
+        # as the identity of a file the user has just confirmed.
+        review = review_type()()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextObject(words)
+        engine.rootContext().setContextProperty("shop", review)
+        engine.rootContext().setContextProperty("downloadUrl", download.as_uri())
+        engine.rootContext().setContextProperty("downloadOptions", options)
+        engine.load(QUrl.fromLocalFile(f"{DATADIR}/monet/store-app/InstallerWindow.qml"))
+        return app.exec() if engine.rootObjects() else 1
     name = f"monet-store-{os.getuid()}"
     if games.already_open(name, asked):
         return 0
@@ -1586,14 +1705,13 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--windows-program"]:
+    if sys.argv[1:2] in (["--windows-program"], ["--windows-options"]):
         if len(sys.argv) != 3:
             sys.exit(2)
         path = Path(sys.argv[2]).absolute()
-        if not windows_offer(path):
-            quick = f"{LIBEXECDIR}/monet-quick"
-            os.execl(quick, quick, "windows-program", str(path))
-        sys.argv[1:] = [path.as_uri()]
+        if path.suffix.lower() not in (".exe", ".msi"):
+            sys.exit(2)
+        sys.exit(main(path, options=sys.argv[1] == "--windows-options"))
     if sys.argv[1:2] == ["--install-worker"] and len(sys.argv) == 4:
         ref, scope = sys.argv[2:]
         if not REF.fullmatch(ref) or scope not in ("system", "user"):

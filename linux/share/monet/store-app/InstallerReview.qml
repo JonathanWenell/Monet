@@ -1,6 +1,6 @@
 import QtQuick
-import QtQuick.Controls as QQC2
 import QtQuick.Layouts
+import QtQuick.Controls as QQC2
 import "../games"
 
 QQC2.Popup {
@@ -8,10 +8,18 @@ QQC2.Popup {
     objectName: "installerReview"
     required property var tone
     property var request: ({})
+    property string selectedFile: ""
+    property string windowsState: ""
+    property bool standalone: false
+    readonly property bool windows: request.kind === "windows"
+    readonly property bool alternative: !!request.offer || !!request.fusion || !!request.games
+        || (standalone && !!request.suggest)
     signal showApp(string appId)
     signal searchFor(string name)
 
     function review(value) {
+        selectedFile = value
+        windowsState = ""
         const info = shop.reviewInstaller(value)
         if (info.kind === "catalog") {
             close()
@@ -24,9 +32,48 @@ QQC2.Popup {
     }
 
     function explain(id) {
+        selectedFile = ""
+        windowsState = ""
         request = { kind: id ? "unavailable" : "invalid", id: id }
         open()
         cancel.forceActiveFocus()
+    }
+
+    function settle() {
+        contentItem.ensurePolished()
+        for (const item of contentItem.children) {
+            if (item.forceLayout) item.forceLayout()
+        }
+        contentItem.ensurePolished()
+    }
+
+    function proceed(action) {
+        if (shop.continueInstaller(action)) {
+            close()
+        } else {
+            windowsState = ""
+            request = { kind: "failed", name: request.name, folder: request.folder }
+            cancel.forceActiveFocus()
+        }
+    }
+
+    function checkWindows() {
+        if (!windows || request.games || windowsState === "checking") return
+        windowsState = "checking"
+        cancel.forceActiveFocus()
+        shop.checkWindows()
+    }
+
+    Connections {
+        target: shop
+        function onWindowsChecked(state) {
+            if (popup.windowsState === "checking") popup.windowsState = state
+        }
+    }
+    onClosed: {
+        windowsState = ""
+        selectedFile = ""
+        shop.discardInstaller()
     }
 
     width: Math.min(484, parent.width - 32)
@@ -43,6 +90,7 @@ QQC2.Popup {
     contentItem: ColumnLayout {
         spacing: 14
         Text {
+            objectName: "installerName"
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: popup.request.name || popup.request.id || i18n("Open installer")
@@ -54,13 +102,27 @@ QQC2.Popup {
             elide: Text.ElideMiddle
         }
         Text {
+            objectName: "installerDetail"
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: {
+                switch (popup.windowsState) {
+                case "checking": return i18n("Checking Windows…")
+                case "no-windows": return i18n("Windows isn’t set up on this PC.")
+                case "closed": return i18n("Windows can't get it this time, because its drive isn't open to Monet. After your next trip to Windows, it can.")
+                case "full": return i18n("There isn't room for it on Windows' drive.")
+                case "not-yours": return i18n("Only the person who set up this PC can send programs to Windows.")
+                case "changed": return i18n("The download changed. Review it again before opening it.")
+                case "failed": return i18n("Monet couldn’t check Windows. Try again.")
+                case "ok": return i18n("Save your work first. Monet will share this file with Windows, restart the PC and open the file there. Only open files you trust.")
+                }
                 switch (popup.request.kind) {
                 case "windows":
+                    if (popup.request.games) return i18n("Use Epic’s Linux launcher for Fortnite or Steam’s anti-cheat runtimes for supported games. Game setup opens Settings and leaves this download untouched.")
                     if (popup.request.offer) return i18n("The Store has %1 for Monet. You can install it without running this Windows file. Only open the file if you trust its source.", popup.request.title)
                     if (popup.request.fusion) return i18n("Fusion is designed for Windows. Running it on Monet is experimental. Only open this installer if you got it from Autodesk.")
+                    if (popup.alternative) return i18n("Look for the Monet version in the Store or run this Windows file with Proton. Only run files you trust.")
+                    if (popup.request.here) return i18n("Monet opens Windows programs with Proton. Only run programs you trust. They can change your files.")
                     return i18n("This Windows program may make changes to your files. Only open it if you trust the publisher.")
                 case "external": return i18n("This app comes from outside Flathub. Review the source and permissions in Bazaar before installing.")
                 case "bundle": return i18n("This file contains an app. Review it in Bazaar and install only if you trust the source.")
@@ -77,7 +139,7 @@ QQC2.Popup {
             Layout.fillWidth: true
             visible: text !== ""
             textFormat: Text.PlainText
-            text: popup.request.source || ""
+            text: popup.request.folder || popup.request.source || ""
             font.pixelSize: 14
             color: popup.tone.dim
             wrapMode: Text.WrapAnywhere
@@ -95,33 +157,83 @@ QQC2.Popup {
                 onClicked: popup.close()
             }
             Pill {
+                objectName: "installerBack"
+                tone: popup.tone
+                visible: popup.windowsState !== "" && popup.windowsState !== "changed"
+                text: i18n("Back")
+                onClicked: {
+                    if (!visible) return
+                    shop.cancelWindowsCheck()
+                    popup.windowsState = ""
+                    cancel.forceActiveFocus()
+                }
+            }
+            Pill {
+                objectName: "installerRetry"
+                tone: popup.tone
+                visible: !!popup.selectedFile && (["changed", "failed"].includes(popup.windowsState)
+                    || ["failed", "invalid"].includes(popup.request.kind))
+                text: popup.windowsState === "failed" ? i18n("Check again") : i18n("Review again")
+                onClicked: {
+                    if (!visible) return
+                    if (popup.windowsState === "failed") popup.checkWindows()
+                    else popup.review(popup.selectedFile)
+                }
+            }
+            Pill {
+                objectName: "installerSettings"
+                tone: popup.tone
+                visible: ["no-windows", "closed", "full"].includes(popup.windowsState)
+                text: i18n("Windows settings")
+                onClicked: if (visible) popup.proceed("settings")
+            }
+            Pill {
+                objectName: "installerWindows"
+                tone: popup.tone
+                visible: popup.windowsState === "ok"
+                text: i18n("Restart in Windows")
+                onClicked: if (visible) popup.proceed("windows")
+            }
+            Pill {
                 objectName: "installerAlternative"
                 tone: popup.tone
                 kind: "lily"
-                visible: !!popup.request.offer || !!popup.request.fusion
-                text: popup.request.fusion ? i18n("Fusion options") : i18n("View in Store")
+                visible: popup.alternative && !popup.windowsState
+                text: popup.request.games ? i18n("Game setup") : popup.request.fusion ? i18n("Fusion options") : i18n("View in Store")
                 onClicked: {
+                    if (popup.standalone || popup.request.games) {
+                        popup.proceed("alternative")
+                        return
+                    }
                     popup.close()
                     if (popup.request.fusion) popup.searchFor("Autodesk Fusion")
                     else popup.showApp(popup.request.offer)
                 }
             }
             Pill {
+                objectName: "installerOptions"
+                tone: popup.tone
+                visible: popup.windows && !popup.request.games && !popup.windowsState && !!popup.request.here
+                text: i18n("More options…")
+                onClicked: if (visible) popup.checkWindows()
+            }
+            Pill {
                 objectName: "installerContinue"
                 tone: popup.tone
-                kind: popup.request.offer || popup.request.fusion ? "plain" : "lily"
-                visible: ["windows", "external", "bundle", "unavailable"].includes(popup.request.kind)
-                text: popup.request.kind === "windows" ? i18n("Open Windows program")
+                kind: popup.alternative ? "plain" : "lily"
+                visible: !popup.windowsState && !popup.request.games
+                         && ["windows", "external", "bundle", "unavailable"].includes(popup.request.kind)
+                text: popup.windows ? (popup.request.here ? i18n("Run in Monet") : i18n("Open Windows program"))
                     : popup.request.kind === "unavailable" ? i18n("Find an app") : i18n("Review in Bazaar")
                 onClicked: {
-                    if (popup.request.kind === "unavailable") {
+                    if (!visible) return
+                    if (popup.windows && !popup.request.here) {
+                        popup.checkWindows()
+                    } else if (popup.request.kind === "unavailable") {
                         popup.close()
                         popup.searchFor(popup.request.id)
-                    } else if (shop.continueInstaller()) {
-                        popup.close()
                     } else {
-                        popup.request = { kind: "failed" }
-                        cancel.forceActiveFocus()
+                        popup.proceed(popup.windows && popup.request.here ? "monet" : "options")
                     }
                 }
             }

@@ -1,5 +1,431 @@
 # Testing Monet on real hardware
 
+## Local build cleanup
+
+From the development checkout, preview candidates with
+`python3 tools/clean-local-builds.py`. Run `tools/install-build-cleanup.sh`
+as the developer to install or refresh the daily user timer for this checkout.
+It runs at low priority and skips a run if build or VM tools are active.
+
+The timer removes recognized installer and package files and disposable test
+disks in older versioned `target/` directories after 14 days. It keeps the
+current and preceding revisions, checks for VM backing references inside
+`target/`, and respects a `.keep` file in a directory or its parents up to
+`target/`. Pin a disk's directory before using it as a base outside this tree.
+The timer also removes old, untagged Podman build images identified as Monet
+builds. It leaves named builders, volumes and system snapshots alone. Space
+shared with an earlier version of Home is released when that version expires.
+
+Test with `python3 tools/test.py tests.test_build_cleanup`. Check the last run
+with `journalctl --user -u monet-build-cleanup.service` or stop future runs with
+`systemctl --user disable --now monet-build-cleanup.timer`.
+
+## Native image dependencies in 0.9.9-5
+
+Run `python3 tools/test.py tests.test_source_rpm tests.test_native_runtime_refresh tests.test_files_bundle tests.test_window_identity_bundle`.
+Use an isolated builder for each graphics base. Check that the native
+stages share the initial Fedora metadata, the final desktop cleans its
+DNF cache and every enabled plugin passes the runtime library check.
+Verify that the password prompt was built even if the build reports
+success with KDE's fallback.
+
+With the build helper and `python3-koji` installed in a disposable
+builder, retrieve the source of `kf6-kwallet` and the matching development
+package for `kf6-kparts`. Both downloads must pass `rpmkeys`. Simulate a
+404 for a signed RPM, then a wrong signer, a different build and an
+invalid digest. Only the missing file may trigger assembly from Koji's
+signature cache. No failed check may leave a usable RPM in the output.
+
+## Power & Sleep in 0.9.9-5
+
+Run `python3 tools/test.py tests.test_battery_management tests.test_power_reads tests.test_settings_navigation`.
+Use an isolated KDE profile for changes. Choose several screen timeouts in
+quick succession, change the lid action, leave the page and return. Check
+that the last choice for each control wins and that a delayed read cannot
+undo it. Verify the focused timer keeps keyboard focus through a refresh.
+
+With a locked Battery lid action, check that a failed save restores AC and
+leaves LowBattery unchanged. Simulate a screen locker reload failure and
+check the previous timeout and password requirement. With simulated battery
+readings, reject a charging-limit change, then retry. Check that the switch
+shows the reported limit and the retry message clears after success.
+
+## Games and voice chat in 0.9.9-5
+
+Run `python3 tools/test.py tests.test_priority tests.test_rest tests.test_graphics_use tests.test_battery_management tests.test_settings_navigation tests.test_everyday_search`
+for the isolated scheduler, Settings and search checks.
+
+In the 20-thread fixture, report eight CPU seconds per browser over a
+two-second interval. With Game boost engaged, check both share four CPUs.
+Repeat with one browser in a call or using a custom quota. Neither should
+receive a new limit. Start a call after the limits take effect, keeping
+the game focused. Check the caller's CPU and disk weights and quota before
+the next regular check. Repeat with a delayed stream query, an interrupted
+subscription and a focus change. Verify the other apps recover on exit.
+
+After a game has stayed in front for two seconds, start a voice app
+and a background job together. Confirm that CPU and I/O weights change
+before the next regular Steam scan. Start a browser with an active
+stream in the same burst and check that its weights stay unchanged.
+Switch away before the check runs. The new job should keep its usual
+priority. Simulate a failed quota restore and confirm the next app
+check removes only the original limit on the original instance.
+
+Keep a voice app open with no game running. Start Steam using its
+native PID file, then repeat with a populated Flatpak scope. Check
+that the fast worker timer starts in both cases. An unrelated scope
+beside an old Steam startup entry should not trigger a full scan.
+
+In a private session, let a simulated Steam launch put a disposable
+`fossilize_replay` process outside the game and Steam groups. Once
+the first scan finds it, start threads with the full CPU set at 35,
+318, 709, 1016 and 1624 ms. Record the time from each start until the
+existing worker timer assigns the smaller CPU set. End the simulated
+call and confirm all six threads regain their usual background CPUs.
+Repeat with new nested groups, a missing descendant count and a
+parent whose process list cannot be read.
+
+Run `python3 tools/test.py tests.test_priority.WorkerRecovery` for Steam
+worker recovery in a disposable process tree. Verify the journal is
+private, stays unchanged between stable scans and is cleared after the
+last restore. Interrupt a resize after the first write. Check that the
+next controller restores both old and new temporary masks, even without
+a Steam PID file. Try a custom mask, a reused thread ID, another owner
+and a changed executable. None of those should be modified. Deny a save,
+restore or cleanup once, then allow it and check the next Steam scan.
+
+Delay the initial stream list by 750 ms in a private Steam fixture.
+Record the longest gap between worker checks and count how many run
+during the delay. Keep a simulated caller at normal priority throughout.
+Repeat with focus lost before the reply. Expire the one-minute cache
+with unchanged audio and verify that no weight changes are issued.
+Then withhold a recording notification's reply and check that the
+service releases existing limits without waiting for a process timeout.
+
+For the focus timing comparison, give the controller an isolated directory
+containing only links to ten disposable systemd user services in app.slice.
+Check the process IDs before each run. Include both unset and custom CPU and
+I/O weights, including one below 20. Time lowering and restoring the batch
+separately. Verify systemd's settings and the live cgroup controls after
+each round. Repeat with a scope, change one CPU weight while lowered and
+check that the disk priority alone is restored for that app. Interrupt
+the batch after the third write and test recovery using the same private
+runtime directory and fresh controller. End all temporary units.
+
+For the worker timing comparison, use a private session bus and a disposable
+client with 140 idle threads and the Steam executable suffix. Point the
+service's process lookup at a directory containing only the fixture's
+`/proc/PID` entry. Simulate an open voice app and a Steam group containing
+only that PID. Use the normal service timers. In each round, start a
+`Depot Download` thread 40, 650, 1,120 and 1,700 ms after successive full
+scans. Record elapsed time until each thread's CPU mask narrows. Check the
+other threads retain their original masks and that leaving restores every
+worker. Compare CPU time spent inside the scan with the first scan excluded.
+
+For a real game, hold map, resolution and frame cap constant. Compare frame
+times with Steam idle and during the same download, with voice chat open.
+Check power and GPU selection separately. Open **Settings → Games &
+Controllers** after playing and compare **Last game** with observed activity.
+Check Show details, Alt+Tab, a second game and a fresh sign-in. The summary
+should clear on sign-out. Missing thermal data should never trigger a warning.
+Compare the reported GPU against a known render workload on each card.
+Check that an open device without activity does not supply a label.
+During boosted CS2 play on a 20-thread machine, expect up to four CPUs
+for Steam workers. Simulate a package throttle increment in the fixture
+to check the two-CPU cooling interval. Leave the machine's thermal controls alone.
+
+### Game setup and preference changes
+
+Run `python3 tools/test.py tests.test_settings_navigation tests.test_game_keys tests.test_anticheat tests.test_faceit tests.test_look.MonetSettings`.
+Use simulated firmware, authorization and game services for these checks.
+
+1. Follow the FACEIT shortcut from CS2 in Games. Check that the Secure Boot
+   row is in view and no confirmation is open.
+2. Open **Game setup** from a download. Delay the initial device scan and
+   verify that the page scrolls to the finished card. Try applying and
+   restoring startup options. Cancel should have focus. Escape should
+   dismiss the review. Double-click at several scroll positions, including
+   one where the confirmation moves under the pointer. Expect no request.
+   Then Tab to confirm and press Enter once. Expect one request.
+3. Change the pending boot options between review and confirmation so
+   the restore option changes. Check that the updated warning appears
+   before the helper tries to change anything.
+4. Delay replies for Game boost and Steam on battery. Leave Games, come
+   back, then finish the saves before the old scan. Both switches should
+   match the saved values. Test a failed overlay write, retry, and check
+   that a custom MangoHud configuration survives an on/off cycle.
+5. In a disposable account, start with the performance overlay off. Keep
+   one native Steam client environment. Toggle the overlay on, off and on
+   between launches of a Vulkan test window through the per-game helper.
+   Check for the MangoHud layer in the game and its absence in an unrelated
+   Vulkan window. Repeat with an explicit disable and a custom launch option.
+   Check a single-GPU profile with Game boost enabled. An existing Steam
+   client or nonempty launch options must never be edited.
+6. Enable **Include other Vulkan apps**. Check that the sign-in environment
+   generator exports `MANGOHUD=1`. Switch back to games only and verify
+   the generator stops exporting it. Try an older Monet overlay profile
+   and a custom environment file. The old profile should retain the wider
+   setting and the custom file should stay intact. Under a slow device
+   scan, switch the overlay off. The delayed reply must leave it off.
+
+### Game graphics on a hybrid laptop
+
+Run `python3 tools/test.py tests.test_games_library tests.test_local_games tests.test_look.WindowsPrograms tests.test_steam_drives`.
+Use an isolated account or a disposable profile. Preserve personal launch
+options and leave any existing Steam client alone.
+
+1. Build [the Direct3D 11 probe](../tests/fixtures/gpu-probe-d3d11.c) with
+   the command in its header. Give it a new Windows output path as the
+   first argument or set `MONET_GPU_PROBE_RESULT` to that path in the test
+   process. Verify the adapter name, PCI vendor and device IDs and
+   `readback OK`. A zero launcher exit code alone is insufficient.
+2. With automatic Game boost and Steam on battery enabled, start Monet's
+   Steam launcher on battery. Add the test games after startup. Connect
+   power, then start a native Vulkan workload and a Proton title without
+   changing any launch options. Compare the rendering device with the
+   device chosen when the client started. Check the client PID and profile
+   again. Repeat using an explicit integrated graphics selection.
+3. Check native Steam's per-game helper separately. With UMU-Proton as
+   the runner, pass a numeric Steam app ID and leave `UMU_ID` unset. Check
+   the helper passes the corresponding `umu-` ID. Verify Valve Proton,
+   native launches and existing UMU overrides stay unchanged.
+4. Open a registered standalone probe from Files and launch it through
+   Games. Repeat with an installed game recognized from its folder or
+   Start menu shortcut in Applications. Check all three on the same
+   power policy. Toggle the games-only overlay between runs and inspect
+   the Vulkan loader log for the MangoHud **device** layer. With the
+   switch on, run a copy of the probe from an unregistered location
+   without game markers. It should still render without that layer.
+   Also check a Windows office app and installer remain ordinary apps.
+   Verify the dedicated GPU can suspend after the tests.
+5. On a CardWire laptop with a default Intel GPU and a separate NVIDIA
+   GPU, use **Power & Sleep → Integrated graphics for Windows apps**.
+   Run an unregistered copy of the Direct3D probe through Files. Compare
+   **On**, **Off** and **Power saver** with the balanced and power saver
+   profiles. Check the adapter, pixel readback and NVIDIA runtime active
+   time. Use a display server that lets the NVIDIA card sleep between
+   tests. Check a manual GPU selection survives the service handoff.
+   Register the same file in Games and repeat on external power with
+   Game boost enabled. It should use the existing game policy even with
+   the Windows app preference set to **On**. Confirm that unsupported
+   hardware hides the control and leaves the launch environment alone.
+
+## Desktop checks in 0.9.9-5
+
+With a sleeping NVIDIA laptop GPU, launch Task Manager on Applications,
+then repeat from a fresh process on Processes. Read the device's
+`power/runtime_active_time` before and after each launch. Both counters
+should stay unchanged. Repeat during a sustained NVIDIA workload. Check
+that the native inventory and live Graphics samples reach the driver and
+that the session's normal `nvidia-smi` lookup is unchanged.
+
+With the private Task Manager library loaded, open **Processes** and
+select a long-running process. Cover the entire window with a focused
+fullscreen app on the same display. After a few seconds the table
+should stop sampling and its graphics helper should exit. Move Task
+Manager to a visible second display while the other app stays fullscreen.
+Check that updates resume and the selection survives. Switch to a
+different virtual desktop and back to repeat the pause and resume.
+Repeat with **Applications**. A partially covered window or a window
+kept above the fullscreen app should stay live. Check the helper's
+parent PID to distinguish it from other running Task Manager instances.
+
+Delay graphics initialization for at least nine seconds in a test game
+window. Check that Last game identifies its device after activity starts.
+Run a second game on the other GPU. While both windows are tracked, the
+device should be blank. Close the first game and check the remaining
+window gets its own reading. Repeat with no graphics activity.
+
+On a hybrid laptop, open **Task Manager → Performance → Graphics**.
+Choose integrated graphics. With the dedicated GPU asleep, check that
+several app samples leave its runtime active counter unchanged. Start a
+test workload on the dedicated GPU. Check the process appears on that
+card and disappears when switching to integrated graphics. Switch cards
+during sampling, then pause and resume. A pending reading should never
+change the frozen list or appear under the other graph. Close the test
+workload and the test window and check that the card can sleep again.
+
+Run `python3 tools/test.py tests.test_graphics_use` for the Graphics
+column. Check that closing a client removes its reading on the next
+poll. Replace a regular file descriptor with a graphics handle in the
+same process while keeping the descriptor count steady. The monitor
+should discover it within three polls and show use after the next
+counter sample. A change of owner needs a fresh baseline.
+
+Run `python3 tools/test.py tests.test_find_files tests.test_disk_usage tests.test_files_navigation tests.test_panel_wake tests.test_notch_tabs`.
+Open **Find files here…** on a local folder with spaces in its name.
+Try a second search before the first finishes. Check Back, Up, a pinned
+folder, **Include subfolders** and **Show in Files**. A file should be
+selected in its containing folder without starting it.
+Select a search result and press Ctrl+C. Paste in another folder in
+Files. Repeat with a folder result, including a file with accents,
+spaces, a percent sign and a hash in its name. Verify the contents
+of each copy and the originals. The same results should each offer
+one local URL and only the Copy action when dragged out. Ctrl+Shift+C
+copies the plain path. Ctrl+C inside the search box copies the selected
+text. Repeat from Disk Usage, once on a folder and once on the largest
+files tab. Keep the copy menu open and change the filter. Check that the
+menu closes before another result takes its place.
+
+Use **Documents** to find a presentation among similarly named images.
+Sort by Size and Modified in both directions. A third click restores
+nearby matches first. Select a folder partway down the list, choose
+**Search here** and change the name and filter. Back and Forward should
+restore each search, selection and scroll position. Change a file and
+press F5 to refresh its details. Close the window and check that a new
+window starts without a search history.
+
+Put more than 600 matching files in the search folder and a larger
+file with a duplicate name in a subfolder. Sort by Size and confirm the
+large one appears first. Select it, reverse the order and copy its path.
+Check the full path, selection and scroll position after rapid Back,
+Forward and Back followed by two refreshes. In a long scan, leave the
+first preview alone and check the final list starts at the top. Repeat
+with a file selected before the scan finishes. Verify the same file stays
+selected. A scan exceeding 60,000 entries should show a limit warning.
+
+Narrow a search with a result selected beyond row 200. While the folder
+updates, check the selected path and file type. Rename a file before the
+scan completes and check the new name appears. Changing folders or clearing
+the field should discard the old matches. Type Space in the search field,
+then select a result and press Space. Check the preview and close it with
+Space or Escape. Use the arrow keys to select the next result. Right-click
+a different file and choose **Preview**. Check a multi-slide presentation
+from both the launcher and Settings. Opening the preview should leave the
+document and the default application untouched.
+
+In a disposable home folder, give each Disk Usage tab a different filter.
+Check the result count and total size against the visible matches. Scroll,
+select a folder, press Enter, then use Alt+Left and Alt+Right. Check that
+each tab keeps its filter, selected path and scroll position. Press F5 and
+copy the selection with Ctrl+Shift+C. Try an old download alongside a
+partial download and two hard links. Only the finished, unlinked download
+should appear in Cleanup ideas. Select it and click **Preview**. Close it
+with Space, then open it again with Space and close with Escape. Check
+that the same file stays selected. Right-click a folder, choose **Preview**
+and check that closing it leaves you in the original folder. Select the
+old download again. Cancel the Trash prompt first, then move
+the test download to Trash. Check that no other file is selected, the
+parent total updates on Back and the test file can be restored.
+
+Open a deeply nested folder in Disk Usage. Filter for a file and select
+it. In Find files, sort by Modified and adjust the Name column by hand.
+Change the scale of a private 1280 × 900 virtual display from 100% to
+150%, then 200%, then back. Both windows should fit with the filter and
+selection intact. Check that the selected row stays fully visible.
+Scroll away from it and resize again. The view should stay where you
+scrolled. Copy the full path from Disk Usage and check the Name
+column returns to the width you chose. Leave the live display alone.
+
+Run `python3 tools/test.py tests.test_secure_boot tests.test_boot_recovery tests.test_look.SecurityAtAGlance tests.test_settings_feedback tests.test_everyday_search tests.test_settings_navigation`.
+Search for “BIOS” and “turn on secure boot” in Settings. Both should
+open **Security** at the Secure Boot row without submitting a change.
+For a local Applications menu preview on an older deployment, use
+`python3 tools/install-desktop-preview.py --settings --menu-search --apply`.
+The menu loads at the next sign-in. Test pressing Enter immediately after
+typing, as well as choosing a result when the search has finished.
+Search for “disk recovery key” or “reservnyckel” in Swedish. Delay the
+security reply for more than a second. Focus should land on the recovery
+row, or Encryption if recovery is unavailable, without opening a dialog.
+Navigate away before the reply and make sure focus stays on the new page.
+Use the synthetic recovery tests to check **Try again**. The field should
+be masked and empty even after Undo. A second check should start only
+after a new entry and an explicit submission.
+In a 608 × 402 window, review the simulated certificate step in both
+English and Swedish. Open the review while the page is sliding in.
+Check that the warning, approval button and recovery checkbox stay
+visible together. Tab from Cancel to the checkbox, press Space, then
+Tab to the enabled action. Tab again to **Check key**. Reverse the path
+with Shift+Tab. Uncheck the box and confirm Tab skips the disabled action.
+Press Escape. Focus should return to the review button without submitting
+anything. Search highlights should follow the row as the page slides in.
+Use simulated firmware and disk results to exercise the two-step
+ThinkPad path, the single-step path, pending updates and failed checks.
+Run `python3 tools/test.py tests.test_desktop_package tests.test_secure_boot`
+for the offline package and firmware fixtures. The desktop image build
+checks the four executables, Settings helper and sign-in service.
+It requires one kernel with a matching initramfs and verifies that kernel
+against the certificate in the image. In a disposable test root, substitute
+an unrelated public certificate and check that `sbverify` rejects the kernel.
+Its only fwupd command should be `fwupdmgr --help`.
+
+The NVIDIA image also needs a driver for that exact kernel version.
+The check uses the kernel's `scripts/extract-module-sig.pl` and
+[OpenSSL CMS verification](https://docs.openssl.org/3.5/man1/openssl-cms/)
+with only the bundled kernel certificate as a possible signer. Test
+the four required NVIDIA modules and peer memory when present. In a
+scratch copy, changing one byte of a module's contents must fail the
+check even with an intact signature trailer. It requires no GPU access.
+
+For each locally built desktop image, run
+`python3 tools/test-secure-boot.py IMAGE_ID --firmware-client` as a regular user with KVM
+access. It needs Podman, mtools, dosfstools, the Secure Boot OVMF files,
+`virt-fw-vars` with the Microsoft test certificates and QEMU. Use
+`--qemu-image LOCAL_TAG` to run QEMU in an existing local container.
+The firmware client test runs the packaged Python helper and fwupdmgr
+in a read-only container on a private D-Bus, without mounting any host
+paths. It checks which setting the client selects, how it handles cancellation
+and that a read-only control receives no request. The simulated service
+does not test hardware persistence or an actual authorization prompt.
+The test copies the image's shim, GRUB, kernel and initramfs into a
+temporary, read-only virtual disk. Each boot starts with a fresh copy
+of the firmware variables. There is no network or installed system disk.
+
+With the image's kernel key enrolled, expect the kernel to report
+Secure Boot enabled and reach systemd in the initramfs. Repeat with
+only the 2011 or only the 2023 third-party certificate alongside the
+Windows certificates. Without the kernel key, expect GRUB to reject
+the kernel. With Windows certificates alone and the correct kernel
+key, expect firmware to reject shim before GRUB. A timeout fails.
+Check the result parser separately with
+`python3 tools/test.py tests.test_secure_boot_vm`.
+
+Simulate an empty fwupd response both with and without a recognized
+Secure Boot control. On supported hardware press Enter on **Check again**
+through failed EFI, key and certificate reads. Confirm the whole message
+stays visible. On success verify that no change or restart is requested.
+Move focus to Search during a slow check and confirm it stays there.
+Hold a simulated certificate or Secure Boot request open. The row should
+explain what is waiting for approval, hide both setup actions and stay
+in view. Release the reply, then hold the status check. Verify that
+a refusal appears at the row and a broken status reply offers **Check
+again**. Retry the read and check that only one change was requested.
+While a simulated approval is open, start another Settings process
+with the same temporary runtime directory. The overview and row should
+both report setup in progress. Check again after cancellation and after
+approval. Only approval should offer a restart. Fail the temporary
+record write and the persistent reminder write in separate runs. Each
+surviving record should stop duplicate requests. A missing or malformed
+boot ID should leave the reminder alone and prevent submission.
+With a temporary state directory and simulated boot IDs, sign out and
+back in before restarting. Confirm the request remains pending without
+a notice. Simulate a new boot with Secure Boot on, off and unreadable.
+Check the certificate-only case separately. Dismissal should clear only
+the old request. **Open Security** should go to the device controls
+without opening a confirmation or requesting a firmware change.
+Check that a refresh cancels the confirmation and that **View update**
+only scrolls to the update. Compare firewall details on the same active
+connections with and without the D-Bus read path. Missing port or service
+details must leave the check incomplete if both methods fail.
+
+Run `python3 tests/fixtures/notch-resize-wayland.py target/notch-motion`
+and repeat with a separate output directory and `--no-motion --scale 1.5`.
+Run `--width 640 --rescale 2` from 100% with and without `--no-motion`.
+This changes only the private KWin display. The popup should narrow
+to 624 pixels in Queue and return to 640 pixels in Quick Settings.
+Check `summary.json` for the number of distinct heights, largest height
+change and time to within one pixel of the target. With motion on, the
+seven full Music ↔ Lyrics or Queue transitions must each show at least
+five distinct heights and reach the target in under 300 ms. Resizing
+must stop once the page is ready, and stay off with motion disabled.
+Repeat with `--scale 1.9` to check fractional scaling at the curved edges.
+For animation timing with the system OpenGL renderer, run
+`python3 tests/fixtures/notch-resize-wayland.py target/notch-scale-gl --width 640 --rescale 2 --system-gl`.
+Keep timing runs separate from screen capture and other rendering tests.
+For hardware qualification, time lid-open to lock screen across several
+resumes. Compare idle discharge at the same brightness, on the same
+connection, with Steam and voice apps closed.
+
 ## Windows choices in 0.9.9-4
 
 Use disposable GPT drives for clean installs. Try both Setup and the Fedora
@@ -4015,8 +4441,10 @@ still a release step. Local evidence is in `target/098-security-vm/`.
 - [ ] Download a small Windows program (7-Zip's or Notepad++'s installer) and double-click it in Files: Monet's sheet asks, with its name; Run in Monet installs it (the first time a note says Monet is getting ready, then the installer opens), and afterwards the program is in the app menu and opens from there
 - [ ] A portable `.exe` (a single program, no installer) runs from Run in Monet, and a second one starts quicker (no getting ready)
 - [ ] Open in Windows on the same file: the PC restarts in Windows and the program opens there, Windows stays (no countdown); `C:\Shared with Monet` has it, and Back to Monet goes back; a program saved in Shared with Windows opens without being copied
-- [ ] With Windows' drive not open (Windows hibernated, say), the sheet says Windows can't get it this time and Open in Windows is greyed
-- [ ] Right-click an `.exe` in Files: Run in Monet starts it at once; Open in Windowsâ€¦ shows the sheet
+- [ ] With the Windows drive closed, the review explains why the file cannot be sent. **Windows settings** opens **Play on Windows** without starting a download or a restart.
+- [ ] Right-click an `.exe` in Files. **Run in Monet** opens it directly. **Open in Windows…** checks Windows in a separate review with **Close** focused.
+- [ ] Open two installers named `Setup.exe` from different folders. Check **More options…** on both. Confirm the folder in each window and press Back in just one. Escape and the title bar close button must both leave the files unopened.
+- [ ] Replace a download while the review is open. Verify the old review cannot launch the new file or restart the PC. **Review again** must require a fresh choice.
 - [ ] With Office, Photoshop or another app installed in Windows: after a start of Monet with Windows' drive open, the app menu has it with its own icon on Monet's canvas, "Opens in Windows" under its name; searching "word" or "windows" finds it. Windows' own tools (Notepad, Command Prompt), Steam and its games, Edge and Chrome, uninstallers and help aren't there, and an app Monet has too (Discord) is there once, Monet's
 - [ ] With iCloud or WhatsApp from the Microsoft Store in Windows: after a trip to Windows and back (and the next start of Monet), the app menu has it with its own logo; choosing it opens it in Windows. Calculator, Photos and Xbox aren't listed
 - [ ] Choose one: Monet's sheet shows it with Open in Windows (no taskbar button meanwhile); Open in Windows restarts in Windows and the app opens there as you (with its own arguments: Office opens to its start page), Windows stays; Back to Monet goes back. Uninstall it in Windows: after the next trip, its entry and icon are gone

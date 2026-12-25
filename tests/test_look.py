@@ -18,6 +18,7 @@ import time
 from tests.settings_support import settings_source
 import unittest
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -2657,9 +2658,9 @@ class EverydayScreens(unittest.TestCase):
         self.assertIn('grep -q \'engine->load("qrc:/qml/KdeQuickAuthDialog.qml")\' QuickAuthDialog.cpp', build)
         containerfile = (ROOT / "image/Containerfile").read_text()
         self.assertIn("ARG BASE=ghcr.io/ublue-os/bazzite-nvidia-open:stable", containerfile)
-        self.assertIn("FROM runtime AS password", containerfile)
+        self.assertIn("FROM native-base AS password", containerfile)
         self.assertLess(containerfile.index("refresh-native-runtime.py --upgrade"),
-                        containerfile.index("FROM runtime AS password"))
+                        containerfile.index("FROM native-base AS password"))
         self.assertIn("sh /src/password/build.sh /out || rm -rf /out/*", containerfile)
         self.assertIn("--mount=type=bind,from=password,source=/out,target=/tmp/monet-build-password,ro", containerfile)
         self.assertIn("cp -a /tmp/monet-build-password/. /tmp/monet/password/", containerfile)
@@ -2894,13 +2895,63 @@ class MonetSettings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             quick.OVERLAY, quick.MANGOHUD_CONF = Path(tmp) / "environment.d/monet-mangohud.conf", Path(tmp) / "MangoHud.conf"
             quick.set_overlay(True)
-            self.assertIn("MANGOHUD=1", quick.OVERLAY.read_text())
+            self.assertNotIn("MANGOHUD=1", quick.OVERLAY.read_text().splitlines())
+            self.assertEqual(quick.overlay_scope(), "games")
             self.assertIn("round_corners=10", quick.MANGOHUD_CONF.read_text())  # Monet's colors, the first time
             quick.MANGOHUD_CONF.write_text("fps\n")
             quick.set_overlay(False)
             self.assertFalse(quick.OVERLAY.exists())
             quick.set_overlay(True)
             self.assertEqual(quick.MANGOHUD_CONF.read_text(), "fps\n")  # someone's own is never replaced
+
+    def test_overlay_scope_preserves_existing_users_and_requires_an_enabled_overlay(self):
+        import tempfile
+        from unittest.mock import patch
+        q = quick_helper()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(q, "emit") as send:
+            q.OVERLAY = Path(tmp) / "monet-mangohud.conf"
+            q.MANGOHUD_CONF = Path(tmp) / "MangoHud.conf"
+            q.main(["overlay-all", "on"])
+            send.assert_called_with({"saved": False, "enabled": False})
+            self.assertFalse(q.OVERLAY.exists())
+            q.OVERLAY.write_text("# Existing Monet profile\nMANGOHUD=1\n")
+            q.MANGOHUD_CONF.write_text("custom\n")
+            self.assertEqual(q.overlay_scope(), "all")
+            q.main(["overlay", "on"])
+            self.assertIn("MANGOHUD=1", q.OVERLAY.read_text().splitlines())
+            q.main(["overlay-all", "off"])
+            send.assert_called_with({"saved": True, "enabled": False})
+            self.assertEqual(q.overlay_scope(), "games")
+            self.assertNotIn("MANGOHUD=1", q.OVERLAY.read_text().splitlines())
+            q.main(["overlay-all", "on"])
+            send.assert_called_with({"saved": True, "enabled": True})
+            self.assertIn("MONET_MANGOHUD=all", q.OVERLAY.read_text().splitlines())
+            self.assertEqual(q.MANGOHUD_CONF.read_text(), "custom\n")
+            q.OVERLAY.write_text("MANGOHUD=0\nMY_OPTION=1\n")
+            q.main(["overlay", "off"])
+            self.assertFalse(send.call_args.args[0]["saved"])
+            self.assertEqual(q.OVERLAY.read_text(), "MANGOHUD=0\nMY_OPTION=1\n")
+
+    def test_overlay_command_reports_failed_changes_and_preserves_a_custom_config(self):
+        from unittest.mock import patch
+        quick = quick_helper()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(quick, "emit") as send:
+            quick.OVERLAY = Path(tmp) / "environment.d/monet-mangohud.conf"
+            quick.MANGOHUD_CONF = Path(tmp) / "MangoHud.conf"
+            quick.MANGOHUD_CONF.mkdir()
+            quick.main(["overlay", "on"])
+            send.assert_called_with({"saved": False, "enabled": False})
+            self.assertFalse(quick.OVERLAY.exists())
+            quick.MANGOHUD_CONF.rmdir()
+            quick.MANGOHUD_CONF.write_text("fps\n")
+            quick.main(["overlay", "on"])
+            send.assert_called_with({"saved": True, "enabled": True})
+            with patch.object(quick, "set_overlay", side_effect=PermissionError()):
+                quick.main(["overlay", "off"])
+            send.assert_called_with({"saved": False, "enabled": True})
+            quick.main(["overlay", "off"])
+            send.assert_called_with({"saved": True, "enabled": False})
+            self.assertEqual(quick.MANGOHUD_CONF.read_text(), "fps\n")
 
     def test_whats_new_comes_from_this_releases_notes(self):
         found = quick_helper().whats_new((ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8"))
@@ -2933,7 +2984,10 @@ class MonetSettings(unittest.TestCase):
             self.assertEqual(quick.KDE_PAGES[page], kcm)
         source = (ROOT / "linux/libexec/monet-quick").read_text()
         self.assertIn('"DeleteRecentStats", "sis", "", "0", "everything"', source)
-        self.assertIn('kwrite("kscreenlockerrc", "Daemon", "LockOnResume"', source)
+        from unittest.mock import patch
+        with patch.object(quick, "apply_power_settings", return_value=True) as save, patch.object(quick, "emit"):
+            self.assertEqual(quick.main(["lock-resume", "on"]), 0)
+            save.assert_called_once_with("kscreenlockerrc", [("Daemon", "LockOnResume", "true")], quick.reload_locker)
         self.assertEqual(quick.LOCK_TIMES, (1, 5, 15, 30, 0))
         qml = settings_source()
         self.assertIn("options: [[1, i18n(\"1 min\")], [5, i18n(\"5 min\")], [15, i18n(\"15 min\")], [30, i18n(\"30 min\")]", qml)
@@ -3488,7 +3542,8 @@ GENERAL.STATE:100 (connected)
         self.assertIn('windowsColumn.setupState === "no-space" ? i18n("Windows needs more disk space")', settings)
         self.assertIn('raise Stop("no-space"', (ROOT / "linux/libexec/monet-prepare-windows").read_text(encoding="utf-8"))
         self.assertIn('windowsColumn.noWindows ? i18n("No Windows on this PC")', settings)
-        self.assertIn('&& !windowsColumn.noWindows', settings)
+        self.assertIn('objectName: "checkWindowsSpace"', settings)
+        self.assertIn('windowsColumn.setupState === "pending" || windowsColumn.canFindWindows', settings)
         monet = (ROOT / "crates/monet/src/main.rs").read_text(encoding="utf-8")
         self.assertIn('Err(_) => t!("Not found").to_string(),', monet)  # what Settings looks for, in English
         games = (ROOT / "linux/share/monet/games/Games.qml").read_text(encoding="utf-8")
@@ -4275,7 +4330,9 @@ class SmallFixesFor090(unittest.TestCase):
 
     def test_settings_list_keeps_clear_of_the_scrollbar(self):
         settings = settings_source()
-        self.assertIn("width: navList.width - (navList.interactive ? navScroll.width + 4 : 0)", settings)
+        # A compact sidebar borrows the extra four pixels from the margin.
+        self.assertIn("Layout.rightMargin: side.compact ? -4 : 0", settings)
+        self.assertIn("width: navList.width - (navList.interactive ? navScroll.width + (side.compact ? 0 : 4) : 0)", settings)
         self.assertIn("T.ScrollBar.vertical: SettingsControls.Rail { id: navScroll; tone: look }", settings)
         # Quick Settings no longer keeps Settings' size: the window does (QtCore's Settings).
         config = (PLASMA / "plasmoids/org.monet.quick/contents/config/main.xml").read_text()
@@ -5535,6 +5592,29 @@ class SecurityAtAGlance(unittest.TestCase):
         with mock.patch.object(quick, "run", return_value=json.dumps({"deployments": [{"booted": True}]})):
             self.assertFalse(quick.update_waiting())
 
+    def test_security_summary_reads_saved_backup_settings_without_inventory(self):
+        from unittest import mock
+        quick = quick_helper()
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        quick.KEEP_OFF = folder / "keep-off"
+        quick.BACKUP = folder / "backup.json"
+        quick.boot_review = lambda: ({"encryptionSetup": "unknown"}, None)
+        quick.secure_helper = lambda: None
+        quick.update_history = lambda: {"items": [], "ok": True}
+        quick.automatic_updates = quick.firewall = quick.selinux_state = lambda: "unknown"
+        quick.firmware_restart_available = quick.firewall_strict = lambda: False
+        quick.backup_drives = quick.snapshot_names = mock.Mock(side_effect=AssertionError("unexpected scan"))
+        quick.run = mock.Mock(return_value="network-sharing\n")
+        quick.BACKUP.write_text(json.dumps({"drive": "usb", "label": "Travel"}))
+        page = quick.security()
+        self.assertEqual((page["versions"], page["drive"], page["networkActions"]), (True, "Travel", True))
+        quick.run.assert_called_once_with(f"{quick.LIBEXECDIR}/monet-secure", "capabilities", timeout=3)
+        quick.KEEP_OFF.touch()
+        quick.BACKUP.write_text(json.dumps({"label": "unselected"}))
+        quick.run.return_value = None
+        page = quick.security()
+        self.assertEqual((page["versions"], page["drive"], page["networkActions"]), (False, "", False))
+
     def test_update_status_falls_back_to_read_only_deployments(self):
         from unittest import mock
         quick = quick_helper()
@@ -5640,6 +5720,8 @@ class SecurityAtAGlance(unittest.TestCase):
             def said(*args):
                 if args[0] != "busctl":
                     return "monet"
+                if args[-1] == "getDefaultZone":
+                    return json.dumps({"data": ["monet"]})
                 if args[-1] == "getPolicies":
                     return json.dumps({"data": [names]}) if names is not None else None
                 if args[-3:] == ("getPolicySettings", "s", "monet-sharing"):
@@ -5658,6 +5740,50 @@ class SecurityAtAGlance(unittest.TestCase):
                 self.assertEqual(status["sharing"], sharing)
                 self.assertEqual(status["legacy"], legacy)
                 self.assertEqual(status["complete"], sharing is not None)
+
+    def test_firewall_inventory_reads_runtime_zones_without_launching_firewall_cmd(self):
+        from unittest import mock
+        secure = libexec_helper("monet-secure")
+        zones = {"monet": {"interfaces": ["eth0"], "sources": ["192.0.2.0/24"]}}
+        bus = "org.fedoraproject.FirewallD1"
+        replies = {(bus + ".zone", "getActiveZones"): zones, (bus, "getDefaultZone"): "monet",
+                   (bus + ".policy", "getPolicies"): [],
+                   (bus + ".zone", "getServices", "s", "monet"): ["ssh", "mdns"],
+                   (bus + ".zone", "getPorts", "s", "monet"): [
+                       ["80", "udp"], ["1714-1764", "tcp"], ["443", "tcp"]]}
+
+        def said(*args):
+            self.assertEqual(args[:2], ("busctl", "--system"))
+            self.assertIn("--auto-start=no", args)
+            self.assertIn("--allow-interactive-authorization=no", args)
+            return json.dumps({"data": [replies.pop(args[args.index("call") + 3:])]})
+
+        with mock.patch.object(secure, "said", side_effect=said), \
+                mock.patch.object(secure, "active_connections", return_value={}), \
+                mock.patch.object(secure, "sharing_rules", return_value={"apps": [], "ports": []}), \
+                mock.patch.object(secure, "allowed", return_value=[]), \
+                mock.patch.object(secure, "allowed_ports", return_value=[]):
+            status = secure.network_status()
+        self.assertFalse(replies)
+        self.assertTrue(status["complete"])
+        self.assertTrue(status["strictDefault"])
+        self.assertFalse(status["sharingAsDefault"])
+        self.assertEqual(status["devices"][0]["ports"], "443/tcp 1714-1764/tcp 80/udp")
+        self.assertEqual(status["devices"][0]["services"], "mdns ssh")
+        self.assertEqual(status["devices"][1]["sources"], ["192.0.2.0/24"])
+
+    def test_unavailable_or_malformed_runtime_responses_use_the_cli(self):
+        from unittest import mock
+        secure = libexec_helper("monet-secure")
+        replies = {"--get-active-zones": "monet\n  interfaces: eth0\n  sources:",
+                   "--list-ports": "80/tcp", "--list-services": ""}
+        for reply in (None, "invalid", "{}", '{"data":"x"}', '{"data":[{"monet":{"interfaces":[]}}]}',
+                      '{"data":[[["80","tcp"],["x","udp"]]]}', '{"data":[[false,42]]}'):
+            with self.subTest(reply=reply), mock.patch.object(
+                    secure, "said", side_effect=lambda *args: reply if args[0] == "busctl" else replies[args[-1]]):
+                self.assertEqual(secure.active_zones(), {"monet": {"interfaces": ["eth0"], "sources": []}})
+                self.assertEqual(secure.zone_ports("monet"), "80/tcp")
+                self.assertEqual(secure.zone_services("monet"), "")
 
     def test_firewall_status_requires_complete_reads_for_the_all_clear(self):
         from unittest import mock
@@ -5678,6 +5804,7 @@ class SecurityAtAGlance(unittest.TestCase):
             replies = complete | overrides
             with self.subTest(zones=zone_status, connections=connections, overrides=overrides), \
                     mock.patch.object(secure, "active_zones", return_value=zone_status), \
+                    mock.patch.object(secure, "runtime_read", return_value=None), \
                     mock.patch.object(secure, "active_connections", return_value=connections), \
                     mock.patch.object(secure, "runtime_policy", return_value=[]), \
                     mock.patch.object(secure, "sharing_rules", return_value={"apps": [], "ports": []}), \
@@ -5687,6 +5814,7 @@ class SecurityAtAGlance(unittest.TestCase):
                 status = secure.network_status()
                 self.assertIs(status["known"], zone_status is not None)
                 self.assertIs(status["complete"], expected)
+                self.assertIs(status["strictDefault"], True if replies["--get-default-zone"] else None)
                 self.assertIs(status["sharingAsDefault"], False if replies["--get-default-zone"] else None)
 
     def test_sharing_wont_enable_without_a_known_safe_default_zone(self):
@@ -7843,32 +7971,38 @@ class WindowsPrograms(unittest.TestCase):
         self.assertIn('assert_eq!(slug("PaintDotNet Setup (2).exe"), "paintdotnet-setup-2-exe");', bridge)
         self.assertIn('assert_eq!(slug("Ünïcode Tool.msi"), "n-code-tool-msi");', bridge)
 
-    def test_files_double_click_asks_monets_sheet(self):
+    def test_files_windows_options_are_private_to_the_review(self):
         q = self.q
         from unittest import mock
         with tempfile_dir() as tmp:
             exe, text = Path(tmp) / "Setup.exe", Path(tmp) / "notes.txt"
             exe.write_bytes(b"MZ" + b"\0" * 100)
             text.write_text("x")
-            ran, rang = [], []
+            revision = q.program_revision(exe)
             with mock.patch.object(q, "PROGRAM_PENDING", Path(tmp) / "pending.json"), \
-                    mock.patch.object(q, "program_here", ran.append), mock.patch.object(q, "doorbell", lambda w: rang.append(w) or True):
+                    mock.patch.object(q.subprocess, "Popen") as start, mock.patch.object(q, "doorbell") as bell:
                 self.assertFalse(q.windows_program(str(text)))
                 self.assertTrue(q.windows_program(str(exe)))
-                self.assertEqual((rang, ran), (["program"], []))       # Quick Settings asks
+                start.assert_called_once_with([f"{q.LIBEXECDIR}/monet-store", "--windows-options", str(exe)], start_new_session=True)
+                bell.assert_not_called()
+                self.assertFalse(q.PROGRAM_PENDING.exists())
                 with mock.patch.object(q, "shared_info", lambda libs: {"state": "open", "mine": True, "free": 50 << 30}), \
                         mock.patch.object(q.shutil, "which", lambda name: "/usr/bin/umu-run"):
                     (Path(tmp) / "Shared").mkdir()
-                    info = q.program_info(files=Path(tmp) / "Shared")
+                    info = q.program_options(str(exe), revision, files=Path(tmp) / "Shared")
                 self.assertEqual((info["name"], info["installer"], info["here"], info["windows"]), ("Setup.exe", True, True, "ok"))
                 for shared, said in (({"state": "asleep"}, "closed"), ({"state": "open", "mine": False}, "not-yours"),
                                      ({"state": "open", "mine": True, "free": 1000}, "full"), ({"state": "no-windows"}, "no-windows")):
                     with mock.patch.object(q, "shared_info", lambda libs, s=shared: s):
-                        self.assertEqual(q.program_info(files=Path(tmp) / "Shared")["windows"], said)
+                        self.assertEqual(q.program_options(str(exe), revision, files=Path(tmp) / "Shared")["windows"], said)
             with mock.patch.object(q, "PROGRAM_PENDING", Path(tmp) / "pending2.json"), \
-                    mock.patch.object(q, "program_here", ran.append), mock.patch.object(q, "doorbell", lambda w: False):
-                q.windows_program(str(exe))
-                self.assertEqual(ran, [str(exe.absolute())])           # no Quick Settings: it runs here
+                    mock.patch.object(q, "program_here", return_value=True) as launch, \
+                    mock.patch.object(q.subprocess, "Popen", side_effect=OSError), mock.patch.object(q, "ok", return_value=False) as prompt:
+                self.assertFalse(q.windows_program(str(exe)))
+                launch.assert_not_called()
+                prompt.return_value = True
+                self.assertTrue(q.windows_program(str(exe)))
+                launch.assert_called_once_with(str(exe), revision=q.program_revision(exe))
 
     def test_it_runs_here_through_proton_in_monets_own_windows(self):
         q = self.q
@@ -7895,7 +8029,7 @@ class WindowsPrograms(unittest.TestCase):
                 self.assertEqual(q.program_proton(str(msi)), 0)
             args, env = calls[0]
             self.assertEqual(args, ["umu-run", "msiexec", "/i", str(msi)])
-            self.assertEqual((env["WINEPREFIX"], env["GAMEID"]), (str(Path(tmp) / "prefix"), "0"))
+            self.assertEqual((env["WINEPREFIX"], env["GAMEID"]), (str(Path(tmp) / "prefix"), "umu-default"))
             self.assertTrue(env["PROTONPATH"].endswith("Proton - Experimental"))
 
     def test_proton_failure_is_reported_without_registering_installers(self):
@@ -7957,6 +8091,86 @@ class WindowsPrograms(unittest.TestCase):
             program = prefix / "drive_c/Program Files/Paint.NET/paintdotnet.exe"
             self.assertIn(f"monet-quick program-start {str(program).encode().hex()}\n", entry)
             self.assertFalse((apps / "monet-program-old.desktop").exists())     # its program is gone
+
+    def test_simultaneous_transfers_keep_their_contents_and_bridge_ids(self):
+        q = self.q
+        with tempfile_dir() as tmp:
+            files = Path(tmp) / "Shared"
+            files.mkdir()
+            for name in ("Setup.exe", "Long installer " * 6 + "version.msi"):
+                downloads = [Path(tmp) / folder / name for folder in ("a", "b")]
+                for path in downloads:
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(b"MZ " + path.parent.name.encode())
+                def transfer(path):
+                    return q.program_windows(str(path), files, revision=q.program_revision(path))
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    ids = list(pool.map(transfer, downloads))
+                self.assertNotIn(None, ids)
+                self.assertEqual(len(set(ids)), 2)
+                targets = {q.program_id(p, files): p.read_bytes() for p in files.iterdir()}
+                self.assertEqual([targets[i] for i in ids], [p.read_bytes() for p in downloads])
+                self.assertEqual(list(map(transfer, downloads)), ids)
+            self.assertEqual(len(list(files.iterdir())), 4)
+
+    def test_nested_installer_and_flat_download_must_not_share_a_bridge_id(self):
+        q = self.q
+        with tempfile_dir() as tmp:
+            files = Path(tmp) / "Shared"
+            nested = files / "Mods/Setup.exe"
+            nested.parent.mkdir(parents=True)
+            nested.write_bytes(b"MZ nested")
+            flat = Path(tmp) / "Mods Setup.exe"
+            flat.write_bytes(b"MZ flat")
+            self.assertEqual(q.program_windows(str(flat), files), "program:mods-setup-2-exe")
+            self.assertEqual(q.program_windows(str(nested), files), "program:mods-setup-exe")
+            (files / "Mods-Setup.exe").write_bytes(b"MZ ambiguous")
+            self.assertIsNone(q.program_windows(str(nested), files))
+            self.assertEqual(nested.read_bytes(), b"MZ nested")
+
+    def test_changed_during_copy_leaves_no_program_and_preserves_existing_files(self):
+        from unittest import mock
+        q = self.q
+        with tempfile_dir() as tmp:
+            files = Path(tmp) / "Shared"
+            files.mkdir()
+            source = Path(tmp) / "Setup.exe"
+            source.write_bytes(b"MZ original")
+            partial = files / ".Setup.exe.part"
+            partial.write_bytes(b"other transfer")
+            actual_copy = q.shutil.copyfile
+            def change_during_copy(src, dst):
+                actual_copy(src, dst)
+                src.write_bytes(b"MZ changed")
+            with mock.patch.object(q.shutil, "copyfile", side_effect=change_during_copy):
+                self.assertIsNone(q.program_windows(str(source), files, revision=q.program_revision(source)))
+            self.assertEqual(list(files.iterdir()), [partial])
+            self.assertEqual(partial.read_bytes(), b"other transfer")
+
+    def test_stale_panel_and_download_requests_cannot_choose_a_different_program(self):
+        from unittest import mock
+        q = self.q
+        with tempfile_dir() as tmp, mock.patch.object(q, "PROGRAM_PENDING", Path(tmp) / "pending.json"), \
+                mock.patch.object(q, "program_here") as here, mock.patch.object(q, "program_windows") as copy, \
+                mock.patch.object(q, "program_notice") as notice, \
+                mock.patch.object(q.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            path = Path(tmp) / "New.exe"
+            path.write_bytes(b"MZ new")
+            q.PROGRAM_PENDING.write_text(json.dumps({"path": str(path)}))
+            self.assertEqual(q.program_info(), {})
+            self.assertEqual(q.main(["program-here"]), 1)
+            self.assertEqual(q.main(["program-windows"]), 1)
+            revision = q.program_revision(path)
+            path.write_bytes(b"MZ replaced")
+            self.assertEqual(q.main(["program-windows", str(path), revision]), 1)
+            self.assertTrue(notice.call_args.kwargs["failed"])
+            q.PROGRAM_PENDING.write_text(json.dumps({"app": "app:word"}))
+            self.assertEqual(q.main(["program-windows", "app:paint"]), 1)
+            here.assert_not_called()
+            copy.assert_not_called()
+            run.assert_not_called()
+            q.main(["program-windows", "app:word"])
+            self.assertEqual(run.call_args.args[0], [f"{q.BINDIR}/monet", "play", "app:word"])
 
     def test_it_opens_in_windows_through_the_shared_folder(self):
         q = self.q
@@ -8042,6 +8256,7 @@ class WindowsPrograms(unittest.TestCase):
         self.assertIn("NoDisplay=true", entry)
         menu = (ROOT / "linux/share/kio/servicemenus/monet-windows-program.desktop").read_text()
         self.assertIn("Exec=@LIBEXECDIR@/monet-quick program-here %f", menu)
+        self.assertIn("Exec=@LIBEXECDIR@/monet-store --windows-options %f", menu)
         install = (ROOT / "linux/install.sh").read_text()
         self.assertIn("monet-windows-program.desktop application/x-ms-dos-executable", install)
         self.assertIn('"$SRC/share/kio/servicemenus/monet-windows-program.desktop"', install)
@@ -8049,7 +8264,7 @@ class WindowsPrograms(unittest.TestCase):
         quick = (PLASMA / "plasmoids/org.monet.quick/contents/ui/main.qml").read_text(encoding="utf-8")
         self.assertIn('if (asked[0] === "program") {\n                program.open()', quick)
         sheet = (PLASMA / "plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml").read_text(encoding="utf-8")
-        for line in ('ask("program-here", (out, code) => {', 'ask("program-windows", (out, code, err) => {',
+        for line in ('ask("program-here", (out, code) => {', 'ask(app ? "program-windows " + info.app',
                      'readonly property bool canWindows: info.windows === "ok"'):
             self.assertIn(line, sheet)
         bridge = (ROOT / "crates/monet-bridge/src/bridge.rs").read_text(encoding="utf-8")
@@ -8487,7 +8702,7 @@ class WindowsApps(unittest.TestCase):
         self.assertIn('readonly property bool app: (info.app || "") !== ""', sheet)
         self.assertIn("sun: sheet.app", sheet)
         quick = (ROOT / "linux/libexec/monet-quick").read_text(encoding="utf-8")
-        self.assertIn('game = info["app"] if info.get("app") else program_windows(info["path"]) if info else None', quick)
+        self.assertIn('program_info().get("app") == args[0]', quick)
         session = (ROOT / "linux/libexec/monet-session").read_text(encoding="utf-8")
         self.assertIn('"$LIBEXECDIR/monet-quick" windows-files; "$LIBEXECDIR/monet-quick" windows-apps', session)
         monet = (ROOT / "crates/monet/src/main.rs").read_text(encoding="utf-8")
@@ -8898,7 +9113,12 @@ class MonetsAppsAreGlass(unittest.TestCase):
             text = (ROOT / "linux/libexec" / program).read_text(encoding="utf-8")
             self.assertIn('engine.rootContext().setContextProperty("blurBehind", False)', text, program)
             self.assertIn(call, text, program)
-            self.assertLess(text.index('setContextProperty("blurBehind", False)'), text.index("engine.load("), program)
+            # The standalone installer has its own opaque QML engine. Check
+            # initialization on the engine whose window actually gets glazed.
+            setup = text.index('setContextProperty("blurBehind", False)')
+            load = text.rindex("engine.load(", 0, text.index(call))
+            self.assertLess(text.rindex("QQmlApplicationEngine()", 0, load), setup, program)
+            self.assertLess(setup, load, program)
 
     def test_without_kdes_library_the_window_stays_paper(self):
         try:

@@ -23,7 +23,7 @@ import "FocusNavigation.js" as FocusNavigation
 Shared.MonetWindow {
     id: sheet
 
-    readonly property real speed: Kirigami.Units.longDuration / 200
+    readonly property real speed: Kirigami.Units.longDuration > 1 ? Kirigami.Units.longDuration / 200 : 0
     readonly property real availableWidth: typeof windowArea !== "undefined" && windowArea.width > 0
         ? windowArea.width : Math.min(Screen.width, Screen.desktopAvailableWidth)
     readonly property real availableHeight: typeof windowArea !== "undefined" && windowArea.height > 0
@@ -100,6 +100,7 @@ Shared.MonetWindow {
     onActiveChanged: {
         if (active && page === "display") scheduleLoad()
         if (active && page === "apps" && !loadingDefaults) loadDefaults()
+        if (active && page === "games") loadGameSession()
     }
     // Also acknowledge changes made in another display settings window.
     Screen.onDevicePixelRatioChanged: if (sheet.pollingActive && ["display", "accessibility"].includes(sheet.page)) displayChanged.restart()
@@ -132,6 +133,9 @@ Shared.MonetWindow {
         running: sheet.pageReady && sheet.pendingAnchor !== "" && sheet.anchorAttempts < 20
             && !(sheet.page === "apps" && sheet.loadingDefaults)
             && !(sheet.page === "notifications" && sheet.readingNotifications)
+            // Disk checks can outlast the anchor retry window and change row positions.
+            && !(sheet.page === "security" && (!sheet.securityChecked || sheet.securityChecking))
+            && !(sheet.page === "games" && sheet.gamingLoading)
             // The device list changes the position of every input section below it.
             && !(sheet.page === "input" && (!sheet.inputLoaded || sheet.inputReading))
         onTriggered: { sheet.anchorAttempts++; sheet.revealSearchTarget() }
@@ -186,18 +190,30 @@ Shared.MonetWindow {
         return null
     }
     function findSearchTarget(item, name) {
-        return findNamedItem(item, "search-" + name)
+        const row = findNamedItem(item, "search-" + name)
+        if (name === "security-recovery" && row && !row.visible)
+            return findNamedItem(item, "search-security-encryption")
+        return row
     }
     function focusControl(name) {
         const item = findNamedItem(pageLoader.item, name)
         if (item && item.visible && item.enabled) item.forceActiveFocus(Qt.OtherFocusReason)
     }
+    // Measure against the page before its entrance translation. Capturing
+    // the animated position would leave the row above the viewport.
+    function pagePosition(target) {
+        const point = target.mapToItem(pageLoader, 0, 0)
+        return Qt.point(point.x + pageLoader.x, point.y + pageLoader.y)
+    }
+    function scrollToRow(target) {
+        const top = pagePosition(target).y
+        const margin = Math.min(40, Math.max(0, (scroller.height - target.height) / 2))
+        scroller.contentY = Math.max(0, Math.min(top - margin, scroller.contentHeight - scroller.height))
+    }
     function revealSearchTarget() {
         const target = findSearchTarget(pageLoader.item, pendingAnchor)
         if (!target || !target.visible || target.height <= 0) return
-        const top = target.mapToItem(scroller.contentItem, 0, 0).y
-        const margin = Math.min(40, Math.max(0, (scroller.height - target.height) / 2))
-        scroller.contentY = Math.max(0, Math.min(top - margin, scroller.contentHeight - scroller.height))
+        scrollToRow(target)
         target.forceActiveFocus(Qt.ShortcutFocusReason)
         highlightedItem = target
         updateSearchHighlight()
@@ -212,7 +228,7 @@ Shared.MonetWindow {
     }
     function updateSearchHighlight() {
         if (!highlightedItem) return
-        const point = highlightedItem.mapToItem(scroller.contentItem, 0, 0)
+        const point = pagePosition(highlightedItem)
         highlightedRect = Qt.rect(point.x - 2, point.y - 2, highlightedItem.width + 4, highlightedItem.height + 4)
     }
     Connections {
@@ -226,7 +242,7 @@ Shared.MonetWindow {
         objectName: "searchHighlightOutline"
         parent: scroller.contentItem
         x: sheet.highlightedRect.x
-        y: sheet.highlightedRect.y
+        y: sheet.highlightedRect.y + pageLoader.shift
         width: sheet.highlightedRect.width
         height: sheet.highlightedRect.height
         z: 1000
@@ -317,7 +333,7 @@ Shared.MonetWindow {
               + " " + i18nc("Settings search words, space-separated", "shared both install once folder epic gog fortnite easy anti-cheat anticheat eac proton discord downloads shaders") },
         { id: "windows", name: i18n("Play on Windows"), glyph: "M9 6.5L18 12l-9 5.5z", filled: true,
           words: i18nc("Settings search words, space-separated",
-                      "windows games play anti-cheat steam restart boot doctor check")
+                      "windows games play anti-cheat steam restart boot doctor check install download setup iso dual boot")
               + " " + i18nc("Settings search words, space-separated", "apps reopen again session") },
         { id: "updates", name: i18n("Updates"), glyph: "M12 4v11M7 10l5 5 5-5M5 20h14",
           words: i18nc("Settings search words, space-separated",
@@ -355,6 +371,9 @@ Shared.MonetWindow {
     property bool notificationAudioSaving: false
     // Battery care: whether the battery can stop at 80%, and where it stops.
     property var batteryCare: ({})
+    property int batteryRevision: 0
+    property bool batterySaving: false
+    property bool batteryFailed: false
     property var keepAwakeInfo: ({ active: false, duration: 0, end: 0, remaining: 0, error: "" })
     property bool keepAwakeBusy: false
     property bool keepAwakeReading: false
@@ -392,8 +411,15 @@ Shared.MonetWindow {
     property bool guestBusy: false
     // Power & Sleep, Mouse & Keyboard, Notifications and Default Apps, as the helper reports them.
     property var powerInfo: ({})
-    property bool powerBusy: false
+    property int powerRevision: 0
+    property var powerChanges: []
+    property var powerFailures: ({})
+    readonly property bool powerBusy: powerPending("policy")
     property string powerProblem: ""
+    property string programGraphics: ""
+    property bool programGraphicsSaving: false
+    property bool programGraphicsFailed: false
+    property int programGraphicsRevision: 0
     readonly property string batteryPowerZone: typeof info.battery !== "number" ? "unknown"
         : info.plugged === true ? "ac" : info.battery <= (powerInfo.batterySaverThreshold || 20) ? "low" : "battery"
     onBatteryPowerZoneChanged: Qt.callLater(() => { if (pollingActive && page === "power") powerStateRefresh.restart() })
@@ -559,24 +585,114 @@ Shared.MonetWindow {
     }
     // Games & Controllers: { controllers, overlay, pair, libraries }.
     property var gameInfo: ({})
+    property var gameSession: []
+    property int gameSessionRequest: 0
+    function loadGameSession() {
+        const request = ++gameSessionRequest
+        ask("game-session", out => {
+            if (request !== gameSessionRequest) return
+            const actions = sheet.json(out, [])
+            gameSession = Array.isArray(actions) ? actions : []
+        })
+    }
     // Keep an outstanding download or administrator check alive across page changes.
     property string eacBusy: ""
     property string eacError: ""
     property var eacCheck: ({})
+    property int gamingRequest: 0
+    property bool gamingLoading: false
+    // Keep saves in the window. Navigating away destroys the Games page.
+    readonly property var gameCommands: ({
+        boost: "game-boost", steamBatteryGpu: "steam-battery-gpu",
+        overlay: "overlay", overlayAll: "overlay-all", replay: "replay", functionKeys: "game-function-keys"
+    })
+    property var gameSaving: ({})
+    readonly property bool overlaySaving: !!(gameSaving.overlay || gameSaving.overlayAll)
+    property var gameFailed: ({})
+    property var gameSavedDuringLoad: ({})
+    function setGamePreference(field, on) {
+        if (gameSaving[field] || typeof gameCommands[field] !== "string") return
+        const overlay = field === "overlay" || field === "overlayAll"
+        if (overlay && (overlaySaving || (field === "overlayAll" && !gameInfo.overlay))) return
+        const keys = field === "functionKeys"
+        if (keys ? gameInfo.functionKeys?.ready !== true : typeof gameInfo[field] !== "boolean") return
+        gameSaving = changed(gameSaving, [field], true)
+        gameFailed = changed(gameFailed, [field], false)
+        ask(gameCommands[field] + (on ? " on" : " off"), (out, code) => {
+            const result = code === 0 ? sheet.json(out, {}) : {}
+            const value = keys ? result.functionKeys?.enabled : field === "replay" ? result.replay : result.enabled
+            if (typeof value === "boolean") {
+                sheet.gameInfo = sheet.changed(sheet.gameInfo, [field], keys ? result.functionKeys : value)
+                if (sheet.gamingLoading) sheet.gameSavedDuringLoad[field] = true
+                if (field === "overlay" && !value) {
+                    sheet.gameInfo = sheet.changed(sheet.gameInfo, ["overlayAll"], false)
+                    sheet.gameFailed = sheet.changed(sheet.gameFailed, ["overlayAll"], false)
+                }
+            }
+            sheet.gameFailed = sheet.changed(sheet.gameFailed, [field], value !== on || result.saved === false)
+            sheet.gameSaving = sheet.changed(sheet.gameSaving, [field], false)
+        })
+    }
+    function loadGaming() {
+        const request = ++gamingRequest
+        const before = gameInfo
+        gameSavedDuringLoad = {}
+        gamingLoading = true
+        ask("gaming", (out, code) => {
+            if (request !== sheet.gamingRequest) return
+            sheet.gamingLoading = false
+            const info = code === 0 ? sheet.json(out, null) : null
+            if (!info || typeof info !== "object" || Array.isArray(info)) {
+                if (sheet.gameInfo.eac) sheet.eacCheck = {status: "unknown"}
+                return
+            }
+            // Keep individual changes that finished during device discovery.
+            const current = sheet.gameInfo
+            for (const field of Object.keys(sheet.gameCommands)) {
+                if (sheet.gameSaving[field] || sheet.gameSavedDuringLoad[field]) info[field] = current[field]
+            }
+            // Both controls share a single file. Keep the pair together
+            // if a device scan started before a change to either control.
+            if (sheet.overlaySaving || sheet.gameSavedDuringLoad.overlay || sheet.gameSavedDuringLoad.overlayAll) {
+                info.overlay = current.overlay
+                info.overlayAll = current.overlayAll
+            }
+            if (info.eac && current.eac) {
+                for (const key of ["epic", "epicShortcut", "canUndo"]) {
+                    if (current.eac[key] !== before.eac?.[key]) info.eac[key] = current.eac[key]
+                }
+            }
+            if (info.eac?.status !== "check" || current.eac?.status !== "check"
+                    || current.eac.canUndo !== info.eac.canUndo
+                    || ["security", "tpm", "unsupported", "unavailable"].includes(sheet.eacCheck.status)) {
+                sheet.eacCheck = {}
+            }
+            sheet.gameInfo = info
+        })
+    }
     function gameAction(action) {
         if (eacBusy) return
-        eacBusy = action
+        const applying = action === "apply" || action === "apply-custom"
+        eacBusy = applying ? "apply" : action
         eacError = ""
         ask("game-eac " + action, (out, code) => {
-            const result = sheet.json(out, {})
-            sheet.eacBusy = ""
-            if (action === "check" || action === "apply") {
-                sheet.eacCheck = result.status ? result : {status: "unknown"}
+            const result = code === 0 ? sheet.json(out, {}) : {}
+            if (action === "check" || applying || action === "undo") {
+                const status = sheet.gameInfo.eac?.status
+                const needsCheck = ["ready", "review"].includes(result.status)
+                sheet.eacCheck = needsCheck && status !== "check" ? {}
+                    : result.status ? result : {status: "unknown"}
+                if (typeof result.canUndo === "boolean")
+                    sheet.gameInfo = sheet.changed(sheet.gameInfo, ["eac", "canUndo"], result.canUndo)
             } else if (code !== 0 || !result.ok) {
                 sheet.eacError = action
             } else if (action === "install-epic") {
                 sheet.gameInfo = sheet.changed(sheet.gameInfo, ["eac", "epic"], true)
+                sheet.gameInfo = sheet.changed(sheet.gameInfo, ["eac", "epicShortcut"], result.epicShortcut === true)
+            } else if (action === "epic-shortcut") {
+                sheet.gameInfo = sheet.changed(sheet.gameInfo, ["eac", "epicShortcut"], true)
             }
+            sheet.eacBusy = ""
         })
     }
     // What's new in this Monet: { version, headline, items: [{ title, text }] }.
@@ -642,10 +758,12 @@ Shared.MonetWindow {
         })
     }
 
-    function startWindowsSetup(iso, retry) {
+    function startWindowsSetup(iso, retry, review) {
+        if (windowsSetupStarting || windowsSetup.active) return
         windowsSetupStarting = true
         windowsSetupProblem = ""
-        const argument = iso ? " " + hex(String(iso)) : (retry ? " --retry" : "")
+        const argument = (review ? " --space " + review : "")
+            + (iso ? " " + hex(String(iso)) : (retry ? " --retry" : ""))
         ask("windows-setup-start" + argument, (out, code) => {
             if (code !== 0) sheet.windowsSetupProblem = sheet.json(out, {}).message
                 || i18n("Windows setup couldn't start. Wait for any current setup to finish, then try again.")
@@ -785,6 +903,8 @@ Shared.MonetWindow {
     property bool securityChecked: false
     property int securityCheckId: 0
     property string securityProblem: ""
+    property bool bootRequestFailed: false
+    readonly property bool requestingBoot: securityFixing.startsWith("secure-boot-apply ")
     property string securityConfirmation: ""
     property bool keyAsked: false
     property string firmwareState: ""
@@ -953,8 +1073,9 @@ Shared.MonetWindow {
             ask("guest", out => sheet.guestInfo = sheet.json(out, sheet.guestInfo))
         } else if (page === "power") {
             loadKeepAwake()
-            ask("power", out => sheet.powerInfo = sheet.json(out, sheet.powerInfo))
-            ask("battery-care", out => sheet.batteryCare = sheet.json(out, sheet.batteryCare))
+            windowsAppGraphics()
+            reloadPower()
+            loadBatteryCare()
             // Reopen your work, and what didn't reopen after the last restart.
             ask("ready", out => sheet.ready = sheet.json(out, sheet.ready))
             loadReturn()
@@ -989,7 +1110,8 @@ Shared.MonetWindow {
                 sheet.displaySizes = Array.isArray(sizes) ? sizes : []
             })
         } else if (page === "games") {
-            ask("gaming", out => sheet.gameInfo = sheet.json(out, sheet.gameInfo))
+            loadGameSession()
+            loadGaming()
             ask("game-marks", out => sheet.gameMarks = sheet.json(out, sheet.gameMarks))
         } else if (page === "privacy") {
             ask("privacy", out => sheet.privacyInfo = sheet.json(out, sheet.privacyInfo))
@@ -1081,9 +1203,6 @@ Shared.MonetWindow {
         }
     }
 
-    // The last 30 seconds: GPU Screen Recorder comes from Flathub the first time (a minute or two).
-    property bool replaying: false
-    property bool replayFailed: false
     // Windows' Games folder going into Steam here (Steam closes for a moment).
     property bool sharing: false
     // Keep the result visible. A short-lived Done looked like the action never happened.
@@ -1105,17 +1224,6 @@ Shared.MonetWindow {
     property bool gettingHeroic: false
     // Battle.net's or Ubisoft Connect's key while Lutris starts to get it ("" otherwise).
     property string gettingLauncher: ""
-    function replay(on) {
-        gameInfo = changed(gameInfo, ["replay"], on)
-        replaying = on
-        replayFailed = false
-        ask("replay " + (on ? "on" : "off"), out => {
-            sheet.replaying = false
-            sheet.gameInfo = sheet.json(out, sheet.gameInfo)
-            sheet.replayFailed = on && sheet.gameInfo.replay !== true
-        })
-    }
-
     function screenFeature(name, what, on) {
         screenInfo = screenInfo.map(s => s.name === name ? Object.assign({}, s, { [what]: on }) : s)
         ask("screen-" + what + " " + name + (on ? " on" : " off"), out => sheet.screenInfo = sheet.json(out, sheet.screenInfo))
@@ -1594,14 +1702,23 @@ Shared.MonetWindow {
     }
 
     function loadSecurity(afterChange) {
-        if (securityChecking && afterChange !== true) return
+        if (afterChange !== true) {
+            if (securityChecking || requestingBoot) return
+            // An explicit refresh supersedes a previous request error. Keep it
+            // visible through the automatic status check after the request.
+            if (bootRequestFailed) {
+                bootRequestFailed = false
+                securityProblem = ""
+            }
+        }
         const checkId = ++securityCheckId
         securityChecking = true
         ask("security", (out, code) => {
             if (checkId !== sheet.securityCheckId) return
             const found = code === 0 ? sheet.json(out, null) : null
-            sheet.safety = found && typeof found.secureBoot === "string" ? found : ({})
-            if (sheet.securityConfirmation === "firmware" && sheet.safety.firmwareRestartAvailable !== true)
+            sheet.safety = found && ["on", "off", "unknown", "unavailable"].includes(found.secureBoot)
+                ? found : ({ secureBoot: "unknown" })
+            if (["certificate", "enable", "firmware"].includes(sheet.securityConfirmation))
                 sheet.securityConfirmation = ""
             sheet.securityChecked = true
             sheet.securityChecking = false
@@ -1613,10 +1730,13 @@ Shared.MonetWindow {
         if (securityFixing !== "") return
         securityFixing = command
         securityProblem = ""
+        bootRequestFailed = false
         ask(command, (out, code) => {
             const result = sheet.json(out, { ok: false })
             if (code !== 0 || !result || result.ok !== true) {
+                sheet.bootRequestFailed = sheet.requestingBoot
                 sheet.securityProblem = command === "restart" ? i18n("Couldn’t open the restart confirmation. Try again.")
+                    : sheet.bootRequestFailed ? i18n("The firmware change wasn’t confirmed. Check the current status before trying again.")
                     : i18n("The change didn’t go through. Check the setting below and try again.")
             } else if (command === "trust-key") {
                 sheet.keyAsked = true
@@ -1634,6 +1754,18 @@ Shared.MonetWindow {
             return { title: i18n("The firewall is off."), detail: i18n("Turn it on to limit connections from other devices."), action: i18n("Turn on"), command: "firewall-on" }
         if (s.encryptionSetup === "pending")
             return { title: i18n("Finishing disk encryption."), detail: i18n("Keep your recovery key somewhere safe. Check again after restarting."), anchor: "security-device" }
+        if (s.secureBoot === "off" && (requestingBoot || s.secureBootStage === "requesting"))
+            return { title: i18n("Secure Boot setup is in progress."),
+                detail: i18n("Finish any approval prompt, then check again."), anchor: "security-device" }
+        if (s.secureBoot === "off" && s.secureBootStage === "pending")
+            return { title: i18n("A firmware change is waiting for restart."),
+                detail: i18n("Secure Boot is still off. Review the next step before restarting."), anchor: "security-device" }
+        if (s.secureBoot === "off" && s.secureBootStage === "certificate")
+            return { title: i18n("Secure Boot setup takes two restarts."),
+                detail: i18n("First allow Microsoft’s third-party UEFI certificate. Restart, then return here to enable Secure Boot."), anchor: "security-device" }
+        if (s.secureBoot === "off" && s.secureBootStage === "enable")
+            return { title: i18n("Secure Boot is off."),
+                detail: i18n("You can enable it in Settings. Monet will check the result after you restart."), anchor: "security-device" }
         if (s.secureBoot === "off" || s.encrypted === false || ["permissive", "disabled"].includes(s.selinux))
             return { title: i18n("Device security needs a look."), detail: i18n("Check how this PC starts and protects its files."), anchor: "security-device" }
         if (s.network && s.network.sharingAsDefault)
@@ -1875,7 +2007,7 @@ Shared.MonetWindow {
                     : done.result === "bad-key" ? i18n("A recovery key is 48 digits, in eight groups of six.")
                     : done.result === "wrong-key" ? i18n("That key doesn't open Windows' drive. Check the digits and try again.")
                     : i18n("Windows' drive couldn't be opened. Try again.")
-                sheet.ask("gaming", info => sheet.gameInfo = sheet.json(info, sheet.gameInfo))
+                sheet.loadGaming()
             })
         })
     }
@@ -1985,37 +2117,104 @@ Shared.MonetWindow {
         return i18n("Plugged in · not charging")
     }
 
+    function loadBatteryCare() {
+        if (batterySaving) return
+        const revision = ++batteryRevision
+        ask("battery-care", (out, code) => {
+            if (code === 0 && revision === sheet.batteryRevision)
+                sheet.batteryCare = sheet.json(out, sheet.batteryCare)
+        })
+    }
+    function toggleBatteryLimit() {
+        if (batterySaving || batteryCare.supported !== true) return
+        batteryRevision++
+        batterySaving = true
+        batteryFailed = false
+        const limit = batteryCare.limit <= 80 ? 100 : 80
+        ask("battery-limit " + limit, (out, code) => {
+            const result = sheet.json(out, {})
+            const state = result.state
+            const valid = state && state.supported === true && typeof state.limit === "number"
+            if (valid) sheet.batteryCare = state
+            sheet.batteryFailed = code !== 0 || result.ok !== true || !valid || state.limit !== limit
+            sheet.batterySaving = false
+        })
+    }
     function powerTime(state, what, seconds) {
-        powerInfo = changed(powerInfo, [state, what], seconds)
-        ask("power-time " + state + " " + what + " " + seconds, () => sheet.reloadPower())
+        changePower("power-time " + state + " " + what + " " + seconds, [state, what], seconds)
     }
     function powerAction(key, action) {
-        powerInfo = changed(powerInfo, [key === "button" ? "button" : "lidAction"], action)
-        ask((key === "button" ? "power-button " : "power-lid ") + action, () => sheet.reloadPower())
+        changePower("power-" + key + " " + action, [key === "button" ? "button" : "lidAction"], action)
     }
     function powerLock(what, value) {
-        powerInfo = changed(powerInfo, [what], value)
-        ask(what === "lockAfter" ? "lock-after " + value
-            : "lock-resume " + (value ? "on" : "off"), () => sheet.reloadPower())
+        changePower(what === "lockAfter" ? "lock-after " + value
+            : "lock-resume " + (value ? "on" : "off"), [what], value)
     }
     function powerMode(mode) {
         changePower("power-mode " + mode)
     }
-    function changePower(command) {
-        if (powerBusy) return
-        powerBusy = true; powerProblem = ""
-        ask(command, out => {
+    function windowsAppGraphics(mode) {
+        const save = mode !== undefined
+        if (programGraphicsSaving || (save && (!programGraphics || !["off", "power-saver", "on"].includes(mode)))) return
+        const revision = ++programGraphicsRevision
+        programGraphicsSaving = save
+        programGraphicsFailed = false
+        ask(save ? "program-graphics " + mode : "program-graphics", (out, code) => {
+            if (revision !== sheet.programGraphicsRevision) return
+            const result = sheet.json(out, null)
+            const valid = code === 0 && result && result.ok === true
+                && ["off", "power-saver", "on"].includes(result.mode)
+            if (valid) sheet.programGraphics = result.mode
+            else if (!save) sheet.programGraphics = ""
+            sheet.programGraphicsFailed = save && (!valid || result.mode !== mode)
+            sheet.programGraphicsSaving = false
+        })
+    }
+
+    function powerPending(key) {
+        return powerChanges.some(item => item.key === key)
+    }
+    function powerDetail(key, detail) {
+        if (powerPending(key)) return i18n("Changing…")
+        return powerFailures[key] ? i18n("Could not save this setting. Try again.") : detail
+    }
+    // Keep the active write across page changes. Only the last queued choice
+    // for a timer or action needs to reach KDE.
+    function changePower(command, path, value) {
+        const key = path ? path.join("-") : "policy"
+        if ((key === "policy" || key === "lockOnResume") && powerPending(key)) return
+        if (key === "policy") powerProblem = ""
+        powerRevision++
+        const pending = powerChanges.filter((item, index) => index === 0 || item.key !== key)
+        powerChanges = pending.concat([{ key, command, path, value }])
+        if (!pending.length) saveNextPower()
+    }
+    function saveNextPower() {
+        const item = powerChanges[0]
+        ask(item.command, (out, code) => {
             const result = sheet.json(out, {})
-            if (result.state && typeof result.state.mode === "string") sheet.powerInfo = result.state
-            sheet.powerBusy = false
-            if (result.ok !== true) sheet.powerProblem = result.problem === "critical-level"
-                ? i18n("Choose a battery saver level above the critical battery level.")
-                : i18n("The power setting couldn't be changed. Try again.")
-            sheet.reloadPower()
+            const saved = code === 0 && result.ok === true
+            if (item.path) {
+                if (saved) sheet.powerInfo = sheet.changed(sheet.powerInfo, item.path, item.value)
+                sheet.powerFailures = sheet.changed(sheet.powerFailures, [item.key], !saved)
+            } else {
+                if (result.state && typeof result.state.mode === "string") sheet.powerInfo = result.state
+                if (!saved) sheet.powerProblem = result.problem === "critical-level"
+                    ? i18n("Choose a battery saver level above the critical battery level.")
+                    : i18n("The power setting couldn't be changed. Try again.")
+            }
+            sheet.powerChanges = sheet.powerChanges.slice(1)
+            if (sheet.powerChanges.length) sheet.saveNextPower()
+            else sheet.reloadPower()
         })
     }
     function reloadPower() {
-        ask("power", out => sheet.powerInfo = sheet.json(out, sheet.powerInfo))
+        if (powerChanges.length) return
+        const revision = ++powerRevision
+        ask("power", (out, code) => {
+            if (code === 0 && revision === sheet.powerRevision)
+                sheet.powerInfo = sheet.json(out, sheet.powerInfo)
+        })
     }
 
     function loadInputDevices() {
@@ -2235,11 +2434,6 @@ Shared.MonetWindow {
         ask("printer-default " + hex(name))
     }
 
-    function overlay(on) {
-        gameInfo = changed(gameInfo, ["overlay"], on)
-        ask("overlay " + (on ? "on" : "off"))
-    }
-
     // "3 games · 120 GB · 410 GB free": a game library in words.
     function library(found) {
         const parts = [i18np("%1 game", "%1 games", found.games || 0)]
@@ -2370,22 +2564,30 @@ Shared.MonetWindow {
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: 250
+            width: Math.min(250, Math.max(188, sheet.width - 510))
+            readonly property bool compact: width < 250
 
             ColumnLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 8
-                anchors.rightMargin: 12
+                anchors.rightMargin: side.compact ? 8 : 12
                 anchors.topMargin: 14
                 anchors.bottomMargin: 6
                 spacing: 4
 
                 Text {
+                    objectName: "settingsSidebarTitle"
+                    visible: sheet.height >= 520
                     horizontalAlignment: Text.AlignLeft
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.leftMargin: 10
                     Layout.bottomMargin: 12
                     text: i18n("Settings")
                     color: look.ink
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 18
+                    elide: Text.ElideRight
                     font.family: "Fraunces 72pt SuperSoft"
                     font.weight: Font.Light
                     font.pixelSize: 34
@@ -2461,6 +2663,7 @@ Shared.MonetWindow {
                     objectName: "settingsNavigation"
                     Shared.MouseScroll { view: navList }
                     Layout.fillWidth: true
+                    Layout.rightMargin: side.compact ? -4 : 0
                     Layout.fillHeight: true
                     contentHeight: navColumn.implicitHeight
                     clip: true
@@ -2474,12 +2677,14 @@ Shared.MonetWindow {
                     T.ScrollBar.vertical: SettingsControls.Rail { id: navScroll; tone: look }
 
                     function reveal() {
-                        const shown = pebble.target
+                        const focus = sheet.activeFocusItem
+                        const shown = focus && focus.parent === navColumn ? focus : pebble.target
                         if (shown && (shown.y < contentY || shown.y + shown.height > contentY + height)) {
                             contentY = Math.max(0, Math.min(shown.y - (height - shown.height) / 2, contentHeight - height))
                         }
                     }
                     onHeightChanged: Qt.callLater(reveal)
+                    onWidthChanged: Qt.callLater(reveal)
 
                     Connections {
                         target: sheet
@@ -2514,15 +2719,15 @@ Shared.MonetWindow {
                         border.width: 1
                         border.color: look.dark ? Qt.rgba(1, 1, 1, 0.2) : Qt.rgba(1, 1, 1, 0.85)
                         Behavior on y {
-                            enabled: sheet.visible
-                            NumberAnimation { duration: Math.round(320 * sheet.speed); easing.type: Easing.Bezier; easing.bezierCurve: [0.2, 0.9, 0.25, 1.08, 1, 1] }
+                            enabled: sheet.visible && sheet.speed > 0
+                            NumberAnimation { duration: Math.round(160 * sheet.speed); easing.type: Easing.OutCubic }
                         }
                     }
 
                     ColumnLayout {
                         id: navColumn
                         // Clear of the scrollbar, when there is one, so the pebble never runs under it.
-                        width: navList.width - (navList.interactive ? navScroll.width + 4 : 0)
+                        width: navList.width - (navList.interactive ? navScroll.width + (side.compact ? 0 : 4) : 0)
                         spacing: 2
 
                         Repeater {
@@ -2598,7 +2803,8 @@ Shared.MonetWindow {
                                 objectName: "settingsPage-" + modelData.id
                                 readonly property bool current: sheet.page === modelData.id
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: visible ? Math.max(38, Kirigami.Theme.defaultFont.pointSize * 4 / 3 + 18) : 0
+                                Layout.preferredHeight: visible ? Math.max(38, Kirigami.Theme.defaultFont.pointSize * 4 / 3 + 18,
+                                                                          navLabel.implicitHeight + 12) : 0
                                 // A little air between Monet's pages, KDE's, and Windows'.
                                 Layout.topMargin: modelData.gap ? 10 : 0
                                 visible: side.matches(modelData)
@@ -2614,13 +2820,13 @@ Shared.MonetWindow {
 
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 8
-                                    anchors.rightMargin: 10
-                                    spacing: 12
+                                    anchors.leftMargin: side.compact ? 4 : 8
+                                    anchors.rightMargin: side.compact ? 3 : 10
+                                    spacing: side.compact ? 5 : 12
                                     // A swatch cut from the paintings, with a white mark.
                                     Item {
-                                        Layout.preferredWidth: 26
-                                        Layout.preferredHeight: 26
+                                        Layout.preferredWidth: side.compact ? 22 : 26
+                                        Layout.preferredHeight: side.compact ? 22 : 26
                                         Image {
                                             anchors.fill: parent
                                             source: sheet.art + "swatch-" + (modelData.swatch || modelData.id) + ".png"
@@ -2645,9 +2851,12 @@ Shared.MonetWindow {
                                         }
                                     }
                                     Text {
+                                        id: navLabel
                                         horizontalAlignment: Text.AlignLeft
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         text: modelData.name
+                                        wrapMode: side.compact ? Text.Wrap : Text.NoWrap
                                         color: look.ink
                                         opacity: navItem.current ? 1 : 0.88
                                         font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)
@@ -2761,6 +2970,7 @@ Shared.MonetWindow {
                 clip: true
                 contentWidth: width
                 contentHeight: pageLoader.height + 60
+                readonly property int pageMargin: Math.min(34, Math.max(14, Math.round((width - 408) / 3)))
                 boundsBehavior: Flickable.StopAtBounds
                 property bool followFocus: true
                 // The control that had focus when the page was scrolled away from it (the wheel,
@@ -2776,7 +2986,7 @@ Shared.MonetWindow {
                     let ancestor = item
                     while (ancestor && ancestor !== scroller.contentItem) ancestor = ancestor.parent
                     if (!followFocus || !sheet.active || !item || !ancestor || item === leftBehind) return
-                    const top = item.mapToItem(scroller.contentItem, 0, 0).y
+                    const top = sheet.pagePosition(item).y
                     if (top < contentY + 12) contentY = Math.max(0, top - 12)
                     else if (top + item.height > contentY + height - 12)
                         contentY = Math.min(Math.max(0, contentHeight - height), top + item.height - height + 12)
@@ -2794,6 +3004,14 @@ Shared.MonetWindow {
                         if (sheet.active) Qt.callLater(scroller.resumeFocusTracking)
                     }
                     function onActiveFocusItemChanged() {
+                        // A search result can still be waiting on hardware. Once
+                        // the user enters a control, respect that newer choice.
+                        const focus = sheet.activeFocusItem
+                        if (sheet.pendingAnchor && focus && focus.activeFocusOnTab) {
+                            let parent = focus.parent
+                            while (parent && parent !== pageLoader) parent = parent.parent
+                            if (parent) sheet.pendingAnchor = ""
+                        }
                         // Not when the window gives back the same focus as it's activated again.
                         if (sheet.active && sheet.activeFocusItem && sheet.activeFocusItem !== scroller.leftBehind)
                             scroller.leftBehind = null
@@ -2812,9 +3030,9 @@ Shared.MonetWindow {
                 QQC2.Label {
                     id: pageFeedback
                     property bool delayed: false
-                    x: 34
+                    x: scroller.pageMargin
                     y: scroller.contentY + 36
-                    width: Math.max(0, scroller.width - 68)
+                    width: Math.max(0, scroller.width - 2 * x)
                     wrapMode: Text.Wrap
                     visible: pageLoader.status === Loader.Error || (delayed && pageLoader.status === Loader.Loading)
                     text: pageLoader.status === Loader.Error ? i18n("This page couldn’t open. Choose another page and try again.")
@@ -2829,9 +3047,9 @@ Shared.MonetWindow {
                         if (status === Loader.Loading) loadingDelay.restart()
                     }
                     objectName: "settingsPageLoader"
-                    x: 34
+                    x: scroller.pageMargin
                     y: 28
-                    width: scroller.width - 68
+                    width: Math.max(0, scroller.width - 2 * x)
                     property real shift: 0
                     transform: Translate { y: pageLoader.shift }
                     // Compile only the selected page, without blocking window input.
@@ -2848,7 +3066,8 @@ Shared.MonetWindow {
                     onLoaded: {
                         pageInput.stopWheelAnimation()
                         scroller.contentY = 0
-                        enter.restart()
+                        if (sheet.speed > 0) enter.restart()
+                        else enter.complete()
                     }
                 }
 
@@ -2856,6 +3075,10 @@ Shared.MonetWindow {
                     id: enter
                     NumberAnimation { target: pageLoader; property: "opacity"; from: 0; to: 1; duration: Math.round(120 * sheet.speed); easing.type: Easing.OutCubic }
                     NumberAnimation { target: pageLoader; property: "shift"; from: 8; to: 0; duration: Math.round(160 * sheet.speed); easing.type: Easing.OutCubic }
+                }
+                Connections {
+                    target: sheet
+                    function onSpeedChanged() { if (!sheet.speed) enter.complete() }
                 }
             }
 

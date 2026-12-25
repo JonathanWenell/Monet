@@ -1,5 +1,6 @@
 """Allocated space in a folder. No persistent index, symlink traversal or automatic cleanup."""
 from dataclasses import dataclass, replace
+from functools import cached_property
 import heapq
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ class Report:
     skipped: int
     complete: bool
 
-    @property
+    @cached_property
     def size(self):
         return sum(item.size for item in self.items)
 
@@ -60,6 +61,8 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
     cutoff = (time.time() if now is None else now) - 90 * 86400
     if downloads == str(Path.home().resolve()):
         downloads = ''  # Some desktops set Downloads to the entire home folder.
+    if cache in ('/', str(Path.home().resolve())):
+        cache = ''  # A misconfigured XDG cache mustn't turn personal files into cleanup ideas.
     seen = set()
     children, largest, review = [], [], []
     visited = skipped = 0
@@ -105,16 +108,19 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
             keep(largest, path, allocated, info)
             # Never recommend clearing arbitrary dot folders, app profiles,
             # game shaders, a synced drive or the contents of Trash.
-            if path.startswith(trash + os.sep):
+            # Another hard link keeps the blocks allocated even after emptying Trash.
+            if info.st_nlink != 1 or path.startswith(trash + os.sep):
                 return info, directory, allocated
             if downloads and path.startswith(downloads + os.sep):
+                if entry.name.lower().endswith(('.part', '.crdownload', '.download', '.!qb')):
+                    return info, directory, allocated
                 if info.st_mtime <= cutoff:
                     keep(review, path, allocated, info, 'old')
                 elif allocated >= 100 * MIB and entry.name.lower().endswith(('.iso', '.dmg', '.msi', '.exe', '.zip', '.7z', '.tar.gz')):
                     keep(review, path, allocated, info, 'installer')
                 elif allocated >= 500 * MIB:
                     keep(review, path, allocated, info, 'large')
-            elif path.startswith(cache + os.sep) and info.st_mtime <= cutoff and allocated >= 100 * MIB:
+            elif cache and path.startswith(cache + os.sep) and info.st_mtime <= cutoff and allocated >= 100 * MIB:
                 name = path[len(cache):].casefold()
                 if not any(term in name for term in ('shader', 'nvidia', 'vulkan', 'glcache', 'dxvk', 'steam')):
                     keep(review, path, allocated, info, 'cache')
@@ -133,7 +139,13 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
         # can offer useful suggestions while a development cache is scanning.
         def priority(entry):
             return (entry.path != downloads, entry.name in {'.local', '.var'}, entry.name.startswith('.'))
-        for entry in sorted(entries, key=priority):
+        order = []
+        for entry in entries:
+            if cancelled():
+                return None
+            order.append(entry)
+        order.sort(key=priority)
+        for entry in order:
             if cancelled():
                 return None
             before = skipped
@@ -174,15 +186,19 @@ def can_trash(item, home, trash, protected=()):
     path = item.path
     home, trash = Path(home).resolve(), Path(trash).resolve()
     if (item.partial or not path.is_relative_to(home) or path == home or path in protected
-            or path.is_relative_to(trash) or trash.is_relative_to(path)):
+            or path.is_relative_to(trash) or trash.is_relative_to(path)
+            or (item.folder and any(Path(folder).is_relative_to(path) for folder in protected))):
         return False
     relative = path.relative_to(home)
     if relative.parts[0].startswith('.') and not (relative.parts[0] == '.cache' and len(relative.parts) > 1):
         return False
     try:
         info = path.lstat()
+        mounts = mounted_folders()
+        if str(path) in mounts or (item.folder and any(m.startswith(str(path) + os.sep) for m in mounts)):
+            return False
         return (path.resolve(strict=True) == path and not stat.S_ISLNK(info.st_mode)
                 and identity(info) == item.identity and info.st_uid == os.getuid()
-                and os.access(path.parent, os.W_OK | os.X_OK) and str(path) not in mounted_folders())
+                and os.access(path.parent, os.W_OK | os.X_OK))
     except (OSError, RuntimeError):
         return False

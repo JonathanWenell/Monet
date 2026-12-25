@@ -15,6 +15,7 @@ ColumnLayout {
     property bool graphicsOnly: false
     property bool paused: false
     property int graphicsIndex: 0
+    property bool graphicsChosen: false
     // A minimized QQuickWindow still leaves its items visible. Stop subscriptions
     // explicitly; an unfocused but visible monitor should continue updating.
     WindowActivity { id: activity; item: dashboard }
@@ -75,24 +76,36 @@ ColumnLayout {
         id: totals
         sampling: dashboard.monitoringActive && !dashboard.paused && !dashboard.graphicsOnly
         gpu: dashboard.section === 2 ? dashboard.gpu : summaryGpu
+        onSummaryGpuChanged: dashboard.preferSummaryDevice()
     }
     readonly property var tabReadings: totals.values.map((value, index) => index === 3 ? value.replace("  ", "\n") : index === 4 ? value.replace(" · ", "\n") : value)
     readonly property var choices: headings.map((label, index) => label + (tabReadings[index] ? " · " + tabReadings[index] : ""))
     onSectionChanged: paused = false
     onGraphicsIndexChanged: paused = false
-    onGraphicsChanged: graphicsIndex = Math.max(0, Math.min(graphicsIndex, graphics.length - 1))
+    function preferSummaryDevice() {
+        if (graphicsChosen || !totals || !totals.summaryGpu) return
+        const preferred = graphics.indexOf(totals.summaryGpu + "/usage")
+        if (preferred >= 0) graphicsIndex = preferred
+    }
+    onGraphicsChanged: {
+        graphicsIndex = Math.max(0, Math.min(graphicsIndex, graphics.length - 1))
+        preferSummaryDevice()
+        graphicsReady = false
+        if (graphicsShown) Qt.callLater(askGraphicsNames)
+    }
 
     // KDE calls a graphics device it finds no name for "GPU 2", and that is usually the graphics
     // built into the processor. Monet's helper names them as KDE counts them (gpu0, gpu1, ...).
     property string helper: "@LIBEXECDIR@/monet-graphics-use"
     property var graphicsNamed: []
-    property bool graphicsAsked: false
+    property bool graphicsReady: false
+    property string inventoryRequest: ""
     readonly property bool graphicsShown: section === 2 && monitoringActive
     onGraphicsShownChanged: if (graphicsShown) askGraphicsNames()
     Component.onCompleted: if (graphicsShown) askGraphicsNames()
     function askGraphicsNames() {
-        if (graphicsAsked) return
-        graphicsAsked = true
+        if (graphicsReady || inventoryRequest || !graphicsShown || !graphics.length) return
+        inventoryRequest = graphics.join(",")
         namer.connectSource("'" + helper.replace(/'/g, "'\\''") + "' --devices")
     }
     P5Support.DataSource {
@@ -101,20 +114,42 @@ ColumnLayout {
         connectedSources: []
         onNewData: (source, data) => {
             disconnectSource(source)
+            const current = dashboard.inventoryRequest === dashboard.graphics.join(",")
+            dashboard.inventoryRequest = ""
+            if (!current) {
+                Qt.callLater(dashboard.askGraphicsNames)
+                return
+            }
+            dashboard.graphicsNamed = []
             try {
                 const result = JSON.parse(data.stdout)
                 if (data["exit code"] === 0 && result.version === 1 && Array.isArray(result.devices))
                     dashboard.graphicsNamed = result.devices
             } catch (_) {}
+            dashboard.graphicsReady = true
         }
+    }
+    function graphicsMaker(name) {
+        return /nvidia|geforce|quadro/i.test(name) ? "NVIDIA" : /\bamd\b|radeon/i.test(name) ? "AMD"
+            : /intel/i.test(name) ? "Intel" : ""
+    }
+    function appDevice(sensor, kdeName) {
+        const id = sensor.split("/")[1]
+        if (!id) return ""
+        const maker = graphicsMaker(String(kdeName || ""))
+        const ours = graphicsNamed.find(device => device.id === id)
+        if (graphicsNamed.length === graphics.length && ours && (!maker || ours.maker === maker)) return id
+        // A missing sensor or a different enumeration order can shift IDs.
+        // When only one device fits KDE's manufacturer we can still identify it.
+        const matches = graphicsNamed.filter(device => device.maker === maker)
+        return matches.length === 1 ? matches[0].id : ""
     }
     function graphicsLabel(index, kdeName) {
         const id = String(graphics[index] || "").split("/")[1] || ""
         const said = String(kdeName || "")
         const ours = graphicsNamed.length === graphics.length ? graphicsNamed.find(device => device.id === id) : undefined
         // KDE's own name where it found one that says who made it (NVIDIA's comes from the driver).
-        const maker = /nvidia|geforce|quadro/i.test(said) ? "NVIDIA" : /\bamd\b|radeon/i.test(said) ? "AMD"
-            : /intel/i.test(said) ? "Intel" : ""
+        const maker = graphicsMaker(said)
         if (ours && maker && maker !== ours.maker) return said  // counted another way: KDE's alone
         const name = maker ? said : ours ? ours.name : said
         if (!name) return i18nd("monet", "Graphics device %1", index + 1)
@@ -210,7 +245,10 @@ ColumnLayout {
             Layout.fillWidth: true
             model: dashboard.graphics
             currentIndex: dashboard.graphicsIndex
-            onActivated: dashboard.graphicsIndex = currentIndex
+            onActivated: {
+                dashboard.graphicsChosen = true
+                dashboard.graphicsIndex = currentIndex
+            }
             displayText: dashboard.graphicsLabel(currentIndex, gpuName.value)
             delegate: QQC2.ItemDelegate {
                 id: gpuDelegate
@@ -275,7 +313,9 @@ ColumnLayout {
     GraphicsApps {
         id: graphicsApps
         Layout.fillWidth: true
-        visible: dashboard.section === 2
+        visible: dashboard.section === 2 && dashboard.gpu !== "" && dashboard.graphicsReady
+        device: dashboard.graphicsReady ? dashboard.appDevice(dashboard.gpu, gpuName.value) : ""
+        helper: dashboard.helper
         sampling: visible && dashboard.monitoringActive && !dashboard.paused
         accent: dashboard.accent
     }

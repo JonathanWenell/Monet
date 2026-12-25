@@ -1,8 +1,811 @@
-# Monet 0.9.9-4 beta development
+# Monet 0.9.9-5 beta development
 
-This is an account-local preview based on the [0.9.9-3 release](RELEASE-0.9.9-3.md).
-The version in the source tree is 0.9.9-4. The preview has no public beta
-number, downloads or update channel of its own yet.
+This beta builds on the [0.9.9-4 beta 5 build](https://github.com/JonathanWenell/Monet/actions/runs/51220259094).
+When the [beta downloads](https://github.com/JonathanWenell/Monet/releases) are available,
+open **Settings → Updates**, enable **Show beta versions** and choose **Install beta**.
+
+## Getting to Windows from Games
+
+**Install Windows…** opens the setup page even on a Monet-only install.
+Without an installer reservation, the drive check can offer a suitable
+unallocated extent at the end of the Monet disk. Preparation requires the
+updated OS helper, administrator approval and matching drive and partition
+identities. Existing partitions are never resized. When a possible Windows
+volume is present, **Find Windows…** offers the existing boot repair and
+restart flow with confirmation.
+
+Games finds **ROB RUN** by name before it is in the user's Steam library.
+The store and download actions stay in Monet. **Restart & Install** passes
+the game ID to Windows Steam through Monet Bridge. Shared-library guidance
+explains how to reuse an existing download.
+
+Testing covers the Settings and Games flows with simulated system actions
+and a real GPT append on a disposable sparse file. A physical Windows
+installation, restart and ROB RUN session still need verification.
+
+## Downloads and protected games
+
+The desktop file handler now opens a separate review for each Windows
+download without waiting for the Store catalog. The selected file's identity
+is rechecked before launching the program and again inside its service.
+Missing Quick Settings no longer means automatic execution. Proton uses
+UMU's standalone ID for both programs and the uninstaller. Successful
+launches permit reuse of the installed runtime for 24 hours. Reuse does
+not extend that period.
+
+**More options…** and **Open in Windows…** now check the shared drive in
+the same file's review. Back and Close cancel the check. **Windows settings**
+opens the setup page without passing it the download. When Windows is ready,
+**Restart in Windows** checks the file and drive again. Concurrent transfers
+reserve separate names, including for long filenames and nested folders that
+would otherwise share a Windows Bridge identifier. A changed download or an
+ambiguous existing identifier stops the handoff. Tests used temporary files
+and simulated Windows restarts. A real Windows handoff still needs testing.
+
+The installed desktop entries were exercised on this laptop in a private
+session with inert files. The double-click route offered **Run in Monet**.
+The Files context menu offered **Windows settings** when the shared drive
+was unavailable and **Game setup** for the Epic installer. The default focus
+stayed on **Close**. English and Swedish reviews fit at 125% scaling.
+
+The development laptop reproduced an exception in ProtonFixes when given
+the previous ID. The same small x86-64 Windows test program created a
+marker inside a disposable prefix through **Run in Monet** after the fix.
+Runtime installation and updates can still delay startup. The first run
+that updated Steam Runtime took about 51 seconds. Repeat launches took
+roughly 9–11 seconds, including the test's confirmation delay.
+
+Games reads compatibility marks locally and refreshes them alongside
+the Steam library. Failed requests keep the last good copy and wait 15
+minutes before retrying. The startup undo uses Bazzite's own recipe on
+the next boot. The tests simulated approval and boot changes. This PC had
+Secure Boot off, so a protected Fortnite match remains unverified.
+
+The FACEIT shortcut now opens the Secure Boot row without starting a
+change. Game setup reviews both applying and restoring startup options.
+If the next boot has changed enough to affect whether Monet can restore
+the previous options, the helper returns a fresh review. In the installed
+preview, opening a review at 760 × 600 could scroll **Restore** under a
+second click. The fix passed 42 repeat-click cases in English and Swedish
+and six simulated certificate, Secure Boot and firmware restart cases.
+The tests used disposable profiles and simulated changes.
+
+Games now keeps saves alive when the page closes. A slow device scan
+cannot replace a newer switch value. The overlay checks what was saved
+and keeps existing MangoHud preferences. Function keys and replay return
+their own state without rescanning game libraries. In seven paired runs
+on the development laptop, the median function-key helper time fell
+from 237 ms to 106 ms in a disposable profile.
+
+New **Performance overlay** setups target games launched through Monet’s
+native Steam helper or its local Windows game shortcuts. A managed game
+reads the switch at launch, including while Steam is open. Games without
+the helper may need a fresh Steam start for setup. Existing launch options
+and older session-wide overlay preferences are preserved. **Include other
+Vulkan apps** applies to the wider desktop session from the next sign-in.
+
+On 24 December a software-rendered Vulkan test window added 22.2 seconds
+to the RTX A500’s active time with the session-wide overlay, including
+the wait for suspend. Without the overlay it added zero. The installed
+preview passed nine launch checks with a disposable Steam profile and the
+real Vulkan layer. The unrelated window again added zero in games-only
+mode. These are device residency checks. CS2 frame rates and battery
+energy were not measured.
+
+The installed switches passed keyboard checks in five languages at
+608 × 402 and 760 × 730 at 125% scale. A Direct3D 11 probe through
+UMU-Proton passed all four GPU readbacks in a disposable profile with
+a stand-in for the service launcher. The Vulkan device layer loaded for
+the game in Files and Games with the switch on. It stayed out of the
+Applications launch with the switch off and an unregistered copy with
+the switch on. All four selected the RTX A500, which suspended again
+after the test.
+
+Power & Sleep keeps one write active at a time for KDE settings and keeps
+the latest queued choice for each timer or action. A late refresh cannot
+replace a newer choice. Monet checks the affected keys and asks KDE to
+reload them. When a write or reload fails, it tries to restore the previous
+values. Protect the battery checks the charging limit reported by the
+battery after a change. The tests used disposable KDE profiles, simulated
+reload failures and simulated charging responses.
+
+On 24 December the installed preview kept the selected switch in view
+at 608 × 402 and 760 × 730 in English and Swedish at 125% scale. A delayed
+search result left focus on the new selection. A late status read after
+retry left the confirmed switch alone. Six quick timer and lid edits made
+four writes and one final status request in each run. The charging control
+stayed available without a battery percentage.
+
+Settings now separates kernel key enrollment from the ThinkPad firmware
+certificate needed for Linux. It asks for confirmation of offline recovery
+before a firmware restart on encrypted systems. The separate recovery window
+uses the system’s cryptenroll tool with TPM unlock, adds one key only after
+approval and never sends its output to Settings. **Check key** uses
+`cryptsetup open --test-passphrase` with external tokens disabled so a
+TPM unlock cannot substitute for the typed key. The window passed both
+the setup key and an additional key on a disposable LUKS2 image and rejected
+an unrelated key. The image was byte-identical after all three checks.
+The fixture ran without administrator prompts and used a test key file for
+enrollment. Live authentication, TPM enrollment and a firmware restart still
+need testing on hardware. The official Epic launcher reached first-run setup.
+
+**Security → Secure Boot** now requests individual changes through fwupd
+on compatible ThinkLMI and Dell systems. Monet checks the current and default
+boot entry, enrolled kernel key, kernel signature, matching startup image
+and pending deployment first. The same startup checks guard the manual
+firmware instructions. With the laptop's signed kernel and a temporary
+startup folder, both routes stopped when its initramfs was missing or
+empty. The check reads the size without opening the initramfs.
+The [fwupd ThinkLMI rule](https://github.com/fwupd/fwupd/blob/2.1.10/libfwupdplugin/fu-bios-settings.c#L379-L397)
+keeps Secure Boot read-only while the third-party certificate is disabled.
+Monet offers the certificate separately and checks the firmware again after
+a normal restart. Only the EFI SecureBoot variable confirms activation.
+The development ThinkPad passed the read-only checks for the certificate step.
+Hardware writes, restarts and the Dell path have only been simulated.
+
+The installed helper and packaged fwupdmgr also passed a private D-Bus
+test. The simulated service received one setting per approval, reported
+a cancellation and saw no write on a read-only control. A separate
+regression test covers a pending OS change between review and approval.
+When the first deployment omits its booted flag and another deployment
+is running, Monet now blocks the firmware request until after restart.
+
+Both desktop image builds now require the firmware and boot verification
+tools. The offline package check loads the installed helper, checks for
+the required executables and options listed by `fwupdmgr --help` and
+verifies that the sign-in check is enabled. It also checks for a matching
+initramfs and verifies the image's kernel signature with its bundled
+certificate. On 24 December these checks passed on the development laptop
+and in disposable containers using the cached NVIDIA and AMD/Intel bases
+with the preview helper and services staged. An unrelated public certificate
+failed verification in a temporary test root. Hardware activation is still
+untested.
+
+The NVIDIA build also verifies the driver's kernel version and signatures
+before accepting the image. All five modules on the development laptop
+and all five in the NVIDIA base passed. In both tests, changing a byte
+in a scratch copy of the display module caused verification to fail.
+Loading that driver on hardware with Secure Boot enabled remains untested.
+
+On 24 December, the AMD/Intel runtime and NVIDIA base passed five
+isolated KVM boot tests each. With the kernel key enrolled, the
+default OVMF certificate set and separate tests of Microsoft's 2011
+and 2023 third-party certificates all reached systemd in the initramfs
+with Secure Boot enabled. With Windows certificates alone, firmware
+rejected shim. Without the kernel key, GRUB rejected the kernel.
+These trials used temporary firmware files and stopped before the
+desktop. The manual setup instructions now separate allowing the
+certificate from enabling Secure Boot. The installed Settings preview
+passed 30 checks across five firmware states, three window sizes and
+English and Swedish at 125% scaling.
+
+Security checks the driver's restart flag even when a pending change makes
+the control read-only. The overview explains the two restarts required on
+this ThinkPad. The Secure Boot row identifies a certificate or activation
+request made by this account on the current boot. Other pending changes
+get a general restart message. All five states fit in the installed
+preview at 760 × 730 and 125% scaling in English and Swedish.
+
+After Settings submits a successful request, Monet saves the step and
+current boot ID privately in the user's account. Signing out and back in
+on the same boot leaves the request pending. On a later boot, a sign-in
+notification checks the result and offers **Open Security**. It reports
+activation only if the current EFI status is on. The follow-up never
+submits a second request or restarts the PC. Dismissing it clears the
+reminder. Settings still checks the current state whenever you return.
+
+If Settings reopens during approval, the Security overview and the
+Secure Boot row show that setup is in progress. **Check again** reads
+the result without sending another request. A failed temporary write
+after approval no longer discards the sign-in reminder or reports a
+refusal. If the boot ID cannot be verified, Monet leaves the reminder
+intact and withholds new requests.
+
+On 24 December, two separate processes using the installed preview
+tested simulated approval and cancellation. The second could read the
+status during approval and could not submit another request. English
+and Swedish previews passed 12 layout and retry checks at 125% scale
+from 608 × 402 to 1060 × 824. No firmware changes were made.
+
+On 24 December the installed preview sent the English and Swedish notices
+to a private desktop notification service with simulated boot states.
+The same boot produced no notice. Without a pending request, the user
+service skipped launching the helper. The captured **Open Security** target
+opened Settings at the Secure Boot row in a 760 × 704 test window with
+no firmware confirmation open. No real firmware request was submitted.
+
+When a deployment is waiting for restart, **View update** points to the
+pending update in Security. Failed startup, disk or firmware readiness
+checks offer **Check again** and suppress the manual firmware shortcut.
+Refreshing the page also clears any open firmware confirmation.
+
+If fwupd returns no controls on a PC with a recognized Secure Boot
+attribute, Settings offers **Check again**. The same action retries
+an unreadable EFI status, kernel key or boot certificate. The hardware
+attribute alone cannot enable a firmware change. In a private 760 × 730
+preview at 125% scale, four simulated failures followed by certificate
+setup kept the explanation visible in English and Swedish. A delayed
+result left keyboard focus in Search when the user moved there.
+
+The Secure Boot row now shows the request, status check and any refusal
+where the user started. It keeps focus on the row when the confirmation
+button disappears. A failed status read offers a fresh check without
+repeating the request. The installed preview kept all six simulated
+states in view at 760 × 730 and 608 × 402 in English and Swedish at 125%
+scale. The tests used a stand-in for firmware changes and restarts.
+
+On encrypted PCs, the Secure Boot review now puts the recovery checkbox
+above the actions. Tab moves from Cancel through the checkbox to the
+enabled action, then on to the recovery tools. Unchecking the box skips
+the disabled action. The review and search links use the page's final
+position even during the opening animation. On 24 December the installed
+preview passed 24 keyboard and layout cases in English and Swedish at
+125% scale, down to 608 × 402. No firmware or disk changes were made.
+
+Searching for **Disk recovery key** in Settings or Applications now goes
+straight to the key controls. The highlight waits for the security check.
+If the recovery row is hidden, it points to the encryption status.
+English and Swedish searches through both installed search commands
+reached the correct row in a private Settings window. Neither search
+opened a key dialog or a firmware confirmation. After an unsuccessful
+key check, **Try again** opens a blank field with no undo history.
+Both languages passed seven installed dialog checks with synthetic input
+and a stand-in process. The tests did not access the laptop's disk keys.
+
+The optional Applications preview now uses the same search helper as
+Settings. In a private Plasma session the installed menu sent “disk
+recovery key” and “säker start” to the expected Settings controls, both
+when choosing a result and with Enter pending before the results arrived.
+The test recorded the launch destination and left the live panel running.
+
+Security now reads active zones, ports, services and the default zone from
+the running firewall over D-Bus. Incomplete replies fall back to the existing
+command line client. A local comparison on 24 December found the same nine
+network fields and default-zone result. Across four runs per version, the
+median time for the complete `monet-quick security` command went from
+3.32 to 2.08 seconds. This measures the helper on this laptop, including
+the boot checks, and excludes rendering and firmware update discovery.
+
+On this ThinkPad, listing every firmware boot entry took 0.8–0.9 seconds.
+The read-only page now recognizes an active default GPT entry for the
+standard Fedora shim by reading three EFI variables. Other layouts,
+manual firmware guidance and every approval still use the full listing.
+The kernel signature and startup image checks run on both paths.
+Security also reads the saved backup destination without scanning USB
+drives or snapshots and checks network controls alongside startup.
+Across six paired runs on battery, the installed helper's median fell
+from 1.96 to 0.86 seconds. All 22 output fields matched in every pair.
+These measurements exclude window rendering.
+In four alternating launches of the installed Settings preview at 125%
+scaling, the median time to a usable **Set up…** button fell from 3.57 to
+2.79 seconds. The private window received the laptop's read-only status
+through a test pipe. No confirmation opened.
+
+**Install Epic** also adds Epic Games Launcher to Applications. Earlier
+installs can use **Add shortcut**. The launcher handles Epic links directly
+when no other handler is selected. An isolated desktop test delivered a
+sample URI and the Fortnite setup action to stand-ins for Epic and Settings.
+It did not use an Epic account.
+
+## Games and calls
+
+The priority service listens for app launches during games, Steam
+downloads and voice chat. It groups events for 150 ms before checking
+new app instances. Active audio and foreground apps remain exempt.
+The ordinary checks still run if a launch event is missed. A failed
+CPU quota restore gets another attempt at the next app check, subject
+to the original group identity and unchanged quota.
+
+In three local runs per version on 24 December, two temporary systemd
+services started together just after a simulated game settled. The
+median delay from starting the pair to observing higher voice priority
+fell from 1,981 to 303 ms. The background job's median fell from 9,947
+to 303 ms. All six pairs returned to their original CPU and disk weights.
+The services ran idle processes. The test simulated game focus and
+voice identification. It did not measure call quality or frame times.
+
+The Steam launch watch stays active when a voice app is already open.
+In an isolated session a simulated native launch took 5,091 ms and a
+Flatpak launch took 4,998 ms to start the fast worker checks on the
+previous service. Across three runs of the installed preview, the
+native PID file took 98–109 ms and the Flatpak scope took 154–164 ms.
+An inactive startup entry alone did not trigger a scan.
+
+The first changes target frame pacing during Steam downloads. The priority
+service uses the same 250 ms timer as the shader checks while playing or
+using a voice app. It checks new Steam threads and revisits them after they
+have had time to set their names. It distributes checks of established threads
+across that timer. Only recognized download workers in this account’s Steam
+client get the smaller CPU pool. Games keep their resolution and CPU access.
+
+When a launcher moves a known shader compiler outside the Steam and game
+groups, the same timer now checks it for newly created threads. The service
+checks the kernel's current descendant count before listing a group, so
+it can skip leaf directories and still detect new runtimes on the next
+pass. A missing count falls back to walking the directory.
+
+On 24 December the installed preview detected ten new threads in a
+disposable compiler outside Steam's group in a median 167 ms, down from
+1,324 ms. The longest waits were 228 ms and 2,064 ms respectively.
+Each version ran twice with a simulated call and real worker timers.
+All six threads per run regained their usual 16 CPUs when the call ended.
+Across 12 batches per version, the median CPU time to find the processes
+in this account's 21 app groups fell from 2.57 to 1.80 ms per pass.
+These timings cover worker placement and group discovery only.
+
+The priority service saves temporary Steam CPU assignments in a private
+session file before each changed batch. A restart can restore a batch
+interrupted during a resize. Each restore checks the executable, account,
+thread start time and current CPU assignment. A failed restore stays on
+the retry list. Stable checks do not rewrite the file.
+
+On 24 December the previous controller left eight disposable workers
+on two CPUs after an abrupt exit, failed scan or failed restore. In a
+private session on this ThinkPad the installed preview restored the two
+download workers to 20 CPUs and the six shader workers to their usual
+16. The same test interrupted a resize just after the first write.
+Two manually changed CPU assignments also survived a separate restart.
+
+With 26 idle test workers, the median regular check took 0.212 ms before
+and 0.211 ms after. Entering gaming mode took 0.84 ms before and 3.06 ms
+after, including the recovery writes. Each version ran ten times with
+80 checks per run. In a separate 100-cycle test with simulated games
+and calls, all 26 workers regained their starting CPUs on every exit
+and no recovery file remained. These figures measure the controller on this laptop.
+Steam download speed and CS2 frame times still need a live comparison.
+
+When a background browser starts a call or playback during a game, the
+priority service checks the new streams and restores the app's CPU and disk
+weights and any CPU quota it changed. The service groups related audio
+events and discards late results after a focus change. A failed stream
+check releases the limits. This uses stream metadata only.
+
+Game boost checks the combined CPU use of busy background apps over the
+existing two-second sample. New jobs must each use more than one CPU and
+more than a tenth of the PC's logical CPUs. If their total exceeds a
+quarter of the PC, eligible jobs share the existing budget. Apps playing
+or recording sound, other games and custom CPU quotas are excluded from
+that total. Apps near an existing limit keep it until they quiet down.
+
+On systems with at least eight available CPUs, Game boost also watches
+Plasma's file indexer while a game is in front. If a scan uses at least
+half a core across a sampling interval, Monet temporarily limits that
+service to 12% of one core. Search stays enabled. The limit lifts when
+indexing quiets down, the game loses focus or Game boost ends. Custom
+quotas take precedence and recovery checks the service instance.
+
+On 24 December a large batch of build files coincided with three
+four-second samples of 159–177 MiB/s of writes attributed to the
+indexer. In a separate test the installed controller limited a disposable
+worker from 99% to 12% of one core. Simulated controller recovery and a
+normal game exit each returned that worker to 99%. The test measured
+CPU time. A live CS2 comparison is still pending.
+
+**Settings → Games & Controllers → Last game** summarizes the most recent
+game that stayed in front for at least two seconds. Only the priority service
+keeps the observations, in memory. Settings reads them on opening the page
+or returning to it. No game names, audio, process IDs or paths are sent to
+Settings. Select **Show details** to see background limits and voice priority.
+A confirmed power hold counts as Game boost. Heat requires a new
+CPU package throttle reading during play. The absence of a heat message
+doesn't establish that the hardware stayed cool.
+
+## Switching into and out of games on 24 December 2026
+
+The priority service uses the user's systemd session directly where
+available. It saves the original CPU and disk priorities before applying
+the first change. Restoration checks each control independently, leaves
+new app instances alone and retries failed requests on the existing timer.
+
+On this laptop, ten disposable apps ran in real systemd services. The
+median time to lower their priorities went from 225 to 96 ms, and to
+restore them from 161 to 56 ms. Each version ran 12 times in groups of
+six, in previous, preview, preview, previous order. A separate run with
+one scope and nine services preserved a CPU priority changed during the
+test. Simulating an interruption after three writes and restarting the
+controller restored all three. These tests measure service work only.
+Game frame times and voice quality still need a live comparison.
+
+The installed service also checks audio activity off the main thread
+at game entry and when the one-minute snapshot expires. A simulated
+750 ms delay in the first audio query previously left gaps of 820 and
+931 ms between Steam checks. The preview ran three checks during each
+delay, with maximum gaps of 252 and 263 ms. The timers were real, while
+Steam, the game and stream data were simulated. Eight separate reads
+from the laptop's audio server returned complete metadata in a median
+78 ms. Neither test recorded audio.
+
+If an audio event arrives while background apps have limits and a fresh
+answer takes longer than 750 ms, the service releases those limits.
+Switching away invalidates late replies. A normal refresh with the same
+streams leaves the existing weights in place.
+
+## Browser priority on 24 December 2026
+
+On the 20-thread development laptop, an isolated game session sent six
+recording notifications together just after focus settled. The previous
+service restored the browser's weights after 9.64 and 10.00 seconds.
+The installed preview took 77–83 ms across four runs, with one stream
+check per burst. The test used the real service timers with simulated
+applications, stream replies and systemd calls.
+
+A separate check used real temporary Linux control groups for two idle
+processes, with simulated CPU counters and audio events. At four CPUs of
+reported use each, both received a two-CPU quota. The simulated caller
+recovered its original CPU and disk settings in 98 ms. The second process
+kept its quota until the session ended. All controls returned to their
+original values. Live frame times and call quality remain unmeasured.
+
+## Local comparison on 23 December 2026
+
+On the 20-thread development laptop, an isolated session ran the real
+priority timers against a disposable Steam stand-in with 140 unrelated
+threads. The test simulated a voice app being open and started new
+download threads at four offsets from a full check. It ran two rounds
+per version in baseline, preview, preview, baseline order. Each of the
+eight workers per version moved from 20 CPUs to eight. All 20 returned
+after the test. The main thread and unrelated workers retained all 20.
+
+| Measurement | 0.9.9-4 beta 5 | 0.9.9-5 preview |
+| --- | ---: | ---: |
+| Median time to limit a new worker | 1,120 ms | 114 ms |
+| Longest wait in the sample | 2,067 ms | 226 ms |
+| Mean CPU time per check after startup, averaged across rounds | 0.70 ms | 1.30 ms |
+| Highest CPU time for one check after startup | 8.97 ms | 2.99 ms |
+
+The shorter peak costs about 0.6 ms extra CPU time per check on average.
+These measurements cover worker detection and CPU placement. They do
+not measure CS2 frame times, network saturation or call quality. See
+[the test procedure](TESTING.md#games-and-voice-chat-in-099-5).
+
+## CS2, background load and graphics
+
+On this laptop, foreground CS2 with a confirmed Performance hold now
+shares four logical CPUs between Steam download and shader workers.
+A new package throttle reading during boosted play reduces the pool to
+two for 30 seconds. On other machines the limits scale with available CPUs.
+When a voice app is open and compilation overlaps a download, the download
+uses half the usual voice pool unless the boost limits already apply.
+Busy background apps also share a CPU allowance, with a minimum of one
+CPU each. Audio, capture, game and custom limits retain their exemptions.
+
+The local CPU test ran four rounds at each pool size, interleaved. Each
+round used 150 simulated frames targeting 8.33 ms alongside 16 shader
+compiler threads. These are medians across rounds. No thermal events
+occurred in the benchmark.
+
+| Worker CPUs | Frame work p95 | Frame work p99 | Shader jobs/s |
+| ---: | ---: | ---: | ---: |
+| 8 | 6.98 ms | 7.45 ms | 549 |
+| 4 | 5.51 ms | 6.62 ms | 292 |
+| 2 | 5.34 ms | 5.65 ms | 146 |
+
+This tests contention on the CPU. CS2 frame times and actual call quality
+still need a live comparison. Isolated processes verified the installed
+worker limits and restoration through simulated focus and heat changes.
+
+Last game checks for a graphics device for about two minutes during slow
+starts. It takes up to three driver samples per settled game window.
+The label stays hidden if two games overlap or the counters are inconclusive.
+On 24 December the installed sampler identified Intel Iris Xe Graphics at
+14 seconds and the NVIDIA RTX A500 Laptop GPU at 16 seconds in separate
+Vulkan tests that delayed initialization for nine seconds. The earlier
+sampler missed the Intel workload. These tests used simulated window tracking.
+
+## Game launches on 24 December 2026
+
+The Games library already selected graphics for recognized Windows games.
+Opening the same executable through Files or its Applications shortcut
+missed that choice. Those entry points now check the selected file against
+registered games and the installed game layout. The check avoids a full
+library scan and preserves the download review and file identity checks.
+
+**Power & Sleep → Integrated graphics for Windows apps** appears on
+CardWire laptops with Intel as the default GPU, one NVIDIA offload target
+and both x86-64 and i686 Intel Vulkan drivers. **Power saver** follows the
+active profile, including automatic battery saver. **On** requests Intel
+at every app launch. **Off** leaves the choice to the app and system.
+Monet passes explicit GPU selections through its service launcher, and
+recognized games keep their separate policy. A second file check after
+GPU discovery stops an installer replaced while the service was starting.
+
+On this ThinkPad the default CardWire environment alone still let DXVK
+choose NVIDIA. The app launcher now also uses the Vulkan loader’s
+[driver filter](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md#driver-filtering)
+for the Intel preference. In a private display without hardware acceleration,
+the installed preview ran the same Direct3D probe through UMU-Proton.
+The balanced run added 22.4 seconds of NVIDIA runtime active time, including
+the delay before suspend. The Intel run added zero. The test read back
+the expected pixel on both GPUs. Battery use and game performance were
+outside the scope of this measurement.
+
+The installed helper also launched through transient user services
+with a disposable home and Proton prefix. A manual NVIDIA choice took
+priority over **On**. In a separate Wayland session both **On** and a
+simulated active Power saver profile used Iris Xe while the RTX stayed
+asleep. Registering the same program in Games switched its next launch
+to the RTX A500. The laptop stayed plugged in throughout. All three preference
+buttons kept keyboard focus after saving at 125% scaling in English,
+Swedish, Finnish, German and Arabic.
+
+The installed UMU-Proton 11.0-2e runner also failed in ProtonFixes when
+Steam supplied a plain numeric ID. Monet's per-game launcher now supplies
+the matching UMU ID when Steam directly invokes that runner. Existing UMU
+choices and Steam's own IDs stay intact. The workaround requires the
+per-game launcher. A title newly added while Steam is open can inherit
+the client's graphics preference before it has that launcher.
+
+The following checks used the installed preview, private displays and
+disposable game profiles. The Steam test simulated a client starting on
+battery, added manifests after startup and launched on external power
+through Valve's wrapper. The standalone tests captured the service
+handoff and ran the resulting command privately. The probe checked the
+color read back from a Direct3D render target.
+
+| Launch path | Observed adapter | Result |
+| --- | --- | --- |
+| New native title, no launch option | RTX A500 | 120 Vulkan frames |
+| Steam helper, UMU-Proton and Steam Runtime 4 | RTX A500 | Direct3D readback passed |
+| Same helper, explicit Intel choice | Iris Xe | Direct3D readback passed |
+| Files, Applications and Games via umu-run | RTX A500 | All three readbacks passed |
+
+The NVIDIA GPU suspended after the runs. A physical cable change, a
+signed-in Steam client and a first launch through Valve's own Proton
+still need verification. See [the procedure](TESTING.md#game-graphics-on-a-hybrid-laptop).
+
+## Laptop and desktop
+
+- The account preview now starts the Settings helper with the same
+  source-checked Python cache as the OS image. In seven paired runs
+  on battery with the build active, the median time for the What’s New
+  command fell from 753 ms to 292 ms. The responses matched byte for
+  byte. This measures the helper in the local preview only.
+- Applications now releases its private process columns while hidden.
+  Task Manager also coalesces repeated changes to a cell in its native
+  process table. A local stress test sent a million changes to two
+  processes, stopped one and reopened the table. The pending refresh
+  fell from 594 ms in list view and 1,285 ms in tree view to under 1 ms
+  in both. The selected process and parent survived. These timings
+  measure the queue drain only. The system KDE library stays unchanged.
+  The installed preview kept the selected process through six page
+  switches in an isolated session. A second run without the private
+  library successfully used the system copy.
+- Task Manager now pauses sampling on another virtual desktop and
+  behind a focused fullscreen app that covers the entire window. When
+  the last visible table stops listening, the private process library
+  gives the next table 750 ms to take over before it releases the
+  external providers. On 24 December, the installed Applications and
+  Processes pages each stopped their graphics helper in both hidden
+  states and restarted it on a visible second display and on return.
+  The selected process survived both transitions. These checks used
+  two virtual displays in an isolated Wayland session. CPU readings
+  varied across runs. Battery life and in-game FPS are unmeasured.
+  Both native build tests now exercise the final listener disconnect
+  with a provider watching for changes, including the case that froze
+  an earlier local build.
+- In **Task Manager → Performance → Graphics**, the graph and app list
+  now follow the same card. The list ignores samples that finish after
+  changing devices or pausing. The laptop's summary GPU is preferred
+  until the user picks a card. Applications and Processes still show
+  overall use.
+- On 24 December a single sample with the previous app list helper
+  added 22,206 ms to the RTX A500's runtime active counter, including
+  the wait for it to sleep again. Five Intel-only samples with the
+  installed helper added 0 ms. The installed page also kept the card
+  asleep while reading Intel use and opening the device menu with live
+  KDE sensors. The counter measures GPU wake time. Energy use was
+  not measured.
+- Separate Vulkan workloads ran together on the Intel Iris Xe and
+  NVIDIA RTX A500. The installed page showed the matching test app on
+  each of three selections (NVIDIA, Intel, NVIDIA) in a private window.
+  The dedicated GPU suspended afterward. Multiple NVIDIA cards and
+  different driver numbering were tested with simulated reports.
+- The Graphics column discards idle readings immediately and drops
+  expired entries. A simulation of 4,000 short-lived clients alongside
+  one persistent client left zero entries after expiry, down from 4,001.
+  The installed helper recorded both Vulkan test processes and cleared
+  both on the next poll after they exited.
+- The native process provider used to wake the RTX A500 for its startup
+  inventory even with the native GPU column hidden. Opening Applications
+  for six seconds added 22,230 ms of GPU active time including the wait
+  for suspension. With the installed preview, opening Applications and
+  Processes separately for six seconds each added 0 ms. Five automatic
+  app samples also added 0 ms. Under an NVIDIA Vulkan load, the same
+  Applications window passed inventory and live sampling to the driver.
+  The windows used a private desktop session on AC power.
+- The Graphics column remembers graphics descriptor numbers and their
+  type in memory. It checks every known graphics handle each poll and
+  rotates full scans of stable processes. Replacing an unrelated handle
+  with a graphics handle at the same count can take up to three polls
+  to detect. Changing owners starts a new counter sample.
+  On the development ThinkPad, 18 pairs of scans two seconds apart
+  found the same 15 clients each time. Median CPU time per scan fell
+  from 44 to 26 ms. Six paired Intel app list samples went from 91 to
+  47 ms, with 0 ms of NVIDIA active time. The installed helper also
+  matched full scans across 4,800 simulated process lifetimes. These
+  measurements cover only the helper's CPU time.
+- The first two retries for an unresponsive laptop panel are at 90 and
+  300 ms. The final retry is still at 1.4 seconds. Session activation can
+  accelerate a pending wake. Tests used simulated events and a read-only
+  check of the awake display.
+- Where Steam and app launch events are available, idle safety checks
+  run every 30 seconds instead of every five. The five-second fallback
+  remains available. In a 33-second comparison on a private session bus,
+  the old service checked six times after startup and the preview checked
+  once. A simulated app launch triggered another check in 98 ms.
+  Battery runtime and physical wake latency are unmeasured.
+- **Find files** searches names on demand from the launcher, Settings or
+  **Find files here…** in Files. Filters use the same file types as desktop
+  groups. On longer scans the first 200 matches are available while
+  the rest load. Search stops after 60,000 entries, four seconds of
+  scanning or 8 MiB of matching paths. Click Size or Modified to see the
+  largest or newest matches first. Click again to reverse, then once
+  more to restore nearby matches first. Sorting keeps the selected path.
+  F5 rescans the folder. Back and Forward restore the query,
+  filters, selection and scroll position within this window. Ctrl+Shift+C
+  copies the selected path. **Show in Files** reveals the item without
+  running it. Searches skip hidden entries and links, stay on the selected
+  filesystem and report incomplete results.
+- In **Find files** and **Disk Usage**, Ctrl+C copies the selected item
+  for pasting into Files. Dragging a result offers a copy and leaves the
+  original in place. Both actions use the selected path even if a scan
+  changes the order later. Copying text in the search field still works.
+  On 24 December the installed English and Swedish previews passed eight
+  transfers into Dolphin and eight drags to a test window on private X11
+  displays. These included folders and filenames with accents, spaces,
+  percent signs and other punctuation. All originals stayed intact.
+- On 24 December a test folder contained 6,202 matches with the largest
+  file in a subfolder. The previous window stopped at 200 and missed
+  that file. Across three runs per version the median time to sort by
+  Size fell from 233 ms to 8 ms. The initial scan took 224 ms for all
+  6,202 matches, compared with 136 ms for the previous 200. Rapid Back,
+  Forward and Back kept the selection and scroll position in all three
+  preview runs. With 60,015 files the installed Settings launcher showed
+  the limit message at 60,000 results.
+- When you narrow a search, **Find files** filters the last results in
+  short batches while it checks the folder again. This first page can
+  briefly include files that have moved. If the selected file disappears,
+  its context menu closes. Changing folders, clearing the field or pressing
+  F5 discards the previous matches. No filename index is saved to disk.
+- In four paired tests on 24 December, refining **Report** to **Report cafe**
+  found **Report Café final.pdf** among 6,201 temporary files in a median
+  of 13 ms, down from 329 ms. With 55,001 files it took 48 ms, down from
+  576 ms. The full refresh finished in 312 ms and 426 ms respectively.
+  The timings run from the edit to the first result in the Qt model and
+  to the end of the scan, including the typing delay. These were local
+  offscreen tests with the files already in memory.
+- Press Space on a result or choose **Preview** from its context menu.
+  Space and Escape return to the selected item. Both installed launchers
+  previewed a two-slide PowerPoint in a private KWin session at 125%
+  scale. The English and Swedish checks advanced to the second slide
+  and returned to the file list with arrow-key navigation intact. The
+  presentation stayed byte-identical.
+- The notch adjusts resize timing to the distance remaining. A delayed
+  frame advances at most a sixth of the transition before easing, with
+  a deadline to finish after a stall. Only the curved edges of the open
+  panel need the curve renderer. The Settings selection now settles in
+  sync with the incoming page.
+- **Disk Usage** keeps separate filters, selected paths and scroll
+  positions for all three tabs. Alt+Left, Alt+Right and Refresh restore
+  the view. Refresh also drops cached sizes for related folders. The
+  drive capacity check runs with the scan. Cleanup ideas exclude
+  unfinished downloads and hard-linked files. Folders containing a
+  standard personal folder or another mount are protected from Trash.
+- Choose **Preview** or press Space in **Disk Usage** to check an item
+  before moving it to Trash. Space and Escape return to the selection.
+  At 625 × 451 and 125% scale, both installed launchers showed the full
+  reason for an old download in English and Swedish. Both displayed a
+  two-slide PowerPoint from Cleanup ideas, kept the filter and selection
+  after closing, and left the test file byte-identical.
+- On 24 December, filtering 24,000 temporary files and repainting
+  the list took 19 ms per edit in the installed preview, down from
+  94 ms. These are medians of three runs per version using 14 filter
+  edits and an offscreen Qt window. Initial scan times varied from
+  495 to 852 ms. Both installed launchers passed Cancel, Move to
+  Trash and a check of the recovered contents in disposable homes
+  in English and Swedish.
+- In **Disk Usage**, a long path no longer sets the window's minimum
+  width. Select the location to copy the complete path. **Find files**
+  makes room for dates and sizes and restores the preferred Name column
+  width when space returns. If a late resize leaves either window larger
+  than the current display, it checks the available space after 150 ms
+  of quiet. Smaller windows keep their size. Both lists keep a visible
+  selection in view as the window shrinks. Scrolling away from the
+  selected file first leaves the view where you put it.
+- On a private 1280 × 900 Wayland display, the installed Files windows
+  kept their filters, selection and 130 results through 100%, 150%,
+  200% and back to 100%. Settings kept keyboard focus on the Security
+  page. At 608 × 402 the simulated certificate review showed the warning,
+  buttons and recovery acknowledgement together in English and Swedish.
+  No firmware changes or physical screen changes were made.
+- The notch now recovers its configured width when Plasma sends an
+  earlier size after a change of scale. The private popup passed 20
+  navigation steps including 640 → 624 → 640 pixels at 100% → 200% →
+  100% with both system OpenGL and two-thread software rendering.
+  At steady 200% scaling, the software comparison showed 6–8 distinct
+  heights across the seven full music transitions, up from 4–6.
+  In a separate pixel check of the installed background, five shapes
+  at 11 scales from 100% to 200% showed no gaps in the opaque fill.
+  A few pixels on the antialiased corners differed at fractional scales.
+  The motion-off runs at 150% and during rescaling did no animated resizing.
+- Spotify uses Ember in dark mode and keeps Mist in light mode. An
+  isolated renderer compared the previous and installed styles on a
+  sample artist page at 860, 1280, 1536 and 1920 pixels wide. All 72
+  measured elements retained their positions and sizes at each width
+  after the entrance animation finished.
+
+## Image builds
+
+The builders now retry Fedora repository discovery before package
+installation. Each native builder starts with the same repository
+metadata as the desktop. On 24 December the Wallet source RPM was
+missing at its usual signed URL. When Koji returns a 404, Monet can
+combine the same build's RPM and stored signature header in a temporary
+directory. Both paths require RPM digest and signature verification and
+an exact match for the installed build and signer. All ten source and
+development packages used in the test passed these checks locally.
+
+The desktop builders now ask RPM which packages own all resolved
+dependencies in one batch per component. The text editor still checks
+the library architecture separately. An incomplete lookup stops the
+build before package versions are recorded.
+
+On 24 December, the 17 component records matched the previous versions
+in three runs on the same local AMD/Intel runtime. The number of RPM
+ownership queries fell from 3,837 to 18. Gathering those records took
+190.5 seconds before the change and 11.1, 10.2 and 9.7 seconds after it.
+These measurements exclude downloads, compilation and installation.
+
+On 24 December the first complete local AMD/Intel image passed the
+desktop checks and kernel signature verification. All 150 sampled files
+matched the build snapshot. Five simulated firmware requests and five
+isolated Secure Boot scenarios passed against this image. The snapshot
+predates the latest Settings, Task Manager and Game boost changes.
+
+The image checker found files created by RPM triggers in the runtime
+layer, including a systemd random seed. The seed was absent from the
+startup archive. Both package installation steps now use temporary
+mounts for this state so each installation can create its own. The
+final image check treats warnings as errors after the mounts are gone.
+It rejected the original local image. Replaying the file creation in
+both steps on each clean base passed 14 image checks with one skip and
+no warnings. The startup rules recreated the TPM keystore with its
+expected owner and permissions. Both complete images still need a
+fresh build with these changes.
+
+## Local checks on 24 December
+
+The desktop run reported 3,784 Python checks, 19 skips and two failures.
+The bookmark review test now waits for its reply. The two-display panel
+test waits for both panels to appear before checking their locations and
+sizes. Both passed in a separate run of 134 checks on the updated snapshot.
+A complete rerun of that snapshot is still pending.
+
+The skipped cases ran separately. The notification suite runs eight
+cases inside its own private bus. Five update retries used temporary
+user services. Partition discovery was read-only. PowerShell 7.7.1
+passed both Windows script checks in an offline container. The three
+Flatpak form tests passed in a disposable KVM guest with no external
+network or host drives. A second boot tested app permissions, recovery
+after a cancelled or interrupted download, Store extension repair and
+app updates against local Flatpak repositories. All four passed.
+
+## Suggested next checks
+
+- Compare CS2 frame times and voice quality during an actual Steam download,
+  both plugged in and on battery. Keep the same map, resolution and frame cap.
+- Check the GPU used by newly installed native and Proton games after plugging
+  in with Steam already open. Distinguish the GPU actually rendering from
+  the one selected at launch.
+- Recheck Settings, Files and the notch after physical sleep, lid wake
+  and docking. Check keyboard focus and the laptop's high display scale.
+- Before a downloadable beta, verify both signed OS images, upgrades,
+  rollback and the optional Windows flow on matching media.
+
+# Monet 0.9.9-4 beta development history
+
+The following checks cover the work based on the [0.9.9-3 release](RELEASE-0.9.9-3.md)
+that led to the signed 0.9.9-4 beta 5 draft.
 
 ## Optional Windows setup
 

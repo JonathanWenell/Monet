@@ -1093,6 +1093,24 @@ class Tables(unittest.TestCase):
         QTest.keyClick(self.scene, Qt.Key_Space)
         self.assertEqual(self.call(self.scene, 'windowActions').toVariant()[-1], dict(action='close', ids=['child']))
 
+    def test_hidden_accounting_releases_process_columns_and_resumes_with_fresh_values(self):
+        sums = self.apps.property('sums')
+        model = sums.property('processes')
+        columns = model.property('enabledAttributes').toVariant()
+        self.assertIn('usage', columns)
+        self.assertIn('pid', columns)
+        for usage in (7, 23, 3):
+            self.apps.setProperty('active', False)
+            self.assertFalse(model.property('enabled'))
+            self.assertEqual(model.property('enabledAttributes').toVariant(), [])
+            self.call(self.scene, 'setProcesses', [
+                dict(pid=2001, parentPid=1, uid=1000, name='steam', usage=16, vmPSS=500),
+                dict(pid=9901, parentPid=1, uid=1000, name='fixture-helper', usage=usage, vmPSS=10)])
+            self.apps.setProperty('active', True)
+            self.assertTrue(model.property('enabled'))
+            self.assertEqual(model.property('enabledAttributes').toVariant(), columns)
+            self.assertTrue(self.wait_for(lambda: sums.property('other').toVariant().get('usage') == usage))
+
     def test_application_search_hides_aggregate_process_groups_and_restores_them(self):
         self.call(self.scene, 'setProcesses', [dict(pid=2001, parentPid=1, uid=1000,
                                                    name='steam', usage=16, vmPSS=500),

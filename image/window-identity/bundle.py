@@ -51,8 +51,9 @@ def capture():
         raise ValueError("Expected one installed KWin library with all its dependencies")
     library = Path(matches[0]).resolve()
     names = {"kwin-common"}
-    for path in {EXECUTABLE, str(library), *re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M)}:
-        names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", str(Path(path).resolve())).splitlines())
+    paths = {EXECUTABLE, str(library), *re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M)}
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", *resolved).splitlines())
     return {"schema": 8, "path": str(plugin_directory() / PLUGIN), "library": str(library),
             "library_sha256": digest(library), "executable_sha256": digest(EXECUTABLE),
             "package_names": sorted(names), "packages": packages(sorted(names))}

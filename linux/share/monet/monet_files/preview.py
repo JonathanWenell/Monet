@@ -170,12 +170,12 @@ def data(name, page=0):
     return result
 
 
-def show(path):
+def show(path, *, parent=None):
     from PySide6.QtCore import QLocale, QProcess, QProcessEnvironment, QRect, QTimer, Qt, QUrl
     from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
     from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDialogButtonBox,
                                   QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSizePolicy,
-                                  QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
+                                  QStackedWidget, QStyle, QTableWidget, QTableWidgetItem, QToolButton,
                                   QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
     from .office_preview import COLUMNS, ROWS
 
@@ -195,10 +195,11 @@ def show(path):
                 painter.drawPixmap(rect, self.pixmap)
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    app.setApplicationName('monet-files-preview')
-    app.setDesktopFileName('org.kde.dolphin')
+    if parent is None:
+        app.setApplicationName('monet-files-preview')
+        app.setDesktopFileName('org.kde.dolphin')
     path = Path(path).absolute()
-    dialog = QDialog()
+    dialog = QDialog(parent)
     dialog.setWindowTitle(path.name)
     dialog.setWindowIcon(QIcon.fromTheme('document-preview'))
     screen = dialog.screen().availableGeometry()
@@ -225,21 +226,21 @@ def show(path):
     title.setFont(font)
     header.addWidget(title, 1)
 
-    def arrow(name, icon, caption):
+    def arrow(name, icon, fallback, caption):
         button = QToolButton()
         button.setObjectName(name)
-        button.setIcon(QIcon.fromTheme(icon))
+        button.setIcon(QIcon.fromTheme(icon, button.style().standardIcon(fallback)))
         button.setAccessibleName(caption)
         button.setToolTip(caption)
         button.setMinimumSize(32, 32)
         header.addWidget(button)
         return button
 
-    previous = arrow('previewPrevious', 'go-previous', tr('Previous'))
+    previous = arrow('previewPrevious', 'go-previous', QStyle.SP_ArrowBack, tr('Previous'))
     counter = label('')
     counter.setObjectName('previewPosition')
     header.addWidget(counter)
-    following = arrow('previewNext', 'go-next', tr('Next'))
+    following = arrow('previewNext', 'go-next', QStyle.SP_ArrowForward, tr('Next'))
     content = QStackedWidget()
     layout.addWidget(content, 1)
     picture = Picture()
@@ -268,6 +269,7 @@ def show(path):
     retry.hide()
     footer.addWidget(retry)
     buttons = QDialogButtonBox(QDialogButtonBox.Close)
+    buttons.button(QDialogButtonBox.Close).setText(tr('Close'))
     opening = buttons.addButton(tr('Open in application'), QDialogButtonBox.ActionRole)
     footer.addWidget(buttons)
     buttons.rejected.connect(dialog.reject)
@@ -277,9 +279,14 @@ def show(path):
             status.setText(tr('Could not open this file.'))
 
     opening.clicked.connect(open_file)
-    executable = Path(__file__).resolve().parents[3] / 'bin/monet-files'
+    # The Settings preview has its own libexec beside monet/, while
+    # installed tools live one level above share/ in bin or libexec.
+    prefix = Path(__file__).resolve().parents[2]
+    if prefix.name == 'share':
+        prefix = prefix.parent
+    executable = prefix / 'bin/monet-files'
     if not executable.exists():
-        executable = Path(__file__).resolve().parents[3] / 'libexec/monet-files'
+        executable = prefix / 'libexec/monet-files'
     worker = QProcess(dialog)
     environment = QProcessEnvironment.systemEnvironment()
     environment.insert('QT_QPA_PLATFORM', 'offscreen')
@@ -319,7 +326,8 @@ def show(path):
     following.clicked.connect(lambda: step(1))
     retry.clicked.connect(lambda: load(page))
     for key in ('Space', 'Escape'):
-        QShortcut(QKeySequence(key), dialog, dialog.reject)
+        shortcut = QShortcut(QKeySequence(key), dialog, dialog.reject)
+        shortcut.setAutoRepeat(False)
     for key, amount in (('PgUp', -1), ('PgDown', 1), ('Left', -1), ('Right', 1)):
         # Sheet cells and plain text keep native scrolling and navigation.
         shortcut = QShortcut(QKeySequence(key), dialog)
@@ -423,4 +431,6 @@ def show(path):
     timeout.stop()
     worker.kill()
     worker.waitForFinished(1000)
+    if parent is not None:
+        dialog.deleteLater()
     return 0

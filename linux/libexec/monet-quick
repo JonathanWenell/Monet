@@ -95,11 +95,13 @@
     monet-quick shared-hint-off          the Games gallery's note about it put away
     monet-quick get-heroic               Heroic from Flathub (Epic, GOG and Amazon games), opened
     monet-quick get-tools                BoxBuddy from Flathub (a container for command-line tools), opened
-    monet-quick windows-program PATH    (Files) a Windows program: Monet's sheet asks where to open it
+    monet-quick windows-program PATH    review this download in its own Store window
     monet-quick windows-apps             the app menu's entries of your Windows apps, made again
     monet-quick listening                (monet-listening.service) asks about programs that start accepting connections
     monet-quick windows-app app:ID       (the app menu) a Windows app: Monet's sheet asks before the restart
-    monet-quick program-info|program-here|program-windows  the sheet's program; run it here, or open it in Windows
+    monet-quick program-info             Windows app selected in the app menu
+    monet-quick program-options PATH REV   check a reviewed download's Windows options
+    monet-quick program-here PATH [REV] | program-windows PATH REV | program-windows APP
     monet-quick program-proton|program-start HEX  (in its own unit) run a Windows program here through Proton
     monet-quick windows-files            (at sign-in) say what came over from Windows: its screenshots and clips
     monet-quick files-place              (at sign-in) Files' place for the folder shared with Windows, while it's there, and the system's root out of Devices
@@ -123,6 +125,7 @@
     monet-quick power-time ac|battery screen|sleep SECONDS   (0 is never)
     monet-quick power-button|power-lid ACTION   PowerDevil's number for what it does
     monet-quick power-mode automatic|power-saver|balanced|performance
+    monet-quick program-graphics [off|power-saver|on]   integrated graphics for Windows apps
     monet-quick battery-saver automatic|off|threshold PERCENT
     monet-quick input                    pointer devices, window focus and keyboard layouts, as JSON
     monet-quick window-focus policy click|hover | first pass|focus | delay 0|150|300|600|1000
@@ -158,10 +161,12 @@
     monet-quick printers                 the printers, the default and what's waiting, as JSON
     monet-quick printer-default NAME     your default printer (NAME as hex of its UTF-8)
     monet-quick gaming                   controllers and their batteries, the overlay, where games are kept, as JSON
-    monet-quick game-eac ACTION          status, check, apply, guide, steam-runtime, steam-downloads, install-epic or open-epic
+    monet-quick game-session             actions observed during the most recent game, as JSON
+    monet-quick game-eac ACTION          status, check, apply, apply-custom, undo, guide, steam-runtime, battleye-runtime, steam-downloads, install-epic, epic-shortcut or open-epic
     monet-quick game-boost on|off        allow temporary Performance mode for games on external power
     monet-quick steam-battery-gpu on|off prefer dedicated graphics for new games when Steam starts on battery
-    monet-quick overlay on|off           the performance overlay over games (MangoHud), from the next sign-in
+    monet-quick overlay on|off           MangoHud on the next managed Vulkan game launch
+    monet-quick overlay-all on|off       also enable MangoHud for other Vulkan apps from sign-in
     monet-quick pair-controller          KDE's Bluetooth wizard, to pair a controller
     monet-quick notes                    the day notes the Calendar and the clock share, as JSON
     monet-quick note DAY [TEXT] [REPEAT] write a day's note (TEXT as UTF-8 hex, empty clears it; REPEAT none, daily, weekly, monthly or yearly)
@@ -200,6 +205,10 @@
     monet-quick firewall-strict on|off   only what Monet uses comes in, or the system's own zone (the same)
     monet-quick firewall-sharing APP on|off  allow an app’s ports on profiles that opt into sharing
     monet-quick firmware-setup           restart into the PC's firmware settings
+    monet-quick secure-boot-apply STEP DISK   request one reviewed fwupd setting, without restarting
+    monet-quick secure-boot-result            report the previous request once after a restart
+    monet-quick disk-recovery            open the separate disk key review window
+    monet-quick disk-recovery-check      check a saved key in a separate private window
     monet-quick restart                  ask to restart, the way the app menu does
     monet-quick widgets                  open the widget gallery, as the desktop's Add Widgets does
     monet-quick music                    the apps that play music (the default first) and the Store, as JSON
@@ -218,7 +227,7 @@
                                          display, sound, datetime, users, input, power, privacy, security,
                                          notifications, accessibility, apps, storage, games,
                                          windows, updates or about)
-    monet-quick listen                   wait until a Windows program asks Quick Settings (windows-program)
+    monet-quick listen                   wait for a Windows app menu selection
     monet-quick say TEXT [VALUE…]        TEXT in the session's language, %1… filled in (for Monet's scripts)
 """
 
@@ -1173,16 +1182,18 @@ def set_keyboard_light(level):
 
 # Monet's own switches ------------------------------------------------------
 
-def kread(file, group, key, default=""):
+def kread(file, group, key, default="", *, strict=False):
     """A key from a KDE config file; group is a name, or the names of nested groups."""
     args = ["kreadconfig6", "--file", file]
     for name in (group,) if isinstance(group, str) else group:
         args += ["--group", name]
     out = run(*args, "--key", key, "--default", default)
+    if strict:
+        return out.strip() if out is not None else None
     return (out or default).strip()
 
 
-def kread_values(requests):
+def kread_values(requests, *, strict=False):
     """Bound independent native reads; keep KConfig's defaults and policy handling.
 
     Only this foreground request owns these workers. No cached preferences or
@@ -1190,7 +1201,9 @@ def kread_values(requests):
     """
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="monet-config") as workers:
-        return list(workers.map(lambda request: kread(*request), requests))
+        def read(request):
+            return kread(*request, strict=True) if strict else kread(*request)
+        return list(workers.map(read, requests))
 
 
 def kwrite(file, group, key, value):
@@ -1902,6 +1915,9 @@ EFI_GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 SECURE_BOOT_VAR = f"SecureBoot-{EFI_GLOBAL}"
 # Monet's kernel and NVIDIA's driver are signed with Universal Blue's key.
 MONET_KEY = Path("/etc/pki/akmods/certs/akmods-ublue.der")
+BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
+BOOT_ID_FORMAT = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+BOOT_RECEIPT = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "monet/secure-boot-request.json"
 
 
 def secure_boot(efivars=EFIVARS):
@@ -1922,12 +1938,65 @@ def secure_boot(efivars=EFIVARS):
 
 
 def key_trusted(key=MONET_KEY):
-    """Whether the firmware trusts Monet's key: it has to before Secure Boot goes on, or Monet
-    won't start. None when it can't tell."""
+    """Whether shim trusts Monet's kernel key. The firmware checks shim separately."""
     if not key.exists() or not shutil.which("mokutil"):
         return None
     out = said(("mokutil", "--test-key", str(key)))
     return True if "already enrolled" in out else False if "not enrolled" in out else None
+
+
+def thinkpad_boot(dmi=Path("/sys/class/dmi/id"), attributes=Path("/sys/class/firmware-attributes/thinklmi/attributes")):
+    """Only recommend Lenovo's extra setting on machines exposing that switch.
+
+    The Windows Production and Windows UEFI certificates don't sign Linux shim.
+    The presence of a third-party CA is a hint, never a successful boot test.
+    """
+    if (read_text(dmi / "sys_vendor").upper() != "LENOVO"
+            or not read_text(dmi / "product_family").startswith("ThinkPad")
+            or not (attributes / "Allow3rdPartyUEFICA").is_dir()):
+        return {}
+    return {"thinkPad": True, "thirdPartyCA": linux_boot_ca()}
+
+
+def linux_boot_ca():
+    db = run("/usr/bin/mokutil", "--db", timeout=3) or ""
+    subjects = [line.split("Subject:", 1)[1] for line in db.splitlines() if "Subject:" in line]
+    # Match the entire CA name. A leaf such as "Microsoft UEFI CA 2023
+    # signer" is not the certificate this check is looking for.
+    has_ca = any(re.search(r"(?:^|,)\s*CN\s*=\s*(?:Microsoft Corporation UEFI CA 2011|Microsoft UEFI CA 2023)\s*(?:,|$)", s)
+                 for s in subjects)
+    return has_ca if subjects else None
+
+
+def recovery_available():
+    shared = Path(DATADIR) / "monet"
+    if not (shared / "monet_runtime/disk_recovery.py").is_file() or not tpm2():
+        return False
+    sys.path.insert(0, str(shared))
+    try:
+        from monet_runtime import disk_recovery
+        return (os.access(disk_recovery.PKEXEC, os.X_OK) and os.access(disk_recovery.ENROLL, os.X_OK)
+                and disk_recovery.system_volume() is not None)
+    finally:
+        sys.path.pop(0)
+
+
+def open_recovery(*, check=False):
+    # Never carry a disk secret through Settings, its command tickets or logs.
+    if encryption_setup() != "complete" or not recovery_available():
+        return False
+    try:
+        args = [sys.executable, "-I", str(Path(DATADIR) / "monet/monet_runtime/disk_recovery.py")]
+        if check:
+            if not os.access("/usr/bin/cryptsetup", os.X_OK):
+                return False
+            args.append("--check")
+        subprocess.Popen(args,
+                         start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/")
+        return True
+    except OSError:
+        return False
 
 
 def encrypted():
@@ -2178,9 +2247,10 @@ def staged_deployment(deployments):
         return None
     # Finalization writes the boot entry and clears `staged`, but the new
     # default still waits for a restart. Rollback deployments after the booted
-    # default must not make an already-current system look pending.
+    # default must not make an already-current system look pending. Only
+    # an explicit booted flag on the first entry proves it is current.
     return (any(entry.get("staged", False) for entry in deployments)
-            or deployments[0].get("booted") is False)
+            or deployments[0].get("booted") is not True)
 
 
 def update_waiting():
@@ -2313,34 +2383,214 @@ def firmware_restart_available():
     )
 
 
-def security():
-    backups = backup_state()
+def current_boot_id():
+    try:
+        value = BOOT_ID_PATH.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return ""
+    return value if BOOT_ID_FORMAT.fullmatch(value) else ""
+
+
+def boot_marker(request_lock):
+    """A second window can observe an approval without waiting or creating a file."""
+    import fcntl
+    if request_lock is not None:
+        return request_lock.read(64).strip()  # Already locked exclusively by this request.
+    path = RUNTIME / "monet-secure-boot.request"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return ""
+    with os.fdopen(fd, "r", encoding="ascii") as marker:
+        fcntl.flock(marker, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return marker.read(64).strip()
+
+
+def boot_review(*, request_lock=None):
+    """Rebuild the plan from this boot. The UI never supplies a BIOS key or value."""
     disk = encrypted()
+    setup = encryption_setup() if disk is True else "unknown"
+    boot = secure_boot()
+    waiting = update_waiting()
+    trusted = key_trusted()
+    state = {"secureBoot": boot, "encrypted": disk, "encryptionSetup": setup,
+             "keyTrusted": trusted, "updateWaiting": waiting, "secureBootStage": ""}
+    if boot != "off":
+        return state, None
+    state.update(thinkpad_boot())
+    if waiting is not False:
+        state["secureBootStage"] = "update" if waiting is True else "check-update"
+        return state, None
+    if not (disk is False or (disk is True and setup == "complete")):
+        state["secureBootStage"] = "check-recovery"
+        return state, None
+    if trusted is not True:
+        return state, None
+    if not os.environ.get("XDG_RUNTIME_DIR"):
+        state["secureBootStage"] = "check-controls"
+        return state, None
+    boot_id = current_boot_id()
+    if not boot_id:
+        state["secureBootStage"] = "check-boot"
+        return state, None
+    try:
+        marker = boot_marker(request_lock)
+    except BlockingIOError:
+        state["secureBootStage"] = "requesting"
+        return state, None
+    except (OSError, UnicodeError):
+        state["secureBootStage"] = "check-controls"
+        return state, None
+    receipt = boot_receipt()
+    if marker == boot_id or receipt.get("boot") == boot_id:
+        state["secureBootStage"] = "pending"
+        if receipt.get("boot") == boot_id:
+            state["secureBootRequested"] = receipt["stage"]
+        return state, None
+    sys.path.insert(0, str(Path(DATADIR) / "monet"))
+    try:
+        from monet_runtime import secure_boot as firmware
+    except ImportError:
+        state["secureBootStage"] = "check-controls"
+        return state, None
+    finally:
+        sys.path.pop(0)
+    if "thirdPartyCA" not in state:
+        state["thirdPartyCA"] = linux_boot_ca()
+    # Only the read-only page may use the short-form boot entry check.
+    # The locked request always rechecks the full boot listing.
+    choice = firmware.plan(state["thirdPartyCA"], EFIVARS, EFI_GLOBAL, MONET_KEY,
+                           preview=request_lock is None)
+    if choice:
+        state["secureBootStage"] = choice[0]
+        if choice[0] in ("certificate", "enable"):
+            return state, (firmware, choice)
+    return state, None
+
+
+@contextlib.contextmanager
+def boot_request_lock():
+    import fcntl
+    path = RUNTIME / "monet-secure-boot.request"
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield lock
+
+
+def apply_secure_boot(stage, disk_review):
+    """Bind the confirmation to the reviewed step and disk state, even across Settings refreshes."""
+    failed = {"ok": False}
+    if stage not in ("certificate", "enable") or not os.environ.get("XDG_RUNTIME_DIR"):
+        return failed
+    accepted = False
+    try:
+        with boot_request_lock() as lock:
+            boot_id = current_boot_id()
+            state, request = boot_review(request_lock=lock)
+            if not boot_id or not request or state["secureBootStage"] != stage:
+                return failed
+            expected = "recovery-confirmed" if state["encrypted"] else "unencrypted"
+            firmware, choice = request
+            if disk_review != expected or not firmware.apply(choice):
+                return failed
+            # A local write or close error cannot undo an accepted request.
+            # Only the next boot's EFI variable can confirm activation.
+            accepted = True
+            # Signing out can clear XDG_RUNTIME_DIR without a reboot. Only
+            # remember the requested step, never a recovery answer or key.
+            with contextlib.suppress(OSError):
+                write_private(BOOT_RECEIPT, json.dumps({"boot": boot_id, "stage": stage}))
+            lock.seek(0)
+            lock.truncate()
+            lock.write(boot_id)
+    except OSError:
+        pass
+    return {"ok": accepted}
+
+
+def boot_receipt():
+    """A reminder for this account, never evidence of firmware state."""
+    try:
+        if BOOT_RECEIPT.is_symlink() or not BOOT_RECEIPT.is_file() or BOOT_RECEIPT.stat().st_size > 512:
+            return {}
+    except OSError:
+        return {}
+    data = read_json(BOOT_RECEIPT)
+    if (isinstance(data, dict) and data.get("stage") in ("certificate", "enable")
+            and isinstance(data.get("boot"), str)
+            and BOOT_ID_FORMAT.fullmatch(data["boot"])):
+        return data
+    return {}
+
+
+def secure_boot_result():
+    """Run at graphical sign-in only when a reviewed request needs follow-up."""
+    receipt = boot_receipt()
+    current = current_boot_id()
+    if not receipt or not current or receipt["boot"] == current or not os.environ.get("XDG_RUNTIME_DIR"):
+        return
+    status = secure_boot()
+    if status == "on":
+        message = tr("Secure Boot is on. Setup is complete.")
+    elif status != "off":
+        message = tr("Monet couldn’t confirm Secure Boot after restart. Check the status in Security.")
+    elif receipt["stage"] == "certificate" and linux_boot_ca() is True:
+        message = tr("The certificate is ready. Return to Security to enable Secure Boot.")
+    else:
+        message = tr("Secure Boot is still off. Review the next step in Security.")
+    answer = run("notify-send", "--app-name=Monet", "--icon=security-high", "--expire-time=30000",
+                 "--wait", "--action=open=" + tr("Open Security"), tr("Secure Boot"), message, timeout=75)
+    if answer is None:
+        return  # The notification service may not be ready. Retry next sign-in.
+    # A new certificate or enable request can arrive while the notice is open.
+    with contextlib.suppress(OSError):
+        with boot_request_lock():
+            if boot_receipt() == receipt:
+                BOOT_RECEIPT.unlink(missing_ok=True)
+    if answer.strip() == "open":
+        # The notification's unit exits here. Start Settings independently.
+        run("systemd-run", "--user", "--collect", "--quiet", "--slice=app.slice", "--property=Type=exec",
+            f"{LIBEXECDIR}/monet-settings", "security#security-device")
+
+
+def security():
+    from concurrent.futures import ThreadPoolExecutor
+    # Firewall inventory can take several seconds. Probe the independent
+    # boot chain at the same time, only on the read-only Settings path.
     secure = secure_helper()
-    firewall_state = firewall()
-    history = secure.security_history() if secure and hasattr(secure, "security_history") else None
-    updates = update_history()
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="monet-security") as workers:
+        network = workers.submit(secure.network_status) if secure and hasattr(secure, "network_status") else None
+        # The privileged system helper can differ from the account preview.
+        capabilities = workers.submit(run, f"{LIBEXECDIR}/monet-secure", "capabilities", timeout=3)
+        boot_state, _request = boot_review()
+        recovery = boot_state["encryptionSetup"] == "complete" and recovery_available()
+        # Security shows the saved destination even when unplugged. Only
+        # the Backups page needs live drives and the list of snapshots.
+        backups = backup_prefs()
+        firewall_state = firewall()
+        history = secure.security_history() if secure and hasattr(secure, "security_history") else None
+        updates = update_history()
+    network_state = network.result() if network else {}
+    strict = network_state.pop("strictDefault") if "strictDefault" in network_state else firewall_strict()
     recent = (history or []) + [{"time": event["time"], "event": "update-failed"}
                                 for event in updates["items"] if event["result"] == "failed"]
     latest_update = next((event["result"] for event in updates["items"] if event["result"] != "skipped"), None)
     return {
-        "secureBoot": secure_boot(),
-        "keyTrusted": key_trusted(),
+        **boot_state,
         "firmwareRestartAvailable": firmware_restart_available(),
-        "encrypted": disk,
-        "encryptionSetup": encryption_setup() if disk is True else "unknown",
+        "canAddRecovery": recovery,
+        "canCheckRecovery": recovery and os.access("/usr/bin/cryptsetup", os.X_OK),
         "selinux": selinux_state(),
         "firewall": firewall_state,
-        "firewallStrict": firewall_strict(),
-        "network": secure.network_status() if secure and hasattr(secure, "network_status") else {},
-        "networkActions": run(f"{LIBEXECDIR}/monet-secure", "capabilities", timeout=3) == "network-sharing\n",
+        "firewallStrict": strict,
+        "network": network_state,
+        "networkActions": capabilities.result() == "network-sharing\n",
         "autoUpdates": automatic_updates(),
-        "updateWaiting": update_waiting(),
         "lastUpdateFailed": latest_update == "failed",
         "history": sorted(recent, key=lambda entry: entry["time"], reverse=True)[:12],
         "historyAvailable": history is not None and updates["ok"],
-        "versions": backups["versions"],
-        "drive": backups["label"] if backups["drive"] else "",
+        "versions": not KEEP_OFF.exists(),
+        "drive": backups.get("label", "") if backups.get("drive") else "",
     }
 
 
@@ -2504,6 +2754,7 @@ def app_library(dirs=None, used=None):
                 "store": (entry.get("X-Flatpak") or path.stem) if source == "store" else "",
                 "group": next((group for group, names in APP_GROUPS if categories & names), "other"),
                 "last": used.get(app_id, 0),
+                "fortniteSetup": entry.get("X-Monet-Epic") == "true" and path == epic_entry(),
                 "removable": source == "mine" and path.parent == folder and app_id.startswith("monet-local-")})
     return sorted(found, key=lambda app: search_fold(app["name"]))
 
@@ -2553,10 +2804,7 @@ def app_wine_uninstaller(app_id):
             # Monet installs programs through Proton, even on PCs without Wine.
             uninstaller = PROGRAMS_PREFIX / 'drive_c/windows/system32/uninstaller.exe'
             if not shutil.which('umu-run') or not uninstaller.is_file(): return {'ok': False}
-            env.update(WINEPREFIX=str(PROGRAMS_PREFIX), GAMEID='0')
-            env.pop('PROTONPATH', None)
-            proton = steam_proton()
-            if proton and (proton / 'toolmanifest.vdf').is_file(): env['PROTONPATH'] = str(proton)
+            env = program_environment()
             command = ['umu-run', str(uninstaller)]
         else:
             if not shutil.which('wine'): return {'ok': False}
@@ -3558,27 +3806,55 @@ def reload_power():
                   "org.kde.Solid.PowerManagement", "refreshStatus")
 
 
+def apply_power_settings(file, changes, refresh):
+    """Verify every key and restore the touched values if KDE rejects the change."""
+    absent = "__monet_absent_power_setting__"
+    before = kread_values([(file, group, key, absent) for group, key, _ in changes], strict=True)
+    if None in before:
+        return False
+    touched = []
+    for (group, key, value), old in zip(changes, before):
+        if str(value) == old:
+            continue
+        touched.append((group, key, old))
+        if not kwrite(file, group, key, value) or kread(file, group, key, absent, strict=True) != str(value):
+            break
+    else:
+        if refresh() is not None:
+            return True
+
+    for group, key, old in reversed(touched):
+        if old == absent:
+            names = (group,) if isinstance(group, str) else group
+            run("kwriteconfig6", "--notify", "--file", file,
+                *(arg for name in names for arg in ("--group", name)), "--key", key, "--delete")
+        else:
+            kwrite(file, group, key, old)
+    refresh()
+    return False
+
+
 def set_power_time(name, what, seconds):
     """When the screen turns off, or the PC sleeps, plugged in or on battery (0 is never)."""
-    group = POWER_STATES[name][0]
+    changes = []
+    group = (POWER_STATES[name][0], "Display" if what == "screen" else "SuspendAndShutdown")
     if what == "screen":
-        kwrite("powerdevilrc", (group, "Display"), "TurnOffDisplayWhenIdle", "true" if seconds else "false")
-        kwrite("powerdevilrc", (group, "Display"), "DimDisplayWhenIdle", "true" if seconds else "false")
         if seconds:
-            kwrite("powerdevilrc", (group, "Display"), "TurnOffDisplayIdleTimeoutSec", seconds)
-            kwrite("powerdevilrc", (group, "Display"), "DimDisplayIdleTimeoutSec", max(30, seconds // 2))
+            changes += [(group, "TurnOffDisplayIdleTimeoutSec", seconds),
+                        (group, "DimDisplayIdleTimeoutSec", max(30, seconds // 2))]
+        enabled = "true" if seconds else "false"
+        changes += [(group, "TurnOffDisplayWhenIdle", enabled), (group, "DimDisplayWhenIdle", enabled)]
     else:
-        kwrite("powerdevilrc", (group, "SuspendAndShutdown"), "AutoSuspendAction", SLEEP if seconds else NO_ACTION)
         if seconds:
-            kwrite("powerdevilrc", (group, "SuspendAndShutdown"), "AutoSuspendIdleTimeoutSec", seconds)
-    reload_power()
+            changes.append((group, "AutoSuspendIdleTimeoutSec", seconds))
+        changes.append((group, "AutoSuspendAction", SLEEP if seconds else NO_ACTION))
+    return apply_power_settings("powerdevilrc", changes, reload_power)
 
 
 def set_power_action(key, action):
     """What the power button or the lid does, the same plugged in, on battery and low."""
-    for group in ("AC", "Battery", "LowBattery"):
-        kwrite("powerdevilrc", (group, "SuspendAndShutdown"), key, action)
-    reload_power()
+    changes = [((group, "SuspendAndShutdown"), key, action) for group in ("AC", "Battery", "LowBattery")]
+    return apply_power_settings("powerdevilrc", changes, reload_power)
 
 
 def set_power_mode(mode):
@@ -3608,28 +3884,7 @@ def change_power_policy(mode=None, saver=None, threshold=None):
     changes += [(('LowBattery', 'Performance'), 'PowerProfile', 'power-saver' if saving else base),
                 ('Monet', 'AutomaticBatterySaver', 'true' if saving else 'false')]
     changes.append(('BatteryManagement', 'BatteryLowLevel', str(level)))
-    absent = '__monet_absent_power_setting__'
-    before = kread_values([('powerdevilrc', group, key, absent) for group, key, value in changes])
-    touched = []
-    good = True
-    for index, (group, key, value) in enumerate(changes):
-        touched.append(index)
-        if not kwrite('powerdevilrc', group, key, value) or kread('powerdevilrc', group, key, absent) != value:
-            good = False
-            break
-    if good:
-        good = reload_power() is not None
-    if not good:
-        # A locked setting, failed write or missing desktop must not leave half a policy.
-        for index in reversed(touched):
-            group, key, value = changes[index]
-            if before[index] == absent:
-                names = (group,) if isinstance(group, str) else group
-                run('kwriteconfig6', '--notify', '--file', 'powerdevilrc',
-                    *(arg for name in names for arg in ('--group', name)), '--key', key, '--delete')
-            else:
-                kwrite('powerdevilrc', group, key, before[index])
-        reload_power()
+    good = apply_power_settings("powerdevilrc", changes, reload_power)
     return dict(ok=good, problem='' if good else 'unavailable', state=power_state())
 
 
@@ -4719,7 +4974,7 @@ def privacy_state():
 
 
 def reload_locker():
-    busctl("call", "org.kde.screensaver", "/ScreenSaver", "org.kde.screensaver", "configure")
+    return busctl("call", "org.kde.screensaver", "/ScreenSaver", "org.kde.screensaver", "configure")
 
 
 # Read policy/status only. Passwords remain inside the desktop's encrypted vault.
@@ -4882,10 +5137,9 @@ def wallet_browser():
 
 
 def set_lock_after(minutes):
-    kwrite("kscreenlockerrc", "Daemon", "Autolock", "true" if minutes else "false")
-    if minutes:
-        kwrite("kscreenlockerrc", "Daemon", "Timeout", str(minutes))
-    reload_locker()
+    changes = [("Daemon", "Timeout", minutes)] if minutes else []
+    changes.append(("Daemon", "Autolock", "true" if minutes else "false"))
+    return apply_power_settings("kscreenlockerrc", changes, reload_locker)
 
 
 def forget_recent():
@@ -5040,8 +5294,7 @@ def whats_new_here():
 
 # Games & Controllers ---------------------------------------------------------
 # The controllers connected (the kernel's joysticks, with the battery a wireless
-# one reports), MangoHud's performance overlay over games (MANGOHUD=1 for the
-# session, from the next sign-in, in Monet's colors unless you've made your own),
+# one reports), MangoHud on game launch (optionally for the whole session),
 # and where games are kept (Steam's libraries, and ~/Games for Heroic and Lutris).
 
 OVERLAY = CONFIG / "environment.d/monet-mangohud.conf"
@@ -5197,10 +5450,16 @@ def set_game_boost(enabled):
 # Fortnite uses Epic's Linux launcher and Easy Anti-Cheat Linux v2. Steam's
 # Proton runtime is separate and only helps games with publisher support.
 EPIC_LAUNCHER = DATA_HOME / "monet/epic/EpicGamesLauncher-x86_64.AppImage"
+EPIC_PROTOCOL = "x-scheme-handler/com.epicgames.launcher"
 EPIC_URL = ("https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/"
             "installer/download/EpicGamesLauncher-x86_64.AppImage")
 EAC_GUIDE = "https://www.easy.ac/support/articles#linux-setup"
 EAC_RECIPE = Path("/usr/share/ublue-os/just/96-bazzite-anticheat.just")
+EAC_RECEIPT = DATA_HOME / "monet/eac-startup.json"
+EAC_ARGS = ("lockdown=integrity", "iommu.passthrough=0", "intel_iommu=on",
+            "sysctl.kernel.kexec_load_disabled=1")
+STEAM_ACTIONS = {"steam-runtime": "steam://install/1826330", "battleye-runtime": "steam://install/1161040",
+                 "steam-downloads": "steam://settings/downloads"}
 EAC_BOOT_CHECKS = {"Kernel lockdown integrity mode", "Kexec disabled", "BPF LSM active",
                    "IOMMU enabled, passthrough disabled"}
 EAC_REQUIRED = EAC_BOOT_CHECKS | {"Secure Boot enabled", "Only well-known Machine Owner Keys",
@@ -5249,11 +5508,159 @@ def install_epic():
         return False
 
 
+def epic_entry():
+    # Match the local app identity used by Add to apps and the uninstall review.
+    digest = hashlib.sha256(os.fsencode(EPIC_LAUNCHER)).hexdigest()[:24]
+    return DATA_HOME / "applications" / f"monet-local-{digest}.desktop"
+
+
+def epic_has_shortcut():
+    entry = epic_entry()
+    try:
+        info = entry.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 65536:
+            return False
+        fields = desktop_entry(entry.read_text(encoding="utf-8"))
+        path = str(EPIC_LAUNCHER)
+        return (fields.get("X-Monet-Epic") == "true" and fields.get("TryExec") == path
+                and fields.get("Hidden") != "true" and fields.get("NoDisplay") != "true"
+                and shlex.split(fields.get("Exec", "")) in ([path], [path, "%u"]))
+    except (OSError, ValueError):
+        return False
+
+
+def epic_icon():
+    """Read only the launcher's packaged PNG, without running the AppImage."""
+    import struct
+    try:
+        # Type 2 AppImages place SquashFS after the ELF section table.
+        with EPIC_LAUNCHER.open("rb") as stream:
+            header = stream.read(64)
+            table, = struct.unpack_from("<Q", header, 40)
+            size, count = struct.unpack_from("<HH", header, 58)
+            offset = table + size * count
+            if not 64 <= offset < 32 * 1024 * 1024:
+                return None
+            stream.seek(offset)
+            if stream.read(4) != b"hsqs":
+                return None
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run(["/usr/bin/unsquashfs", "-processors", "1", "-cat", "-o", str(offset),
+                                     str(EPIC_LAUNCHER), "usr/share/icons/hicolor/256x256/apps/EpicGamesLauncher.png"],
+                                    stdout=output, stderr=subprocess.DEVNULL, timeout=5)
+            if result.returncode or not 32 < output.tell() <= 512 * 1024:
+                return None
+            output.seek(0)
+            png = output.read()
+        if png[:24] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 256, 256):
+            return png
+    except (OSError, struct.error, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def epic_shortcut():
+    """Register only Monet's Epic install. Never take over an existing link handler."""
+    entry = epic_entry()
+    if (EPIC_LAUNCHER != DATA_HOME / "monet/epic/EpicGamesLauncher-x86_64.AppImage"
+            or not epic_image(EPIC_LAUNCHER) or not os.access(EPIC_LAUNCHER, os.X_OK)):
+        return False
+    if os.path.lexists(entry):
+        return epic_has_shortcut()
+    # The desktop sends a single URI directly to Epic. Keep it out of Monet
+    # commands, game launch histories and systemd unit descriptions.
+    path = str(EPIC_LAUNCHER)
+    settings = f"{LIBEXECDIR}/monet-settings"
+    if not EPIC_LAUNCHER.is_absolute() or re.search(r'[\x00-\x1f\x7f"\\$\x60%]', path + settings):
+        return False
+    previous = run("/usr/bin/xdg-mime", "query", "default", EPIC_PROTOCOL, timeout=5)
+    links = previous is not None and previous.strip() in ("", entry.name)
+    icon = "applications-games"
+    try:
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        png = epic_icon()
+        if png:
+            dest = EPIC_LAUNCHER.with_suffix(".png")
+            with tempfile.NamedTemporaryFile(dir=dest.parent) as tmp:
+                tmp.write(png)
+                tmp.flush()
+                try:
+                    os.link(tmp.name, dest)
+                except FileExistsError:
+                    pass
+            if not dest.is_symlink() and dest.is_file() and dest.stat().st_size == len(png) and dest.read_bytes() == png:
+                icon = str(dest)
+        text = ("[Desktop Entry]\nType=Application\nName=Epic Games Launcher\n"
+                f'TryExec={path}\nExec="{path}"' + (" %u" if links else "") + "\n"
+                f"Icon={icon}\nCategories=Game;\nTerminal=false\nStartupWMClass=EpicGamesLauncher\n"
+                "X-Monet=true\nX-Monet-Epic=true\n"
+                + (f"MimeType={EPIC_PROTOCOL};\n" if links else "")
+                + "Actions=FortniteSetup;\n\n[Desktop Action FortniteSetup]\n"
+                + "Name=Fortnite setup\nName[sv]=Konfigurera Fortnite\n"
+                + f'Exec="{settings}" "games#eac"\n')
+        with tempfile.NamedTemporaryFile(dir=entry.parent, mode="w", encoding="utf-8") as tmp:
+            tmp.write(text)
+            tmp.flush()
+            os.link(tmp.name, entry)
+    except OSError:
+        return False
+    run("/usr/bin/update-desktop-database", str(entry.parent), timeout=5)
+    return True
+
+
+def eac_options(cmdline):
+    """Only compare the startup options affected by the distribution's recipe."""
+    return sorted(arg for arg in cmdline.split() if arg.startswith((
+        "lockdown=", "iommu=", "iommu.passthrough=", "intel_iommu=", "amd_iommu=",
+        "sysctl.kernel.kexec_load_disabled=", "lsm=", "vfio_pci.ids=", "rd.driver.pre=vfio-pci")))
+
+
+def eac_can_undo():
+    # --unset-kargs removes the full set. Never offer it for a pre-existing,
+    # partially configured or subsequently customized setup. No command or
+    # argument ever comes from the account's receipt.
+    try:
+        if json.loads(EAC_RECEIPT.read_text()) != {"added": list(EAC_ARGS)}:
+            return False
+        recipe = EAC_RECIPE.read_text()
+    except (OSError, ValueError):
+        return False
+    if "EAC_KARGS=(" + " ".join(EAC_ARGS) + ")" not in recipe or "--unset-kargs" not in recipe:
+        return False
+    next_boot = run("/usr/bin/rpm-ostree", "kargs", timeout=4)
+    return bool(next_boot and eac_options(next_boot) == sorted(EAC_ARGS))
+
+
+def eac_undo():
+    """Revert Monet's optional next-boot profile using the OS confirmation path."""
+    if not eac_can_undo():
+        return {"status": "custom", "canUndo": False}
+    try:
+        result = subprocess.run(["/usr/bin/ujust", "check-anticheat", "--unset-kargs"],
+                                input="y\n", text=True, capture_output=True, timeout=300,
+                                env=dict(os.environ, LC_ALL="C", NO_COLOR="1"), cwd="/")
+        if result.returncode or "Cancelled." in result.stdout:
+            return {"status": "cancelled"}
+        after = run("/usr/bin/rpm-ostree", "kargs")
+        if after and not eac_options(after) and "Done. Reboot to apply," in result.stdout:
+            EAC_RECEIPT.unlink(missing_ok=True)
+            return {"status": "restored", "canUndo": False}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"status": "unknown"}
+
+
 def eac_status():
     """Passive only. Opening Settings must never start a polkit prompt."""
-    state = {"epic": epic_image(EPIC_LAUNCHER) and os.access(EPIC_LAUNCHER, os.X_OK),
+    state = {"canUndo": eac_can_undo(),
+             "epic": epic_image(EPIC_LAUNCHER) and os.access(EPIC_LAUNCHER, os.X_OK),
              "x64": os.uname().machine == "x86_64", "secureBoot": secure_boot(), "tpm": tpm2(),
              "steam": bool(shutil.which("steam") or any(root.is_dir() for root in STEAM_ROOTS))}
+    state["epicShortcut"] = state["epic"] and epic_has_shortcut()
+    try:
+        state["freeGiB"] = shutil.disk_usage(DATA_HOME).free // (1024 ** 3)
+    except OSError:
+        pass
     try:
         hardware = subprocess.run(["/usr/libexec/hwsupport/valve-hardware"], capture_output=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
@@ -5288,7 +5695,7 @@ def eac_result(output):
     return {"status": "blocked", "missing": missing}
 
 
-def eac_check(apply=False):
+def eac_check(apply=False, *, reviewed_custom=False):
     """Use the OS's own administrator check and recipe, never a custom privileged script."""
     state = eac_status()
     if state["status"] != "check":
@@ -5310,7 +5717,11 @@ def eac_check(apply=False):
                 or set((current + " " + pending).split()) & {
                     "lockdown=confidentiality", "iommu=pt", "iommu.passthrough=1", "amd_iommu=pt"}):
             return {"status": "custom"}
-        if not apply:
+        clean = not eac_options(pending) and not eac_options(current)
+        # If the startup options changed after review, show the current
+        # undo warning before requesting any change to the next boot.
+        if not apply or reviewed_custom != (not clean):
+            checked["reversible"] = clean
             return checked
         # An explicit second click is the only way here. Recheck all prerequisites
         # above even if the UI had a successful result from an earlier boot.
@@ -5318,7 +5729,11 @@ def eac_check(apply=False):
                                 timeout=300, env=env, cwd="/")
         if not result.returncode and ("Done. Reboot to apply," in result.stdout or
                                       "Reboot to apply the pending kernel arguments." in result.stdout):
-            return {"status": "restart"}
+            if clean:
+                after = run("/usr/bin/rpm-ostree", "kargs")
+                if after and eac_options(after) == sorted(EAC_ARGS):
+                    write_private(EAC_RECEIPT, json.dumps({"added": EAC_ARGS}))
+            return {"status": "restart", "canUndo": eac_can_undo()}
     except (OSError, subprocess.SubprocessError):
         pass
     return {"status": "unknown"}
@@ -5327,32 +5742,51 @@ def eac_check(apply=False):
 def game_eac(action):
     if action == "status":
         return eac_status()
-    if action in ("check", "apply"):
-        return eac_check(action == "apply")
+    if action in ("check", "apply", "apply-custom"):
+        return eac_check(action != "check", reviewed_custom=action == "apply-custom")
+    if action == "undo":
+        return eac_undo()
     if action == "install-epic":
-        return {"ok": install_epic()}
+        installed = install_epic()
+        return {"ok": installed, "epicShortcut": installed and epic_shortcut()}
+    if action == "epic-shortcut":
+        return {"ok": epic_shortcut()}
     if action == "open-epic" and epic_image(EPIC_LAUNCHER) and os.access(EPIC_LAUNCHER, os.X_OK):
         return {"ok": run("/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--slice=app.slice",
                           "--property=Type=exec", str(EPIC_LAUNCHER)) is not None}
     if action == "guide":
         return {"ok": run("/usr/bin/xdg-open", EAC_GUIDE) is not None}
-    if action in ("steam-runtime", "steam-downloads"):
-        url = "steam://install/1826330" if action == "steam-runtime" else "steam://settings/downloads"
-        return {"ok": hand_to("steam", url)}
+    if action in STEAM_ACTIONS:
+        return {"ok": hand_to("steam", STEAM_ACTIONS[action])}
     return {"ok": False}
+
+
+def game_session():
+    """A read-only snapshot. An older or stopped service has no report."""
+    data = busjson("--user", "--auto-start=no", "--timeout=1s", "call",
+                   "org.monet.Priority", "/org/monet/Priority", "org.monet.Priority", "LastGame")
+    if not (isinstance(data, list) and len(data) == 1 and isinstance(data[0], list)
+            and all(isinstance(item, str) for item in data[0]) and "tracked" in data[0]):
+        return []
+    flags = [flag for flag in ("tracked", "boost", "voice", "downloads", "shaders", "budget", "heat")
+             if flag in data[0]]
+    gpu = next((item for item in data[0] if item.startswith("gpu:") and item.isprintable()
+                and 4 < len(item) <= 144), None)
+    return flags + ([gpu] if gpu else [])
 
 
 def gaming_state():
     libraries = game_libraries()
     boost = not GAME_BOOST_OFF.exists() if "performance" in power_mode()[1] else None
     gpu = steam_gpu_name() if boost is not None else ""
+    overlay = overlay_scope() if shutil.which("mangohud") else None
     return {"controllers": controllers(), "eac": eac_status(),
             "functionKeys": game_function_keys(),
             "boost": boost,
             "steamGPU": gpu,
             "steamPerGame": bool(gpu and shutil.which("steam") and os.access(STEAM_GAME_HELPER, os.X_OK)),
             "steamBatteryGpu": not STEAM_BATTERY_GPU_OFF.exists() if gpu else None,
-            "overlay": OVERLAY.is_file() if shutil.which("mangohud") else None,
+            "overlay": overlay != "off" if overlay else None, "overlayAll": overlay == "all",
             "replay": replay_on() if shutil.which("flatpak") else None,
             "pair": bool(shutil.which("bluedevil-wizard")),
             # Windows' Games folder has its own card.
@@ -5421,15 +5855,61 @@ def replay_save():
             show_in_files(videos_folder())
 
 
-def set_overlay(on):
+def overlay_scope():
+    """Only interpret Monet's settings. Leave other environment assignments alone."""
+    try:
+        info = OVERLAY.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
+            return None
+        lines = [line.strip() for line in OVERLAY.read_text(encoding="utf-8").splitlines()
+                 if line.strip() and not line.lstrip().startswith("#")]
+    except FileNotFoundError:
+        return "off"
+    except (OSError, UnicodeError):
+        return None
+    if lines == ["MONET_MANGOHUD=games"]:
+        return "games"
+    if lines in (["MANGOHUD=1"], ["MONET_MANGOHUD=all", "MANGOHUD=1"]):
+        return "all"  # Earlier versions enabled MangoHud at sign-in.
+    return None
+
+
+def game_overlay():
+    """Read the preference at Play, including when Steam predates the change."""
+    # Forward explicit overrides through systemd-run too. Only undo a
+    # session-wide value when Monet identified itself as its source.
+    explicit = {k: os.environ[k] for k in ("MANGOHUD", "DISABLE_MANGOHUD") if k in os.environ}
+    inherited = explicit.get("MANGOHUD") == "1" and os.environ.get("MONET_MANGOHUD") == "all"
+    if "DISABLE_MANGOHUD" in explicit or ("MANGOHUD" in explicit and not inherited):
+        return explicit
+    scope = overlay_scope()
+    if scope in ("games", "all"):
+        return {"MANGOHUD": "1"}
+    if inherited and scope == "off":
+        return {"MANGOHUD": "0"}
+    return explicit
+
+
+def set_overlay(on, *, all_apps=None):
+    scope = overlay_scope()
+    if scope is None or (all_apps is not None and scope == "off"):
+        raise OSError("Unmanaged or disabled overlay")
     if not on:
         OVERLAY.unlink(missing_ok=True)
         return
-    OVERLAY.parent.mkdir(parents=True, exist_ok=True)
-    OVERLAY.write_text("# The performance overlay over games (Monet Settings, Games & Controllers).\nMANGOHUD=1\n")
-    if not MANGOHUD_CONF.exists():
-        MANGOHUD_CONF.parent.mkdir(parents=True, exist_ok=True)
-        MANGOHUD_CONF.write_text(MONETS_MANGOHUD)
+    MANGOHUD_CONF.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with MANGOHUD_CONF.open("x", encoding="utf-8") as config:
+            config.write(MONETS_MANGOHUD)
+    except FileExistsError:
+        if not MANGOHUD_CONF.is_file():
+            raise
+    if all_apps is None:
+        all_apps = scope == "all"
+    # A single atomic preference. Only the opt-in wider scope loads the
+    # layer into unrelated Vulkan processes through environment.d.
+    setting = "MONET_MANGOHUD=all\nMANGOHUD=1" if all_apps else "MONET_MANGOHUD=games"
+    write_private(OVERLAY, f"# Performance overlay (Monet Settings, Games & Controllers).\n{setting}\n")
 
 
 # Recently played (the desktop widget): the Steam games played last, newest
@@ -5610,6 +6090,9 @@ ANTICHEAT_URL = "https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCh
 ANTICHEAT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "monet" / "anticheat.json"
 PLAYS_HERE = {"Supported", "Running"}
 NEEDS_WINDOWS = {"Broken", "Denied", "Planned"}
+# New releases can be missing from the compatibility feed. Prefer a later
+# explicit support report over the initial Windows-only recommendation.
+WINDOWS_STEAM_DEFAULTS = {"4262460": "windows"}  # ROB RUN
 WINDOWS_GAMES = (Path("/var/lib/monet/games.json"), Path(DATADIR) / "monet/windows-games.json",
                  CONFIG / "monet/windows-games.json")
 
@@ -5631,33 +6114,52 @@ def anticheat_marks(games):
     return marks
 
 
-def anticheat(fetch=False):
-    """The marks, from the copy kept here; a copy older than three days is used all the same
-    and fetched again in the background, so nothing waits on the internet but the first time."""
+def anticheat():
+    """Library reads never wait for the network, even on first launch."""
     try:
         kept = json.loads(ANTICHEAT.read_text())
-        if not fetch and time.time() - ANTICHEAT.stat().st_mtime < 3 * 86400:
+        if isinstance(kept, dict) and all(m in ("here", "windows") for m in kept.values()):
             return kept
     except (OSError, ValueError):
-        kept = {}
-    if kept and not fetch:
-        try:
-            os.utime(ANTICHEAT)  # one fetch at a time; a failed one tries again in three days
-        except OSError:
-            pass
-        subprocess.Popen([f"{LIBEXECDIR}/monet-quick", "anticheat-refresh"], start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return kept
+        pass
+    return {}
+
+
+def anticheat_due():
     try:
-        import urllib.request
-        with urllib.request.urlopen(ANTICHEAT_URL, timeout=20) as answer:
-            marks = anticheat_marks(json.loads(answer.read().decode("utf-8")))
-    except (OSError, ValueError):
-        return kept
-    if marks:
+        if time.time() - ANTICHEAT.stat().st_mtime < 3 * 86400 and anticheat():
+            return False
+    except OSError:
+        pass
+    try:
+        return time.time() - ANTICHEAT.with_suffix(".attempt").stat().st_mtime > 900
+    except OSError:
+        return True
+
+
+def anticheat_refresh():
+    """One background reader across windows. Keep the last good copy on failure."""
+    if not anticheat_due():
+        return False
+    import fcntl
+    import urllib.request
+    import http.client
+    try:
         ANTICHEAT.parent.mkdir(parents=True, exist_ok=True)
-        ANTICHEAT.write_text(json.dumps(marks))
-    return marks or kept
+        with ANTICHEAT.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not anticheat_due():
+                return False
+            ANTICHEAT.with_suffix(".attempt").touch()
+            with urllib.request.urlopen(ANTICHEAT_URL, timeout=12) as answer:
+                marks = anticheat_marks(json.loads(answer.read(8 * 1024 * 1024)))
+            if not marks:
+                return False
+            changed = marks != anticheat()
+            write_private(ANTICHEAT, json.dumps(marks))
+            return changed
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
 
 
 # From ProtonDB (protondb.com): what players report about each Steam game under Proton, summed
@@ -5790,7 +6292,7 @@ def game_marks(marks=None, here=None, windows=None, shared=None):
     """{"marks": {appid: "here" or "windows"} for the games on either side, "blocked": the
     games installed here that need Windows, [{id, name, onWindows, shared}]}: shared, in the
     Games folder Windows plays from too."""
-    marks = {**proton_reports(), **anticheat()} if marks is None else marks
+    marks = {**WINDOWS_STEAM_DEFAULTS, **proton_reports(), **anticheat()} if marks is None else marks
     here = {appid: name for _, appid, name, _ in steam_games()} if here is None else here
     shared = shared_steam_ids() if shared is None else shared
     windows = (windows_steam_ids() if windows is None else windows) | shared
@@ -7413,7 +7915,9 @@ def steam_command(command):
     # with a helper discard these inherited hints and check power afresh.
     hints = game_graphics(steam_client=True)
     if not flatpak and os.access(STEAM_GAME_HELPER, os.X_OK) and not GPU_CHOICES.intersection(os.environ):
-        if not GAME_BOOST_OFF.exists() and (hints or discrete_graphics(game_cards())):
+        # A single-GPU PC also needs the per-game helper when the user
+        # wants MangoHud just for games. Keep it out of the Steam client.
+        if not GAME_BOOST_OFF.exists() and (hints or overlay_scope() == "games" or discrete_graphics(game_cards())):
             prepare_steam_games()
         # A powered-down card may be invisible at client startup. Keep the
         # launch helper available for configured games when it returns.
@@ -7569,8 +8073,10 @@ def library(marks=None, steam=None, heroic=None, windows=None, shared=None, mova
     for appid, name in steam.items():
         state = states.get(appid) or ("downloading" if isinstance(progress.get(appid), int) else "ready")
         games[f"steam:{appid}"] = {"name": name, "store": "steam", "here": f"steam:{appid}", "launcher": "steam",
-                                   "art": STEAM_ART.format(appid), "mark": marks.get(appid) or reports.get(appid),
-                                   "why": "anticheat" if marks.get(appid) else "reports", "progress": progress.get(appid),
+                                   "art": STEAM_ART.format(appid),
+                                   "mark": marks.get(appid) or reports.get(appid) or WINDOWS_STEAM_DEFAULTS.get(appid),
+                                   "why": "anticheat" if marks.get(appid) else "reports" if reports.get(appid) else "",
+                                   "progress": progress.get(appid),
                                    "size": sizes.get(appid, 0), "state": state,
                                    "tall": cached(appid, *STEAM_TALLS) or STEAM_TALL.format(appid),
                                    "hero": cached(appid, "library_hero.jpg") or STEAM_HERO.format(appid)}
@@ -7581,7 +8087,8 @@ def library(marks=None, steam=None, heroic=None, windows=None, shared=None, mova
         # What the account owns that isn't installed here: Steam's install dialog gets it. (One
         # that is: when it was played and for how long, as Steam counts it on every PC.)
         games.setdefault(f"steam:{appid}", {"name": info["name"], "store": "steam", "here": "", "install": f"steam:{appid}",
-                                            "launcher": "steam", "art": STEAM_ART.format(appid), "mark": marks.get(appid),
+                                            "launcher": "steam", "art": STEAM_ART.format(appid),
+                                            "mark": marks.get(appid) or reports.get(appid) or WINDOWS_STEAM_DEFAULTS.get(appid),
                                             "state": "owned",
                                             "tall": cached(appid, *STEAM_TALLS) or STEAM_TALL.format(appid),
                                             "hero": cached(appid, "library_hero.jpg") or STEAM_HERO.format(appid)})
@@ -7739,31 +8246,49 @@ def doorbell(words):
     return True
 
 
-def windows_program(path):
-    """Files' double-click on a Windows program: Monet's sheet asks where to open it. With no
-    Quick Settings to ask (it isn't on the panel), it runs here."""
-    found = Path(path).absolute()
-    if not found.is_file() or found.suffix.lower() not in PROGRAM_TYPES:
-        return False
-    PROGRAM_PENDING.write_text(json.dumps({"path": str(found)}))
-    if not doorbell("program"):
-        return program_here(str(found))
-    return True
-
-
-def program_info(pending=None, files=FILES):
-    """The sheet's program: {path, name, installer, size, here (Monet can run it), windows (the
-    shared Games folder can take it: "ok", or why not)}. Or a Windows app from the app menu:
-    {app (its id), name, icon, windows: "ok"}."""
+def program_revision(path):
+    """Match the Store review even across the asynchronous systemd handoff."""
     try:
-        asked = json.loads((pending or PROGRAM_PENDING).read_text())
-        if APP_ID.fullmatch(str(asked.get("app"))):
-            return {"app": asked["app"], "name": str(asked.get("name") or ""), "icon": str(asked.get("icon") or ""),
-                    "here": False, "windows": "ok"}
-        found = Path(asked["path"])
-        size = found.stat().st_size
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        info = path.lstat()
+    except OSError:
+        return ""
+    if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+        return ""
+    return f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}:{info.st_size}"
+
+
+def windows_program(path):
+    """Older Files menu entries can still ask for the Windows options directly."""
+    found = Path(path).absolute()
+    revision = program_revision(found)
+    if not revision or found.suffix.lower() not in PROGRAM_TYPES:
+        return False
+    try:
+        subprocess.Popen([f"{LIBEXECDIR}/monet-store", "--windows-options", str(found)], start_new_session=True)
+        return True
+    except OSError:
+        question = tr("Run %1 in Monet? Only run files you trust.", html.escape(found.name))
+        if not ok("kdialog", "--title", tr("Windows program"), "--warningyesno", question, timeout=300):
+            return False
+        return program_here(str(found), revision=revision)
+
+
+def program_info(pending=None):
+    """Only Windows Start menu entries use the panel. Ignore old file requests."""
+    asked = read_json(pending or PROGRAM_PENDING)
+    if isinstance(asked, dict) and isinstance(asked.get("app"), str) and APP_ID.fullmatch(asked["app"]):
+        return {"app": asked["app"], "name": str(asked.get("name") or ""), "icon": str(asked.get("icon") or ""),
+                "here": False, "windows": "ok"}
+    return {}
+
+
+def program_options(path, revision, files=FILES):
+    """Read availability for one literal file. Never consult another window's request."""
+    found = Path(path)
+    if (not found.is_absolute() or found.suffix.lower() not in PROGRAM_TYPES
+            or not revision or program_revision(found) != revision):
         return {}
+    size = int(revision.rsplit(":", 1)[1])
     shared = shared_info([])
     state, mine = shared.get("state", ""), shared.get("mine") is True
     windows = ("no-windows" if state in ("", "no-windows", "no-bridge", "no-person")
@@ -7790,15 +8315,53 @@ def steam_proton(roots=STEAM_ROOTS):
     return (experimental or numbered[-1:] or [None])[0]
 
 
-def program_here(path, *, game=False):
+def program_environment():
+    # UMU's standalone ID is hyphenated. A bare "0" crashes ProtonFixes
+    # before Wine even creates its prefix on UMU-Proton 11.
+    env = dict(os.environ, WINEPREFIX=str(PROGRAMS_PREFIX), GAMEID="umu-default")
+    env.pop("PROTONPATH", None)
+    # Let UMU check normally on first use and at least once per active day.
+    # A cached launch must never advance the timestamp or override the user.
+    try:
+        age = time.time() - (PROGRAMS_PREFIX / ".monet-runtime-checked").stat().st_mtime
+        if 0 <= age < 86400 and (PROGRAMS_PREFIX / "drive_c/windows/system32").is_dir():
+            env.setdefault("UMU_RUNTIME_UPDATE", "0")
+    except OSError:
+        pass
+    proton = steam_proton()
+    if not proton or not (proton / "toolmanifest.vdf").is_file():
+        # Use a complete local runner between checks. Otherwise let UMU
+        # choose, install or update its own compatibility tool.
+        if env.get("UMU_RUNTIME_UPDATE") != "0":
+            return env
+        runners = (DATA_HOME / "Steam/compatibilitytools.d").glob("UMU-Proton-*")
+        proton = max((p for p in runners if (p / "toolmanifest.vdf").is_file()
+                      and (p / "files/bin/wine").is_file() and (p / "proton").is_file()),
+                     default=None, key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)])
+    if proton:
+        env["PROTONPATH"] = str(proton)
+    return env
+
+
+def program_here(path, *, game=None, revision=None):
     """Run in Monet: in a unit of its own, so it keeps going after Files or Settings close."""
     command = [sys.executable, str(Path(__file__).resolve()), "program-proton", path.encode().hex()]
+    if revision is not None:
+        if not revision or program_revision(Path(path)) != revision:
+            program_notice(tr("Couldn't open %1", Path(path).name),
+                           tr("The download changed. Open the file again to review it."), failed=True)
+            return False
+        command.append(revision)
     gui_env = [f"--setenv={key}={os.environ[key]}" for key in
                ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
                 "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")
                if key in os.environ]
-    if game:
+    if game or (game is None and known_program_game(Path(path))):
         gui_env.extend(f"--setenv={key}={value}" for key, value in local_game_environment().items())
+    else:
+        # A transient user unit inherits the manager's environment, not
+        # the GPU chosen in the calling launcher.
+        gui_env.extend(f"--setenv={key}={os.environ[key]}" for key in GPU_CHOICES if key in os.environ)
     if not ok("systemd-run", "--user", "--collect", "--quiet", f"--unit=monet-program-{time.time_ns()}",
               f"--description={Path(path).name}", *gui_env, *command):
         program_notice(tr("Couldn't open %1", Path(path).name),
@@ -7819,7 +8382,7 @@ PROGRAM_DONE = {3010 & 0xFF, 1641 & 0xFF}
 PROGRAM_CANCELLED = 1602 & 0xFF
 
 
-def program_proton(path):
+def program_proton(path, revision=None):
     """Runs a Windows program through Proton (umu-run) in Monet's Windows for programs, then
     brings what it put in the Start menu into the app menu."""
     found = Path(path)
@@ -7827,28 +8390,38 @@ def program_proton(path):
     if not found.is_absolute() or not found.is_file() or found.suffix.lower() not in PROGRAM_TYPES:
         program_notice(failed, tr("The program or installer is missing."), failed=True)
         return 1
+    # Refuse stale reviews before touching graphics services or announcing
+    # startup. Check once more immediately before umu-run after discovery.
+    if revision is not None and (not revision or program_revision(found) != revision):
+        program_notice(failed, tr("The download changed. Open the file again to review it."), failed=True)
+        return 1
     if not shutil.which("umu-run"):
         program_notice(failed, tr("Windows app support is missing. You can open the file in Windows instead."), failed=True)
         return 1
-    env = dict(os.environ, WINEPREFIX=str(PROGRAMS_PREFIX), GAMEID="0")
-    env.pop("PROTONPATH", None)
-    # Standalone umu needs a complete compatibility tool with a runtime manifest.
-    proton = steam_proton()
-    if proton and (proton / "toolmanifest.vdf").is_file():
-        env["PROTONPATH"] = str(proton)
-    program_notice(tr("Starting %1", found.name),
+    env = program_environment()
+    env.update(program_graphics())
+    prepared = (PROGRAMS_PREFIX / "drive_c/windows/system32").is_dir()
+    program_notice(tr("Starting %1", found.name), tr("Opening with Proton…") if prepared else
                    tr("Preparing Windows app support can take a few minutes the first time."))
     args = ["msiexec", "/i", str(found)] if found.suffix.lower() == ".msi" else [str(found)]
     # Preparing a new prefix takes minutes, so a failed first start takes longer to show.
-    patience = 60 if (PROGRAMS_PREFIX / "drive_c").is_dir() else 300
+    patience = 60 if prepared else 300
     try:
         PROGRAMS_PREFIX.parent.mkdir(parents=True, exist_ok=True)
+        if revision is not None and (not revision or program_revision(found) != revision):
+            program_notice(failed, tr("The download changed. Open the file again to review it."), failed=True)
+            return 1
         started = time.monotonic()
         result = subprocess.run(["umu-run", *args], env=env, cwd=found.parent)
     except OSError:
         program_notice(failed, tr("Windows app support couldn't start. Try opening the file in Windows."), failed=True)
         return 1
     code = result.returncode
+    if "UMU_RUNTIME_UPDATE" not in env and code in {0, *PROGRAM_DONE}:
+        try:
+            (PROGRAMS_PREFIX / ".monet-runtime-checked").touch()
+        except OSError:
+            pass
     if code == PROGRAM_CANCELLED:
         return 0
     # A program that ran for a while and then closed with a code of its own opened fine.
@@ -7900,12 +8473,13 @@ def windows_program_path(prefix, target):
     return path
 
 
-def program_shortcuts(prefix):
+def program_shortcuts(prefix, *, games_only=False):
     """Read executable shortcuts left by installers, including an ordinary Wine user."""
     menus = [prefix / SHARED_START_MENU, *(prefix / "drive_c/users").glob("*/" + USER_START_MENU)]
     for menu in menus:
         for link in sorted(menu.rglob("*.[lL][nN][kK]")) if menu.is_dir() else []:
-            if link.is_symlink():
+            folders = link.relative_to(menu).parts[:-1]
+            if link.is_symlink() or (games_only and not game_menu(folders)):
                 continue
             try:
                 with link.open("rb") as source:
@@ -7919,7 +8493,7 @@ def program_shortcuts(prefix):
             if (program is not None and program.is_file() and name
                     and not re.search(r"uninstall|unins\d*\.exe$", f"{name} {target}", re.I)
                     and program_slug(name)):
-                yield name, program, link.relative_to(menu).parts[:-1]
+                yield name, program, folders
 
 
 def program_menu(prefix=PROGRAMS_PREFIX, apps=DATA_HOME / "applications"):
@@ -7976,6 +8550,45 @@ def manual_game_paths(registry):
         if isinstance(raw, list) else []
 
 
+def game_menu(folders):
+    return any(part.casefold() in ("games", "my games") for part in folders)
+
+
+def known_program_game(path):
+    """Files and Applications launch the same games as Games, without scanning other installs."""
+    try:
+        if not game_file(path) or path.is_symlink():
+            return False
+        path = path.resolve(strict=True)
+        if str(path) in manual_game_paths(LOCAL_GAMES):
+            return True
+        prefix = PROGRAMS_PREFIX.resolve()
+        drive = prefix / "drive_c"
+        if not path.is_relative_to(drive) or drive.is_symlink():
+            return False
+        if path.relative_to(drive).parts[0].casefold() == "windows":
+            return False
+        if game_evidence(path):
+            return True
+        if path.parent in (drive / "Games", drive / "GOG Games"):
+            return True
+        if path.parent.parent in (drive / "Games", drive / "GOG Games"):
+            if dedicated_game(path, game_executables(path.parent, os.listdir(path.parent))):
+                return True
+        return any(target.resolve() == path for _, target, _ in program_shortcuts(prefix, games_only=True))
+    except (OSError, RuntimeError, ValueError):
+        return False  # A missing shortcut or inaccessible directory must not prevent launch.
+
+
+def game_executables(folder, files):
+    return [folder / file for file in sorted(files) if file.lower().endswith(".exe")
+            and not (folder / file).is_symlink() and game_file(folder / file)]
+
+
+def dedicated_game(path, executables):
+    return len(executables) == 1 or program_slug(path.stem) == program_slug(path.parent.name)
+
+
 def local_windows_games(prefixes=None, registry=None):
     """List games installed by a Windows installer or added through Games' picker."""
     found = {}
@@ -7997,7 +8610,7 @@ def local_windows_games(prefixes=None, registry=None):
             path = path.resolve()
             if not under(path, real_drive) or path.relative_to(real_drive).parts[0].casefold() == "windows":
                 continue
-            if any(part.casefold() in ("games", "my games") for part in folders) or game_evidence(path):
+            if game_menu(folders) or game_evidence(path):
                 include(path, name, prefix, runner)
         # Bound the search. Never scan the Windows system directory, an entire drive,
         # or the Wine folders that symlink back to the person's Linux files.
@@ -8015,14 +8628,12 @@ def local_windows_games(prefixes=None, registry=None):
                 budget -= len(dirs) + len(files) + 1
                 if budget < 0:
                     break
-                executables = [here / file for file in sorted(files)
-                               if not (here / file).is_symlink() and game_file(here / file)]
+                executables = game_executables(here, files)
                 for path in executables:
                     if local_game_id(path) in found:
                         continue
                     dedicated_folder = root in game_folders and (
-                        depth == 0 or (depth == 1 and (len(executables) == 1
-                            or program_slug(path.stem) == program_slug(here.name))))
+                        depth == 0 or (depth == 1 and dedicated_game(path, executables)))
                     if dedicated_folder or game_evidence(path):
                         name = re.sub(r"-Win(?:32|64)-Shipping$", "", path.stem, flags=re.I)
                         include(path.resolve(), name, prefix, runner)
@@ -8075,7 +8686,7 @@ def edit_local_game(value, remove=False, registry=None):
 # Steam client left in the tray keeps this selection until it fully exits.
 GPU_HINTS = {"DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD", "__GLX_VENDOR_LIBRARY_NAME",
              "__VK_LAYER_NV_optimus", "VK_LOADER_DRIVERS_SELECT", "CARDWIRE_FORCE_DGPU"}
-GPU_CHOICES = GPU_HINTS | {"__NV_PRIME_RENDER_OFFLOAD_PROVIDER", "CARDWIRE_ALLOW", "VK_ICD_FILENAMES",
+GPU_CHOICES = GPU_HINTS | {"__NV_PRIME_RENDER_OFFLOAD_PROVIDER", "CARDWIRE_ALLOW", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES",
                           "VK_DRIVER_FILES", "VK_LOADER_DRIVERS_DISABLE", "MESA_VK_DEVICE_SELECT",
                           "DXVK_FILTER_DEVICE_NAME", "VKD3D_FILTER_DEVICE_NAME", "VKD3D_VULKAN_DEVICE"}
 
@@ -8105,6 +8716,57 @@ def discrete_graphics(cards):
     if len(hints) != len(pairs) // 2 or not hints.keys() <= GPU_HINTS:
         return {}
     return hints
+
+
+PROGRAM_GRAPHICS = CONFIG / "monet/program-graphics"
+PROGRAM_GRAPHICS_MODES = ("off", "power-saver", "on")
+INTEL_VULKAN_FILES = tuple(Path(f"/usr/share/vulkan/icd.d/intel_icd.{arch}.json")
+                           for arch in ("i686", "x86_64")) + (
+    Path("/usr/lib/libvulkan_intel.so"), Path("/usr/lib64/libvulkan_intel.so"))
+
+
+def program_igpu_available():
+    """Only back the switch with an identifiable Intel/NVIDIA CardWire pair."""
+    if not has_battery() or not all(path.is_file() for path in INTEL_VULKAN_FILES):
+        return False
+    cards = game_cards()
+    if discrete_graphics(cards).get("__VK_LAYER_NV_optimus") != "NVIDIA_only":
+        return False
+    default = next(c for c in cards if c["Default"]["data"])
+    name = default.get("Name")
+    environment = default.get("Environment")
+    return (isinstance(name, dict) and name.get("data") == "Intel"
+            and isinstance(environment, dict) and environment.get("data") == ["CARDWIRE_ALLOW", "0"])
+
+
+def program_graphics_mode():
+    try:
+        info = PROGRAM_GRAPHICS.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_size <= 32:
+            value = PROGRAM_GRAPHICS.read_text(encoding="ascii").strip()
+            if value in PROGRAM_GRAPHICS_MODES:
+                return value
+    except FileNotFoundError:
+        return "power-saver"
+    except (OSError, UnicodeError):
+        pass
+    return "off"
+
+
+def program_graphics():
+    """Choose inside the Proton worker so session and launcher overrides both win."""
+    if "MONET_GAME" in os.environ or GPU_CHOICES.intersection(os.environ):
+        return {}
+    mode = program_graphics_mode()
+    if mode == "off" or not program_igpu_available():
+        return {}
+    if mode == "power-saver":
+        active, supported = power_mode("--auto-start=no", "--timeout=500ms")
+        if active != "power-saver" or active not in supported:
+            return {}
+    # CardWire alone still lets DXVK enumerate and prefer the discrete GPU.
+    # Select by manifest name because Steam Runtime remaps host driver paths.
+    return {"CARDWIRE_ALLOW": "0", "VK_LOADER_DRIVERS_SELECT": "*intel*"}
 
 
 def steam_gpu_name():
@@ -8139,7 +8801,7 @@ def game_graphics(*, steam_client=False):
 
 
 def local_game_environment():
-    return {"MONET_GAME": "1", **game_graphics()}
+    return {"MONET_GAME": "1", **game_graphics(), **game_overlay()}
 
 
 def play_local_game(key):
@@ -8166,41 +8828,83 @@ def program_id(path, files):
     return "program:" + program_slug(Path(path).relative_to(files).as_posix())
 
 
-def program_windows(path, files=FILES):
+def program_windows(path, files=FILES, *, revision=None):
     """Open in Windows: the program in the folder for files on both sides (C:\\Shared with Monet,
     where it stays for later), copied there unless it's there already, for Monet Bridge to open
     as you when Windows starts. Its id for `monet play`, or None when Windows can't get it."""
     found = Path(path).absolute()
-    if not files.is_dir() or not os.access(files, os.W_OK):
+    if revision is None:
+        revision = program_revision(found)
+    if (not revision or revision != program_revision(found) or found.suffix.lower() not in PROGRAM_TYPES
+            or not files.is_dir() or not os.access(files, os.W_OK)):
         return None
-    if under(found, files):
-        return program_id(found, files)  # saved there: nothing to copy
-    stem, suffix = found.stem, found.suffix
-    taken = {program_id(p, files) for p in files.iterdir() if p.is_file()}
-    for n in range(1, 100):
-        target = files / (found.name if n == 1 else f"{stem} ({n}){suffix}")
-        if target.exists():
-            if target.stat().st_size == found.stat().st_size and same_file(found, target):
-                return program_id(target, files)  # sent before
-            continue
-        if program_id(target, files) in taken:
-            continue  # each one's id is its own
-        part = files / f".{target.name}.part"
+    # Reserve names across simultaneous Windows handoffs. The lock goes
+    # away with the process and never leaves a lock file on the shared drive.
+    import fcntl
+    try:
+        directory = os.open(files, os.O_RDONLY | os.O_DIRECTORY)
         try:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            # Match Bridge's scan_programs, including its three subfolder levels.
+            # "Mods/Setup.exe" and "Mods Setup.exe" have the same Bridge ID.
+            taken = {}
+            folders = [(files, 0)]
+            while folders:
+                folder, depth = folders.pop()
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if depth < 3 and entry.is_dir(follow_symlinks=False):
+                            folders.append((Path(entry.path), depth + 1))
+                        elif Path(entry.name).suffix.lower() in PROGRAM_TYPES and entry.is_file(follow_symlinks=False):
+                            key = program_id(entry.path, files)
+                            taken[key] = None if key in taken else Path(entry.path)
+            if under(found, files):
+                key = program_id(found, files)
+                return key if taken.get(key) == found and program_revision(found) == revision else None
+            return copy_program(found, files, revision, taken)
+        finally:
+            os.close(directory)
+    except OSError:
+        return None
+
+
+def copy_program(found, files, revision, taken):
+    stem, suffix = found.stem, found.suffix
+    for n in range(1, 100):
+        # Bridge limits an ID to 64 characters. Keep the distinguishing
+        # suffix inside that limit even for a long vendor-supplied filename.
+        target = files / (found.name if n == 1 else f"{stem[:54].rstrip()} ({n}){suffix}")
+        if target.is_symlink():
+            continue
+        key = program_id(target, files)
+        if target.exists():
+            if taken.get(key) == target and target.stat().st_size == found.stat().st_size and same_file(found, target):
+                return key if program_revision(found) == revision else None
+            continue
+        if key in taken:
+            continue
+        with tempfile.NamedTemporaryFile(dir=files, prefix=".monet-", suffix=".part", delete=False) as stream:
+            part = Path(stream.name)
+        try:
+            if program_revision(found) != revision:
+                return None
             shutil.copyfile(found, part)
+            if program_revision(found) != revision:
+                return None
+            if target.exists() or target.is_symlink():
+                continue
             part.replace(target)
-        except OSError:
+            return key
+        finally:
             part.unlink(missing_ok=True)
-            return None
-        return program_id(target, files)
     return None
 
 
 # The person's Windows apps -----------------------------------------------------
 # What their Start menu in Windows has (monet-windows-drive lists it when Windows' drive opens,
 # with each app's own icon in their icon theme), as entries in Monet's app menu and its search:
-# each opens in Windows, asked first on Monet's sheet (Quick Settings' doorbell, as programs
-# are), and Monet Bridge opens the same shortcut there. An app Monet has itself stays Monet's.
+# each opens in Windows, asked first on Monet's sheet (Quick Settings' doorbell),
+# and Monet Bridge opens the same shortcut there. An app Monet has itself stays Monet's.
 
 WINDOWS_APPS = DATA_HOME / "monet/windows-apps.json"
 APP_ENTRY = "monet-windows-app-{}.desktop"
@@ -8259,7 +8963,7 @@ def windows_app(app_id, apps=DATA_HOME / "applications"):
     if not APP_ID.fullmatch(app_id) or not entry.is_file():
         return False
     found = desktop_entry(entry.read_text(encoding="utf-8", errors="replace"))
-    PROGRAM_PENDING.write_text(json.dumps({"app": app_id, "name": found.get("Name", ""), "icon": found.get("Icon", "")}))
+    write_private(PROGRAM_PENDING, json.dumps({"app": app_id, "name": found.get("Name", ""), "icon": found.get("Icon", "")}))
     if not doorbell("program"):
         subprocess.Popen([f"{BINDIR}/monet", "play", app_id, "--confirm"], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -10175,7 +10879,23 @@ def selected_windows_iso(token):
     return None
 
 
-def start_windows_setup(iso=None, *, retry=False):
+def check_windows_space():
+    """Run only the non-writing probe. A preview must never elevate its own copy."""
+    installed = Path(LIBEXECDIR) / "monet-prepare-windows"
+    preview = Path(__file__).with_name("monet-windows-inspect")
+    probe = preview if preview.is_file() else installed
+    try:
+        result = json.loads(run(str(probe), "--inspect-space") or "{}")
+        if not isinstance(result, dict) or not result.get("state"):
+            return {"state": "unknown"}
+        if result["state"] == "available" and probe != installed and b"--use-space" not in installed.read_bytes():
+            return {"state": "update"}
+        return result
+    except (OSError, ValueError):
+        return {"state": "unknown"}
+
+
+def start_windows_setup(iso=None, *, retry=False, review=None):
     # The unit survives closing Settings. The privileged preparer checks the
     # installation media before touching partitions.
     status = read_text(WINDOWS_SETUP_STATUS)
@@ -10183,7 +10903,13 @@ def start_windows_setup(iso=None, *, retry=False):
         return False
     if status == "reserved" and not windows_reserved_mib():
         return False
-    if status == "pending":
+    if review is not None:
+        if status not in ("", "not-found") or retry or not re.fullmatch("[0-9a-f]{64}", review):
+            return False
+        space = check_windows_space()
+        if space.get("state") != "available" or space.get("token") != review:
+            return False
+    elif status == "pending":
         if not retry or read_text(WINDOWS_SETUP_PROGRESS):
             return False
     elif status not in WINDOWS_SETUP_RETRYABLE | {"preparing"}:
@@ -10194,6 +10920,8 @@ def start_windows_setup(iso=None, *, retry=False):
         fields = read_text(WINDOWS_SETUP_PROGRESS).split("\t")
         iso = suggested_windows_iso(status, fields[1] if len(fields) > 1 else "")
     command = ["pkexec", f"{BINDIR}/monet", "helper", "prepare-windows"]
+    if review is not None:
+        command[-1:] = ["prepare-windows-space", review]
     if iso is not None:
         command += ["--iso", str(iso)]
     return ok("systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no",
@@ -10359,7 +11087,7 @@ def report_saved(path):
 # Opening Monet Settings ----------------------------------------------------
 
 def listen():
-    """Waits (up to an hour) for `monet-quick windows-program`, then prints what was asked.
+    """Waits (up to an hour) for `monet-quick windows-app`, then prints what was asked.
 
     Quick Settings runs this and asks about the program when it returns. If
     Quick Settings goes away (Plasma restarts), this stops listening too.
@@ -10421,12 +11149,27 @@ def search_catalog():
     N_ = lambda text: text  # Extract aliases now, translate them when matching.
     rows = [
         ("notch", tr("Notch"), tr("Light & Wallpaper"), tr("Customize Home Bar"), "light#notch", "view-grid"),
+        ("find-files", tr("Find files"), tr("Search by name in a folder"),
+         N_("find files; search files; find folders; search folders; search by name"),
+         "find-files", "system-search"),
+        ("play-windows", tr("Play on Windows"), tr("Install Windows or restart into it"),
+         N_("install windows; download windows; add windows; windows setup; switch to windows; jump to windows; windows 11; dual boot"),
+         "windows", "monet-windows"),
         ("easy-anti-cheat", tr("Easy Anti-Cheat"), tr("Games & Controllers · Fortnite and Steam"),
-         N_("fortnite; easy anti cheat; easyanticheat; eac; epic games launcher; proton runtime; install fortnite"),
+         N_("fortnite; easy anti cheat; easyanticheat; eac; epic games launcher; proton runtime; install fortnite; battleye; battl eye"),
          "games#eac", "applications-games"),
+        ("secure-boot", tr("Secure Boot"), tr("Security"),
+         N_("secure boot; secureboot; enable secure boot; turn on secure boot; set up secure boot; BIOS settings; UEFI; TPM; firmware settings; boot certificate"),
+         "security#security-device", "security-high"),
+        ("disk-key", tr("Disk recovery key"), tr("Security"),
+         N_("disk recovery key; disk unlock; recovery key; check key; add key; spare key; lost recovery key; disk encryption; LUKS"),
+         "security#security-recovery", "dialog-password"),
         ("steam-downloads", tr("Steam downloads and voice chat"), tr("Games & Controllers"),
          N_("discord lag; steam downloads; shader processing; download speed; stuttering games"),
          "games#downloads", "applications-games"),
+        ("game-performance", tr("Game boost"), tr("Games & Controllers"),
+         N_("last game; game performance; CPU throttling; game lag; low FPS; game GPU; graphics card in use"),
+         "games#performance", "applications-games"),
         ("screen-lock", tr("Screen locking"), tr("Power & Sleep · Automatic screen locking"),
          N_("stop screen locking; screen keeps locking; automatic screen lock; screen lock timer; disable screen lock; lock the screen"), "power#lock", "system-lock-screen"),
         ("download-folder", tr("Download folder"), tr("Storage · Where downloads are saved"),
@@ -10776,7 +11519,8 @@ def open_downloaded_app(token):
             return False
         kind = downloaded_app_type(path)
         if kind in {"installer", "windows"}:
-            return windows_program(str(path))
+            subprocess.Popen([f"{LIBEXECDIR}/monet-store", "--windows-program", str(path)], start_new_session=True)
+            return True
         if kind == "appimage":
             # Keep the file manager's existing executable/trust prompt.
             return ok("kioclient", "exec", path.as_uri())
@@ -10802,6 +11546,10 @@ def open_search_result(ident):
         return False
     if entry["target"].endswith(".desktop"):
         return launch(entry["target"])
+    if entry["target"] == "find-files":
+        subprocess.Popen(["@BINDIR@/monet-files", "find"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
     if entry["target"] == "calendar":
         subprocess.Popen(["plasmawindowed", "org.monet.calendar"], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -12137,6 +12885,12 @@ def main(argv):
         files_arrived()
     elif cmd == "game-marks":
         emit(game_marks())
+        if anticheat_due():
+            try:
+                subprocess.Popen([f"{LIBEXECDIR}/monet-quick", "anticheat-refresh"], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
     elif cmd == "place":
         print(place())
     elif cmd == "notch-focus" and len(args) == 2 and (args[0] == "off" or args[0].isdigit()):
@@ -12204,8 +12958,12 @@ def main(argv):
     elif cmd == "battery-care":
         emit(battery_care())
     # Root writes the limit; Monet's polkit rule lets this one program run without a password.
-    elif cmd == "battery-limit" and args and args[0] in ("80", "100"):
-        run("pkexec", f"{LIBEXECDIR}/monet-charge", args[0], timeout=60)
+    elif cmd == "battery-limit" and len(args) == 1 and args[0] in ("80", "100"):
+        result = run("pkexec", f"{LIBEXECDIR}/monet-charge", args[0], timeout=60)
+        state = battery_care()
+        saved = result is not None and state["supported"] and state["limit"] == int(args[0])
+        emit({"ok": saved, "state": state})
+        return 0 if saved else 1
     elif cmd == "audio-name" and len(args) == 2:
         try:
             result = set_audio_name(args[0], bytes.fromhex(args[1]).decode('utf-8'))
@@ -12321,12 +13079,25 @@ def main(argv):
              else {"ok": False, "message": "Monet couldn't change your password."})
     elif cmd == "windows-setup-status":
         emit(windows_setup_state())
+    elif cmd == "windows-check-space" and not args:
+        emit(check_windows_space())
     elif cmd == "windows-setup-iso":
         setup_status = read_text(WINDOWS_SETUP_STATUS)
         fields = read_text(WINDOWS_SETUP_PROGRESS).split("\t")
         iso = None if setup_status == "reserved" else suggested_windows_iso(setup_status, fields[1] if len(fields) > 1 else "")
         emit(str(iso) if iso else None)
     elif cmd == "windows-setup-start":
+        if args[:1] == ["--space"]:
+            if len(args) not in (2, 3):
+                return 1
+            iso = selected_windows_iso(args[2]) if len(args) == 3 else None
+            if len(args) == 3 and not iso:
+                emit({"message": tr("Choose a complete Windows 11 ISO file on this PC or a connected drive.")})
+                return 1
+            if not start_windows_setup(iso, review=args[1]):
+                emit({"message": tr("Check the drive again before installing Windows.")})
+                return 1
+            return 0
         if not args:
             return 0 if start_windows_setup() else 1
         if args == ["--retry"]:
@@ -12339,7 +13110,9 @@ def main(argv):
     elif cmd == "windows-setup-download-page":
         return 0 if ok("xdg-open", WINDOWS_ISO_PAGE) else 1
     elif cmd == "open-windows":
-        if read_text(WINDOWS_SETUP_STATUS) in WINDOWS_SETUP_RETRYABLE | {"preparing", "pending", "not-found"}:
+        status = read_text(WINDOWS_SETUP_STATUS)
+        if (status in WINDOWS_SETUP_RETRYABLE | {"preparing", "pending", "not-found"}
+                or not status and not re.search(r"^\s*Windows\s+Ready\s*$", run(f"{BINDIR}/monet") or "", re.M)):
             open_settings("windows")
         else:
             executable = f"{BINDIR}/monet"
@@ -12414,13 +13187,31 @@ def main(argv):
         emit(power_state())
     elif cmd == "power-time" and len(args) == 3 and args[0] in POWER_STATES and args[1] in ("screen", "sleep") \
             and args[2].isdigit() and int(args[2]) in (SCREEN_TIMES if args[1] == "screen" else SLEEP_TIMES):
-        set_power_time(args[0], args[1], int(args[2]))
-    elif cmd in ("power-button", "power-lid") and args and args[0].isdigit() \
+        saved = set_power_time(args[0], args[1], int(args[2]))
+        emit({"ok": saved})
+        return 0 if saved else 1
+    elif cmd in ("power-button", "power-lid") and len(args) == 1 and args[0].isdigit() \
             and int(args[0]) in (BUTTON_ACTIONS if cmd == "power-button" else LID_ACTIONS):
-        set_power_action("PowerButtonAction" if cmd == "power-button" else "LidAction", int(args[0]))
+        saved = set_power_action("PowerButtonAction" if cmd == "power-button" else "LidAction", int(args[0]))
+        emit({"ok": saved})
+        return 0 if saved else 1
     elif cmd == "power-mode" and len(args) == 1:
         result = set_power_mode(args[0]); emit(result)
         return 0 if result.get("ok") else 1
+    elif cmd == "program-graphics":
+        if (args and (len(args) != 1 or args[0] not in PROGRAM_GRAPHICS_MODES)) or not program_igpu_available():
+            emit({"ok": False})
+            return 1
+        try:
+            if args:
+                write_private(PROGRAM_GRAPHICS, args[0] + "\n")
+        except OSError:
+            emit({"ok": False})
+            return 1
+        mode = program_graphics_mode()
+        saved = not args or mode == args[0]
+        emit({"ok": saved, "mode": mode})
+        return 0 if saved else 1
     elif cmd == "battery-saver":
         if args in (["automatic"], ["off"]):
             result = change_power_policy(saver=args[0] == "automatic")
@@ -12642,13 +13433,25 @@ def main(argv):
         return listening_watch()
     elif cmd == "firewall-strict" and args and args[0] in ("on", "off"):
         emit({"ok": ok("pkexec", f"{LIBEXECDIR}/monet-secure", cmd, args[0], timeout=120)})
+    elif cmd == "disk-recovery" and not args:
+        emit({"ok": open_recovery()})
+    elif cmd == "disk-recovery-check" and not args:
+        emit({"ok": open_recovery(check=True)})
+    elif cmd == "secure-boot-apply" and len(args) == 2:
+        emit(apply_secure_boot(*args))
+    elif cmd == "secure-boot-result" and not args:
+        secure_boot_result()
     elif cmd == "firmware-setup":
         emit(firmware_setup())
-    elif cmd == "lock-after" and args and args[0].isdigit() and int(args[0]) in LOCK_TIMES:
-        set_lock_after(int(args[0]))
-    elif cmd == "lock-resume" and args and args[0] in ("on", "off"):
-        kwrite("kscreenlockerrc", "Daemon", "LockOnResume", "true" if args[0] == "on" else "false")
-        reload_locker()
+    elif cmd == "lock-after" and len(args) == 1 and args[0].isdigit() and int(args[0]) in LOCK_TIMES:
+        saved = set_lock_after(int(args[0]))
+        emit({"ok": saved})
+        return 0 if saved else 1
+    elif cmd == "lock-resume" and len(args) == 1 and args[0] in ("on", "off"):
+        changes = [("Daemon", "LockOnResume", "true" if args[0] == "on" else "false")]
+        saved = apply_power_settings("kscreenlockerrc", changes, reload_locker)
+        emit({"ok": saved})
+        return 0 if saved else 1
     elif cmd == "remember" and args and args[0] in ("on", "off"):
         kwrite("kactivitymanagerd-pluginsrc", SCORING, "what-to-remember", "0" if args[0] == "on" else "2")
     elif cmd == "forget-recent":
@@ -12669,6 +13472,8 @@ def main(argv):
             emit(found)
     elif cmd == "gaming":
         emit(gaming_state())
+    elif cmd == "game-session":
+        emit(game_session())
     elif cmd == "game-eac" and len(args) == 1:
         emit(game_eac(args[0]))
     elif cmd == "game-boost" and args in (["on"], ["off"]):
@@ -12676,17 +13481,27 @@ def main(argv):
     elif cmd == "steam-battery-gpu" and args in (["on"], ["off"]):
         emit({"saved": set_game_preference(STEAM_BATTERY_GPU_OFF, on), "enabled": not STEAM_BATTERY_GPU_OFF.exists()})
     elif cmd == "game-function-keys" and args and args[0] in ("on", "off"):
-        game_function_keys(args[0])
-        emit(gaming_state())
+        emit({"functionKeys": game_function_keys(args[0])})
     elif cmd == "replay" and args and args[0] in ("on", "off"):
         set_replay(args[0] == "on")
-        emit(gaming_state())
+        emit({"replay": replay_on()})
     elif cmd == "replay-run":
         replay_run()
     elif cmd == "replay-save":
         replay_save()
-    elif cmd == "overlay" and args and args[0] in ("on", "off"):
-        set_overlay(args[0] == "on")
+    elif cmd in ("overlay", "overlay-all") and args in (["on"], ["off"]):
+        saved = False
+        try:
+            if cmd == "overlay-all":
+                set_overlay(True, all_apps=on)
+            else:
+                set_overlay(on)
+            saved = True
+        except OSError:
+            pass
+        scope = overlay_scope()
+        enabled = scope == "all" if cmd == "overlay-all" else scope in ("games", "all")
+        emit({"saved": saved and scope is not None and enabled == on, "enabled": enabled})
     elif cmd == "pair-controller" and shutil.which("bluedevil-wizard"):
         subprocess.Popen(["bluedevil-wizard"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif cmd == "storage-details":
@@ -12764,7 +13579,12 @@ def main(argv):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif cmd == "owned-refresh":
         # (Games, when it opens) Steam's list of what the account owns, asked again when it's old.
-        emit(steam_owned_refresh())
+        owned = steam_owned_refresh()
+        # This already runs alongside the local library. Ask Games to refresh
+        # only if the set of compatibility marks actually changed.
+        if anticheat_refresh():
+            owned["changed"] = True
+        emit(owned)
     elif cmd == "steam-key":
         # The key comes on stdin, never the command line (which anyone on the PC can read):
         # kept, then Steam asked with it straight away. Empty: forgotten.
@@ -12774,11 +13594,13 @@ def main(argv):
         STEAM_KEY_HINT_OFF.parent.mkdir(parents=True, exist_ok=True)
         STEAM_KEY_HINT_OFF.write_text("")
     elif cmd == "install" and args and INSTALLABLE.fullmatch(args[0]):
-        install(args[0])
+        return 0 if install(args[0]) else 1
+    elif cmd == "steam-store" and len(args) == 1 and re.fullmatch(r"[1-9][0-9]{0,9}", args[0]):
+        return 0 if hand_to("steam", f"steam://store/{args[0]}") else 1
     elif cmd == "downloads" and args and args[0] in ("steam", "heroic", "lutris"):
         open_downloads(args[0])
     elif cmd == "anticheat-refresh":
-        anticheat(fetch=True)
+        anticheat_refresh()
     elif cmd == "protondb-refresh":
         protondb_refresh([a for a in args if a.isdigit()])
     elif cmd == "steam-share":
@@ -12808,21 +13630,23 @@ def main(argv):
     elif cmd == "faceit":
         emit(faceit())
     elif cmd == "windows-program":
-        if args and not windows_program(args[0]):
-            return 1
+        return 0 if len(args) == 1 and windows_program(args[0]) else 1
     elif cmd == "program-info":
         emit(program_info())
+    elif cmd == "program-options":
+        emit(program_options(*args) if len(args) == 2 else {})
     elif cmd == "program-here":
-        # The sheet's program, or one from Files' menu (Run in Monet).
-        found = Path(args[0]).absolute() if args else None
-        if found is not None and (not found.is_file() or found.suffix.lower() not in PROGRAM_TYPES):
+        # Store supplies the reviewed revision. Files' direct Run action
+        # captures one here so the child service also checks the same file.
+        if len(args) not in (1, 2):
             return 1
-        info = {"path": str(found)} if found else program_info()
-        if info.get("path"):
-            return 0 if program_here(info["path"]) else 1
-        return 1
+        found = Path(args[0]).absolute()
+        if found.suffix.lower() not in PROGRAM_TYPES:
+            return 1
+        revision = args[1] if len(args) == 2 else program_revision(found)
+        return 0 if program_here(str(found), revision=revision) else 1
     elif cmd == "program-proton":
-        return program_proton(unhex(args[0])) if args else 1
+        return program_proton(unhex(args[0]), args[1] if len(args) == 2 else None) if 1 <= len(args) <= 2 else 1
     elif cmd == "program-start":
         # An app menu entry of a Windows program that an installer put in the Start menu.
         return 0 if args and program_here(unhex(args[0])) else 1
@@ -12832,17 +13656,33 @@ def main(argv):
         if not args or not windows_app(args[0]):
             return 1
     elif cmd == "program-windows":
-        # Open in Windows: into the shared folder, then the restart (`monet play`); a Windows
-        # app from the app menu is in Windows already.
-        info = program_info()
-        game = info["app"] if info.get("app") else program_windows(info["path"]) if info else None
-        if not game:
-            print(tr("Windows can't get this program this time."), file=sys.stderr)
-            return 1
-        result = subprocess.run([f"{BINDIR}/monet", "play", game], capture_output=True, text=True)
-        if result.returncode != 0:
-            print(result.stderr.strip() or tr("Monet couldn't switch to Windows."), file=sys.stderr)
-            return 1
+        game = None
+        problem = tr("Windows can't get this program this time.")
+        if len(args) == 2:
+            path = Path(args[0])
+            options = program_options(*args)
+            if options.get("windows") == "ok":
+                if options["size"] >= 64 << 20 and not under(path, FILES):
+                    program_notice(tr("Windows program"), tr("Copying %1 to Windows…", html.escape(path.name)))
+                game = program_windows(args[0], revision=args[1])
+            if not game and program_revision(path) != args[1]:
+                problem = tr("The download changed. Open the file again to review it.")
+        elif len(args) == 1 and APP_ID.fullmatch(args[0]) and program_info().get("app") == args[0]:
+            game = args[0]
+        if game:
+            problem = tr("Monet couldn't switch to Windows.")
+            try:
+                result = subprocess.run([f"{BINDIR}/monet", "play", game], capture_output=True, text=True)
+                if result.returncode == 0:
+                    return 0
+                problem = result.stderr.strip() or problem
+            except OSError:
+                pass
+        # Downloads launch detached. The app-menu sheet displays stderr itself.
+        if len(args) == 2:
+            program_notice(tr("Couldn't open %1", html.escape(path.name)), html.escape(problem), failed=True)
+        print(problem, file=sys.stderr)
+        return 1
     elif cmd == "get-tools":
         emit({"done": get_flatpak(TOOLS_APP)})
     elif cmd == "get-heroic":
@@ -12956,7 +13796,10 @@ def main(argv):
             apps = installed_app_matches(query)
             names = {search_fold(app["name"]).replace(" ", "") for app in apps}
             apps += [row for row in downloaded_apps(query) if search_fold(row["name"]).replace(" ", "") not in names]
-        emit({"results": apps + everyday_search(query)})
+        results = everyday_search(query)
+        if any(app["id"] == "app-" + b"monet-find-files.desktop".hex() for app in apps):
+            results = [row for row in results if row["id"] != "find-files"]
+        emit({"results": apps + results})
     elif cmd == "app-library" and not args:
         emit(app_library())
     elif cmd == "app-wine-uninstaller" and len(args) == 1:
@@ -13005,7 +13848,7 @@ def main(argv):
         subprocess.Popen(command, env=env, start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # And the welcome, which isn't in the list of pages (monet-session opens it for a new account).
-    elif cmd == "open" and (not args or args[0] in PAGES or args[0] in ("welcome", "wifi#lan", "games#eac")):
+    elif cmd == "open" and (not args or args[0] in PAGES or args[0] in ("welcome", "wifi#lan", "games#eac", "security#security-device")):
         open_settings(args[0] if args else "")
     elif cmd == "say" and args:
         print(tr(*args))

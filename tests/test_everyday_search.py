@@ -23,12 +23,28 @@ class EverydaySearch(unittest.TestCase):
 
     def test_everyday_phrases_reach_the_intended_destinations(self):
         for query, target in (("make text bigger", "accessibility#size"),
+                              ("install Windows", "windows"), ("jump to Windows", "windows"),
+                              ("download Windows 11", "windows"),
                               ("install Fortnite", "games#eac"), ("Proton runtime", "games#eac"),
                               ("Discord lag", "games#downloads"),
+                              ("game GPU", "games#performance"), ("last game", "games#performance"), ("low FPS", "games#performance"),
                               ("headphones", "sound#output"), ("volume mixer", "sound#mixer"),
                               ("mute app", "notifications#apps"), ("taskbar badge", "notifications#apps"),
                               ("do not disturb", "notifications#quiet"), ("notification sound", "notifications#sounds"),
                               ("notification volume", "sound#notification-volume"),
+                              ("secure boot", "security#security-device"),
+                              ("secureboot", "security#security-device"),
+                              ("BIOS", "security#security-device"),
+                              ("BIOS settings", "security#security-device"),
+                              ("enable secure boot", "security#security-device"),
+                              ("how do I turn on Secure Boot?", "security#security-device"),
+                              ("boot certificate", "security#security-device"),
+                              ("disk recovery key", "security#security-recovery"),
+                              ("where is my recovery key?", "security#security-recovery"),
+                              ("check key", "security#security-recovery"),
+                              ("disk unlock", "security#security-recovery"),
+                              ("spare key", "security#security-recovery"),
+                              ("LUKS", "security#security-recovery"),
                               ("speaker limit", "sound#output-order"), ("birthday", "calendar"),
                               ("Windows files", "storage#shared-files"),
                               ("how can I make bigger text?", "accessibility#size"),
@@ -120,6 +136,14 @@ class EverydaySearch(unittest.TestCase):
         with patch.object(self.q, '_', words.gettext), patch.object(self.q, 'kwrite') as write:
             for query, target in (('sluta låsa skärmen', 'power#lock'),
                                   ('nedladdningsmapp', 'storage#downloads'),
+                                  ('senaste spelet', 'games#performance'),
+                                  ('aktivera säker start', 'security#security-device'),
+                                  ('slå på secure boot', 'security#security-device'),
+                                  ('bios-inställningar', 'security#security-device'),
+                                  ('diskens återställningsnyckel', 'security#security-recovery'),
+                                  ('aterstallningsnyckel', 'security#security-recovery'),
+                                  ('lås upp disk', 'security#security-recovery'),
+                                  ('reservnyckel', 'security#security-recovery'),
                                   ('laddningsgräns', 'power#battery-limit'),
                                   ('tysta app', 'notifications#apps'),
                                   ('notisvolym', 'sound#notification-volume'),
@@ -139,8 +163,22 @@ class EverydaySearch(unittest.TestCase):
         with patch.object(self.q, "open_settings") as settings, patch.object(self.q.subprocess, "Popen") as popen:
             self.assertTrue(self.q.open_search_result("text-size"))
             settings.assert_called_once_with("accessibility#size")
+            self.assertTrue(self.q.open_search_result("disk-key"))
+            settings.assert_called_with("security#security-recovery")
+            popen.assert_not_called()
             self.assertTrue(self.q.open_search_result("calendar"))
             self.assertEqual(popen.call_args.args[0], ["plasmawindowed", "org.monet.calendar"])
+
+    def test_find_files_starts_the_local_search_without_forwarding_query_text(self):
+        self.assertEqual(self.q.everyday_search("search by name")[0]["id"], "find-files")
+        with patch.object(self.q.subprocess, "Popen") as start:
+            self.assertTrue(self.q.open_search_result("find-files"))
+            self.assertEqual(start.call_args.args[0], ["@BINDIR@/monet-files", "find"])
+        match = dict(id="app-" + b"monet-find-files.desktop".hex(), name="Find files")
+        with patch.object(self.q, "installed_app_matches", return_value=[match]), \
+                patch.object(self.q, "downloaded_apps", return_value=[]), patch.object(self.q, "emit") as emit:
+            self.q.main(["menu-search", b"find files".hex()])
+            self.assertEqual([row for row in emit.call_args.args[0]["results"] if row["name"] == "Find files"], [match])
 
     def test_clock_and_security_actions_still_reach_their_command_helper(self):
         with patch.object(self.q, "ok", return_value=True) as execute, patch.object(self.q, "emit"):

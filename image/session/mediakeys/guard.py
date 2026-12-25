@@ -27,9 +27,9 @@ def runtime():
     if "not found" in linked:
         raise ValueError("Media controller runtime is incomplete")
     deps = {Path(p) for p in re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M) if not p.endswith(":")}
-    names = set()
-    for file in deps | inputs:
-        names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", str(file.resolve())).splitlines())
+    paths = deps | inputs
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    names = set(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", *resolved).splitlines())
     return {"original": digest(original), "player_library": digest(playerlib), "packages": packages(names)}
 
 

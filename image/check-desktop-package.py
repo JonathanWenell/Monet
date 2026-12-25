@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import runpy
 import shlex
+import ssl
 import subprocess
 import tempfile
 from zipfile import ZipFile
@@ -61,6 +62,80 @@ def check_spotify(share):
         raise RuntimeError('Spotify rebuild inputs do not match the shipped revision')
 
 
+def check_nvidia(root, modules, pem):
+    """Verify the shipped driver offline, without loading it or probing a GPU."""
+    folder = modules / 'extra/nvidia'
+    if not (root / 'usr/bin/nvidia-smi').exists() and not folder.exists():
+        return
+    drivers = []
+    for name in ('nvidia', 'nvidia-drm', 'nvidia-modeset', 'nvidia-uvm', 'nvidia-peermem'):
+        candidates = list(folder.glob(name + '.ko*'))
+        if not candidates and name == 'nvidia-peermem':
+            continue  # Optional peer memory support.
+        if len(candidates) != 1 or not candidates[0].is_file():
+            raise RuntimeError(f'Expected one {name} module for {modules.name}')
+        drivers.append(candidates[0])
+
+    extract = root / 'usr/src/kernels' / modules.name / 'scripts/extract-module-sig.pl'
+    with tempfile.TemporaryDirectory(prefix='monet-driver-check-') as directory:
+        work = Path(directory)
+        key, unpacked = work / 'key.pem', work / 'driver.ko'
+        signature, content = work / 'signature', work / 'content'
+        key.write_bytes(pem)
+        for driver in drivers:
+            version = subprocess.check_output(['modinfo', '-F', 'vermagic', driver], text=True, timeout=15)
+            if version.split()[:1] != [modules.name]:
+                raise RuntimeError(f'Wrong kernel version for {driver.name}')
+            decoder = {'.xz': 'xz', '.zst': 'zstd', '.gz': 'gzip'}.get(driver.suffix)
+            if decoder:
+                with unpacked.open('wb') as stream:
+                    subprocess.run([decoder, '-dc', '--', driver], stdout=stream, check=True, timeout=30)
+            elif driver.suffix != '.ko':
+                raise RuntimeError(f'Unknown kernel module format: {driver.name}')
+            # Use the kernel's own extractor and limit eligible signers to the
+            # same certificate used above the driver in the boot chain.
+            for option, target in (('-s', signature), ('-0', content)):
+                with target.open('wb') as stream:
+                    subprocess.run([extract, option, unpacked if decoder else driver],
+                                   stdout=stream, check=True, timeout=15)
+            subprocess.run(['openssl', 'cms', '-verify', '-binary', '-inform', 'DER', '-in', signature,
+                            '-content', content, '-nointern', '-certfile', key, '-CAfile', key,
+                            '-no-CApath', '-no-CAstore', '-purpose', 'any', '-out', os.devnull],
+                           check=True, timeout=15)
+
+
+def check_secure_boot(root):
+    """Verify the tools used by Security without a system bus or firmware access."""
+    helper = runpy.run_path(str(root / 'usr/share/monet/monet_runtime/secure_boot.py'))
+    key = root / 'etc/pki/akmods/certs/akmods-ublue.der'
+    if not key.is_file() or not key.stat().st_size:
+        raise RuntimeError('Missing Monet kernel key for Secure Boot')
+    fwupd = root / helper['FWUPD'].lstrip('/')
+    for tool in (fwupd, root / 'usr/bin/mokutil', root / 'usr/bin/sbverify', root / 'usr/bin/efibootmgr'):
+        if not tool.is_file() or not os.access(tool, os.X_OK):
+            raise RuntimeError(f'Missing executable for Secure Boot: {tool}')
+    usage = subprocess.check_output([fwupd, '--help'], text=True, timeout=10,
+                                    env=dict(os.environ, LC_ALL='C'))
+    commands = {line.split()[0] for line in usage.splitlines() if line.strip()}
+    for required in ('get-bios-settings', 'set-bios-setting', '--no-authenticate', '--no-reboot-check', '--json'):
+        if required not in commands:
+            raise RuntimeError(f'Packaged fwupdmgr lacks {required}')
+
+    # Check the image's kernel, never the build host's uname or /boot.
+    # finish-image.sh assembles one kernel and its corresponding initramfs.
+    kernels = list((root / 'usr/lib/modules').glob('*/vmlinuz'))
+    if len(kernels) != 1 or not kernels[0].is_file():
+        raise RuntimeError('Expected exactly one packaged kernel for Secure Boot')
+    kernel = kernels[0]
+    initramfs = kernel.with_name('initramfs.img')
+    if not initramfs.is_file() or not initramfs.stat().st_size:
+        raise RuntimeError(f'Missing matching initramfs for {kernel.parent.name}')
+    pem = ssl.DER_cert_to_PEM_cert(key.read_bytes()).encode('ascii')
+    subprocess.run([root / 'usr/bin/sbverify', '--cert', '/dev/stdin', kernel],
+                   input=pem, check=True, timeout=15)
+    check_nvidia(root, kernel.parent, pem)
+
+
 def main():
     share = Path('/usr/share')
     with tempfile.TemporaryDirectory(prefix='monet-desktop-check-') as directory:
@@ -68,12 +143,13 @@ def main():
                           XDG_CACHE_HOME=directory + '/cache', PYTHONDONTWRITEBYTECODE='1')
         check_office(share, Path(directory))
         check_spotify(share)
+        check_secure_boot(Path('/'))
         version = subprocess.check_output(['/usr/bin/monet', '--version'], text=True, timeout=10).split()[1]
         notes = json.loads(subprocess.check_output(['/usr/libexec/monet-quick', 'whats-new'], timeout=15))
         if notes.get('version') != version or not notes.get('items'):
             raise RuntimeError(f'Settings has no matching release notes for Monet {version}')
-        subprocess.run(['systemctl', '--global', 'is-enabled', '--quiet', 'monet-user-update.timer'],
-                       check=True, timeout=10)
+        for unit in ('monet-user-update.timer', 'monet-secure-boot-result.service'):
+            subprocess.run(['systemctl', '--global', 'is-enabled', '--quiet', unit], check=True, timeout=10)
         print(f'Monet {version} desktop package passed its offline checks.')
 
 

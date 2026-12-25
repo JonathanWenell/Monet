@@ -19,6 +19,45 @@ UI = SHARE / "plasma/plasmoids/org.monet.notch/contents/ui"
 
 @unittest.skipUnless(QQuickView, "requires Qt Quick")
 class NotchTabs(unittest.TestCase):
+    def test_shorter_notch_resize_settles_sooner_and_respects_disabled_motion(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            scene = Path(folder) / 'Size.qml'
+            scene.write_text('''import QtQuick
+import "@SCRIPT@" as Layout
+Item {
+    property int full: Layout.resizeDuration(200, 196)
+    property int shortChange: Layout.resizeDuration(200, 64)
+    property int reverse: Layout.resizeDuration(200, -64)
+    property int reduced: Layout.resizeDuration(1, 196)
+    property int settled: Layout.resizeDuration(200, 0)
+    property real slowFirst: Layout.resizeProgress(0, 68, 68, shortChange)
+    property real afterStall: Layout.resizeProgress(0.3, 500, 568, shortChange)
+    property real disabled: Layout.resizeProgress(0, 0, 0, reduced)
+    property real normal: Layout.resizeProgress(0, 16, 16, shortChange)
+    property real fast: Layout.resizeProgress(Layout.resizeProgress(0, 8, 8, shortChange), 8, 16, shortChange)
+    property real end: {
+        let progress = 0
+        for (let frame = 1; frame <= 6; ++frame)
+            progress = Layout.resizeProgress(progress, 30, frame * 30, shortChange)
+        return progress
+    }
+}'''.replace('@SCRIPT@', (UI / 'IslandLayout.js').as_uri()))
+            view = QQuickView()
+            view.setSource(QUrl.fromLocalFile(str(scene)))
+            root = view.rootObject()
+            self.assertTrue(root, [error.toString() for error in view.errors()])
+            self.assertEqual(root.property('full'), 200)
+            self.assertTrue(0 < root.property('shortChange') < 200)
+            self.assertEqual(root.property('shortChange'), root.property('reverse'))
+            self.assertEqual((root.property('reduced'), root.property('settled')), (0, 0))
+            self.assertTrue(0 < root.property('slowFirst') <= 1 / 6)
+            self.assertAlmostEqual(root.property('normal'), 16 / root.property('shortChange'))
+            self.assertAlmostEqual(root.property('normal'), root.property('fast'))
+            for key in ('disabled', 'afterStall', 'end'):
+                self.assertEqual(root.property(key), 1, key)
+            view.close()
+
     def test_section_grid_follows_keyboard_activation_after_reorder(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         with tempfile.TemporaryDirectory() as folder:

@@ -151,7 +151,7 @@ class AppRemoval(Profile):
             self.assertTrue(self.q.app_wine_uninstaller(entry.name)['ok'])
         self.assertEqual(launch.call_args.args[0],['umu-run',str(target)])
         self.assertEqual(launch.call_args.kwargs['env']['WINEPREFIX'],str(prefix))
-        self.assertEqual(launch.call_args.kwargs['env']['GAMEID'],'0')
+        self.assertEqual(launch.call_args.kwargs['env']['GAMEID'],'umu-default')
 
 
 class PanelSizing(Profile):
@@ -166,21 +166,28 @@ class PanelSizing(Profile):
 
 
 class TaskManagerBundle(Profile):
-    def test_original_page_library_and_bundled_page_library_are_both_verified(self):
+    def test_both_native_libraries_are_verified_on_host_and_in_bundle(self):
         spec=importlib.util.spec_from_file_location('monitor_bundle',ROOT/'image/task-manager/bundle.py')
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        manifest=dict(package_names=['native'],packages=['native-1'],original='binary',originalPage='page')
+        manifest=dict(package_names=['native'],packages=['native-1'],original='binary',originalPage='page',
+                      corePath='/usr/lib64/libprocesscore.so.11',originalCore='process')
         with patch.object(module,'packages',return_value=['native-1']), \
-                patch.object(module,'digest',side_effect=['binary','page']): module.verify(manifest)
-        with patch.object(module,'packages',return_value=['native-1']), \
-                patch.object(module,'digest',side_effect=['binary','different page']),self.assertRaises(ValueError): module.verify(manifest)
-        for name in ('plasma-systemmonitor','libPlasmaSystemMonitorPage.so','source.tar.xz'): (self.home/name).write_text(name)
-        manifest.update(binary=module.digest(self.home/'plasma-systemmonitor'),page=module.digest(self.home/'libPlasmaSystemMonitorPage.so'),source=module.digest(self.home/'source.tar.xz'))
+                patch.object(module,'process_core',return_value=Path(manifest['corePath'])):
+            with patch.object(module,'digest',side_effect=['binary','page','process']):
+                module.verify(manifest)
+            for page, core in [('changed','process'), ('page','changed')]:
+                with patch.object(module,'digest',side_effect=['binary',page,core]), self.assertRaises(ValueError):
+                    module.verify(manifest)
+        for name in ('plasma-systemmonitor','libPlasmaSystemMonitorPage.so','libmonet-processcore.so','source.tar.xz'):
+            (self.home/name).write_text(name)
         (self.home/'runtime.json').write_text(json.dumps(manifest))
         with patch.object(module,'verify'):
+            module.seal(self.home)
             self.assertEqual(module.verified_binary(self.home),self.home/'plasma-systemmonitor')
-            (self.home/'libPlasmaSystemMonitorPage.so').write_text('modified')
-            with self.assertRaises(ValueError): module.verified_binary(self.home)
+            for name in ('libPlasmaSystemMonitorPage.so','libmonet-processcore.so'):
+                (self.home/name).write_text('modified')
+                with self.assertRaises(ValueError): module.verified_binary(self.home)
+                (self.home/name).write_text(name)
 
 
 class StorageDetails(Profile):

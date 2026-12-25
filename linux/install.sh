@@ -123,6 +123,8 @@ put 644 "$SRC/libexec/monet-quick" "$LIBEXECDIR/monet_quick.py"
 python3 -I -m compileall -q -f --invalidation-mode checked-hash "$LIBEXECDIR/monet_quick.py"
 put 755 "$SRC/launchers/monet-quick" "$LIBEXECDIR/monet-quick"
 put 755 "$SRC/libexec/monet-steam-game" "$LIBEXECDIR/monet-steam-game"
+install -d "$LIBEXECDIR/monet-monitor"
+ln -sfn ../monet-graphics-use "$LIBEXECDIR/monet-monitor/nvidia-smi"
 for tool in monet-notch-access monet-editor-window monet-utilities monet-session monet-look monet-profile monet-light monet-daylight monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-paint monet-games monet-settings monet-passwords monet-passwords-browser monet-store monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
     put 755 "$SRC/libexec/$tool" "$LIBEXECDIR/$tool"
 done
@@ -218,11 +220,13 @@ put 644 "$SRC/share/applications/monet-replay.desktop" "$DATADIR/applications/mo
 put 644 "$SRC/share/applications/monet-windows-program.desktop" "$DATADIR/applications/monet-windows-program.desktop"
 put 644 "$SRC/share/applications/monet-archive.desktop" "$DATADIR/applications/monet-archive.desktop"
 put 644 "$SRC/share/applications/monet-office.desktop" "$DATADIR/applications/monet-office.desktop"
+put 644 "$SRC/share/applications/monet-find-files.desktop" "$DATADIR/applications/monet-find-files.desktop"
 # Earlier versions, in Files' menu.
 put 644 "$SRC/share/kio/servicemenus/monet-earlier.desktop" "$DATADIR/kio/servicemenus/monet-earlier.desktop"
 put 644 "$SRC/share/kio/servicemenus/monet-windows-program.desktop" "$DATADIR/kio/servicemenus/monet-windows-program.desktop"
 put 755 "$SRC/share/kio/servicemenus/monet-local-app.desktop" "$DATADIR/kio/servicemenus/monet-local-app.desktop"
 put 755 "$SRC/share/kio/servicemenus/monet-folder-tools.desktop" "$DATADIR/kio/servicemenus/monet-folder-tools.desktop"
+put 755 "$SRC/share/kio/servicemenus/monet-find.desktop" "$DATADIR/kio/servicemenus/monet-find.desktop"
 put 755 "$SRC/share/kio/servicemenus/monet-archive-apps.desktop" "$DATADIR/kio/servicemenus/monet-archive-apps.desktop"
 put 755 "$SRC/share/kio/servicemenus/monet-archive-open.desktop" "$DATADIR/kio/servicemenus/monet-archive-open.desktop"
 
@@ -400,6 +404,7 @@ put 644 "$SRC/systemd/user/monet-monitor-alerts.service" "$USERUNITDIR/monet-mon
 put 644 "$SRC/systemd/user/monet-output-order.service" "$USERUNITDIR/monet-output-order.service"
 put 644 "$SRC/systemd/user/monet-keep-awake.service" "$USERUNITDIR/monet-keep-awake.service"
 put 644 "$SRC/systemd/user/monet-brightness.service" "$USERUNITDIR/monet-brightness.service"
+put 644 "$SRC/systemd/user/monet-secure-boot-result.service" "$USERUNITDIR/monet-secure-boot-result.service"
 put 644 "$SRC/systemd/user/plasma-login-wayland.target.d/monet-brightness.conf" "$USERUNITDIR/plasma-login-wayland.target.d/monet-brightness.conf"
 put 644 "$SRC/systemd/user/plasma-powerdevil.service.d/monet-login.conf" "$USERUNITDIR/plasma-powerdevil.service.d/monet-login.conf"
 put 644 "$SRC/systemd/monet-login-brightness.service" "$UNITDIR/monet-login-brightness.service"
@@ -617,7 +622,7 @@ mv -f /etc/polkit-1/rules.d/49-monet.rules{.tmp,}
 if [ "$IMAGE" = 1 ]; then
     systemctl enable monet-sync.service monet-windows-setup.service monet-update.timer monet-apps.timer monet-charge.service
     systemctl enable monet-login-brightness.service
-    systemctl --global enable monet-screenshot-ready.timer monet-brightness.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-files-place.path monet-this-pc.service
+    systemctl --global enable monet-screenshot-ready.timer monet-brightness.service monet-secure-boot-result.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-files-place.path monet-this-pc.service
     systemctl enable monet-ready-leave.service monet-ready-boot.service
     systemctl --global enable monet-ready-lock.service monet-listening.service
     systemctl --global enable monet-work.service
@@ -851,7 +856,7 @@ else
     for unit in monet-sync.service monet-windows-setup.service monet-update.timer monet-apps.timer monet-charge.service; do
         systemctl enable --now "$unit" >/dev/null 2>&1 || systemctl enable "$unit"
     done
-    systemctl --global enable monet-screenshot-ready.timer monet-brightness.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-files-place.path monet-this-pc.service >/dev/null 2>&1 || true
+    systemctl --global enable monet-screenshot-ready.timer monet-brightness.service monet-secure-boot-result.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-files-place.path monet-this-pc.service >/dev/null 2>&1 || true
     systemctl enable --now monet-ready-leave.service >/dev/null 2>&1 || true
     systemctl enable monet-ready-boot.service >/dev/null 2>&1 || true
     systemctl --global enable monet-ready-lock.service monet-listening.service >/dev/null 2>&1 || true

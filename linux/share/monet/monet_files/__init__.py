@@ -4,6 +4,9 @@ import sys
 
 
 def main(args):
+    if args and args[0] == 'find' and len(args) <= 2:
+        from .find_window import show
+        return show(*args[1:])
     if args and args[0] == 'usage' and len(args) <= 2:
         from .usage_window import show
         return show(*args[1:])

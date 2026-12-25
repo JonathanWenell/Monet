@@ -18,12 +18,15 @@ ColumnLayout {
     readonly property bool hasBoost: typeof sheet.gameInfo.boost === "boolean"
     readonly property bool hasOverlay: typeof sheet.gameInfo.overlay === "boolean"
     readonly property bool hasReplay: typeof sheet.gameInfo.replay === "boolean"
-    property bool savingBoost: false
-    property bool boostFailed: false
-    property bool savingSteamGpu: false
-    property bool steamGpuFailed: false
     id: gamesColumn
     spacing: 20
+    function cancelConfirmation() {
+        if (!eacCard.reviewing) return false
+        const origin = eacCard.confirmingUndo ? undoButton : eacAction
+        eacCard.review = ""
+        if (origin.visible && origin.enabled) origin.forceActiveFocus(Qt.OtherFocusReason)
+        return true
+    }
     SettingsControls.PageTitle {
         tone: look
         entry: sheet.entry("games")
@@ -48,14 +51,14 @@ ColumnLayout {
             tone: look
             divider: false
             title: i18n("F1–F12 while playing")
-            detail: (sheet.gameInfo.functionKeys || {}).ready !== true
+            detail: sheet.gameFailed.functionKeys ? i18n("Could not save this setting. Try again.")
+                : (sheet.gameInfo.functionKeys || {}).ready !== true
                 ? i18n("The laptop keyboard helper needs to be installed before this can be used.")
                 : checked
                     ? i18n("Press F1–F12 directly in games. Hold Fn for volume and brightness. Keep Fn Lock off.")
                     : i18n("Hold Fn for F1–F12, even in games. Press the top row alone for volume and brightness. If reversed, press Fn+Esc to turn off Fn Lock.")
-            tappable: (sheet.gameInfo.functionKeys || {}).ready === true
-            onTapped: sheet.ask("game-function-keys " + (sheet.gameInfo.functionKeys.enabled ? "off" : "on"),
-                               out => sheet.gameInfo = sheet.json(out, sheet.gameInfo))
+            tappable: !sheet.gameSaving.functionKeys && (sheet.gameInfo.functionKeys || {}).ready === true
+            onTapped: sheet.setGamePreference("functionKeys", !checked)
             SettingsControls.Switch {
                 tone: look
                 active: (sheet.gameInfo.functionKeys || {}).ready === true && (sheet.gameInfo.functionKeys || {}).enabled === true
@@ -109,32 +112,78 @@ ColumnLayout {
     }
     SettingsControls.Card {
         id: playCard
+        objectName: "search-performance"
         tone: look
-        visible: gamesColumn.hasBoost || gamesColumn.hasOverlay || gamesColumn.hasReplay || eacCard.info.steam === true
+        visible: lastGame.visible || gamesColumn.hasBoost || gamesColumn.hasOverlay || gamesColumn.hasReplay || eacCard.info.steam === true
+        SettingsControls.SettingRow {
+            id: lastGame
+            property bool expanded: false
+            objectName: "gameSessionSummary"
+            tone: look
+            visible: sheet.gameSession.includes("tracked")
+            divider: false
+            title: i18n("Last game")
+            readonly property string gpu: sheet.gameSession.find(item => typeof item === "string" && item.startsWith("gpu:")) || ""
+            detail: (gpu ? i18n("Graphics activity on %1", gpu.slice(4)) + "\n" : "")
+                + (sheet.gameSession.includes("boost") ? i18n("Game boost engaged") : i18n("No automatic boost recorded"))
+                + (sheet.gameSession.includes("heat") ? "\n" + i18n("CPU slowed down to cool off") : "")
+            readonly property var actions: {
+                const flags = sheet.gameSession
+                const items = []
+                if (flags.includes("voice")) items.push(i18n("Voice chat prioritized"))
+                if (flags.includes("downloads")) items.push(i18n("Steam downloads used fewer cores"))
+                if (flags.includes("shaders")) items.push(i18n("Shader processing used fewer cores"))
+                if (flags.includes("budget")) items.push(i18n("Background CPU use limited"))
+                return items
+            }
+            SettingsControls.Pill {
+                tone: look
+                objectName: "gameSessionToggle"
+                visible: lastGame.actions.length > 0
+                text: lastGame.expanded ? i18n("Hide details") : i18n("Show details")
+                onClicked: lastGame.expanded = !lastGame.expanded
+            }
+        }
+        ColumnLayout {
+            objectName: "gameSessionDetails"
+            visible: lastGame.visible && lastGame.expanded && lastGame.actions.length > 0
+            Layout.fillWidth: true
+            Layout.leftMargin: 18
+            Layout.rightMargin: 18
+            Layout.bottomMargin: 14
+            spacing: 6
+            Repeater {
+                model: lastGame.actions
+                RowLayout {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    spacing: 8
+                    SettingsControls.Mark { tone: look; good: true }
+                    Text {
+                        Layout.fillWidth: true
+                        color: look.ink
+                        text: parent.modelData
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.pixelSize: Math.max(15, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) - 1)
+                    }
+                }
+            }
+        }
         SettingsControls.SettingRow {
             objectName: "gameBoostSetting"
             tone: look
             visible: gamesColumn.hasBoost
             checkable: true
             checked: sheet.gameInfo.boost === true
-            tappable: !gamesColumn.savingBoost
-            divider: false
+            tappable: !sheet.gameSaving.boost
+            divider: lastGame.visible
             title: i18n("Game boost")
-            detail: gamesColumn.boostFailed ? i18n("Could not save this setting. Try again.")
+            detail: sheet.gameFailed.boost ? i18n("Could not save this setting. Try again.")
                 : i18n("In Automatic mode, use Performance and limit busy background apps while gaming on external power. Switch away or unplug to restore both.")
                   + (checked && sheet.gameInfo.steamGPU && sheet.gameInfo.steamPerGame
                      ? "\n" + i18n("Plug in before pressing Play to use %1. Steam can stay open.", sheet.gameInfo.steamGPU) : "")
-            onTapped: {
-                if (gamesColumn.savingBoost) return
-                gamesColumn.savingBoost = true
-                sheet.ask("game-boost " + (sheet.gameInfo.boost ? "off" : "on"), out => {
-                    const result = sheet.json(out, {})
-                    gamesColumn.savingBoost = false
-                    gamesColumn.boostFailed = !result.saved
-                    if (typeof result.enabled === "boolean")
-                        sheet.gameInfo = sheet.changed(sheet.gameInfo, ["boost"], result.enabled)
-                })
-            }
+            onTapped: sheet.setGamePreference("boost", !checked)
             SettingsControls.Switch {
                 tone: look
                 active: sheet.gameInfo.boost === true
@@ -144,7 +193,7 @@ ColumnLayout {
             tone: look
             objectName: "search-downloads"
             visible: eacCard.info.steam === true
-            divider: gamesColumn.hasBoost
+            divider: lastGame.visible || gamesColumn.hasBoost
             title: i18n("Steam downloads and voice chat")
             detail: sheet.eacError === "steam-downloads" ? i18n("Couldn’t open Steam. Try again.")
                 : i18n("Monet gives voice apps priority during busy downloads and shader processing. If calls still break up, limit download speed in Steam.")
@@ -162,21 +211,11 @@ ColumnLayout {
             visible: sheet.gameInfo.boost === true && typeof sheet.gameInfo.steamBatteryGpu === "boolean"
             checkable: true
             checked: sheet.gameInfo.steamBatteryGpu === true
-            tappable: !gamesColumn.savingSteamGpu
+            tappable: !sheet.gameSaving.steamBatteryGpu
             title: i18n("Steam on battery")
-            detail: gamesColumn.steamGpuFailed ? i18n("Could not save this setting. Try again.")
+            detail: sheet.gameFailed.steamBatteryGpu ? i18n("Could not save this setting. Try again.")
                 : i18n("Use %1 for new games even if Steam starts on battery. This can shorten battery life. Changes apply when Steam starts.", sheet.gameInfo.steamGPU || "")
-            onTapped: {
-                if (gamesColumn.savingSteamGpu) return
-                gamesColumn.savingSteamGpu = true
-                sheet.ask("steam-battery-gpu " + (checked ? "off" : "on"), out => {
-                    const result = sheet.json(out, {})
-                    gamesColumn.savingSteamGpu = false
-                    gamesColumn.steamGpuFailed = !result.saved
-                    if (typeof result.enabled === "boolean")
-                        sheet.gameInfo = sheet.changed(sheet.gameInfo, ["steamBatteryGpu"], result.enabled)
-                })
-            }
+            onTapped: sheet.setGamePreference("steamBatteryGpu", !checked)
             SettingsControls.Switch {
                 tone: look
                 active: sheet.gameInfo.steamBatteryGpu === true
@@ -184,32 +223,49 @@ ColumnLayout {
         }
         SettingsControls.SettingRow {
             checkable: true
+            objectName: "gameOverlaySetting"
             checked: sheet.gameInfo.overlay === true
             tone: look
-            divider: gamesColumn.hasBoost
+            divider: lastGame.visible || gamesColumn.hasBoost || eacCard.info.steam === true
             visible: gamesColumn.hasOverlay
-            tappable: true
+            tappable: !sheet.overlaySaving
             title: i18n("Performance overlay")
-            detail: i18n("Frames per second and what the PC is doing, over every game, from your next sign-in. Right Shift+F12 hides it while you play.")
-            onTapped: sheet.overlay(sheet.gameInfo.overlay !== true)
+            detail: sheet.gameFailed.overlay ? i18n("Could not save this setting. Try again.")
+                : i18n("Show FPS on the next launch of Vulkan games managed by Monet, including supported Steam games. Right Shift+F12 toggles the overlay.")
+            onTapped: sheet.setGamePreference("overlay", !checked)
             SettingsControls.Switch {
                 tone: look
                 active: sheet.gameInfo.overlay === true
             }
         }
+        SettingsControls.SettingRow {
+            objectName: "gameOverlayAllSetting"
+            tone: look
+            checkable: true
+            visible: sheet.gameInfo.overlay === true && typeof sheet.gameInfo.overlayAll === "boolean"
+            checked: sheet.gameInfo.overlayAll === true
+            tappable: !sheet.overlaySaving
+            title: i18n("Include other Vulkan apps")
+            detail: sheet.gameFailed.overlayAll ? i18n("Could not save this setting. Try again.")
+                : i18n("For games in other launchers. This can wake the dedicated GPU. Changes apply at your next sign-in.")
+            onTapped: sheet.setGamePreference("overlayAll", !checked)
+            SettingsControls.Switch { tone: look; active: sheet.gameInfo.overlayAll === true }
+        }
         // As Xbox Game Bar has it: the last 30 seconds, kept to save.
         SettingsControls.SettingRow {
+            objectName: "gameReplaySetting"
             checkable: true
             checked: sheet.gameInfo.replay === true
             tone: look
-            divider: gamesColumn.hasBoost || gamesColumn.hasOverlay
+            divider: lastGame.visible || gamesColumn.hasBoost || gamesColumn.hasOverlay || eacCard.info.steam === true
             visible: gamesColumn.hasReplay
-            tappable: !sheet.replaying
+            tappable: !sheet.gameSaving.replay
             title: i18n("Save the last 30 seconds")
-            detail: sheet.replaying ? i18n("Getting it ready…")
-                : sheet.replayFailed ? i18n("It couldn't be installed. Check the internet connection, then try again.")
+            detail: sheet.gameSaving.replay ? i18n("Getting it ready…")
+                : sheet.gameFailed.replay && checked ? i18n("Could not save this setting. Try again.")
+                : sheet.gameFailed.replay ? i18n("It couldn't be installed. Check the internet connection, then try again.")
                 : i18n("Windows key + Alt + G keeps the last 30 seconds on screen in Videos. The first time, choose the screen to record.")
-            onTapped: sheet.replay(sheet.gameInfo.replay !== true)
+            onTapped: sheet.setGamePreference("replay", !checked)
             SettingsControls.Switch {
                 tone: look
                 active: sheet.gameInfo.replay === true
@@ -228,18 +284,53 @@ ColumnLayout {
         visible: !!sheet.gameInfo.eac
         readonly property var info: sheet.gameInfo.eac || {}
         readonly property string stage: sheet.eacCheck.status || info.status || ""
-        readonly property bool busy: sheet.eacBusy !== ""
+        readonly property bool busy: sheet.eacBusy !== "" || sheet.gamingLoading
         readonly property string missing: (sheet.eacCheck.missing || []).join(", ")
-        property bool confirming: false
+        property string review: ""
+        readonly property bool confirming: review === "apply"
+        readonly property bool confirmingUndo: review === "undo"
+        readonly property bool reviewing: review !== ""
+        onStageChanged: review = ""
+        onBusyChanged: if (busy) review = ""
+        function beginReview(which) {
+            if (busy || reviewing) return
+            review = which
+            const cancel = confirming ? applyCancel : undoCancel
+            cancel.forceActiveFocus(Qt.OtherFocusReason)
+            Qt.callLater(revealReview)
+        }
+        function revealReview() {
+            if (!reviewing) return
+            const row = confirming ? applyRow : undoRow
+            if (row.visible && (confirming ? applyCancel : undoCancel).activeFocus)
+                sheet.scrollToRow(row)
+        }
+        // A newly visible row can still have its old position until the
+        // layout wraps the warning. Keep the text and Cancel together.
+        Connections {
+            target: eacCard.confirming ? applyRow : eacCard.confirmingUndo ? undoRow : null
+            function onYChanged() { Qt.callLater(eacCard.revealReview) }
+            function onHeightChanged() { Qt.callLater(eacCard.revealReview) }
+        }
+        function submit(which) {
+            if (busy || review !== which || !visible) return
+            if ((confirming && stage !== "review") || (confirmingUndo && info.canUndo !== true)) return
+            readiness.forceActiveFocus(Qt.OtherFocusReason)
+            review = ""
+            sheet.gameAction(which === "apply" && sheet.eacCheck.reversible === false ? "apply-custom" : which)
+        }
         SettingsControls.SettingRow {
+            id: readiness
             objectName: "eacReadiness"
             tone: look
             divider: false
             title: i18n("Fortnite on Monet · Beta")
             detail: sheet.eacBusy === "check" ? i18n("Checking this PC. Approve the system prompt to continue.")
                 : sheet.eacBusy === "apply" ? i18n("Checking again and preparing the next boot…")
+                : sheet.eacBusy === "undo" ? i18n("Restoring your usual startup settings…")
+                : eacCard.stage === "restored" ? i18n("Restart to restore your usual startup settings. Games that depend on these changes will need Easy Anti-Cheat setup again.")
                 : eacCard.stage === "security" ? (eacCard.info.secureBoot === "off"
-                    ? i18n("Secure Boot is off. Open Security to check that this PC trusts Monet’s key before enabling Secure Boot in the firmware. Then return here.")
+                    ? i18n("Secure Boot is off. Open Security to check disk recovery and set up Secure Boot. Once Security shows it’s on, return here and select Check PC.")
                     : i18n("Secure Boot could not be verified. Review this PC’s startup settings in Security."))
                 : eacCard.stage === "tpm" ? i18n("TPM 2.0 is unavailable. Check your PC’s firmware settings.")
                 : eacCard.stage === "unsupported" ? i18n("This device is unsupported. Leave its firmware settings unchanged.")
@@ -253,45 +344,96 @@ ColumnLayout {
                 : eacCard.stage === "blocked" ? i18n("Some requirements are still missing. %1", eacCard.missing)
                 : i18n("Check Secure Boot, TPM 2.0 and other Easy Anti-Cheat requirements. The system asks for administrator approval. Checking makes no changes.")
             SettingsControls.Pill {
+                id: eacAction
                 objectName: "eacAction"
+                confirmationButton: eacCard.stage === "review" ? applyButton : null
                 tone: look
                 enabledPill: !eacCard.busy
-                visible: !eacCard.confirming
+                visible: !eacCard.reviewing
+                readonly property bool restart: ["restart", "restored"].includes(eacCard.stage)
                 readonly property bool guide: ["blocked", "custom", "unavailable", "unsupported", "tpm"].indexOf(eacCard.stage) !== -1
                 text: guide ? i18n("Player guide") : eacCard.stage === "security" ? i18n("Open Security")
                     : eacCard.stage === "review" ? i18n("Review…")
-                    : eacCard.stage === "restart" ? i18n("Restart…")
+                    : restart ? i18n("Restart…")
                     : eacCard.stage === "check" ? i18n("Check PC") : i18n("Check again")
                 onClicked: {
+                    if (!visible || !enabledPill) return
                     if (guide) sheet.gameAction("guide")
                     else if (eacCard.stage === "security") sheet.open("security#security-device")
-                    else if (eacCard.stage === "review") eacCard.confirming = true
-                    else if (eacCard.stage === "restart") sheet.ask("restart")
+                    else if (eacCard.stage === "review") eacCard.beginReview("apply")
+                    else if (restart) sheet.ask("restart")
                     else sheet.gameAction("check")
                 }
             }
         }
         SettingsControls.SettingRow {
+            id: applyRow
+            objectName: "eacReview"
             tone: look
             visible: eacCard.confirming
+            wrapTitle: true
             title: i18n("Change startup settings for this PC?")
             detail: i18n("The system will configure kernel integrity lockdown, IOMMU, BPF and kexec for the next boot. Hibernation, undervolting and some fan tools may stop working. If startup fails, select the previous entry in the boot menu.")
+                + (sheet.eacCheck.reversible === false ? " " + i18n("You already have custom startup options. Monet cannot undo this change automatically.") : "")
             RowLayout {
                 spacing: 8
                 SettingsControls.Pill {
+                    id: applyCancel
+                    objectName: "eacCancel"
                     tone: look
                     text: i18n("Cancel")
-                    onClicked: eacCard.confirming = false
+                    onClicked: gamesColumn.cancelConfirmation()
                 }
                 SettingsControls.Pill {
+                    id: applyButton
                     objectName: "eacConfirm"
                     tone: look
                     text: i18n("Apply")
                     enabledPill: !eacCard.busy && eacCard.stage === "review"
-                    onClicked: {
-                        eacCard.confirming = false
-                        sheet.gameAction("apply")
-                    }
+                    onClicked: eacCard.submit("apply")
+                }
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            visible: eacCard.info.canUndo === true && !eacCard.confirming
+            title: i18n("Protected game startup")
+            detail: i18n("Monet added startup options for Easy Anti-Cheat. Turn them off if they interfere with hibernation or hardware controls.")
+            SettingsControls.Pill {
+                id: undoButton
+                objectName: "eacUndo"
+                confirmationButton: restoreButton
+                tone: look
+                visible: !eacCard.reviewing
+                enabledPill: !eacCard.busy
+                text: i18n("Turn off…")
+                onClicked: if (visible && enabledPill) eacCard.beginReview("undo")
+            }
+        }
+        SettingsControls.SettingRow {
+            id: undoRow
+            objectName: "eacRestoreReview"
+            tone: look
+            visible: eacCard.confirmingUndo
+            title: i18n("Restore settings")
+            detail: i18n("Restore your previous startup options? After restarting, you’ll need to set up Easy Anti-Cheat again for games that require these changes.")
+            Grid {
+                columns: undoCancel.implicitWidth + restoreButton.implicitWidth + spacing <= parent.controlsAvailableWidth ? 2 : 1
+                spacing: 8
+                SettingsControls.Pill {
+                    id: undoCancel
+                    objectName: "eacRestoreCancel"
+                    tone: look
+                    text: i18n("Cancel")
+                    onClicked: gamesColumn.cancelConfirmation()
+                }
+                SettingsControls.Pill {
+                    id: restoreButton
+                    objectName: "eacRestore"
+                    tone: look
+                    enabledPill: !eacCard.busy && eacCard.info.canUndo === true
+                    text: i18n("Restore settings")
+                    onClicked: eacCard.submit("undo")
                 }
             }
         }
@@ -303,13 +445,29 @@ ColumnLayout {
                 : sheet.eacError === "install-epic" ? i18n("Couldn’t install the launcher. Check your connection and free space, then try again.")
                 : sheet.eacError === "open-epic" ? i18n("Couldn’t start the Epic Games Launcher.")
                 : eacCard.info.epic ? i18n("Sign in to Epic and install Fortnite from your library. Use Epic’s launcher to play the beta.")
+                    + (typeof eacCard.info.freeGiB === "number" ? " " + i18n("%1 GiB free on the launcher drive. Check the download size in Epic.", eacCard.info.freeGiB) : "")
                 : i18n("Download the launcher from Epic for this account. Fortnite downloads separately.")
             SettingsControls.Pill {
                 objectName: "eacEpic"
                 tone: look
-                enabledPill: !eacCard.busy
+                enabledPill: !eacCard.busy && !eacCard.reviewing
                 text: eacCard.info.epic ? i18n("Open Epic") : i18n("Install Epic")
                 onClicked: sheet.gameAction(eacCard.info.epic ? "open-epic" : "install-epic")
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            visible: eacCard.info.epic === true && eacCard.info.epicShortcut === false
+            title: i18n("Epic in Applications")
+            detail: sheet.eacError === "epic-shortcut"
+                ? i18n("Couldn’t add the shortcut. You can still open Epic here.")
+                : i18n("Add the installed launcher to Applications without downloading it again.")
+            SettingsControls.Pill {
+                objectName: "eacEpicShortcut"
+                tone: look
+                text: i18n("Add shortcut")
+                enabledPill: !eacCard.busy && !eacCard.reviewing
+                onClicked: sheet.gameAction("epic-shortcut")
             }
         }
         SettingsControls.SettingRow {
@@ -321,9 +479,23 @@ ColumnLayout {
             SettingsControls.Pill {
                 objectName: "eacSteam"
                 tone: look
-                enabledPill: !eacCard.busy
+                enabledPill: !eacCard.busy && !eacCard.reviewing
                 text: i18n("Open in Steam")
                 onClicked: sheet.gameAction("steam-runtime")
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            visible: eacCard.info.steam === true
+            title: i18n("Proton BattlEye Runtime")
+            detail: sheet.eacError === "battleye-runtime" ? i18n("Couldn’t open Steam. Try again.")
+                : i18n("Install this from Steam if a supported game asks for BattlEye. The publisher must enable Proton support.")
+            SettingsControls.Pill {
+                objectName: "battleyeSteam"
+                tone: look
+                enabledPill: !eacCard.busy && !eacCard.reviewing
+                text: i18n("Open in Steam")
+                onClicked: sheet.gameAction("battleye-runtime")
             }
         }
     }

@@ -13,12 +13,13 @@ sys.path.insert(0, str(ROOT))
 from tools.test import private_session, private_plasmashell, stop
 
 
-def run(output, width=464, scale=1, motion=True, capture=False):
+def run(output, width=464, scale=1, motion=True, capture=False, rescale=None, system_gl=False):
     output.mkdir(parents=True, exist_ok=True)
     installed = Path.home()/'.local/share/plasma/plasmoids/org.monet.notch'
     with private_session() as env:
-        env.update(KWIN_COMPOSE='O2', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2',
-                   QSG_RHI_BACKEND='opengl', QT_FORCE_STDERR_LOGGING='1')
+        env.update(KWIN_COMPOSE='O2', QSG_RHI_BACKEND='opengl', QT_FORCE_STDERR_LOGGING='1', QSG_INFO='1')
+        if not system_gl:
+            env.update(LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2')
         env.pop('QT_QUICK_BACKEND', None)
         processes = []
         logpath = output / 'session.log'
@@ -76,7 +77,10 @@ print(json.dumps(result))
             quick:body.item?.objectName === "notchQuickSettings",sliding:!!body.outgoing,
             ready:root.previewReady,selected:body.current?.modelData===body.requested,
             t:Date.now()-resizeStart,nativeHeight:popup.height,nativeY:popup.y,
+            screenWidth:root.Screen.width,screenHeight:root.Screen.height,
+            surface:root.surfaceWidth,nativeWidth:popup.width,popupVisible:popup.visible,
             height:pages.height,visual:pages.visualHeight,wanted:pages.wantedHeight,
+            resizing:resizeMotion.running,splitFill:pageSurface.fillCenter,
             reveal:pages.revealProgress,content:skin.height,body:body.height,
             outline:pageSurface.height,radius:pageSurface.bottomRadius,
             visible:body.item?.visible,power:power.active,bodyView:body.item?.view,bodySource:body.item?.service,bodyParent:body.parent?.height,lyrics:body.item?.lines?.length||0,queue:body.item?.details?.queue?.length||0,
@@ -101,6 +105,8 @@ print(json.dumps(result))
             }
             const step = root.resizeSteps[root.resizeStep]
             root.resizeStart = Date.now()
+            const scaling = CHANGE_SCALE && [2,13].includes(root.resizeStep)
+            if (scaling) console.warn("MONET_RESCALE_" + root.resizeStep)
             if (CAPTURE && root.resizeStep === 13) quickShot.start()
             if (step[0] === "home") navigation.showSections()
             else if (step[0] === "gear") settingsButton.click()
@@ -108,7 +114,7 @@ print(json.dumps(result))
             else if (step[0] === "escape") pages.back(true)
             else root.displayRoute(step[0], step[0] === "music")
             root.islandOpen = true
-            interval = step[1]
+            interval = scaling ? 1600 : step[1]
             restart()
         }
     }
@@ -135,6 +141,7 @@ print(json.dumps(result))
     FrameAnimation { running: root.resizeStep >= 0 && !root.resizeDone }
 '''
                 probe = probe.replace('CAPTURE', str(capture).lower()).replace('OUTPUT', json.dumps(str(output)))
+                probe = probe.replace('CHANGE_SCALE', str(rescale is not None).lower())
                 source = source.replace('    id: root\n', '    id: root\n' + probe, 1)
                 main.write_text(source)
                 look = data/'plasma/look-and-feel/org.monet.fixture.desktop'
@@ -156,36 +163,50 @@ print(json.dumps(result))
                     '--no-lockscreen','--no-global-shortcuts','--no-kactivities','--socket','monet-resize'])
                 until(lambda: Path(env['XDG_RUNTIME_DIR'],'monet-resize').exists(), 'Private KWin failed')
                 env.update(QT_QPA_PLATFORM='wayland', WAYLAND_DISPLAY='monet-resize')
-                if scale != 1:
+                def set_scale(value):
                     outputs = json.loads(subprocess.check_output(['kscreen-doctor','-j'],env=env,text=True,timeout=10))['outputs']
-                    subprocess.run(['kscreen-doctor',f'output.{outputs[0]["name"]}.scale.{scale}'],
+                    assert len(outputs) == 1 and 'Virtual' in outputs[0]['name'], 'Expected the isolated virtual display'
+                    subprocess.run(['kscreen-doctor',f'output.{outputs[0]["name"]}.scale.{value}'],
                                    env=env,check=True,stdout=log,stderr=log,timeout=10)
+                if scale != 1:
+                    set_scale(scale)
                 launch(['/usr/libexec/kactivitymanagerd'])
                 launch([sys.executable, str(ROOT/'tests/fixtures/media-keys-wayland.py'), '--player', 'Music'])
                 launch([private_plasmashell(env),'--no-respawn'])
+                if rescale is not None:
+                    for step, value in [(2, rescale), (13, scale)]:
+                        until(lambda: f'MONET_RESCALE_{step}' in logpath.read_text(), 'No scale change marker')
+                        set_scale(value)
                 until(lambda: 'MONET_RESIZE_RESULT ' in logpath.read_text(), 'Resize probe failed', 30)
                 line = next(line.split('MONET_RESIZE_RESULT ',1)[1] for line in logpath.read_text().splitlines()
                             if 'MONET_RESIZE_RESULT ' in line)
                 frames = json.loads(line)
                 (output/'frames.json').write_text(json.dumps(frames, indent=2))
+                settled = [frame for frame in frames if frame['settled']]
+                assert len(settled)==20, settled
                 summary = []
                 for step in sorted(set(frame['step'] for frame in frames)):
                     part = [frame for frame in frames if frame['step']==step and frame['reveal']==1 and not frame['settled']]
                     if not part:
                         continue
+                    heights = [round(f['visual']) for f in part]
+                    start = round(settled[step-1]['visual']) if step else heights[0]
                     summary.append(dict(step=step, route=part[0]['route'], frames=len(part),
+                        distinct_heights=len(set(heights)),
+                        max_height_step=max(abs(b-a) for a,b in zip([start]+heights,heights)),
+                        time_to_target_ms=next((f['t'] for f in part if abs(f['visual']-f['wanted'])<1), None),
                         max_content_error=max(abs(f['content']-f['visual']) for f in part),
                         max_native_error=max(abs(f['nativeHeight']-f['visual']) for f in part),
                         max_frame_gap=max([b['t']-a['t'] for a,b in zip(part,part[1:])] or [0])))
                 (output/'summary.json').write_text(json.dumps(summary,indent=2))
-                settled = [frame for frame in frames if frame['settled']]
-                assert len(settled)==20, settled
                 assert [f['route'] for f in settled[12:]] == ['sections','quick-settings','sections','music'] * 2
                 assert settled[13]['quick'] and not settled[13]['sliding']
                 if capture:
                     assert (output/'quick-settings.png').is_file(), 'Missing quick settings capture'
                 assert not any(settled[i]['quick'] or settled[i]['sliding'] for i in (14,15,18,19))
                 for frame in frames:
+                    if not motion or frame['ready']:
+                        assert not frame['resizing'], ('Unexpected resize animation',frame)
                     if frame['ready']:
                         assert frame['selected'] and not frame['sliding'] and frame['content']==frame['wanted'], frame
                     assert abs(frame['content']-frame['visual'])<=.51, ('Content jumped ahead of outline',frame)
@@ -193,11 +214,18 @@ print(json.dumps(result))
                     assert frame['nativeHeight']>=frame['content'], ('Window clips content',frame)
                     assert frame['radius']==22, ('Corners stretch during resize',frame)
                 for frame in settled:
+                    if rescale is not None:
+                        expected = rescale if 2 <= frame['step'] < 13 else scale
+                        assert abs(frame['screenWidth'] - 1280 / expected) <= 1, frame
+                        assert frame['popupVisible'] and frame['nativeWidth'] == frame['surface'], frame
+                        assert frame['nativeWidth'] <= frame['screenWidth'] - 16, frame
+                        assert frame['nativeHeight'] <= frame['screenHeight'] - 48, frame
                     assert frame['sectionKeys'] == ['clipboard','music','lyrics','queue','tool-snippets','captures'], frame
                     assert frame['shortcutCount'] > 70, ('Missing full shortcut catalog',frame)
                     assert frame['copiedHistoryReady'], ('Copied images history failed to load',frame)
                     if frame['step'] not in (6,7,16,17):
                         assert frame['ready'], ('Settled page was not ready',frame)
+                        assert frame['splitFill'], ('Opaque panel missed the optimized fill',frame)
                         assert frame['height']==frame['wanted']==frame['content'], ('Did not settle',frame)
                     if frame['route']=='lyrics':
                         assert frame['lyrics']==60, ('Missing loaded lyrics',frame)
@@ -222,7 +250,9 @@ if __name__ == '__main__':
     parser.add_argument('output',type=Path)
     parser.add_argument('--width',type=int,default=464)
     parser.add_argument('--scale',type=float,default=1)
+    parser.add_argument('--rescale',type=float,help='Change scale with Queue open and restore it in Quick Settings')
+    parser.add_argument('--system-gl', action='store_true', help='Use the system OpenGL renderer on the private display')
     parser.add_argument('--no-motion',action='store_true')
     parser.add_argument('--capture',action='store_true')
     args=parser.parse_args()
-    run(args.output.resolve(),args.width,args.scale,not args.no_motion,args.capture)
+    run(args.output.resolve(),args.width,args.scale,not args.no_motion,args.capture,args.rescale,args.system_gl)

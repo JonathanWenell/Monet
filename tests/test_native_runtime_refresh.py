@@ -13,9 +13,47 @@ SPEC.loader.exec_module(runtime)
 
 
 class NativeRuntimeRefresh(unittest.TestCase):
+    def test_shipped_package_layers_cannot_store_the_build_machines_seed(self):
+        recipe = (ROOT / "image/Containerfile").read_text().replace("\\\n", " ")
+        for stage in ("FROM ${BASE} AS runtime", "FROM runtime\n"):
+            body = recipe.split(stage, 1)[1].split("\nFROM ", 1)[0]
+            installs = [line for line in body.splitlines() if line.startswith("RUN ") and "dnf5 -y install" in line]
+            self.assertTrue(installs, stage)
+            for install in installs:
+                # The mounts must be in the actual RPM transaction, since
+                # later cleanup would leave the original image layer intact.
+                for path in ("/run", "/tmp", "/var/lib/systemd", "/var/lib/containers", "/var/lib/tpm2-tss"):
+                    self.assertIn(f"--mount=type=tmpfs,target={path}", install.split())
+        self.assertEqual(recipe.rstrip().splitlines()[-1], "RUN bootc container lint --fatal-warnings")
+
+    def test_builders_share_verified_metadata_and_only_retry_before_installing(self):
+        recipe = (ROOT / "image/Containerfile").read_text()
+        command = recipe.split("FROM ${BASE} AS repositories\nRUN ", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("COPY --from=repositories /var/cache/libdnf5/ /var/cache/libdnf5/", recipe)
+        self.assertIn("FROM native-base AS password", recipe)
+        for stage in ("FROM ${BASE} AS runtime", "FROM runtime\n"):
+            body = recipe.split(stage, 1)[1].split("\nFROM ", 1)[0]
+            self.assertIn("from=repositories,source=/var/cache/libdnf5,target=/tmp/monet-repos,ro", body)
+            self.assertLess(body.rindex("dnf5 -y install"), body.index("dnf5 clean all"))
+        for failures, attempts, success in [(0, 1, True), (2, 3, True), (3, 3, False)]:
+            with self.subTest(failures=failures):
+                shell = """
+                    PATH=/nonexistent
+                    sleep() { :; }
+                    dnf5() {
+                        echo "$@"
+                        count=$((count + 1))
+                        test "$count" -gt "$failures"
+                    }
+                """
+                result = subprocess.run(["sh", "-ec", shell + command], text=True, capture_output=True,
+                                        env={"failures": str(failures)})
+                self.assertEqual(result.stdout.splitlines(), ["--refresh makecache"] * attempts)
+                self.assertEqual(result.returncode == 0, success)
+
     def test_builders_using_kparts_share_the_exact_headers_including_okular(self):
         recipe = (ROOT / "image/Containerfile").read_text()
-        builder = recipe.split("FROM runtime AS parts-builder\n", 1)[1].split("\nFROM ", 1)[0]
+        builder = recipe.split("FROM native-base AS parts-builder\n", 1)[1].split("\nFROM ", 1)[0]
         self.assertIn("--devel kf6-kparts", builder)
         for app in ("editor-recovery", "files-recovery", "archive-recovery", "pdf-recovery"):
             self.assertIn(f"FROM parts-builder AS {app}\n", recipe)

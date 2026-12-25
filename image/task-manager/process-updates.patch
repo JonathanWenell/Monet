@@ -1,0 +1,149 @@
+--- a/processcore/process_data_model.cpp
++++ b/processcore/process_data_model.cpp
+@@ -5,6 +5,7 @@
+ */
+ 
+ #include "process_data_model.h"
++#include "monet-subscriptions.h"
+ 
+ #include <ranges>
+ 
+@@ -18,6 +19,7 @@
+ 
+ #include <QMetaEnum>
+ #include <QTimer>
++#include <QSet>
+ 
+ using namespace KSysGuard;
+ 
+@@ -46,12 +48,15 @@
+ 
+     QHash<QString, KSysGuard::ProcessAttribute *> m_availableAttributes;
+     QList<KSysGuard::ProcessAttribute *> m_enabledAttributes;
++    MonetSubscriptions m_subscriptions;
+ 
+     // A list of indices that we got change notifications for that still need to
+     // be propagated. Note that this needs to be stored as QPersistentModelIndex
+     // so any changes to rows and columns are automatically accounted for in the
+     // index.
+-    QList<QPersistentModelIndex> m_pendingChanges;
++    // A hidden model's timer is stopped, but other tables continue
++    // sampling the shared processes. Keep at most one update per cell.
++    QSet<QPersistentModelIndex> m_pendingChanges;
+ };
+ 
+ ProcessDataModel::ProcessDataModel(QObject *parent)
+@@ -203,6 +208,7 @@
+ 
+     QList<ProcessAttribute *> unusedAttributes = d->m_enabledAttributes;
+     d->m_enabledAttributes.clear();
++    d->m_subscriptions.reset();
+ 
+     for (auto attributeId : enabledAttributes) {
+         auto attribute = d->m_availableAttributes[attributeId];
+@@ -215,12 +221,12 @@
+ 
+         // reconnect as using the columnIndex in the lambda makes everything super fast
+         disconnect(attribute, &KSysGuard::ProcessAttribute::dataChanged, this, nullptr);
+-        connect(attribute, &KSysGuard::ProcessAttribute::dataChanged, this, [this, columnIndex](KSysGuard::Process *process) {
++        d->m_subscriptions.watch(attribute, this, [this, columnIndex](KSysGuard::Process *process) {
+             if (process->pid() != -1) {
+                 // Don't emit dataChanged here directly, instead add the changed
+                 // index to the list of pending changes so that we can deduplicate
+                 // and batch these later.
+-                d->m_pendingChanges.append(d->getQModelIndex(process, columnIndex));
++                d->m_pendingChanges.insert(d->getQModelIndex(process, columnIndex));
+             }
+         });
+     }
+@@ -229,6 +235,7 @@
+         disconnect(unusedAttribute, &KSysGuard::ProcessAttribute::dataChanged, this, nullptr);
+     }
+ 
++    d->m_pendingChanges.clear();
+     endResetModel();
+     d->update();
+ 
+@@ -246,6 +253,7 @@
+         return;
+     }
+ 
++    d->m_subscriptions.setActive(newEnabled);
+     if (newEnabled) {
+         d->m_timer->start();
+     } else {
+@@ -270,6 +278,7 @@
+     // Q_EMIT layoutAboutToBeChanged();
+ 
+     d->m_flatList = flat;
++    d->m_pendingChanges.clear();
+     endResetModel();
+     Q_EMIT flatListChanged();
+ }
+@@ -339,10 +348,9 @@
+ 
+     q->beginRemoveRows(parentIndex, row, row);
+ 
+-    auto removed = std::ranges::remove_if(m_pendingChanges, [row, parentIndex](const QPersistentModelIndex &index) {
+-        return index.parent() == parentIndex && index.row() == row;
++    m_pendingChanges.removeIf([row, parentIndex](const QPersistentModelIndex &index) {
++        return index.row() == row && index.parent() == parentIndex;
+     });
+-    m_pendingChanges.erase(removed.begin(), removed.end());
+ }
+ 
+ void ProcessDataModel::Private::endRemoveRow()
+@@ -486,8 +494,8 @@
+     // Take a snapshot of the current state of pending changes.
+     // This avoids any additional changes made to m_pendingChanges affecting the
+     // operations below.
+-    QList<QPersistentModelIndex> pendingChanges;
+-    std::swap(m_pendingChanges, pendingChanges);
++    auto pendingChanges = m_pendingChanges.values();
++    m_pendingChanges.clear();
+ 
+     // Sort all changes so consecutive rows are also consecutive elements in the list.
+     std::ranges::stable_sort(pendingChanges, [](const QModelIndex &first, const QModelIndex &second) {
+--- a/processcore/cgroup_data_model.cpp
++++ b/processcore/cgroup_data_model.cpp
+@@ -11,6 +11,7 @@
+ #include "extended_process_list.h"
+ #include "process_attribute.h"
+ #include "process_data_model.h"
++#include "monet-subscriptions.h"
+ 
+ #include <KLocalizedString>
+ 
+@@ -32,6 +33,7 @@
+     ProcessAttributeModel *m_attributeModel = nullptr;
+     QHash<QString, KSysGuard::ProcessAttribute *> m_availableAttributes;
+     QList<KSysGuard::ProcessAttribute *> m_enabledAttributes;
++    MonetSubscriptions m_subscriptions;
+ 
+     bool m_available = false;
+     QString m_root;
+@@ -181,6 +183,7 @@
+ 
+     QList<ProcessAttribute *> unusedAttributes = d->m_enabledAttributes;
+     d->m_enabledAttributes.clear();
++    d->m_subscriptions.reset();
+ 
+     for (auto attribute : enabledAttributes) {
+         auto attr = d->m_availableAttributes.value(attribute, nullptr);
+@@ -194,7 +197,7 @@
+ 
+         // reconnect as using the attribute in the lambda makes everything super fast
+         disconnect(attr, &KSysGuard::ProcessAttribute::dataChanged, this, nullptr);
+-        connect(attr, &KSysGuard::ProcessAttribute::dataChanged, this, [this, columnIndex](KSysGuard::Process *process) {
++        d->m_subscriptions.watch(attr, this, [this, columnIndex](KSysGuard::Process *process) {
+             auto cgroup = d->m_cgroupMap.value(process->cGroup());
+             if (!cgroup) {
+                 return;
+@@ -344,6 +347,7 @@
+ 
+ void CGroupDataModel::setEnabled(bool enabled)
+ {
++    d->m_subscriptions.setActive(enabled);
+     if (enabled) {
+         d->m_updateTimer->start();
+         QMetaObject::invokeMethod(

@@ -1150,7 +1150,8 @@ Item {
         readonly property real visualWidth: root.surfaceWidth
         // Keep the Wayland origin and buffer fixed during direct editing. Moving
         // the native surface under its grabbed corner cancels pointer delivery.
-        width: root.editLayout ? Math.min(640,Math.max(1,(root.Screen.width || 648)-16)) : visualWidth
+        readonly property int bufferWidth: root.editLayout ? Math.min(640,Math.max(1,(root.Screen.width || 648)-16)) : visualWidth
+        width: bufferWidth
         // Keep the Wayland buffer stable during the animation, but size both
         // the outline and its content from the animated height below.
         readonly property int wantedHeight: Math.min(Math.max(1, (root.Screen.height || 800) - 48), root.editLayout ? (root.editHeight || root.configuration.toolHeight || 420) : root.currentRoute === "music" ? (root.surfaceWidth < 402 ? 316 : 252) : root.currentRoute === "agents" ? 512 : root.currentRoute.startsWith("tool-") ? Math.max(316, Math.min(640, root.configuration.toolHeight || 420)) : ["tools"].includes(root.currentRoute) ? 372 : 316)
@@ -1161,10 +1162,13 @@ Item {
         // for the animation only once the destination can actually be shown.
         readonly property int bufferHeight: root.editLayout ? Math.min(640,Math.max(1,(root.Screen.height || 800)-48)) : Math.max(contentHeight, reservedHeight)
         height: bufferHeight
-        // Plasma can replay an older native size after an external tool closes.
-        // Reattach the page's binding after that configure has been delivered.
+        // Plasma can replay a previous size after a scale change or a tool closes.
+        // Wait for that configure before restoring the binding on the affected axis.
+        onWidthChanged: if (width !== bufferWidth) Qt.callLater(syncBuffer)
+        onBufferWidthChanged: if (width !== bufferWidth) Qt.callLater(syncBuffer)
         onHeightChanged: if (height !== bufferHeight) Qt.callLater(syncBuffer)
         function syncBuffer() {
+            if (width !== bufferWidth) width = Qt.binding(() => pages.bufferWidth)
             if (height !== bufferHeight) height = Qt.binding(() => pages.bufferHeight)
         }
         focus: true
@@ -1188,6 +1192,7 @@ Item {
             // A rapid reversal must retain the existing buffer until it settles.
             reservedHeight = Math.max(height, visualHeight, wantedHeight)
             if (root.editLayout || !root.motion || !popup.visible || revealProgress < 1 || !visualHeight
+                    || Math.abs(wantedHeight - visualHeight) < 1
                     || root.currentRoute.startsWith("tool-") || body.current?.modelData === toolDetails) {
                 visualHeight = wantedHeight
                 reservedHeight = 0
@@ -1195,7 +1200,9 @@ Item {
             }
             resizeMotion.from = visualHeight
             resizeMotion.to = wantedHeight
-            resizeMotion.start()
+            resizeMotion.duration = IslandLayout.resizeDuration(Kirigami.Units.longDuration, wantedHeight - visualHeight)
+            resizeMotion.progress = 0
+            resizeMotion.restart()
         }
         // Several route bindings change on Back. Never resize for an intermediate
         // route, or for a third page queued behind two pages still sliding.
@@ -1205,12 +1212,27 @@ Item {
         }
         Connections {
             target: root
-            function onMotionChanged() { if (!root.motion) pages.resizePage() }
+            function onMotionChanged() {
+                if (root.motion) return
+                if (root.islandOpen) pages.animateTo(root.folding ? 0 : 1)
+                pages.resizePage()
+            }
         }
-        NumberAnimation {
-            id: resizeMotion; target: pages; property: "visualHeight"
-            duration: Kirigami.Units.longDuration; easing.type: Easing.InOutCubic
-            onFinished: pages.settleBuffer()
+        FrameAnimation {
+            id: resizeMotion
+            property real from: 0
+            property real to: 0
+            property int duration: 0
+            property real progress: 0
+            onTriggered: {
+                progress = IslandLayout.resizeProgress(progress, frameTime * 1000, elapsedTime * 1000, duration)
+                const remaining = 1 - progress
+                pages.visualHeight = to + (from - to) * remaining * remaining
+                if (progress === 1) {
+                    stop()
+                    pages.settleBuffer()
+                }
+            }
         }
         property real revealProgress: 0
         property bool awaitingFrame: false
@@ -1296,6 +1318,7 @@ Item {
             id: pageSurface
             anchors.horizontalCenter: parent.horizontalCenter
             width: pages.visualWidth; height: pages.contentHeight
+            splitFill: pages.revealProgress === 1
             opacity: root.ownEdge ? Math.min(1, pages.revealProgress * 4) : 1
             shoulder: root.ownEdge ? 8 : 0; chin: 22
             topColor: "#050506"; bottomColor: "#121214"

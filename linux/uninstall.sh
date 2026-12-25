@@ -41,7 +41,7 @@ if [ "$(id -u)" -ne 0 ]; then
             -e '/^\[KDE Action Restrictions\]$/,/^\[/{/^\[KDE Action Restrictions\]$/d;/^\[/!d}' "$kdeglobals"
     fi
     systemctl --user stop monet-notch-access.service monet-keep-awake.service monet-brightness.service monet-priority.service >/dev/null 2>&1 || true
-    systemctl --user disable --now monet-keep-awake.service monet-bluetooth-sleep.service monet-clean-links.service monet-clipboard-expiry.service monet-monitor-alerts.service monet-output-order.service monet-screenshot-ready.timer monet-brightness.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-this-pc.service monet-files-place.path monet-onedrive.service >/dev/null 2>&1 || true
+    systemctl --user disable --now monet-keep-awake.service monet-bluetooth-sleep.service monet-clean-links.service monet-clipboard-expiry.service monet-monitor-alerts.service monet-output-order.service monet-screenshot-ready.timer monet-brightness.service monet-secure-boot-result.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-this-pc.service monet-files-place.path monet-onedrive.service >/dev/null 2>&1 || true
     computer="${XDG_DATA_HOME:-$HOME/.local/share}/monet/This PC"
     "$PREFIX/libexec/monet-quick" remove-this-pc-place >/dev/null 2>&1 || true
     if [ "$(kreadconfig6 --file dolphinrc --group General --key HomeUrl 2>/dev/null)" = "$computer" ]; then
@@ -149,7 +149,7 @@ rm -f /etc/systemd/system/monet-windows-drive.service /etc/systemd/system/monet-
     /var/lib/monet/windows-files.json /var/lib/monet/windows-steam-shots.json
 systemctl daemon-reload
 
-systemctl --global disable monet-screenshot-ready.timer monet-brightness.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-this-pc.service monet-files-place.path >/dev/null 2>&1 || true
+systemctl --global disable monet-screenshot-ready.timer monet-brightness.service monet-secure-boot-result.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-this-pc.service monet-files-place.path >/dev/null 2>&1 || true
 rm -f /etc/systemd/user/monet-screenshot-ready.timer /etc/systemd/user/app-org.kde.spectacle.service.d/monet.conf
 rm -f /etc/systemd/user/monet-light.service /etc/systemd/user/monet-light.timer \
     /etc/systemd/user/monet-password-offers.service \
@@ -195,6 +195,8 @@ rm -f "$PREFIX/bin/monet" "$PREFIX/libexec/monet-switch"
 rm -f "$PREFIX/bin/monet-files" "$PREFIX/libexec/monet-file-jobs"
 rm -f "$PREFIX/libexec/monet_quick.py" "$PREFIX/libexec/__pycache__"/monet_quick.*.pyc
 rm -f "$PREFIX/libexec/monet-steam-game"
+rm -f "$PREFIX/libexec/monet-monitor/nvidia-smi"
+rmdir "$PREFIX/libexec/monet-monitor" 2>/dev/null || true
 for tool in monet-region monet_region.py monet-session monet-look monet-profile monet-light monet-daylight monet-quick monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-ready monet-keep monet-boot monet-reset monet-seal monet-pairings monet-secure monet-windows-drive monet-paint monet-guest monet-prepare-windows monet-games monet-settings monet-passwords monet-passwords-browser monet-store monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
     rm -f "$PREFIX/libexec/$tool"
 done
@@ -263,7 +265,7 @@ rm -f /etc/systemd/user-environment-generators/65-monet-ibus-components "$PREFIX
     "$PREFIX/share/krunner/dbusplugins/monet-utilities.desktop"
 
 # On-demand Keep awake owns native cookies only for its process lifetime.
-rm -f /etc/systemd/user/monet-bluetooth-sleep.service /etc/systemd/user/monet-clean-links.service /etc/systemd/user/monet-clipboard-expiry.service /etc/systemd/user/monet-monitor-alerts.service /etc/systemd/user/monet-output-order.service /etc/systemd/user/monet-brightness.service /etc/systemd/user/monet-keep-awake.service "$PREFIX/share/dbus-1/services/org.monet.KeepAwake.service" "$PREFIX/share/dbus-1/services/org.monet.Utilities.service"
+rm -f /etc/systemd/user/monet-bluetooth-sleep.service /etc/systemd/user/monet-clean-links.service /etc/systemd/user/monet-clipboard-expiry.service /etc/systemd/user/monet-monitor-alerts.service /etc/systemd/user/monet-output-order.service /etc/systemd/user/monet-brightness.service /etc/systemd/user/monet-secure-boot-result.service /etc/systemd/user/monet-keep-awake.service "$PREFIX/share/dbus-1/services/org.monet.KeepAwake.service" "$PREFIX/share/dbus-1/services/org.monet.Utilities.service"
 rm -rf "$PREFIX/share/monet/monet_runtime"
 
 # Sign-in brightness belongs to the separate system greeter account.

@@ -64,6 +64,30 @@ class PanelRecovery(unittest.TestCase):
         self.panel.lid_changed(False)
         self.send.assert_called_once_with(self.panel.connection, 2, b'eDP-1', 1)
 
+    def test_early_retries_keep_the_late_recovery_window(self):
+        self.panel.sleep_changed(False)
+        for _ in range(5):
+            self.panel.check()
+        delays = [call.args[0] for call in self.loop.timeout_add.call_args_list]
+        self.assertLessEqual(delays[0], 100)
+        self.assertLessEqual(sum(delays[:2]), 350)
+        self.assertEqual(sum(delays[:-1]), 1400)
+        self.assertEqual(sum(delays), 1750)
+        self.assertIsNone(self.panel.timer)
+
+    def test_session_activation_only_accelerates_a_pending_wake(self):
+        self.outputs = [(2, b'eDP-1', 0)]
+        self.panel.session_ready()
+        self.send.assert_not_called()
+        self.allowed.return_value = False
+        self.panel.sleep_changed(False)
+        self.panel.session_ready()
+        self.send.assert_not_called()
+        self.allowed.return_value = True
+        self.panel.session_ready()
+        self.panel.session_ready()
+        self.send.assert_called_once_with(self.panel.connection, 2, b'eDP-1', 1)
+
     def test_no_external_wake_or_idle_polling(self):
         for outputs in ([], [(1, b'DP-1', 0)], [(1, b'eDP-1', 0), (2, b'DSI-2', 0)], [(1, b'LVDS-1', 1)]):
             self.outputs = outputs

@@ -37,8 +37,9 @@ def capture():
         raise ValueError("Expected one installed text editor engine")
     engine = Path(engines[0]).resolve()
     names = {"kate", "kwrite", "libwayland-client." + run("rpm", "-qf", "--qf", "%{ARCH}", str(library))}
-    for path in {str(library), *re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M)}:
-        names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", str(Path(path).resolve())).splitlines())
+    paths = {str(library), *re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M)}
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", *resolved).splitlines())
     return {"schema": 2, "path": str(library), "original_sha256": digest(library),
             "engine": {"path": str(engine), "original_sha256": digest(engine)},
             "package_names": sorted(names), "packages": packages(sorted(names))}

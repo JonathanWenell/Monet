@@ -9,10 +9,13 @@ unchanged installed files, preserving files edited since installation.
 import argparse
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
+import py_compile
 import re
 import runpy
+import shlex
 import stat
 from pathlib import Path
 import shutil
@@ -531,11 +534,47 @@ def disk_usage_plan(helper, system_share=Path('/usr/share')):
     return files
 
 
+def boot_result_plan(helpers):
+    name = 'monet-secure-boot-result.service'
+    unit = CONFIG / 'systemd/user' / name
+    source = (ROOT / 'linux/systemd/user' / name).read_text()
+    return {
+        unit: (source.replace('@LIBEXECDIR@', str(helpers)).encode(), 0o644),
+        unit.parent / 'graphical-session.target.wants' / name: (unit, None),
+    }
+
+
+def menu_search_plan(system_share=Path('/usr/share')):
+    """Pair the installed Applications menu with the Settings preview's search catalog."""
+    package = Path('plasma/plasmoids/org.monet.menu')
+    installed = system_share / package
+    main = installed / 'contents/ui/main.qml'
+    if not (installed / 'metadata.json').is_file() or not main.is_file():
+        raise ValueError('Install the Monet Applications menu before previewing its search')
+    # Keep the installed version of the menu and shared components. Only
+    # querying and opening results need to agree on the preview catalog.
+    helper = shlex.quote(str(PRIVATE / 'settings-preview/libexec/monet-quick'))
+    text = main.read_text()
+    for prop, suffix in (('everydaySource', ' menu-search '), ('openingResult', ' ')):
+        old = f'{prop} = ' + json.dumps("'/usr/libexec/monet-quick'" + suffix)
+        if text.count(old) != 1:
+            raise ValueError('The installed menu does not support this search preview')
+        text = text.replace(old, f'{prop} = ' + json.dumps(helper + suffix))
+    files = {}
+    for source in installed.rglob('*'):
+        if not source.is_file() or source.suffix in {'.qmlc', '.jsc', '.pyc'}:
+            continue
+        data = text.encode() if source == main else source.read_bytes()
+        files[DATA / package / source.relative_to(installed)] = (data, 0o644)
+    return files
+
+
 def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/libexec')):
     """Refresh only Settings and its user-scoped backend, with rollback receipts."""
     files = {}
     private = PRIVATE / 'settings-preview'
     helpers = private / 'libexec'
+    files.update(boot_result_plan(helpers))
     def put(path, data, mode=0o644):
         files[path] = (data, mode)
     for source in (ROOT / 'linux/share/locale').glob('*/LC_MESSAGES/monet.mo'):
@@ -568,17 +607,44 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
     # Quick also imports a few sibling helpers by __file__. Keep those installed
     # implementations available without requiring an unrelated desktop preview.
     for source in system_helpers.glob('monet*'):
-        if source.is_file():
+        if source.name not in ('monet-quick', 'monet_quick.py') and source.is_file():
             put(helpers / source.name, source)
+    # A Settings-only refresh should preserve the paired download dialog
+    # installed by install-window-files-preview, including its review checks.
+    store = helpers / 'monet-store'
+    paired = PRIVATE / 'own-windows/libexec/monet-store'
+    if store.is_symlink() and store.readlink() == paired and paired.is_file():
+        put(store, paired)
     quick = (ROOT / 'linux/libexec/monet-quick').read_bytes()
+    # Import the preview's read-only status methods. Capability checks and
+    # all pkexec calls still target the installed system helper.
+    put(helpers / 'monet-security-status.py', (ROOT / 'linux/libexec/monet-secure').read_bytes())
+    quick = quick.replace(b'with_name("monet-secure")', b'with_name("monet-security-status.py")')
     usage = helpers / 'monet-files'
     put(usage, (ROOT / 'linux/libexec/monet-files').read_bytes().replace(b'@DATADIR@', str(private).encode()), 0o755)
     files.update(disk_usage_plan(usage, system_share))
     quick = quick.replace(b'@BINDIR@/monet-files', str(usage).encode())
     quick = quick.replace(b'@DATADIR@', str(private).encode()).replace(b'@LIBEXECDIR@', str(system_helpers).encode()).replace(b'@BINDIR@', b'/usr/bin')
-    for name in ('monet-quick', 'monet-settings'):
+    for name in ('monet-quick', 'monet-settings', 'monet-store'):
         quick = quick.replace(('{LIBEXECDIR}/' + name).encode(), str(helpers / name).encode())
-    put(helpers / 'monet-quick', quick, 0o755)
+    # Match the OS launcher. Stage the *rendered* source and its checked
+    # cache before switching the command. Rollback restores the old source
+    # symlink without ever writing into the installed deployment.
+    module = helpers / 'monet_quick.py'
+    cache = helpers / '__pycache__' / Path(importlib.util.cache_from_source(str(module))).name
+    with tempfile.TemporaryDirectory(prefix='monet-settings-cache-') as tmp:
+        staged = Path(tmp) / module.name
+        staged.write_bytes(quick)
+        compiled = py_compile.compile(str(staged), cfile=str(Path(tmp) / cache.name), dfile=str(module),
+                                      doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+        put(cache, Path(compiled).read_bytes())
+    put(module, quick)
+    put(helpers / 'monet-quick', (ROOT / 'linux/launchers/monet-quick').read_bytes(), 0o755)
+    # The preview checks the current drive layout without elevation.
+    # Only the OS-installed CLI can prepare the disk after approval.
+    put(helpers / 'monet-windows-inspect', (ROOT / 'linux/libexec/monet-prepare-windows').read_bytes(), 0o755)
+    shortcut = ROOT / 'linux/share/applications/monet-windows.desktop'
+    put(DATA / 'applications' / shortcut.name, shortcut.read_text().replace('@LIBEXECDIR@', str(helpers)).encode())
     put(helpers / 'monet-game-keys', (ROOT / 'linux/libexec/monet-game-keys').read_bytes(), 0o755)
     put(helpers / 'monet-steam-game', (ROOT / 'linux/libexec/monet-steam-game').read_bytes(), 0o755)
     launcher = (ROOT / 'linux/libexec/monet-settings').read_text().replace('@DATADIR@', str(private)).replace('@LIBEXECDIR@', '/usr/libexec')
@@ -657,6 +723,7 @@ def window_placement_plan(system_helpers=Path('/usr/libexec'), system_config=Pat
 def store_installers(launcher):
     """Keep downloads using the preview even on an OS whose default was Bazaar."""
     entries = {}
+    launcher = Path(launcher)
     source = ROOT / 'linux/share/applications'
     program = DATA / 'applications/monet-windows-program.desktop'
     if not program.exists() or any(line.startswith(('Exec=/usr/libexec/monet-quick windows-program ',
@@ -664,6 +731,12 @@ def store_installers(launcher):
             for line in program.read_text().splitlines()):
         entry = (source / program.name).read_text().replace('@LIBEXECDIR@/monet-store', str(launcher))
         entries[program] = (entry.encode(), 0o644)
+    menu = DATA / 'kio/servicemenus' / program.name
+    entry = (ROOT / 'linux/share/kio/servicemenus' / menu.name).read_text()
+    for helper in ('monet-store', 'monet-quick'):
+        entry = entry.replace(f'Exec=@LIBEXECDIR@/{helper} ', f'Exec="{launcher.parent / helper}" ')
+    if not menu.is_symlink() and (not menu.exists() or menu.read_text() == entry):
+        entries[menu] = (entry.encode(), 0o755)
     for name in ('io.github.kolunmi.Bazaar.desktop', 'org.kde.discover.desktop'):
         alias = DATA / 'applications' / name
         if not alias.is_file() or alias.is_symlink():
@@ -723,6 +796,8 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
             add(DATA / shortcut, ''.join(lines).encode())
     if monitor_binary:
         add(HELPERS / 'plasma-systemmonitor', monitor_binary.read_bytes(), 0o755)
+        add(HELPERS / 'monet-monitor/nvidia-smi', HELPERS / 'monet-graphics-use')
+        add(HELPERS / 'monet-monitor/libmonet-processcore.so', (monitor_bundle / 'libmonet-processcore.so').read_bytes())
         add(HELPERS / 'libPlasmaSystemMonitorPage.so', (monitor_bundle / 'libPlasmaSystemMonitorPage.so').read_bytes(), 0o755)
         for name in ('runtime.json', 'source.tar.xz', 'README.md'):
             add(PRIVATE / 'task-manager' / name, (monitor_bundle / name).read_bytes())
@@ -745,6 +820,7 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
     for name in ('stacks.js', 'transfers.js', 'bar-defaults.js'):
         add(DATA / 'monet' / name, render(ROOT / 'linux/share/monet' / name, local_helpers=True))
     add(DATA / 'applications/monet-archive.desktop', render(ROOT / 'linux/share/applications/monet-archive.desktop', local_helpers=True))
+    add(DATA / 'applications/monet-find-files.desktop', render(ROOT / 'linux/share/applications/monet-find-files.desktop', bindir=BIN))
     add(DATA / 'applications/monet-office.desktop', render(ROOT / 'linux/share/applications/monet-office.desktop', bindir=BIN))
     add(CONFIG / 'systemd/user/monet-fresh.service', render(ROOT / 'linux/systemd/user/monet-fresh.service', local_helpers=True))
     # Layout packages are resolved as a unit. Keep installed logout and other
@@ -767,6 +843,7 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
         render(ROOT / 'linux/systemd/user/monet-keep-awake.service', local_helpers=True))
     add(CONFIG / 'systemd/user/monet-brightness.service',
         render(ROOT / 'linux/systemd/user/monet-brightness.service', local_helpers=True))
+    files.update(boot_result_plan(HELPERS))
     # Keep the timer and the earlier 20-game-keys.conf intact. The memory
     # check and game priority service share the same process discovery code.
     for service in ('monet-priority', 'monet-rest'):
@@ -894,7 +971,7 @@ def plan(monitor_bundle=None, monet_prefix=None, dock_bundle=None, native_bundle
                 render(source, local_helpers=True) if source.suffix == '.qml' else source.read_bytes())
     for source in (ROOT / 'linux/share/locale').glob('*/LC_MESSAGES/plasma-systemmonitor.mo'):
         add(DATA / source.relative_to(ROOT / 'linux/share'), source.read_bytes())
-    for name in ('monet-folder-tools.desktop', 'monet-local-app.desktop', 'monet-archive-apps.desktop', 'monet-archive-open.desktop'):
+    for name in ('monet-folder-tools.desktop', 'monet-find.desktop', 'monet-local-app.desktop', 'monet-archive-apps.desktop', 'monet-archive-open.desktop'):
         # KIO trusts user-owned service menus only when marked executable.
         add(DATA / 'kio/servicemenus' / name, render(ROOT / 'linux/share/kio/servicemenus' / name, local_helpers=True), 0o755)
     add(DATA / 'applications/monet-settings.desktop', render(ROOT / 'linux/share/applications/monet-settings.desktop', local_helpers=True))
@@ -1134,6 +1211,7 @@ if __name__ == '__main__':
     parser.add_argument('--notch', action='store_true', help='Update only the notch and its pad service, preserving desktop preferences')
     parser.add_argument('--zen-notch', action='store_true', help='Add Zen native-header notch support for the next browser launch, preserving profiles')
     parser.add_argument('--settings', action='store_true', help='Update only Settings and its user-scoped backend')
+    parser.add_argument('--menu-search', action='store_true', help='Use the Settings preview for Applications search at the next sign-in. Requires --settings')
     parser.add_argument('--notification-bundle', type=Path, help='Runtime-checked notification applet; requires --settings')
     parser.add_argument('--editor', action='store_true', help='Update the taskbar and notch editor and its Settings entry point')
     parser.add_argument('--window-frames', action='store_true', help='Update Monet window shadows without changing the selected theme; may be combined with --notch')
@@ -1147,6 +1225,7 @@ if __name__ == '__main__':
     if args.reload_titles and any(value for name, value in vars(args).items() if name != 'reload_titles'):
         parser.error('--reload-titles runs separately from installation')
     if args.notification_bundle and not args.settings: parser.error('--notification-bundle requires --settings')
+    if args.menu_search and not args.settings: parser.error('--menu-search requires --settings')
     if args.settings and (args.restore or args.retire or args.zen_notch or args.notch or args.editor or args.titles or args.task_manager or args.window_frames or args.window_placement or args.native_bundles or args.monet_prefix or args.panel_editor_bundle or args.pointer_shortcuts_bundle or args.task_manager_bundle or args.dock_bundle):
         parser.error('--settings cannot be combined with another preview target')
     if args.panel_editor_bundle and not args.editor: parser.error('--panel-editor-bundle requires --editor')
@@ -1186,13 +1265,15 @@ if __name__ == '__main__':
         else: print(json.dumps({'files': len(files), 'data': str(DATA), 'targets': [name for name, active in [('notch', args.notch), ('zen-notch', args.zen_notch), ('editor', args.editor), ('window-frames', args.window_frames), ('window-placement', args.window_placement), ('titles',args.titles), ('task-manager',args.task_manager), ('mouse-shortcuts',bool(args.pointer_shortcuts_bundle))] if active]}, indent=2))
     elif args.settings:
         files = settings_plan()
+        if args.menu_search:
+            files.update(menu_search_plan())
         if args.notification_bundle:
             import importlib.util
             spec = importlib.util.spec_from_file_location('desktop_preview_native', ROOT / 'tools/desktop-preview-native.py')
             native = importlib.util.module_from_spec(spec); spec.loader.exec_module(native)
             files.update(native.notification_plan(SimpleNamespace(**globals()), args.notification_bundle))
         if args.apply: apply(files)
-        else: print(json.dumps({'files': len(files), 'target': 'settings'}, indent=2))
+        else: print(json.dumps({'files': len(files), 'target': 'settings + menu search' if args.menu_search else 'settings'}, indent=2))
     elif args.apply: apply(plan(args.task_manager_bundle, args.monet_prefix, args.dock_bundle, args.native_bundles))
     else: print(json.dumps({'files': len(plan(args.task_manager_bundle, args.monet_prefix, args.dock_bundle, args.native_bundles)), 'data': str(DATA), 'helpers': str(HELPERS)}, indent=2))
     # Also drop the helper override as soon as a preview is retired or restored.

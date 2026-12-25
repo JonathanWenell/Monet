@@ -122,7 +122,12 @@ QtObject {
     property QtObject processes: Process.ProcessDataModel {
         flatList: true
         enabled: accounting.active
-        enabledAttributes: ["pid", "parentPid", "uid", "name"].concat(accounting.shown().filter(Names.addable))
+        // Stopping the timer leaves the model subscribed to the shared process
+        // list. Drop this private model's subscriptions while another page is
+        // sampling, or it queues every change until Applications is shown again.
+        enabledAttributes: accounting.active
+            ? ["pid", "parentPid", "uid", "name"].concat(accounting.shown().filter(Names.addable))
+            : []
     }
     property Timer timer: Timer {
         interval: 2000

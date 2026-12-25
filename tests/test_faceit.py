@@ -296,7 +296,7 @@ class InGames(unittest.TestCase):
         self.assertIn('launch.command = game ? ["monet", "play", game.windows] : ["monet", "windows"]', go)
         self.assertIn('if (task === "faceit-setup")\n            launch.command = ["monet", "windows", "--faceit"]', go)
         self.assertIn('else if (task === "faceit")\n            launch.command = ["monet", "play", faceitGame, "--faceit"]', go)
-        self.assertIn('run(["helper", "open", "security"])', games)
+        self.assertIn('run(["helper", "open", "security#security-device"])', games)
         self.assertIn('i18n("Restart & Set up")', games)
 
 
@@ -431,7 +431,7 @@ class GamesWindow(unittest.TestCase):
         self.assertEqual(self.item("faceitAction").property("text"), "Set up FACEIT")
         self.assertTrue(self.item("faceitSecurity").isVisible())   # Secure Boot is off: how to turn it on
         self.press("faceitSecurity")
-        self.assertIn(["helper", "open", "security"], self.helper.ran)
+        self.assertIn(["helper", "open", "security#security-device"], self.helper.ran)
         self.press("faceitAction")
         self.wait_for(lambda: self.window.property("sheetOpen"))
         self.assertEqual(self.window.property("task"), "faceit-setup")

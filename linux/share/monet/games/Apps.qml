@@ -849,6 +849,13 @@ MonetWindow {
                                     onClicked: root.open(appPage.app)
                                 }
                                 Pill {
+                                    objectName: "appFortniteSetup"
+                                    visible: appPage.app.fortniteSetup === true
+                                    tone: look
+                                    text: i18n("Fortnite setup")
+                                    onClicked: root.run(["helper", "open", "games#eac"])
+                                }
+                                Pill {
                                     objectName: "appStore"
                                     visible: appPage.app.source === "store" && appPage.app.store !== ""
                                     tone: look

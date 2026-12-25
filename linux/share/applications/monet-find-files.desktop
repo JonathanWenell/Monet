@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Find files
+Name[sv]=Hitta filer
+Comment=Search by name in a folder
+Comment[sv]=Sök efter namn i en mapp
+Exec="@BINDIR@/monet-files" find
+Icon=system-search
+Categories=Utility;FileTools;
+Terminal=false
+X-Monet=true

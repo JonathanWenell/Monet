@@ -2,11 +2,8 @@
  * SPDX-FileCopyrightText: 2026 Monet contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * A Windows program opened in Files (an .exe or .msi): run it in Monet, through Proton as
- * Windows games run here, or open it in Windows, which gets it through the Games folder both
- * share. `monet-quick windows-program` rings Quick Settings' doorbell, and this sheet asks.
- * An app in Windows' Start menu, chosen in the app menu (`monet-quick windows-app`), is asked
- * about here too: it opens in Windows, where it is.
+ * The panel confirms Windows Start menu apps. Older helpers also sent
+ * downloads here. Current Files opens a separate Store review per file.
  */
 import QtQuick
 import QtQuick.Layouts
@@ -69,9 +66,13 @@ PlasmaCore.Dialog {
     }
 
     function openInWindows() {
+        if (copying || !canWindows) return
+        if (app && !/^app:[a-z0-9-]{1,64}$/.test(info.app)) return
         copying = true
         problem = ""
-        ask("program-windows", (out, code, err) => {
+        // A late second app-menu request must not redirect this approval.
+        // File reviews run in their own Store windows on current releases.
+        ask(app ? "program-windows " + info.app : "program-windows", (out, code, err) => {
             copying = false
             // The PC restarts in Windows; anything else is said here.
             if (code !== 0)

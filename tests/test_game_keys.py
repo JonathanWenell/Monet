@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from tests.test_look import quick_helper
 
 ROOT = Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader('game_keys', str(ROOT / 'linux/libexec/monet-game-keys'))
@@ -14,6 +15,21 @@ loader.exec_module(keys)
 
 
 class Routing(unittest.TestCase):
+    def test_saving_a_game_switch_does_not_repeat_library_or_device_discovery(self):
+        helper = quick_helper()
+        state = {"enabled": True, "ready": True, "supported": True}
+        with patch.object(helper, "gaming_state") as scan, patch.object(helper, "emit") as send, \
+                patch.object(helper, "game_function_keys", return_value=state) as change, \
+                patch.object(helper, "set_replay", return_value=True) as recorder, \
+                patch.object(helper, "replay_on", return_value=False):
+            helper.main(["game-function-keys", "on"])
+            change.assert_called_once_with("on")
+            send.assert_called_once_with({"functionKeys": state})
+            helper.main(["replay", "off"])
+            recorder.assert_called_once_with(False)
+            send.assert_called_with({"replay": False})
+            scan.assert_not_called()
+
     def test_only_explicit_opt_in_reverses_the_top_row(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(keys, 'PREFERENCE', Path(folder) / 'keys'):
             self.assertFalse(keys.enabled())

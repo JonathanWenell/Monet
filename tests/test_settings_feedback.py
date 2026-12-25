@@ -941,7 +941,7 @@ class LookFeedback(unittest.TestCase):
 
     def test_security_firmware_and_legacy_rules_review_focuses_cancel(self):
         self.helper.replies["security"] = json.dumps(dict(
-            secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True, firewall="on", networkActions=True,
+            secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True, encrypted=False, firewall="on", networkActions=True,
             network=dict(known=True, devices=[], legacy=True, legacyPorts=[{"port": "7777"}]),
         ))
         self.helper.replies["firewall-clear-legacy"] = '{"ok":false}'
@@ -982,7 +982,7 @@ class LookFeedback(unittest.TestCase):
                 self.wait_for(lambda: not self.window.property("securityChecking"))
 
     def test_security_hides_firmware_restart_without_the_session_method(self):
-        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=False)
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=False, encrypted=False)
         self.helper.replies["security"] = json.dumps(state)
         select_settings_page(self.window, "security")
         self.wait_for(lambda: self.window.property("securityChecked"))
@@ -1003,8 +1003,410 @@ class LookFeedback(unittest.TestCase):
         self.assertFalse(review.isVisible())
         self.assertNotIn(["helper", "firmware-setup"], self.helper.commands)
 
+    def test_failed_boot_checks_do_not_offer_the_bios_as_a_shortcut(self):
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True, encrypted=True,
+                     encryptionSetup="complete", thinkPad=True, thirdPartyCA=False, secureBootStage="check-boot")
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        row = self.item("search-security-device")
+        retry = self.item("security-boot-recheck")
+        for text, next_stage in [("signed kernel", "check-firmware"), ("administrator", "check-recovery"),
+                                 ("disk recovery", "check-update"), ("pending OS update", "update")]:
+            self.assertIn(text, row.property("detail"))
+            self.assertTrue(retry.isVisible())
+            self.assertEqual(retry.property("text"), "Check again")
+            for name in ("firmware-review", "firmware-confirm", "boot-review", "boot-confirm", "recovery-saved"):
+                self.assertFalse(self.item("security-" + name).isVisible(), name)
+            state.update(secureBootStage=next_stage, updateWaiting=next_stage == "update")
+            self.helper.replies["security"] = json.dumps(state)
+            QMetaObject.invokeMethod(retry, "clicked")
+            self.wait_for(lambda: not self.window.property("securityChecking"))
+        self.assertIn("restart normally", row.property("detail"))
+        self.assertEqual(retry.property("text"), "View update")
+        QMetaObject.invokeMethod(retry, "clicked")
+        self.wait_for(lambda: self.item("settingsScroller").property("contentY") > 100)
+        self.assertFalse(self.item("security-firmware-review").isVisible())
+        self.assertEqual(self.helper.commands.count(["helper", "security"]), 5)
+        self.assertFalse({"restart", "secure-boot-apply", "firmware-setup", "trust-key"}
+                         & {command[1] for command in self.helper.commands})
+
+    def test_secure_boot_can_retry_failed_readings_without_entering_the_bios(self):
+        self.window.resize(760, 730)
+        state = dict(secureBoot="unknown", keyTrusted=True, firmwareRestartAvailable=True, encrypted=True,
+                     encryptionSetup="complete", thinkPad=True, thirdPartyCA=False, secureBootStage="")
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        row = self.item("search-security-device")
+        retry = self.item("security-boot-recheck")
+        view = self.item("settingsScroller")
+        for detail, next_state in [
+                ("check Secure Boot", dict(secureBoot="off", keyTrusted=None)),
+                ("kernel key", dict(keyTrusted=True, secureBootStage="check-controls")),
+                ("read the Secure Boot settings", dict(secureBootStage="check-certificate")),
+                ("third-party UEFI certificate", dict(secureBootStage="requesting")),
+                ("request is in progress", dict(secureBootStage="certificate"))]:
+            self.assertIn(detail, row.property("detail"))
+            self.assertTrue(retry.isVisible())
+            self.assertTrue(retry.isEnabled())
+            for name in ("firmware-review", "firmware-confirm", "boot-review", "boot-confirm", "recovery-saved"):
+                self.assertFalse(self.item("security-" + name).isVisible(), name)
+            state.update(next_state)
+            self.helper.replies["security"] = json.dumps(state)
+            retry.forceActiveFocus(Qt.TabFocusReason)
+            if detail == "kernel key":
+                view.setProperty("contentY", view.property("contentY") + row.mapToItem(view, QPointF()).y() + 46)
+            QTest.keyClick(self.window, Qt.Key_Return)
+            self.wait_for(lambda: not self.window.property("securityChecking"))
+            QTest.qWait(100)
+            self.wait_for(lambda: 0 <= row.mapToItem(view, QPointF()).y() <= view.height() - row.height())
+            if retry.isVisible():
+                self.wait_for(retry.hasActiveFocus)
+        self.assertFalse(retry.isVisible())
+        self.assertTrue(self.item("security-boot-review").isVisible())
+        self.assertEqual(self.helper.commands.count(["helper", "security"]), 6)
+        self.assertFalse({"restart", "secure-boot-apply", "firmware-setup", "trust-key"}
+                         & {command[1] for command in self.helper.commands})
+
+    def test_slow_secure_boot_retry_leaves_focus_where_the_user_moved_it(self):
+        state = dict(secureBoot="off", keyTrusted=True, encrypted=True, encryptionSetup="complete",
+                     canCheckRecovery=True, canAddRecovery=True, secureBootStage="check-controls")
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        self.helper.held_commands.add("security")
+        retry = self.item("security-boot-recheck")
+        retry.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: bool(self.helper.pending_commands))
+        elsewhere = self.item("settingsSearch")
+        elsewhere.forceActiveFocus(Qt.TabFocusReason)
+        self.assertTrue(elsewhere.hasActiveFocus())
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps(state), 0, "")
+        self.wait_for(lambda: not self.window.property("securityChecking"))
+        QTest.qWait(50)
+        self.assertTrue(elsewhere.hasActiveFocus())
+
+    def test_small_screen_keeps_boot_review_and_recovery_check_together(self):
+        self.engine.rootContext().setContextProperty('windowArea', dict(width=640, height=450))
+        self.window.resize(608, 402)
+        self.helper.replies["security"] = json.dumps(dict(
+            secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True, thinkPad=True,
+            thirdPartyCA=False, encrypted=True, encryptionSetup="complete", secureBootStage="certificate"))
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        review = self.item("security-boot-review")
+        QMetaObject.invokeMethod(review, "clicked")
+        cancel = self.item("security-firmware-cancel")
+        confirm = self.item("security-boot-confirm")
+        ack = self.item("security-recovery-saved")
+        warning = self.item("search-security-device")
+        scroller = self.item("settingsScroller")
+
+        def in_view(item):
+            pos = item.mapToItem(scroller, QPointF(0, 0))
+            return (item.isVisible() and 0 <= pos.x() <= scroller.width() - item.width()
+                    and 0 <= pos.y() <= scroller.height() - item.height())
+
+        loader = self.item("settingsPageLoader")
+        self.wait_for(lambda: not loader.property("shift") and cancel.hasActiveFocus()
+                      and all(map(in_view, [warning, cancel, confirm, ack]))
+                      and ack.mapToItem(scroller, QPointF(0, ack.height())).y()
+                      <= confirm.mapToItem(scroller, QPointF()).y())
+        # With the controls below the warning, both text insets should match.
+        text = next(c for c in warning.childItems() if c.objectName() == "settingRowText")
+        self.assertAlmostEqual(text.x(), warning.width() - text.width() - text.x(), delta=1)
+        self.assertFalse(confirm.isEnabled())
+        QTest.keyClick(self.window, Qt.Key_Tab)
+        self.wait_for(ack.hasActiveFocus)
+        self.assertFalse(confirm.isEnabled())
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(review.hasActiveFocus)
+        self.assertFalse(ack.isVisible())
+        self.assertFalse({"restart", "secure-boot-apply", "firmware-setup", "trust-key"}
+                         & {command[1] for command in self.helper.commands})
+
+    def test_tab_after_disk_acknowledgement_reaches_confirmation_and_can_leave(self):
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True,
+                     encrypted=True, encryptionSetup="complete", canCheckRecovery=True)
+        select_settings_page(self.window, "security")
+        for stage in ("certificate", "enable", ""):
+            with self.subTest(stage=stage):
+                self.helper.replies["security"] = json.dumps(dict(state, secureBootStage=stage))
+                self.window.loadSecurity(False)
+                self.wait_for(lambda: not self.window.property("securityChecking"))
+                prefix = "security-boot-" if stage else "security-firmware-"
+                review = self.item(prefix + "review")
+                confirm = self.item(prefix + "confirm")
+                cancel = self.item("security-firmware-cancel")
+                ack = self.item("security-recovery-saved")
+                review.forceActiveFocus(Qt.TabFocusReason)
+                def press(key, target):
+                    QTest.keyClick(self.window, key)
+                    self.wait_for(target.hasActiveFocus)
+                press(Qt.Key_Return, cancel)
+                press(Qt.Key_Tab, ack)
+                self.assertFalse(confirm.isEnabled())
+                press(Qt.Key_Space, ack)
+                self.assertTrue(confirm.isEnabled())
+                press(Qt.Key_Tab, confirm)
+                press(Qt.Key_Tab, self.item("security-check-recovery"))
+                press(Qt.Key_Backtab, confirm)
+                press(Qt.Key_Backtab, ack)
+                press(Qt.Key_Space, ack)
+                self.assertFalse(confirm.isEnabled())
+                press(Qt.Key_Tab, self.item("security-check-recovery"))
+                press(Qt.Key_Backtab, ack)
+                press(Qt.Key_Backtab, cancel)
+                press(Qt.Key_Escape, review)
+        self.assertFalse({"secure-boot-apply", "firmware-setup", "trust-key", "restart",
+                          "disk-recovery-check"} & {command[1] for command in self.helper.commands})
+
+    def test_boot_certificate_and_enable_are_separate_from_each_other_and_restart(self):
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True, thinkPad=True,
+                     thirdPartyCA=False, encrypted=True, encryptionSetup="complete", secureBootStage="certificate")
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        review, confirm, ack = [self.item("security-" + name) for name in
+                                ("boot-review", "boot-confirm", "recovery-saved")]
+        self.assertTrue(review.isVisible())
+        self.assertTrue(self.item("security-firmware-review").isVisible())
+        view = self.item("settingsScroller")
+        warning = self.item("search-security-device")
+        view.setProperty("contentY", warning.mapToItem(view, QPointF()).y() + 60)
+        QMetaObject.invokeMethod(review, "clicked")
+        self.wait_for(lambda: 0 <= warning.mapToItem(view, QPointF()).y() <= view.height() - warning.height())
+        self.assertTrue(self.item("security-firmware-cancel").hasActiveFocus())
+        self.assertFalse(self.item("security-firmware-confirm").isVisible())
+        self.assertTrue(ack.isVisible())
+        self.assertFalse(confirm.isEnabled())
+        QMetaObject.invokeMethod(confirm, "clicked")
+        QMetaObject.invokeMethod(ack, "tapped")
+        self.assertTrue(confirm.isEnabled())
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.assertTrue(review.hasActiveFocus())
+        self.assertFalse(ack.isVisible())
+        self.assertNotIn("secure-boot-apply", [c[1] for c in self.helper.commands])
+        self.helper.replies["secure-boot-apply"] = '{"ok":true}'
+        for stage in ("certificate", "enable"):
+            if stage == "enable":
+                state.update(thirdPartyCA=True, secureBootStage=stage)
+                self.helper.replies["security"] = json.dumps(state)
+                self.window.loadSecurity(False)
+                self.wait_for(lambda: not self.window.property("securityChecking"))
+            QMetaObject.invokeMethod(review, "clicked")
+            self.assertTrue(confirm.isVisible())
+            self.assertFalse(confirm.isEnabled())
+            QMetaObject.invokeMethod(ack, "tapped")
+            state.update(secureBootStage="pending")
+            self.helper.replies["security"] = json.dumps(state)
+            QMetaObject.invokeMethod(confirm, "clicked")
+            self.wait_for(lambda: not self.window.property("securityFixing"))
+            self.assertEqual(self.helper.commands.count(["helper", "secure-boot-apply", stage, "recovery-confirmed"]), 1)
+            self.assertFalse(confirm.isVisible())
+            self.assertFalse(self.item("security-firmware-review").isVisible())
+            self.assertTrue(review.isVisible())
+            self.assertNotIn(["helper", "restart"], self.helper.commands)
+            self.assertNotIn(["helper", "firmware-setup"], self.helper.commands)
+        QMetaObject.invokeMethod(review, "clicked")
+        self.assertEqual(self.helper.commands.count(["helper", "restart"]), 1)
+
+    def test_secure_boot_overview_tracks_the_request_without_assuming_activation(self):
+        self.window.resize(760, 730)
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True, encrypted=True,
+                     encryptionSetup="complete", firewall="on")
+        for stage, requested, title, detail in [
+                ("certificate", "", "two restarts", "First allow"),
+                ("requesting", "", "setup is in progress", "request is in progress"),
+                ("pending", "certificate", "waiting for restart", "Certificate requested"),
+                ("enable", "", "Secure Boot is off", "enable Secure Boot here"),
+                ("pending", "enable", "waiting for restart", "Secure Boot requested"),
+                ("pending", "", "waiting for restart", "A firmware change is pending")]:
+            self.helper.replies["security"] = json.dumps(dict(state, secureBootStage=stage,
+                                                              secureBootRequested=requested))
+            if stage == "certificate":
+                select_settings_page(self.window, "security")
+            else:
+                self.window.loadSecurity(False)
+            self.wait_for(lambda: self.window.property("securityChecked") and not self.window.property("securityChecking"))
+            self.assertIn(title, self.item("security-overview").property("title"))
+            label = self.item("security-overview").findChild(QObject, "settingRowTitle")
+            self.wait_for(lambda: label.property("text") and not label.property("truncated"))
+            self.assertIn(detail, self.item("search-security-device").property("detail"))
+            QMetaObject.invokeMethod(self.item("security-overview-action"), "clicked")
+            self.assertFalse(self.item("security-boot-confirm").isVisible())
+            if stage == "pending":
+                self.assertFalse(self.item("security-firmware-review").isVisible())
+        self.assertFalse({"restart", "secure-boot-apply", "firmware-setup", "trust-key"}
+                         & {command[1] for command in self.helper.commands})
+
+    def test_boot_progress_waits_for_status_and_offers_retry_if_unreadable(self):
+        self.window.resize(760, 730)
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True,
+                     encrypted=False, secureBootStage="enable")
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        row = self.item("search-security-device")
+        review = self.item("security-boot-review")
+        self.helper.held_commands.update(["secure-boot-apply", "security"])
+        QMetaObject.invokeMethod(review, "clicked")
+        self.item("security-boot-confirm").forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: len(self.helper.pending_commands) == 1)
+        view = self.item("settingsScroller")
+        QTest.qWait(150)
+        self.assertTrue(row.hasActiveFocus())
+        self.wait_for(lambda: 0 <= row.mapToItem(view, QPointF()).y() <= view.height() - row.height())
+        self.assertIn("permission to enable", row.property("detail"))
+        self.assertFalse(review.isVisible())
+        self.assertFalse(self.item("security-firmware-review").isVisible())
+        self.window.loadSecurity(False)
+        self.assertEqual(len(self.helper.pending_commands), 1)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":true}')
+        self.wait_for(lambda: self.window.property("securityChecking"))
+        self.assertIn("Checking the firmware response", row.property("detail"))
+        elsewhere = self.item("settingsSearch")
+        elsewhere.forceActiveFocus(Qt.TabFocusReason)
+        self.helper.complete(self.helper.pending_commands.pop(), 'invalid')
+        self.wait_for(lambda: not self.window.property("securityFixing"))
+        self.assertTrue(elsewhere.hasActiveFocus())
+        self.assertFalse(review.isVisible())
+        self.assertIn("Couldn’t check Secure Boot", row.property("detail"))
+        self.helper.held_commands.clear()
+        state.update(secureBootStage="pending", secureBootRequested="enable")
+        self.helper.replies["security"] = json.dumps(state)
+        QMetaObject.invokeMethod(self.item("security-boot-recheck"), "clicked")
+        self.wait_for(lambda: not self.window.property("securityChecking"))
+        self.assertIn("Secure Boot requested", row.property("detail"))
+        self.assertEqual(sum(cmd[1] == "secure-boot-apply" for cmd in self.helper.commands), 1)
+        self.assertNotIn("restart", [cmd[1] for cmd in self.helper.commands])
+
+    def test_boot_review_expires_on_refresh_and_falls_back_after_refusal(self):
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=False,
+                     encrypted=False, secureBootStage="enable")
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        review = self.item("security-boot-review")
+        confirm = self.item("security-boot-confirm")
+        self.assertTrue(review.isVisible())
+        QMetaObject.invokeMethod(review, "clicked")
+        self.assertTrue(confirm.isEnabled())
+        self.window.loadSecurity(False)
+        self.wait_for(lambda: not self.window.property("securityChecking"))
+        self.assertFalse(confirm.isVisible())
+        QMetaObject.invokeMethod(confirm, "clicked")
+        self.assertNotIn("secure-boot-apply", [c[1] for c in self.helper.commands])
+        self.helper.replies["secure-boot-apply"] = '{"ok":false}'
+        state.update(firmwareRestartAvailable=True, secureBootStage="")
+        self.helper.replies["security"] = json.dumps(state)
+        QMetaObject.invokeMethod(review, "clicked")
+        QMetaObject.invokeMethod(confirm, "clicked")
+        self.wait_for(lambda: not self.window.property("securityFixing"))
+        self.assertIn(["helper", "secure-boot-apply", "enable", "unencrypted"], self.helper.commands)
+        self.assertTrue(self.window.property("securityProblem"))
+        self.assertIn(self.window.property("securityProblem"), self.item("search-security-device").property("detail"))
+        self.assertFalse(review.isVisible())
+        self.assertTrue(self.item("security-firmware-review").isVisible())
+        self.window.loadSecurity(False)
+        self.wait_for(lambda: not self.window.property("securityChecking"))
+        self.assertFalse(self.window.property("securityProblem"))
+        self.assertNotIn(["helper", "restart"], self.helper.commands)
+
+    def test_manual_firmware_instructions_wait_for_linux_boot_trust(self):
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True,
+                     thirdPartyCA=False, encrypted=False, secureBootStage="")
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        row = self.item("search-security-device")
+        review = self.item("security-firmware-review")
+        for thinkpad in (False, True):
+            with self.subTest(thinkpad=thinkpad):
+                self.helper.replies["security"] = json.dumps(dict(state, thinkPad=thinkpad))
+                QMetaObject.invokeMethod(self.window, "loadSecurity", Q_ARG("QVariant", False))
+                self.wait_for(lambda: not self.window.property("securityChecking"))
+                self.assertIn("Leave Secure Boot off", row.property("detail"))
+                QMetaObject.invokeMethod(review, "clicked")
+                text = row.property("detail")
+                self.assertIn("Leave Secure Boot off", text)
+                self.assertIn("Allow Microsoft 3rd Party UEFI CA" if thinkpad else "third-party UEFI", text)
+                self.assertIn("return to Security", text)
+                self.assertNotIn("turn it on", text)
+                QMetaObject.invokeMethod(self.item("security-firmware-cancel"), "clicked")
+        self.helper.replies["security"] = json.dumps(dict(state, thirdPartyCA=True))
+        QMetaObject.invokeMethod(self.window, "loadSecurity", Q_ARG("QVariant", False))
+        self.wait_for(lambda: not self.window.property("securityChecking"))
+        QMetaObject.invokeMethod(review, "clicked")
+        self.assertIn("turn it on", row.property("detail"))
+        self.assertNotIn(["helper", "firmware-setup"], self.helper.commands)
+
+    def test_secure_boot_review_separates_firmware_trust_and_disk_recovery(self):
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True, thinkPad=True,
+                     thirdPartyCA=False, encrypted=True, encryptionSetup="complete", canAddRecovery=True, canCheckRecovery=True)
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        row = self.item("search-security-device")
+        self.assertIn("Allow Microsoft 3rd Party UEFI CA", row.property("detail"))
+        self.assertIn("missing", row.property("detail"))
+        review = self.item("security-firmware-review")
+        ack = self.item("security-recovery-saved")
+        confirm = self.item("security-firmware-confirm")
+        add = self.item("security-add-recovery")
+        check = self.item("security-check-recovery")
+        self.assertTrue(check.isVisible())
+        self.assertTrue(add.isVisible())
+        self.assertFalse(ack.isVisible())
+        QMetaObject.invokeMethod(review, "clicked")
+        self.assertTrue(ack.isVisible())
+        self.assertFalse(confirm.isEnabled())
+        QMetaObject.invokeMethod(confirm, "clicked")
+        self.assertNotIn(["helper", "firmware-setup"], self.helper.commands)
+        QMetaObject.invokeMethod(ack, "tapped")
+        self.assertTrue(confirm.isEnabled())
+        QMetaObject.invokeMethod(self.item("security-firmware-cancel"), "clicked")
+        QMetaObject.invokeMethod(review, "clicked")
+        self.assertFalse(confirm.isEnabled())
+        self.helper.replies["disk-recovery"] = '{"ok":true}'
+        QMetaObject.invokeMethod(add, "clicked")
+        self.wait_for(lambda: not self.window.property("securityFixing"))
+        self.assertFalse(confirm.isVisible())
+        self.assertEqual(self.helper.commands.count(["helper", "disk-recovery"]), 1)
+        self.assertNotIn(["helper", "firmware-setup"], self.helper.commands)
+        self.helper.replies["disk-recovery-check"] = '{"ok":true}'
+        QMetaObject.invokeMethod(check, "clicked")
+        self.wait_for(lambda: not self.window.property("securityFixing"))
+        self.assertEqual(self.helper.commands.count(["helper", "disk-recovery-check"]), 1)
+        self.assertNotIn(["helper", "firmware-setup"], self.helper.commands)
+        QMetaObject.invokeMethod(review, "clicked")
+        self.assertFalse(confirm.isEnabled())
+        QMetaObject.invokeMethod(ack, "tapped")
+        QMetaObject.invokeMethod(confirm, "clicked")
+        self.assertEqual(self.helper.commands.count(["helper", "firmware-setup"]), 1)
+        self.assertNotIn(["helper", "trust-key"], self.helper.commands)
+
+    def test_unverified_disk_or_kernel_key_does_not_allow_a_firmware_restart(self):
+        state = dict(secureBoot="off", keyTrusted=True, firmwareRestartAvailable=True, encrypted=None)
+        self.helper.replies["security"] = json.dumps(state)
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        QMetaObject.invokeMethod(self.item("security-firmware-review"), "clicked")
+        self.assertFalse(self.item("security-firmware-confirm").isEnabled())
+        self.assertFalse(self.item("security-add-recovery").isVisible())
+        self.helper.replies["security"] = json.dumps(dict(state, keyTrusted=None, encrypted=False))
+        QMetaObject.invokeMethod(self.window, "loadSecurity", Q_ARG("QVariant", False))
+        self.wait_for(lambda: not self.window.property("securityChecking"))
+        self.assertFalse(self.item("security-firmware-review").isVisible())
+        self.assertFalse(self.item("security-firmware-confirm").isVisible())
+        self.assertNotIn(["helper", "trust-key"], self.helper.commands)
+        self.assertNotIn(["helper", "firmware-setup"], self.helper.commands)
+
     def test_security_key_enrollment_waits_for_a_separate_restart(self):
-        self.helper.replies["security"] = '{"secureBoot":"off","keyTrusted":false}'
+        self.helper.replies["security"] = '{"secureBoot":"off","keyTrusted":false,"encrypted":false}'
         self.helper.replies["trust-key"] = '{"ok":true}'
         select_settings_page(self.window, "security")
         self.wait_for(lambda: self.window.property("securityChecked"))

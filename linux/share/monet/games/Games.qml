@@ -63,7 +63,12 @@ MonetWindow {
     property string query: ""
     // The game whose page is open (by id, so a refresh keeps it on the page); "" for the covers.
     property string pageId: ""
-    readonly property var current: games.find(g => g.id === pageId) || null
+    // An exact search can find this free Steam game before the user adds it.
+    // Keep store results out of the user's library, history and installed count.
+    readonly property var robRun: ({id: "steam:4262460", name: "ROB RUN", store: "steam", launcher: "steam",
+        plays: "windows", state: "store", here: "", windows: "", install: "", art: "", tall: "", hero: "",
+        why: "", favorite: false, last: 0, minutes: 0, size: 0, progress: null})
+    readonly property var current: games.find(g => g.id === pageId) || (pageId === robRun.id ? robRun : null)
     // The game the sheet asks about; null for "just open Windows".
     property var asking: null
     // What the sheet's restart is for besides: "faceit-setup" (FACEIT set up in Windows),
@@ -183,7 +188,11 @@ MonetWindow {
         checkOwned()
         run(["monet"], out => root.windowsHere = /^\s*Windows\s+Ready\s*$/m.test(out))
     }
-    onActiveChanged: if (active && loaded) { refresh(); checkOwned() }
+    onActiveChanged: if (active && loaded) {
+        refresh()
+        checkOwned()
+        run(["monet"], out => root.windowsHere = /^\s*Windows\s+Ready\s*$/m.test(out))
+    }
     // Back on screen (unminimized, say) while a download runs: how far it got.
     onWatchingChanged: if (watching && loaded && games.some(g => busy(g))) refresh()
     // On its way: downloading, paused or waiting in a launcher's downloads.
@@ -206,7 +215,34 @@ MonetWindow {
 
     // Play, or what stands in for it: a game not installed goes to its launcher's installer, one
     // on its way to the launcher's downloads.
-    readonly property string windowsSetupHint: i18n("Open Play on Windows in Settings to review your options. If you saved room during setup, you can download Windows there.")
+    readonly property string windowsSetupHint: i18n("Open Play on Windows in Settings to check the drive and install Windows. Checking won’t restart your PC.")
+    readonly property bool sharedSteam: shared.state === "open" && shared.mine === true && shared.steam === true
+    function steamForWindows(game) {
+        return !!game && game.plays === "windows" && game.store === "steam" && /^steam:[1-9][0-9]{0,9}$/.test(game.id)
+            && game.windows === "" && !busy(game)
+    }
+    function steamDownloadLabel(game) {
+        return game && game.state === "store" ? i18n("Open Steam store") : i18n("Download in Monet")
+    }
+    function steamHint(game) {
+        if (game.move)
+            return i18n("In Steam, open Properties → Installed Files → Move install folder and choose Windows games. Steam in Windows can then check the files.")
+        if (game.here)
+            return i18n("To reuse your download, add Windows games to Steam in Games & Controllers, then move the game there in Steam’s Installed Files.")
+        return sharedSteam ? i18n("Choose Windows games in Steam to download here and play in Windows. Steam may check or update the files.")
+            : i18n("You can download in Monet first. Once Windows is installed, move the files to Windows games using Steam’s Installed Files.")
+    }
+    function downloadForWindows(game) {
+        if (!steamForWindows(game) || game.here) return
+        sheetOpen = false
+        const command = game.state === "store" ? ["helper", "steam-store", game.id.slice(6)] : ["helper", "install", game.id]
+        run(command, (out, code) => {
+            if (code !== 0) {
+                localGameMessage.text = i18n("Couldn't open Steam. Install Steam in Monet or download the game in Windows.")
+                localGameMessage.open()
+            }
+        })
+    }
     // Neither Heroic's installed copy nor a legacy compatibility report
     // describes Epic's Linux launcher. Keep the Windows copy in More.
     function fortnite(game) {
@@ -283,17 +319,17 @@ MonetWindow {
     }
     // Settings, Security: Secure Boot goes on there without locking Monet out.
     function openSecurity() {
-        run(["helper", "open", "security"])
+        run(["helper", "open", "security#security-device"])
     }
-    // To Windows: with the game when Windows has it, else just Windows, to install it there;
-    // or for FACEIT (Steam there installs the game if it hasn't got it).
+    // Bridge can also ask Windows Steam to install a missing game by its ID.
     function go() {
         if (!windowsHere) {
             sheetOpen = false
             run(["helper", "open", "windows"])
             return
         }
-        const game = asking && asking.windows !== "" ? asking : null
+        const game = asking && asking.windows ? asking
+            : task === "" && steamForWindows(asking) ? {name: asking.name, windows: asking.id} : null
         sheetOpen = false
         sunset.begin(task === "faceit" && asking ? asking.name : task === "" && game ? game.name : "")
         launch.command = game ? ["monet", "play", game.windows] : ["monet", "windows"]
@@ -431,7 +467,8 @@ MonetWindow {
     }
     // Under a cover: its store, and how long it's been played, its download, or that it isn't installed.
     function detail(game) {
-        return game.state === "paused" ? i18n("%1 · Download paused", storeName(game.store))
+        return game.state === "store" ? i18n("Steam · Free to play")
+            : game.state === "paused" ? i18n("%1 · Download paused", storeName(game.store))
             : typeof game.progress === "number" && game.state !== "waiting" ? i18n("%1 · Downloading, %2%", storeName(game.store), game.progress)
             : game.state === "downloading" ? i18n("%1 · Downloading", storeName(game.store))
             : game.state === "waiting" ? i18n("%1 · Waiting to download", storeName(game.store))
@@ -495,6 +532,11 @@ MonetWindow {
     readonly property bool someNotInstalled: games.some(g => notInstalled(g))
     readonly property var shown: {
         const words = fold(query.trim())
+        if (words.replace(/\s/g, "") === "robrun" && ["all", "windows", "store:steam"].includes(section)) {
+            const found = games.find(g => g.id === robRun.id)
+            if (!found && show !== "installed") return [robRun]
+            if (found && inSection(found, section) && inShow(found, someNotInstalled ? show : "all")) return [found]
+        }
         const by = section === "recent" ? "recent" : sort
         const named = (a, b) => a.name.localeCompare(b.name)
         // Recent: what's downloading, then what's installed, then the rest, each by when it was played.
@@ -569,6 +611,7 @@ MonetWindow {
     function showMenu(game, item, below) {
         const items = [fortnite(game) ? ["play", i18n("Fortnite setup")]
             : needsWindows(game) ? ["play", i18n("Review setup")]
+            : steamForWindows(game) ? ["play", game.move ? i18n("Show in Steam") : i18n("Install in Windows…")]
             : notInstalled(game) && game.install ? ["play", i18n("Install with %1", launcherName(game))]
             : busy(game) && game.launcher ? ["play", i18n("Show downloads")]
             : ["play", game.plays === "windows" ? i18n("Play on Windows") : i18n("Play in Monet")]]
@@ -582,8 +625,11 @@ MonetWindow {
         // Players' reports can be out of date: try it here all the same.
         if (game.plays === "windows" && game.why === "reports")
             items.push(["monet", i18n("Play in Monet")])
-        items.push(["favorite", game.favorite ? i18n("Remove from favorites") : i18n("Add to favorites")])
-        if (game.store === "steam" && (game.here !== "" || game.launcher === "steam"))
+        if (game.state !== "store")
+            items.push(["favorite", game.favorite ? i18n("Remove from favorites") : i18n("Add to favorites")])
+        if (steamForWindows(game) && !game.here)
+            items.push(["get-steam", steamDownloadLabel(game)])
+        if (game.state !== "store" && game.store === "steam" && (game.here !== "" || game.launcher === "steam"))
             items.push(["steam", i18n("Show in Steam")])
         if (game.store === "steam" && game.here !== "")
             // Steam asks itself, and says what goes.
@@ -613,6 +659,8 @@ MonetWindow {
             run(["helper", "play", game.here])
         else if (what === "favorite")
             setFavorite(game, !game.favorite)
+        else if (what === "get-steam")
+            downloadForWindows(game)
         else if (what === "steam")
             run(["helper", "steam-page", game.id.slice(6)])
         else if (what === "uninstall")
@@ -885,11 +933,11 @@ MonetWindow {
 
                 Pill {
                     Layout.leftMargin: 4
-                    visible: root.windowsHere
+                    objectName: "gamesWindows"
                     tone: look
                     iconName: "monet-windows"
-                    text: i18n("Open Windows")
-                    onClicked: root.ask(null)
+                    text: root.windowsHere ? i18n("Open Windows") : i18n("Install Windows…")
+                    onClicked: root.windowsHere ? root.ask(null) : root.run(["helper", "open", "windows"])
                 }
             }
         }
@@ -1192,7 +1240,7 @@ MonetWindow {
                             wrapMode: Text.Wrap
                             color: look.ink
                             font.pixelSize: 13
-                            text: i18n("Install each game once: add Windows games to Steam here, and a game you install there plays in Monet and in Windows.")
+                            text: i18n("Add Windows games to Steam to share downloads across both systems. Steam will close briefly. Windows-only games still need Windows to play.")
                         }
                         Pill {
                             tone: look
@@ -1779,14 +1827,14 @@ MonetWindow {
                 spacing: 14
 
                 Cover {
-                    visible: root.asking !== null
+                    visible: root.asking !== null && root.height >= 500
                     name: root.asking ? root.asking.name : ""
                     source: root.asking ? root.asking.art : ""
                     glaze: root.glaze(name)
                     texture: root.texture
                     radius: 14
                     Layout.fillWidth: true
-                    Layout.preferredHeight: visible ? Math.round(width * 215 / 460) : 0
+                    Layout.preferredHeight: visible ? Math.min(Math.round(width * 215 / 460), root.height - 425) : 0
                 }
 
                 Text {
@@ -1814,11 +1862,14 @@ MonetWindow {
                     opacity: root.problem !== "" ? 1 : 0.75
                     font.pixelSize: 14
                     text: root.problem !== "" ? root.problem
-                        : !root.windowsHere ? root.windowsSetupHint
+                        : !root.windowsHere ? root.windowsSetupHint + (root.task === "" && root.steamForWindows(root.asking) ? " " + root.steamHint(root.asking) : "")
                         : root.task === "faceit-setup"
                             ? i18n("Your PC restarts in Windows and downloads FACEIT's own installers from FACEIT: its anti-cheat, then the FACEIT app. Each one opens for you, so you read its terms and accept them only if you agree. Then sign in to FACEIT and Steam, and choose Back to Monet.")
                         : root.task === "faceit" && root.asking
                             ? i18n("Your PC restarts in Windows and opens FACEIT, then %1. When you quit the game, you're back here. Save your work first.", root.asking.name)
+                        : root.steamForWindows(root.asking) && root.asking.move ? root.steamHint(root.asking)
+                        : root.steamForWindows(root.asking)
+                            ? i18n("Restart in Windows and open %1 in Steam to install it. Sign in if asked.", root.asking.name) + " " + root.steamHint(root.asking)
                         : root.asking && root.asking.move && root.asking.why === "reports"
                             ? i18n("Players report it doesn't run in Monet, so it plays in Windows. In Steam, move it to Windows games (Properties, Installed Files, Move install folder), and Play starts it there, with nothing to download.")
                         : root.asking && root.asking.move
@@ -1850,6 +1901,13 @@ MonetWindow {
                     spacing: 8
                     Item { Layout.fillWidth: true }
                     Pill {
+                        objectName: "windowsSteamDownload"
+                        visible: root.problem === "" && root.task === "" && root.steamForWindows(root.asking) && !root.asking.here
+                        tone: look
+                        text: root.steamDownloadLabel(root.asking)
+                        onClicked: root.downloadForWindows(root.asking)
+                    }
+                    Pill {
                         id: sheetCancel
                         tone: look
                         text: root.problem !== "" ? i18n("Close") : i18n("Cancel")
@@ -1857,12 +1915,14 @@ MonetWindow {
                     }
                     SunButton {
                         id: sheetGo
+                        objectName: "windowsGameAction"
                         speed: root.speed
                         size: 14
                         visible: root.problem === ""
                         readonly property bool moving: root.windowsHere && root.task === "" && root.asking !== null && root.asking.move === true
                         text: !root.windowsHere ? i18n("Review setup")
                             : moving ? i18n("Show in Steam")
+                            : root.task === "" && root.steamForWindows(root.asking) ? i18n("Restart & Install")
                             : root.task === "faceit-setup" ? i18n("Restart & Set up")
                             : root.task === "faceit" || (root.asking && root.asking.windows !== "") ? i18n("Restart & Play") : i18n("Restart")
                         onClicked: moving ? root.showInSteam(root.asking) : root.go()

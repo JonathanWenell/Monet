@@ -1,5 +1,5 @@
 """Partition retries use saved identities; all storage is fake or disposable files."""
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 import copy
 import fcntl
 import hashlib
@@ -179,6 +179,31 @@ class ManualWindowsMedia(unittest.TestCase):
             self.assertEqual(self.quick.main(["windows-setup-start"]), 1)
         settings.assert_called_once_with("windows")
         self.assertFalse(any(call.args[0] == "systemd-run" for call in run.call_args_list))
+
+    def test_missing_status_uses_setup_but_preserves_a_working_windows_entry(self):
+        with patch.object(self.quick, "read_text", return_value=""), patch.object(self.quick, "open_settings") as settings, \
+                patch.object(self.quick, "run", side_effect=["  Windows   Not found", "  Windows   Ready"]), \
+                patch.object(self.quick.os, "execv") as launch:
+            self.quick.main(["open-windows"])
+            launch.assert_not_called()
+            self.quick.main(["open-windows"])
+            settings.assert_called_once_with("windows")
+            self.assertEqual(launch.call_args.args[1][-2:], ["windows", "--confirm"])
+
+    def test_setup_without_a_reservation_requires_the_same_space_review(self):
+        token = "b" * 64
+        iso = self.folder / "Windows 11.iso"
+        iso.write_bytes(b"fixture")
+        with patch.object(self.quick, "read_text", return_value="not-found"), \
+                patch.object(self.quick, "windows_setup_running", return_value=False), \
+                patch.object(self.quick, "check_windows_space", return_value={"state": "available", "token": token}), \
+                patch.object(self.quick, "ok", return_value=True) as launch:
+            self.assertFalse(self.quick.start_windows_setup())
+            self.assertFalse(self.quick.start_windows_setup(review="a" * 64))
+            self.assertFalse(self.quick.start_windows_setup(review=token, retry=True))
+            launch.assert_not_called()
+            self.assertEqual(self.quick.main(["windows-setup-start", "--space", token, iso.as_uri().encode().hex()]), 0)
+            self.assertEqual(launch.call_args.args[-4:], ("prepare-windows-space", token, "--iso", str(iso)))
 
     def test_windows_setup_only_retries_unarmed_installation_or_download_on_request(self):
         for status, progress, should_retry in (
@@ -540,6 +565,108 @@ class PartitionDiscovery(unittest.TestCase):
         found = self.p.partitions(str(Path("/dev", parent)))
         self.assertIn(str(Path("/dev", part.name)), [row["path"] for row in found])
         self.assertTrue(all(row["type"] == "part" for row in found))
+
+
+class ExistingMonetDisk(unittest.TestCase):
+    def setUp(self):
+        self.p = load("linux/libexec/monet-prepare-windows", "inspect_space_fixture")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.p.STATE = Path(tmp.name)
+        self.p.STATUS = self.p.STATE / "windows-setup"
+        self.p.STATUS.write_text("not-found")
+        self.p.LOG = self.p.STATE / "test.log"
+        self.disk = dict(path="/dev/fixture", type="disk", ro=False, rm=False, pttype="gpt",
+            ptuuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", size=512 << 30, children=[
+                dict(type="part", parttype=self.p.EFI_SYSTEM, partuuid="11111111-1111-1111-1111-111111111111",
+                     fstype="vfat", start=2048, size=1 << 30),
+                dict(type="part", parttype="0fc63daf-8483-4772-8e79-3d69d8477de4", fstype="crypto_LUKS",
+                     partuuid="22222222-2222-2222-2222-222222222222", start=2048 + (1 << 21), size=310 << 30,
+                     children=[dict(type="crypt", mountpoints=["/sysroot", "/var"])])])
+        self.disk["log-sec"] = 512
+        self.table = dict(id=self.disk["ptuuid"], sectorsize=512, firstlba=2048, lastlba=(512 << 21) - 34,
+            partitions=[dict(uuid=p["partuuid"], start=p["start"], size=p["size"] // 512, type=p["parttype"])
+                        for p in self.disk["children"]])
+
+    def test_free_filesystem_bytes_and_interior_gaps_are_not_install_targets(self):
+        for field, value in [("ro", True), ("rm", True), ("pttype", "dos")]:
+            self.assertEqual(self.p.inspect_space([dict(self.disk, **{field: value})])["state"], "unsupported")
+        self.assertEqual(self.p.inspect_space([self.disk, self.disk])["state"], "unsupported")
+        other = dict(type="disk", rm=False, children=[dict(fstype="ntfs")])
+        self.assertEqual(self.p.inspect_space([self.disk, other])["state"], "existing")
+        self.disk["children"][-1]["start"] = 200 << 21
+        self.assertEqual(self.p.inspect_space([self.disk])["state"], "short")
+
+    def test_only_the_reviewed_tail_is_used_and_changes_block_retries(self):
+        p = self.p
+        info = p.inspect_space([self.disk])
+        self.assertEqual((info["windowsGiB"], info["setupGiB"]), (128, 10))
+        p.save_state("windows-space.json", {"token": info["token"]})
+        with patch.object(p, "sector_size", return_value=512), patch.object(p, "largest_free", return_value=(0, 0)), \
+                patch.object(p, "space_review", return_value=info), patch.object(p, "run", return_value=str(self.disk["size"])):
+            plan = p.new_partition_plan(self.disk["path"], self.table)
+            self.assertEqual(p.check_partition_plan(self.table, plan), plan["owned"])
+            win, setup = plan["owned"]
+            self.assertEqual(win["start"], 2048 + (311 << 21))
+            self.assertEqual((win["size"], setup["size"]), (128 << 21, 10 << 21))
+            for change in ({"id": "different"}, {"lastlba": 1234}, {"sectorsize": 4096}):
+                with self.assertRaises(p.Stop):
+                    p.new_partition_plan(self.disk["path"], dict(self.table, **change))
+            self.table["partitions"][0]["size"] -= 1
+            with self.assertRaises(p.Stop):
+                p.new_partition_plan(self.disk["path"], self.table)
+
+    def test_changed_review_cannot_start_a_download_or_modify_setup_state(self):
+        p = self.p
+        wifi = p.STATE / "wifi"
+        wifi.mkdir()
+        with patch.object(p.sys, "argv", ["monet-prepare-windows", "--use-space", "a" * 64]), \
+                patch.object(p.os, "geteuid", return_value=0), patch.object(p.Path, "is_dir", return_value=True), \
+                patch.object(p, "root_disk", return_value=self.disk["path"]), patch.object(p, "require_setup_payload"), \
+                patch.object(p, "space_review", return_value=p.inspect_space([self.disk])), \
+                patch.object(p, "partition_table", return_value=self.table), patch.object(p, "download_windows") as download, \
+                patch.object(p, "make_partitions") as partitions:
+            self.assertEqual(p.prepare_main(), 2)
+            self.assertEqual(p.STATUS.read_text(), "not-found")
+            self.assertFalse((p.STATE / "windows-space.json").exists())
+            self.assertTrue(wifi.is_dir())
+            download.assert_not_called()
+            partitions.assert_not_called()
+
+    def test_download_retry_keeps_the_review_until_setup_is_staged(self):
+        p = self.p
+        p.PROGRESS = p.STATE / "progress"
+        review = p.inspect_space([self.disk])
+        iso = p.STATE / "fixture.iso"
+        argv = ["monet-prepare-windows", "--use-space", review["token"]]
+        with patch.object(p.sys, "argv", argv), patch.object(p.os, "geteuid", return_value=0), \
+                patch.object(p.Path, "is_dir", return_value=True), patch.object(p, "require_setup_payload"), \
+                patch.object(p, "root_disk", return_value=self.disk["path"]), patch.object(p, "sector_size", return_value=512), \
+                patch.object(p, "partition_table", return_value=self.table), patch.object(p, "space_review", return_value=review), \
+                patch.object(p, "run", return_value=str(self.disk["size"])), patch.object(p, "check_work_dir"), \
+                patch.object(p, "largest_free", side_effect=AssertionError("must not fall back to another gap")), \
+                patch.object(p, "download_windows", side_effect=p.Stop("download-failed", "offline")) as download, \
+                patch.object(p, "windows_media", return_value=nullcontext("fixture")) as media, \
+                patch.object(p, "make_partitions", return_value=("win", "setup", 4)) as partitions, \
+                patch.object(p, "deployment_manifest", return_value={}), patch.object(p, "stage") as stage, \
+                patch.object(p, "boot_setup_once") as boot, redirect_stdout(StringIO()):
+            self.assertEqual(p.prepare_main(), 2)
+            self.assertEqual(p.STATUS.read_text(), "download-failed")
+            self.assertEqual(json.loads((p.STATE / "windows-space.json").read_text()), {"token": review["token"]})
+            argv[1:] = ["--iso", str(iso)]
+            with patch.dict(self.table, id="different-drive"):
+                self.assertEqual(p.prepare_main(), 2)
+                self.assertEqual(p.STATUS.read_text(), "no-space")
+            media.assert_not_called()
+            partitions.assert_not_called()
+            boot.assert_not_called()
+            self.assertEqual(p.prepare_main(), 0)
+            self.assertEqual(p.STATUS.read_text(), "pending")
+            download.assert_called_once()
+            media.assert_called_once_with(iso, downloaded=None)
+            partitions.assert_called_once_with(self.disk["path"])
+            stage.assert_called_once()
+            boot.assert_called_once_with(self.disk["path"], 4)
 
 
 class Recovery(unittest.TestCase):
@@ -909,6 +1036,8 @@ class Recovery(unittest.TestCase):
 
     def test_invalid_iso_stops_before_partitioning_or_staging(self):
         self.p.STATUS = self.p.STATE / "windows-setup"
+        self.p.STATE.mkdir(exist_ok=True)
+        self.p.STATUS.write_text("waiting")
         self.p.WORK = self.root / "downloads"
         iso = self.root / "input.iso"
         iso.write_bytes(b"not an empty ISO")
@@ -961,6 +1090,8 @@ class Recovery(unittest.TestCase):
 
     def test_corrupt_cached_download_is_cleared_but_interrupted_download_is_kept(self):
         self.p.STATUS = self.p.STATE / "windows-setup"
+        self.p.STATE.mkdir(exist_ok=True)
+        self.p.STATUS.write_text("waiting")
         self.p.WORK = self.root / "downloads"
         self.p.WORK.mkdir()
         iso = self.p.WORK / "windows.esd"
@@ -1164,6 +1295,52 @@ class FilesystemProbe(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("sfdisk") and shutil.which("blkid"), "native GPT/blkid tools")
 class NativeImages(unittest.TestCase):
+    def test_reviewed_tail_appends_to_a_real_gpt_without_changing_existing_data(self):
+        with tempfile.TemporaryDirectory(prefix="monet-gpt-review-") as tmp:
+            root = Path(tmp)
+            p = load("linux/libexec/monet-prepare-windows", "prepare_native_review")
+            p.STATE, p.LOG = root / "state", root / "log"
+            disk = root / "disk.img"
+            with disk.open("wb") as file:
+                file.truncate(170 << 30)  # sparse regular file, no loop device
+            layout = f"label: gpt\nstart=2048, size=2097152, type={p.EFI_SYSTEM}\nsize=20971520, name=Keep\n"
+            subprocess.run(["sfdisk", str(disk)], input=layout, text=True, capture_output=True, check=True, timeout=10)
+            before = p.partition_table(disk)
+            offset = before["partitions"][1]["start"] * 512 + 4096
+            with disk.open("r+b") as file:
+                file.seek(offset)
+                file.write(b"keep")
+            children = [dict(type="part", fstype="vfat" if i == 0 else "btrfs", start=m["start"],
+                             size=m["size"] * 512, partuuid=m["uuid"], parttype=m["type"])
+                        for i, m in enumerate(before["partitions"])]
+            device = dict(path=str(disk), type="disk", ro=False, rm=False, pttype="gpt", ptuuid=before["id"],
+                          size=disk.stat().st_size, children=children, mountpoints=["/sysroot"])
+            device["log-sec"] = 512
+            review = p.inspect_space([device])
+            p.save_state("windows-space.json", {"token": review["token"]})
+            run = p.run
+
+            def on_file(*args, **kwargs):
+                if args[:2] == ("blockdev", "--getsize64"):
+                    return str(device["size"])
+                self.assertEqual((args[0], args[-1]), ("sfdisk", str(disk)))
+                return run(*args, **kwargs)
+
+            # Run the production append and readback. Stop before device discovery or formatting.
+            with patch.object(p, "sector_size", return_value=512), patch.object(p, "space_review", return_value=review), \
+                    patch.object(p, "run", side_effect=on_file), patch.object(p, "progress"), \
+                    patch.object(p, "discover_partitions", side_effect=StopIteration):
+                with self.assertRaises(StopIteration):
+                    p.make_partitions(str(disk))
+            after = p.partition_table(disk)
+            plan = json.loads((p.STATE / "windows-partitions.json").read_text())
+            self.assertEqual(p.check_partition_plan(after, plan), [])
+            self.assertEqual(after["partitions"][:2], before["partitions"])
+            self.assertEqual([x["size"] for x in after["partitions"][2:]], [128 << 21, 10 << 21])
+            with disk.open("rb") as file:
+                file.seek(offset)
+                self.assertEqual(file.read(4), b"keep")
+
     @unittest.skipUnless(shutil.which("mkfs.ntfs") and shutil.which("mkfs.vfat"), "native NTFS/FAT formatters")
     def test_real_filesystems_are_verified_and_an_interrupted_receipt_does_not_reformat(self):
         with tempfile.TemporaryDirectory(prefix="monet-fs-fixture-") as tmp:

@@ -26,6 +26,7 @@ Flickable {
     // What's worth knowing about where it plays, how its download is going, or how to get it.
     readonly property string note: fortnite ? i18n("Check Easy Anti-Cheat and open Epic Games Launcher to install or play the Linux beta.")
         : needsWindows ? app.windowsSetupHint
+        : app.steamForWindows(game) ? app.steamHint(game)
         : game.state === "paused" ? i18n("Its download is paused in %1.", app.launcherName(game))
         : game.state === "waiting" ? i18n("It's waiting its turn in %1's downloads.", app.launcherName(game))
         : typeof game.progress === "number" ? i18n("Steam is downloading it: %1%.", game.progress)
@@ -257,23 +258,34 @@ Flickable {
             spacing: 22
 
             RowLayout {
+                id: actions
                 Layout.fillWidth: true
                 Layout.topMargin: 24
                 spacing: 10
                 SunButton {
                     id: play
-                    size: 17
+                    size: download.visible && actions.width < 540 ? 14 : 17
                     speed: page.tone.speed
                     text: page.toInstall ? i18n("Install with %1", page.app.launcherName(page.game))
                         : page.fortnite ? i18n("Fortnite setup")
                         : page.needsWindows ? i18n("Review setup")
+                        : page.app.steamForWindows(page.game) ? (page.game.move ? i18n("Show in Steam") : i18n("Install in Windows…"))
                         : page.app.busy(page.game) && page.game.launcher ? i18n("Show downloads")
                         : page.game.plays === "windows" ? i18n("Play on Windows") : i18n("Play in Monet")
                     onClicked: page.app.play(page.game)
                 }
                 Item { Layout.fillWidth: true }
                 Pill {
+                    id: download
+                    objectName: "gameSteamDownload"
+                    visible: page.app.steamForWindows(page.game) && !page.game.here
                     tone: page.tone
+                    text: page.app.steamDownloadLabel(page.game)
+                    onClicked: page.app.downloadForWindows(page.game)
+                }
+                Pill {
+                    tone: page.tone
+                    visible: page.game.state !== "store" && (!download.visible || actions.width >= 640)
                     glyph: "M12 3.8l2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z"
                     glyphFilled: page.game.favorite === true
                     text: page.game.favorite ? i18n("Favorite") : i18n("Add to favorites")

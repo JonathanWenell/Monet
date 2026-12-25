@@ -2,7 +2,7 @@ Monet Task Manager sidebar
 =========================
 
 Small patches to the application and its native page editor in the distribution's matching plasma-systemmonitor
-source RPM. The matching Page library ships with the executable; process and sensor backends stay native.
+source RPM. The matching Page library ships with the executable.
 The editor has layout guidance, keyboard-accessible chart selection and common
 CPU, memory, graphics, network and disk presets. On the first 0.9.8-8 launch,
 Monet backs up and resets the old layout before PageManager loads it. Later
@@ -15,16 +15,45 @@ Monet's built-in pages are excluded from the direct Remove Current Page action.
 
 Build with `sh build.sh /out` in an image build stage with the native runtime.
 The build refuses changed source anchors or runtime packages. `bundle.py install`
-verifies the runtime and checksums before installing. The source RPM and Monet
+verifies the runtime and checksums before installing. The source RPMs and Monet
 build/patch scripts are retained in source.tar.xz (upstream GPL licenses apply).
 The user preview installer accepts `--task-manager-bundle /path/to/out`; that
 installs to this account only with reversible backups. Restore/rebuild the local
 preview after an OS runtime upgrade.
 
+The distribution's process library queues repeated changes to the same
+cell while its table is hidden. Another page can keep the shared sampler
+running for hours. Monet builds a private copy of that library from the
+matching signed libksysguard source RPM. The patch keeps one pending
+change per cell and drops obsolete indexes when a model resets. Only
+Task Manager loads the copy, before its first QML process import. A
+changed system library causes the app to use the system backend.
+
+The private process and application models also release their external
+data providers after 750 ms out of view. A quick page switch gives the
+next table time to subscribe first. The same pause applies on another
+virtual desktop and behind a fullscreen app that covers the entire
+window. A second visible Task Manager window keeps readings live.
+
+The builder exercises flat and tree models with a million changes to two
+cells. It checks memory growth, selection, parent identity, row removal
+and delivery of the pending update. To check a running preview, alternate
+Applications and Processes, leave one open during a large build, then
+return to the other. A selected process that is still running should stay
+selected. Confirm the private library is mapped only in Task Manager.
+
 Monet's Applications and Processes faces (`linux/share/ksysguard/sensorfaces`)
 add to KDE's tables at run time: their first cells, text cells, overrides and
 rows under the apps. `patch.py` also checks the same source RPM's table faces
 for what they use (`FACE_ANCHORS`) and stops the build when KDE changed them.
+
+On systems that use `/usr/bin/nvidia-smi`, Task Manager adds a private
+`monet-monitor` directory to its own helper search path. The link there
+lets `monet-graphics-use` skip the process provider's startup inventory
+while the dedicated GPU sleeps. Live readings, other requests and commands
+from other applications still reach the driver. To check a hybrid laptop,
+open Applications while the card sleeps, then reopen it under load and
+check both the Graphics column and Performance.
 
 Native tests: one-click collapse/expand, empty-space right-click, create/remove
 custom page, deleting a selected/start page, restart, native sensor updates, and

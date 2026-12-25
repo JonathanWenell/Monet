@@ -3,6 +3,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +19,32 @@ class FilesBundle(unittest.TestCase):
             {'path':'/usr/lib64/libdolphinprivate.so.26.08.1','original_sha256':'lib'}],
             'package_names':['dolphin.x86_64','dolphin-libs.x86_64'],
             'packages':['dolphin-26.08.1-2.fc44.x86_64','dolphin-libs-26.08.1-2.fc44.x86_64']}
+
+    def test_batch_includes_dependencies_of_both_targets_and_rejects_missing_owners(self):
+        executable, library = [t['path'] for t in self.manifest['targets']]
+        shared = '/usr/lib64/libwayland-client.so.0'
+        extra = '/usr/lib64/libQt6Core.so.6'
+        owners = {executable: 'dolphin', library: 'dolphin-libs', shared: 'wayland', extra: 'qt6-qtbase'}
+        queries = []
+
+        def run(*args):
+            if args[:1] == ('ldd',):
+                last = library if args[1] == executable else extra
+                return f'libwayland-client.so.0 => {shared} (0x1)\n{Path(last).name} => {last} (0x2)'
+            self.assertEqual(args[:4], ('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n'))
+            queries.append(list(args[4:]))
+            if len(queries) > 1:
+                raise subprocess.CalledProcessError(1, args, output='dolphin.x86_64\n')
+            return '\n'.join(owners[path] + '.x86_64' for path in args[4:])
+
+        with patch.object(b, 'run', side_effect=run), patch.object(b.Path, 'resolve', lambda path: path), \
+                patch.object(b, 'packages', return_value=[]) as versions, patch.object(b, 'digest'):
+            capture = b.capture()
+            self.assertEqual(queries, [sorted(owners)])
+            self.assertEqual(capture['package_names'], sorted(name + '.x86_64' for name in owners.values()))
+            with self.assertRaises(subprocess.CalledProcessError):
+                b.capture()
+            versions.assert_called_once()
 
     def test_both_originals_and_transitive_runtime_must_match(self):
         with patch.object(b,'packages',return_value=self.manifest['packages']) as packages, \

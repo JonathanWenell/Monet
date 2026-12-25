@@ -278,12 +278,14 @@ QtObject {
         property bool tappable: false
         property bool checkable: false
         property bool checked: false
+        property real minimumTextWidth: 180
+        property bool wrapTitle: false
         property bool strong: true
         default property alias trailing: slot.data
         property alias lead: leadSlot.data
         signal tapped()
         readonly property bool stacked: slot.childrenRect.width > 0
-            && width - slot.childrenRect.width - leadSlot.width - 52 < 180
+            && width - slot.childrenRect.width - leadSlot.width - 52 < minimumTextWidth
         Layout.fillWidth: true
         implicitHeight: stacked ? Math.max(texts.implicitHeight, leadSlot.childrenRect.height) + slot.childrenRect.height + 40
             : Math.max(texts.implicitHeight, slot.childrenRect.height, leadSlot.childrenRect.height) + 28
@@ -336,10 +338,13 @@ QtObject {
             anchors.left: leadSlot.right
             anchors.leftMargin: leadSlot.width > 0 ? 12 : 0
             anchors.right: row.stacked ? parent.right : slot.left
-            anchors.rightMargin: row.stacked ? 18 : 16
+            // The slot already includes the outer inset. Only leave a
+            // gap between text and controls when there are controls here.
+            anchors.rightMargin: row.stacked ? 18 : slot.width > 0 ? 16 : 0
             y: row.stacked ? 14 : (row.height - height) / 2
             spacing: 3
             Text {
+                objectName: "settingRowTitle"
                 horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
                 text: row.title
@@ -347,7 +352,7 @@ QtObject {
                 color: row.tone.ink
                 font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)
                 font.weight: row.strong ? Font.DemiBold : Font.Medium
-                wrapMode: row.stacked || row.checkable ? Text.Wrap : Text.NoWrap
+                wrapMode: row.stacked || row.checkable || row.wrapTitle ? Text.Wrap : Text.NoWrap
                 elide: wrapMode === Text.Wrap ? Text.ElideNone : Text.ElideRight
             }
             Text {
@@ -471,6 +476,12 @@ QtObject {
 
     component Pill: Rectangle {
         id: pill
+        // A review can scroll a different button under the pointer. Reject the
+        // second half of a double click there, without delaying a deliberate
+        // tap elsewhere, keyboard input or an accessibility action.
+        property Item confirmationButton: null
+        property var openingTap: null
+        onVisibleChanged: if (!visible) openingTap = null
         property var tone
         property string text
         // "plain", "lily", or "sun" (the one bright thing: Play and Restart in Windows).
@@ -511,7 +522,21 @@ QtObject {
         TapHandler {
             id: tap
             enabled: pill.enabledPill
-            onTapped: pill.clicked()
+            onTapped: point => {
+                if (pill.openingTap || pill.confirmationButton) {
+                    const pos = point.scenePosition
+                    const now = Date.now()
+                    const start = pill.openingTap
+                    if (start && now - start.time < Qt.styleHints.mouseDoubleClickInterval
+                            && Math.hypot(pos.x - start.x, pos.y - start.y) <= start.distance) return
+                    if (pill.confirmationButton) {
+                        const distance = point.device.type === PointerDevice.TouchScreen
+                            ? Qt.styleHints.touchDoubleTapDistance : Qt.styleHints.mouseDoubleClickDistance
+                        pill.confirmationButton.openingTap = { time: now, x: pos.x, y: pos.y, distance: distance }
+                    }
+                }
+                pill.clicked()
+            }
         }
         Accessible.role: Accessible.Button
         Accessible.name: text

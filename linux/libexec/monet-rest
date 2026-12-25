@@ -126,9 +126,12 @@ def units(apps):
     units, and the account's own services. Monet's own are left out."""
     found = {}
     try:
-        for folder in apps.iterdir():
-            if folder.is_dir() and folder.name.endswith((".scope", ".service")) and not folder.name.startswith("monet-"):
-                found[folder.name] = folder
+        with os.scandir(apps) as entries:
+            for entry in entries:
+                name = entry.name
+                if (name.endswith((".scope", ".service")) and not name.startswith("monet-")
+                        and entry.is_dir(follow_symlinks=False)):
+                    found[name] = apps / name
     except OSError:
         pass
     return found
@@ -137,16 +140,22 @@ def units(apps):
 def pids_of(folder):
     """The processes in a unit, its own and those of any groups within it."""
     found = set()
-    try:
-        # The recursive glob includes the unit itself. Don't read its process
-        # list twice on every game focus change and memory pressure check.
-        for procs in folder.rglob("cgroup.procs"):
-            try:
-                found.update(int(p) for p in procs.read_text().split() if p.isdigit())
-            except FileNotFoundError:
-                continue  # A child exited. Other groups can still be active.
-    except OSError:
-        pass
+    pending = [folder]
+    while pending:
+        group = pending.pop()
+        try:
+            found.update(int(p) for p in (group / "cgroup.procs").read_text().split() if p.isdigit())
+        except OSError:
+            pass  # A parent can be unreadable while its children still have workers.
+        # Skip dozens of controller files on leaf groups. Recheck every
+        # time because Steam can start a new runtime between game ticks.
+        if read_number(group / "cgroup.stat", "nr_descendants") == 0:
+            continue
+        try:
+            with os.scandir(group) as entries:
+                pending.extend(Path(e.path) for e in entries if e.is_dir(follow_symlinks=False))
+        except OSError:
+            continue  # The group may have gone away. Still check its siblings.
     return found
 
 
@@ -253,12 +262,16 @@ def sounding(pactl="pactl", *, require_complete=False):
                 return None
             continue
         for stream in streams:
-            if not isinstance(stream, dict) or stream.get("corked"):
+            if isinstance(stream, dict) and stream.get("corked"):
                 continue
-            props = stream.get("properties") or {}
+            props = stream.get("properties") if isinstance(stream, dict) else None
+            if not isinstance(props, dict):
+                if require_complete:
+                    return None
+                continue
             for key in ("application.process.id", "pipewire.sec.pid"):
                 value = str(props.get(key, ""))
-                if value.isdigit():
+                if value.isascii() and value.isdigit() and len(value) <= 10:
                     found.add(int(value))
             for key in ("pipewire.access.portal.app_id", "application.id"):
                 value = str(props.get(key, ""))

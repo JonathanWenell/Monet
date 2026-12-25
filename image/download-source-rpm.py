@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.error
 import urllib.request
 
 
@@ -50,6 +51,34 @@ def verify(path, source, key, *, devel=None):
         raise ValueError("Source archive does not match the installed Fedora package and signer")
 
 
+def fetch_signed(url, path, key):
+    """Koji can retire the assembled copy while retaining its signed header."""
+    try:
+        response = urllib.request.urlopen(url, timeout=60)
+    except urllib.error.HTTPError as error:
+        error.close()
+        base, marker, relative = url.partition(f"/data/signed/{key[-8:]}/")
+        if error.code != 404 or not marker:
+            raise
+    else:
+        with response, path.open("wb") as output:
+            shutil.copyfileobj(response, output)
+        return
+
+    # Both files come from the same exact build. This temporary copy must
+    # pass rpmkeys and the normal build and signer checks before use.
+    import koji
+    signature = f"{base}/data/sigcache/{key[-8:]}/{relative}.sig"
+    with urllib.request.urlopen(signature, timeout=60) as response:
+        header = response.read(1024 * 1024 + 1)
+    if not header or len(header) > 1024 * 1024:
+        raise ValueError("Invalid Koji signature header size")
+    original = path.with_suffix(".original")
+    with urllib.request.urlopen(f"{base}/{relative}", timeout=60) as response, original.open("wb") as output:
+        shutil.copyfileobj(response, output)
+    koji.splice_rpm_sighdr(header, str(original), str(path))
+
+
 def download(package, destination, *, devel=False):
     source, key, url = source_info(package)
     artifact = source
@@ -64,9 +93,7 @@ def download(package, destination, *, devel=False):
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".source-", dir=destination) as temporary:
         path = Path(temporary) / artifact
-        # Koji retains exact builds after repository metadata drops older sources.
-        with urllib.request.urlopen(url, timeout=60) as response, path.open("wb") as output:
-            shutil.copyfileobj(response, output)
+        fetch_signed(url, path, key)
         verify(path, source, key, devel=artifact if devel else None)
         path.replace(destination / artifact)
     print("Verified Fedora package:", artifact, flush=True)

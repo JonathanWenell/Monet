@@ -68,6 +68,108 @@ class Fixture(unittest.TestCase):
 
 
 class Drivers(Fixture):
+    def card(self, address, vendor, state="active"):
+        gpu = self.proc / "cards" / address
+        (gpu / "power").mkdir(parents=True)
+        (gpu / "vendor").write_text(vendor)
+        (gpu / "device").write_text("0x0123")
+        (gpu / "class").write_text("0x030000")
+        (gpu / "power/runtime_status").write_text(state)
+        return gpu
+
+    def test_selected_gpu_matches_pci_address_and_does_not_query_other_drivers(self):
+        intel = self.card("0000:00:02.0", "0x8086")
+        amd = self.card("0000:02:00.0", "0x1002")
+        nvidia = self.card("0000:03:00.0", "0x10de", "suspended")
+        def client(card, ticks):
+            return self.client(7, {"drm-engine-render": f"{ticks} ns"}, pdev=card.name)
+        proc = self.process(100, "game", ["game"], "steam", fds=[
+            ("/dev/dri/renderD128", client(intel, 0)), ("/dev/dri/renderD129", client(amd, 0))])
+        def wait(_):
+            (proc / "fdinfo/3").write_text(client(intel, 200000000))
+            (proc / "fdinfo/4").write_text(client(amd, 950000000))
+
+        with mock.patch.object(use, 'nvidia_report') as nvidia_query:
+            data = use.device_report("gpu0", intel.parent, self.proc, wait=wait, clock=iter([10, 10, 11]).__next__)
+            self.assertEqual(data, {"version": 1, "device": "gpu0", "ok": True,
+                                    "apps": [{"name": "game", "part": "", "percent": 20.0}]})
+            self.assertEqual(use.device_report("gpu2", intel.parent, self.proc),
+                             {"version": 1, "device": "gpu2", "ok": True, "apps": []})
+            self.assertFalse(use.device_report("gpu4", intel.parent, self.proc)["ok"])
+            nvidia_query.assert_not_called()
+        (nvidia / "power/runtime_status").write_text("active")
+        with mock.patch.object(use, "drm_clients") as drm, mock.patch.object(
+                use, "nvidia_report", return_value=OLD_PMON):
+            data = use.device_report("gpu2", intel.parent, self.proc)
+            self.assertEqual(data["apps"][0]["percent"], 6)
+            drm.assert_not_called()
+
+    def test_nvidia_driver_order_is_independent_and_unselected_cards_can_sleep(self):
+        first = self.card("0000:03:00.0", "0x10de")
+        second = self.card("0000:0a:00.0", "0x10de")
+        def sample():
+            return use.device_report("gpu1", first.parent, self.proc)
+        # A Mesa-only test image has neither the driver nor its CLI. Model
+        # discovery as well as both driver responses in this NVIDIA fixture.
+        with mock.patch.object(use.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
+                mock.patch.object(use.subprocess, "run") as call:
+            call.side_effect = [subprocess.CompletedProcess([], 0, stdout="1, 00000000:0A:00.0\n0, 00000000:03:00.0"),
+                                subprocess.CompletedProcess([], 0, stdout=NEW_PMON)]
+            self.assertEqual(sample()["apps"], [{"name": "3300", "part": "", "percent": 12.0}])
+            self.assertEqual(call.call_args.args[0][-2:], ["-i", "1"])
+            call.side_effect = [subprocess.CompletedProcess([], 0, stdout="0, 00000000:03:00.0")]
+            self.assertFalse(sample()["ok"])
+            call.reset_mock()
+            (first / "power/runtime_status").write_text("suspended")
+            self.assertFalse(sample()["ok"])
+            (second / "power/runtime_status").write_text("suspended")
+            self.assertTrue(sample()["ok"])
+            call.assert_not_called()
+
+    def test_missing_nvidia_tool_does_not_report_idle_on_an_active_card(self):
+        card = self.card("0000:03:00.0", "0x10de")
+        with mock.patch.object(use.shutil, "which", return_value=None), \
+                mock.patch.object(use.subprocess, "run") as call:
+            self.assertEqual(use.device_report("gpu0", card.parent, self.proc),
+                             {"version": 1, "device": "gpu0", "ok": False, "apps": []})
+            call.assert_not_called()
+
+    def test_game_requires_render_progress_from_its_own_pid(self):
+        card = self.proc / "0000:03:00.0"
+        card.mkdir()
+        (card / "class").write_text("0x030000")
+        (card / "vendor").write_text("0x1002")
+        def info(render, copy):
+            return self.client(1, {"drm-engine-gfx": render, "drm-engine-copy": copy})
+        folder = self.process(42, "game", [], "steam", fds=[("/dev/dri/renderD128", info(0, 0))])
+        self.process(43, "other", [], "steam", fds=[("/dev/nvidia0", "")])
+        report = mock.Mock()
+        for render, expected in ((0, ""), (30, "AMD Radeon Graphics")):
+            def wait(_):
+                (folder / "fdinfo/3").write_text(info(render, 123))
+            self.assertEqual(use.game_gpu(42, self.proc, self.proc, wait=wait, report=report, files=()), expected)
+        report.assert_not_called()
+
+    def test_game_does_not_wake_nvidia_or_guess_from_open_descriptors(self):
+        card = self.proc / "0000:03:00.0"
+        (card / "power").mkdir(parents=True)
+        (card / "class").write_text("0x030200")
+        (card / "vendor").write_text("0x10de")
+        state = card / "power/runtime_status"
+        state.write_text("suspended")
+        self.process(1201, "cs2", [], "steam", fds=[("/dev/nvidia0", "")])
+        report = mock.Mock(return_value=OLD_PMON)
+        sample = lambda: use.game_gpu(1201, self.proc, self.proc, report=report, files=())
+        self.assertIsNone(sample())
+        state.write_text("resuming")
+        self.assertIsNone(sample())
+        self.assertIsNone(use.game_gpu(999, self.proc, self.proc, report=report, files=()))
+        report.assert_not_called()
+        state.write_text("active")
+        self.assertEqual(sample(), "NVIDIA graphics")
+        report.return_value = OLD_PMON.replace("1201", "1202")
+        self.assertEqual(sample(), "")
+
     def test_nvidia_columns_are_found_by_name_in_old_and_new_reports(self):
         self.assertEqual(use.nvidia_use(OLD_PMON), {1201: 6.0})  # "-": no work in this sample
         # The busiest card counts for a program on two.
@@ -137,8 +239,100 @@ class Drivers(Fixture):
         result = use.measure(self.proc, nvidia=lambda: '', clock=lambda: 0.0, wait=self.fail)
         self.assertEqual(result, {'version': 1, 'ok': False, 'apps': []})
 
+    def test_aggregate_sample_skips_sleeping_laptop_gpu_but_keeps_other_cards(self):
+        task = self.process(100, 'zen', ['zen'], 'app', fds=[
+            ('/dev/dri/renderD128', self.client(7, {'drm-engine-render': '0 ns'}))])
+        def wait(_):
+            (task / "fdinfo/3").write_text(self.client(7, {"drm-engine-render": "400000000 ns"}))
+        with mock.patch.object(use, "desktop_policy", return_value={"sleepingDevices": ["gpu1"]}) as policy, \
+                mock.patch.object(use, "nvidia_awake", return_value=False) as awake, \
+                mock.patch.object(use, "nvidia_report", return_value=OLD_PMON) as reader:
+            result = use.measure(self.proc, clock=iter([10, 10, 11]).__next__, wait=wait)
+            self.assertEqual(result["apps"][0]["percent"], 40.0)
+            reader.assert_not_called()
+            awake.return_value = True
+            use.measure(self.proc, gap=0)
+            reader.assert_called_once_with()
+            policy.return_value = {"sleepingDevices": []}
+            awake.reset_mock()
+            use.measure(self.proc, gap=0)
+            self.assertEqual(reader.call_count, 2)
+            awake.assert_not_called()
+
+    def test_second_sample_revisits_only_clients_with_a_baseline(self):
+        self.process(100, 'game', ['game'], 'steam', fds=[
+            ('/dev/dri/renderD128', self.client(7, {'drm-engine-gfx': '0 ns'})), ('/tmp/a', '')])
+        self.process(101, 'editor', ['editor'], 'app', fds=[('/tmp/b', ''), ('/tmp/c', '')])
+        with mock.patch.object(use.os, "readlink", wraps=os.readlink) as link:
+            use.measure(self.proc, nvidia=lambda: '', wait=lambda _: link.reset_mock())
+        self.assertEqual([call.args[0] for call in link.call_args_list], ['3'])
+
+    def test_shared_client_switching_owners_needs_a_fresh_baseline(self):
+        before = {('gpu', '1'): (201, {'gfx': (0, None, 1)})}
+        after = {('gpu', '1'): (202, {'gfx': (400000000, None, 1)})}
+        self.assertEqual(use.drm_use(before, after, 1), {})
+
 
 class Watching(Fixture):
+    def test_only_graphics_handles_are_remembered_and_are_checked_again(self):
+        client = self.client(7, {"drm-engine-gfx": "9 ns"})
+        task = self.process(100, 'game', ['game'], 'steam',
+                            fds=[('/dev/dri/renderD128', client), ('/tmp/document', ''), ('/dev/nvidia0', '')])
+        cache, users = {}, set()
+        clients = use.drm_clients(self.proc, users, cache=cache)
+        self.assertEqual(len(clients), 1)
+        self.assertEqual(users, {100})
+        self.assertNotIn('document', repr(cache))
+        (task / "fdinfo/3").write_text(self.client(7, {"drm-engine-gfx": "100000009 ns"}))
+        with mock.patch.object(use.os, "readlink", wraps=os.readlink) as link:
+            later = use.drm_clients(self.proc, cache=cache)
+        self.assertEqual({call.args[0] for call in link.call_args_list}, {"3", "5"})
+        self.assertEqual(use.drm_use(clients, later, 1.0), {100: 10.0})
+        # A graphics fd can move while the descriptor count stays the same.
+        (task / "fd/3").unlink()
+        (task / "fd/3").symlink_to("/tmp/other")
+        (task / "fd/5").unlink()
+        (task / "fd/5").symlink_to("/dev/dri/renderD129")
+        (task / "fdinfo/5").write_text(self.client(12, {"drm-engine-gfx": "7 ns"}))
+        users.clear()
+        next_clients = use.drm_clients(self.proc, users, cache=cache)
+        self.assertFalse(users)
+        self.assertEqual(list(next_clients), [('0000:03:00.0', '12')])
+        (task / "fd").rename(task / "gone")
+        self.assertFalse(use.drm_clients(self.proc, cache=cache))
+        self.assertFalse(cache)
+
+    def test_unchanged_count_cannot_permanently_hide_a_new_graphics_client(self):
+        task = self.process(102, "browser", ["browser"], "app", fds=[('/tmp/old', '')])
+        readings = []
+        seen = []
+        def wait(_):
+            number = len(readings) + 1
+            if number == 1:
+                (task / "fd/3").unlink()
+                (task / "fd/3").symlink_to("/dev/dri/renderD128")
+            ticks = number * 200000000
+            (task / "fdinfo/3").write_text(self.client(8, {"drm-engine-gfx": f"{ticks} ns"}))
+        def write(line):
+            readings.append(json.loads(line))
+            if readings[-1]["ok"]:
+                seen.append(len(readings))
+        with mock.patch.object(use, "desktop_policy", return_value={"sleepingDevices": ["gpu1"]}):
+            use.watch(write, self.proc, clock=iter([0., 2., 4., 6., 8.]).__next__, wait=wait, rounds=4)
+        self.assertLessEqual(seen[0], 3)
+        self.assertEqual(readings[-1]["pids"], {"102": 10.0})
+
+    def test_new_process_and_replaced_process_are_scanned_immediately(self):
+        cache = {}
+        self.assertFalse(use.drm_clients(self.proc, cache=cache))
+        task = self.process(105, "editor", ["editor"], "app", fds=[('/tmp/old', '')])
+        self.assertFalse(use.drm_clients(self.proc, cache=cache))
+        task.rename(self.proc / 'gone')
+        self.process(105, "game", ["game"], "steam", fds=[('/dev/nvidia0', '')])
+        users = set()
+        use.drm_clients(self.proc, users, cache=cache)
+        self.assertEqual(users, {105})
+
     def test_nvidia_stream_keeps_each_programs_newest_share(self):
         now = [100.0]
         stream = use.NvidiaStream(command=('/nonexistent/nvidia-smi',), clock=lambda: now[0])
@@ -150,7 +344,36 @@ class Watching(Fixture):
         self.assertEqual(stream.use(), {1201: 7.0, 3300: 41.0})
         now[0] = 106.0  # nothing since: those programs have stopped or closed
         self.assertEqual(stream.use(), {})
+        self.assertFalse(stream.latest)
         stream.stop()
+
+    def test_idle_reading_replaces_busy_immediately_on_that_card_only(self):
+        stream = use.NvidiaStream(command=('/nonexistent/nvidia-smi',))
+        stream.read(NEW_PMON.splitlines())
+        stream.read(['# gpu pid sm', '0 3300 -', '0 1201 0'])
+        self.assertEqual(stream.use(), {3300: 12.0})
+        self.assertEqual(set(stream.latest), {('1', 3300)})
+
+    def test_open_laptop_handle_does_not_start_reader_on_sleeping_gpu(self):
+        self.process(102, "game", ["game"], "steam", fds=[("/dev/nvidia0", "")])
+        gpu = self.proc / "cards/0000:03:00.0"
+        (gpu / "power").mkdir(parents=True)
+        (gpu / "class").write_text("0x030200")
+        (gpu / "vendor").write_text("0x10de")
+        (gpu / "power/runtime_status").write_text("suspended")
+        awake = use.nvidia_awake
+        with mock.patch.object(use, 'desktop_policy', return_value={'sleepingDevices':['gpu1']}), \
+                mock.patch.object(use, 'nvidia_awake', lambda: awake(gpu.parent)), \
+                mock.patch.object(use, 'NvidiaStream') as monitor:
+            results = []
+            monitor.return_value.use.return_value = {102: 70, 999: 40}
+            def wait(_):
+                monitor.assert_not_called()
+                (gpu / "power/runtime_status").write_text("active")
+            use.watch(results.append, self.proc, wait=wait, rounds=1)
+            monitor.assert_called_once_with()
+            monitor.return_value.stop.assert_called_once()
+            self.assertEqual(json.loads(results[0])["pids"], {"102": 70})
 
     def test_laptop_watch_never_wakes_nvidia_for_itself_or_control_handles(self):
         self.process(101, 'nvidia-smi', ['nvidia-smi'], 'monitor', fds=[('/dev/nvidia0', '')])
@@ -166,6 +389,7 @@ class Watching(Fixture):
             if node.exists() or node.is_symlink(): node.unlink()
             else: node.symlink_to('/dev/nvidia0')
         with mock.patch.object(use, 'desktop_policy', return_value={'sleepingDevices':['gpu1']}), \
+                mock.patch.object(use, 'nvidia_awake', return_value=True), \
                 mock.patch.object(use, 'NvidiaStream', Stream):
             result = []
             use.watch(lambda line: result.append(json.loads(line)['pids']), self.proc,
@@ -304,7 +528,7 @@ class GraphicsColumn(unittest.TestCase):
         self.assertIn('m_watch->setArguments({QStringLiteral("--watch")});', source)
         self.assertIn('"/usr/libexec/monet-graphics-use"', (ROOT / 'image/graphics/CMakeLists.txt').read_text())
         image = (ROOT / 'image/Containerfile').read_text()
-        self.assertIn('FROM runtime AS graphics\nCOPY image/graphics /src/graphics', image)
+        self.assertIn('FROM native-base AS graphics\nCOPY image/graphics /src/graphics', image)
         self.assertIn('python3 /tmp/monet-graphics/bundle.py install /tmp/monet-graphics', image)
         tests = (ROOT / 'tests/Containerfile').read_text()
         self.assertIn('RUN MONET_GRAPHICS_TESTING=1 sh /src/graphics/build.sh /out', tests)
@@ -432,7 +656,7 @@ class DeviceList(unittest.TestCase):
         except ImportError:
             self.skipTest('requires PySide6')
         self.app = QCoreApplication.instance() or QCoreApplication([])
-        body = re.search(r'    function graphicsLabel\(index, kdeName\) \{\n.*?\n    \}\n', self.page, re.S)[0]
+        body = re.search(r'    function graphicsMaker\(name\).*?    function graphicsLabel\(index, kdeName\) \{\n.*?\n    \}\n', self.page, re.S)[0]
         engine = QJSEngine()
         engine.evaluate('function i18nd(domain, text, value) { return text.replace("%1", value) }')
         def label(graphics, named, index, kde):
@@ -453,6 +677,16 @@ class DeviceList(unittest.TestCase):
         swapped = [dict(named[1], id='gpu0'), dict(named[0], id='gpu1')]
         self.assertEqual(label(desktop, swapped, 0, 'NVIDIA GeForce RTX 5080'), 'NVIDIA GeForce RTX 5080')
         self.assertEqual(label(desktop, [], 0, ''), 'Graphics device 1')
+        engine.evaluate(body)
+        for inventory, name, expected in ((named, "GPU 1", "gpu0"),
+                                          (swapped, "NVIDIA GeForce RTX 5080", "gpu1"),
+                                          (named[:1], "GPU 1", ""),
+                                          (named[:1], "NVIDIA", "gpu0"),
+                                          ([named[1], named[1]], "NVIDIA", "")):
+            engine.evaluate("var graphics = " + json.dumps(desktop) + ", graphicsNamed = " + json.dumps(inventory))
+            result = engine.evaluate('appDevice("gpu/gpu0", ' + json.dumps(name) + ')')
+            self.assertFalse(result.isError(), result.toString())
+            self.assertEqual(result.toString(), expected)
 
 
 if __name__ == '__main__':
@@ -460,6 +694,24 @@ if __name__ == '__main__':
 
 
 class PassiveDesktop(unittest.TestCase):
+    def test_only_the_monitors_startup_inventory_can_skip_a_sleeping_card(self):
+        query = ["--query-gpu=pci.bus_id,index,memory.total", "--format=csv,noheader,nounits"]
+        monitor = "plasma-systemmonitor"
+        with mock.patch.object(use, "desktop_policy", return_value={"sleepingDevices": ["gpu1"]}) as policy, \
+                mock.patch.object(use, "nvidia_awake", return_value=False) as awake:
+            self.assertFalse(use.skip_monitor_inventory(query, "other"))
+            self.assertFalse(use.skip_monitor_inventory(query, ""))
+            self.assertFalse(use.skip_monitor_inventory(["pmon", "-s", "u"], monitor))
+            self.assertFalse(use.skip_monitor_inventory(query + ["-i", "0"], monitor))
+            policy.assert_not_called()
+            self.assertTrue(use.skip_monitor_inventory(query, monitor))
+            awake.return_value = True
+            self.assertFalse(use.skip_monitor_inventory(query, monitor))
+            policy.return_value = {"sleepingDevices": []}
+            awake.reset_mock()
+            self.assertFalse(use.skip_monitor_inventory(query, monitor))
+            awake.assert_not_called()
+
     def test_inventory_never_queries_driver_and_only_gates_laptop_nvidia(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder); supplies = root/'power'; supplies.mkdir()

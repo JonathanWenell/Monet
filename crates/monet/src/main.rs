@@ -176,7 +176,11 @@ fn main() -> ExitCode {
         ["helper", "make-default"] => helper_make_default(),
         ["helper", "stage-windows"] => helper_stage_windows(args.iter().any(|a| a == "--unlock-saved")).map(|_| ()),
         ["helper", "start-windows-setup", guid, zone] => helper_start_windows_setup(guid, zone),
-        ["helper", "prepare-windows"] => helper_prepare_windows(option_value(&args, "--iso")),
+        ["helper", "prepare-windows"] => helper_prepare_windows(option_value(&args, "--iso"), None),
+        // A separate command keeps older CLIs from ignoring the review.
+        ["helper", "prepare-windows-space", review]
+            if review.len() == 64 && review.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            helper_prepare_windows(option_value(&args, "--iso"), Some(review)),
         ["setup-notice"] => {
             if let Some(message) = notice() {
                 println!("{message}");
@@ -848,13 +852,19 @@ fn remove_setup_boot_entry() {
 }
 
 /// Runs the Windows download and setup (the "Monet and Windows" install).
-fn helper_prepare_windows(iso: Option<String>) -> Res<()> {
+fn helper_prepare_windows(iso: Option<String>, review: Option<&str>) -> Res<()> {
     require_root()?;
     let script = windows_setup::libexec_dir()
         .map(|d| d.join("monet-prepare-windows"))
         .filter(|p| p.is_file())
         .ok_or(t!("This copy of Monet can't install Windows by itself."))?;
     let mut cmd = Command::new(script);
+    if let Some(review) = review {
+        if !matches!(windows_setup_status(), None | Some(Outcome::NotFound)) || find_windows(&efi()?).is_ok() {
+            return Err("The Windows setup state changed. Open Play on Windows and check again.".into());
+        }
+        cmd.args(["--use-space", review]);
+    }
     if let Some(iso) = iso {
         cmd.args(["--iso", &iso]);
     }

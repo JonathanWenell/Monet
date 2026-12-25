@@ -114,6 +114,10 @@ def plan(bundles,p=None,*,files_only=False):
     for source in Path('/usr/libexec').glob('monet*'):
         if source.is_file() and source.name not in ('monet-games','monet-store'):
             put(root/'libexec'/source.name,source)
+    # Both sides of the installer handoff must use the same review protocol.
+    put(root/'libexec/monet-quick', settings.with_name('monet-quick'))
+    put(root/'libexec/monet-settings', settings)
+    put(settings.with_name('monet-store'), root/'libexec/monet-store')
     for name in ('monet-games','monet-store'):
         launcher=root/'libexec'/name
         # Games and Settings must use the same preview of the launch policy.

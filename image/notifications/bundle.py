@@ -40,8 +40,8 @@ def capture():
         raise ValueError("The base notification applet has missing libraries")
     paths = {str(plugin), *re.findall(r"(?:=>\s+|^\s*)(/\S+)", linked, re.M)}
     names = {"plasma-workspace", "plasma-workspace-libs", "libplasma"}
-    for path in paths:
-        names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", str(Path(path).resolve())).splitlines())
+    resolved = sorted({str(Path(path).resolve()) for path in paths})
+    names.update(run("rpm", "-qf", "--qf", "%{NAME}.%{ARCH}\n", *resolved).splitlines())
     return {"schema": 1, "path": str(plugin), "original_sha256": digest(plugin),
             "package_names": sorted(names), "packages": packages(sorted(names))}
 

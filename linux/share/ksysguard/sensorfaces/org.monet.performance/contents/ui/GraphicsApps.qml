@@ -13,20 +13,34 @@ ColumnLayout {
     property bool sampling: false
     property color accent: Kirigami.Theme.highlightColor
     property string helper: "@LIBEXECDIR@/monet-graphics-use"
+    property string device: ""
     property var apps: []
     property bool measured: false
     property bool reported: true
     property bool busy: false
     property int serial: 0
+    property int generation: 0
+    property int requested: -1
     spacing: 8
 
     function refresh() {
         if (busy || !sampling) return
+        if (!/^gpu[0-9]+$/.test(device)) return
         busy = true
-        reader.connectSource("'" + helper.replace(/'/g, "'\\''") + "' # graphics-use-" + (++serial))
+        requested = generation
+        reader.connectSource("'" + helper.replace(/'/g, "'\\''") + "' --device " + device + " # graphics-use-" + (++serial))
     }
-    onSamplingChanged: if (sampling) refresh()
-    Component.onCompleted: if (sampling) refresh()
+    onDeviceChanged: {
+        generation++
+        apps = []
+        measured = false
+        Qt.callLater(refresh)
+    }
+    onSamplingChanged: {
+        generation++
+        if (sampling) Qt.callLater(refresh)
+    }
+    Component.onCompleted: if (sampling) Qt.callLater(refresh)
     Timer { interval: 2000; repeat: true; running: use.sampling; onTriggered: use.refresh() }
     P5Support.DataSource {
         id: reader
@@ -35,9 +49,16 @@ ColumnLayout {
         onNewData: (source, data) => {
             disconnectSource(source)
             use.busy = false
+            // A sample takes about a second. Never paint the previous device
+            // into this list, even after switching away and back or pausing.
+            if (!use.sampling || use.requested !== use.generation) {
+                if (use.sampling) Qt.callLater(use.refresh)
+                return
+            }
             try {
                 const result = JSON.parse(data.stdout)
-                if (data["exit code"] !== 0 || result.version !== 1 || !Array.isArray(result.apps)) throw new Error("invalid")
+                if (data["exit code"] !== 0 || result.version !== 1 || result.device !== use.device
+                        || !Array.isArray(result.apps)) throw new Error("invalid")
                 use.reported = result.ok === true
                 use.apps = result.apps
             } catch (_) {
@@ -104,7 +125,7 @@ ColumnLayout {
     }
     QQC2.Label {
         Layout.fillWidth: true
-        visible: use.measured && !use.reported
+        visible: !use.device || (use.measured && !use.reported)
         text: i18nd("monet", "This graphics driver does not report how much each app uses.")
         color: Kirigami.Theme.disabledTextColor
         wrapMode: Text.Wrap

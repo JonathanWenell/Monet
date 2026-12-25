@@ -1,6 +1,6 @@
 # Install Monet
 
-This guide covers the **0.9.9-4 beta**. Use matching Setup media for these
+This guide covers the **0.9.9-5 development preview**. Use matching Setup media for these
 options. Earlier releases may reserve space and start Windows setup automatically.
 Check the [release page](https://github.com/JonathanWenell/Monet/releases)
 for available builds. Some PCs need a firmware setting enabled to trust Linux boot media.
@@ -38,7 +38,7 @@ and use 4 KiB physical sectors.
 
 On a Windows PC (this one, or any other):
 
-1. Download **Monet-0.9.9-4-Make-USB-Stick.exe** from the release page and
+1. Download **Monet-0.9.9-5-Make-USB-Stick.exe** from the release page and
    double-click it. Say **Yes** when Windows asks to let it make changes
    (it writes a whole USB stick).
 
@@ -49,11 +49,11 @@ On a Windows PC (this one, or any other):
 3. It downloads Monet, writes the stick and checks it (about 10-20 minutes),
    then says it's ready.
 
-The USB maker prefers **Monet-0.9.9-4-Setup.iso**. It checks the downloaded
+The USB maker prefers **Monet-0.9.9-5-Setup.iso**. It checks the downloaded
 installer against the release checksum before writing the stick. If Monet
-Setup is unavailable, it uses **Monet-0.9.9-4-Installer.iso**, the Fedora fallback.
+Setup is unavailable, it uses **Monet-0.9.9-5-Installer.iso**, the Fedora fallback.
 
-On Linux or a Mac, download **Monet-0.9.9-4-Setup.iso** and write it with your
+On Linux or a Mac, download **Monet-0.9.9-5-Setup.iso** and write it with your
 disk tool (GNOME Disks, KDE's ISO Image Writer, or balenaEtcher).
 
 ## 2. Install
@@ -75,7 +75,7 @@ before changing firmware security settings.
 
 1. Restart with the USB stick plugged in, and open the boot menu: **F12**
    (Dell, Lenovo, Acer, Gigabyte), **F9** (HP), **Esc** or **F8** (ASUS),
-   **F11** (MSI). Choose the USB stick (it's called **Monet-0.9.9-4**).
+   **F11** (MSI). Choose the USB stick (it's called **Monet-0.9.9-5**).
 2. Monet Setup opens over the harbor at dawn. Choose your language,
    keyboard and time zone (a region, then a city: Setup guesses it, and once
    online, finds where the PC is), and click **Continue**.
@@ -97,7 +97,7 @@ before changing firmware security settings.
    On a PC with TPM 2.0, **Encrypt Monet** is selected by default. Keep the
    recovery key shown at completion; it also unlocks the disk if the TPM cannot.
 
-Use the 0.9.9-4 Setup stick for the drive review and installation recovery
+Use the 0.9.9-5 Setup stick for the drive review and installation recovery
 described here. Resume needs the recovery information saved by the Setup stick
 that started the installation.
 
@@ -201,6 +201,23 @@ With **Save room for Windows** selected, Monet leaves 100–128 GiB of
 unallocated space for Windows and another 10 GiB for setup files. Leave that
 space unallocated until you run setup. The first sign-in starts no download.
 
+If you didn't reserve space, open **Games → Install Windows…** or go to
+**Settings → Play on Windows → Install Windows…**. The first click checks
+the drive without writing to it or downloading anything. Back up your files
+before approving installation.
+
+- If the end of the Monet drive has about 110 GiB or more of unallocated
+  space, Settings shows how much it can use for Windows and setup. Check
+  the drive and sizes before continuing. Monet checks the layout again
+  before using that space.
+- If an existing Windows or data partition is detected, use **View drives**.
+  If you know Windows is installed, **Find Windows…** offers to restore
+  its boot entry if needed and restart after confirmation.
+- Free space inside a filesystem is different from unallocated disk space.
+  Monet won't shrink existing partitions. If there's no suitable space,
+  you can install Windows separately on another drive using Microsoft's
+  installation media.
+
 1. Open **Settings → Play on Windows**. For **Download Windows 11**, keep
    at least 17 GiB free in Monet for the download and temporary files.
    Monet checks the download against Microsoft's catalog before preparing
@@ -209,7 +226,7 @@ space unallocated until you run setup. The first sign-in starts no download.
    If Microsoft declines the automatic download, use its
    [Windows 11 download page](https://www.microsoft.com/software-download/windows11)
    and select the downloaded ISO in Settings.
-2. Approve preparation of the reserved space. You can keep using Monet
+2. Approve preparation of the space shown in Settings. You can keep using Monet
    and check progress in **Play on Windows**. Keep the PC plugged in
    and save your work before restarting.
 3. Choose **Restart and install** when ready. Your PC may restart several
@@ -221,10 +238,20 @@ space unallocated until you run setup. The first sign-in starts no download.
    If setup ran offline, connect to the internet in Windows and open
    **Install Steam** on its desktop. Use **Back to Monet** to return.
 
-A Monet-only install uses the available space for Monet. Settings cannot
-carve out room later. To use this feature from scratch, back up your files
-before doing a clean install. If you already have Windows, use **Keep
-existing data and add Monet** during setup to preserve it.
+## 5. Play a Windows Steam game
+
+Search for **ROB RUN** in **Games**. If it isn't in your library yet,
+**Open Steam store** opens the game's page. Once Windows and Monet Bridge
+are set up, **Install in Windows… → Restart & Install** sends the selected
+game to Steam in Windows. Save your work and sign in to Steam when prompted.
+
+To download from Monet, open **Settings → Games & Controllers → Add to Steam**
+after Windows has run with Monet Bridge. In Steam, select **Windows games**
+as the installation library. If Steam already downloaded the game to
+Monet's own library, open the game's **Properties → Installed Files →
+Move install folder** and select **Windows games**. Wait for Steam to
+finish before switching. Windows Steam may verify or update the files.
+If Steam doesn't offer the download in Monet, install it in Windows.
 
 ---
 
@@ -244,11 +271,8 @@ existing data and add Monet** during setup to preserve it.
   Windows, each saying where it plays. **Play** on a Windows game restarts in
   Windows; while Windows starts the game you see Monet's painting, not Windows.
   When you quit, the PC comes back to Monet.
-- **Install a game once:** in Steam, choose **Windows games** when you install
-  a game. It goes on Windows' drive, in its Games folder, and Steam in Monet
-  and Steam in Windows both play it from there. A game that needs Windows
-  downloads while you keep using Monet, and Monet keeps it up to date. Settings
-  → Games & Controllers → **Add to Steam** sets it up, if Steam hasn't got it yet.
+- **Shared downloads.** The **Windows games** library lets Steam reuse files
+  across systems. A Windows-only game still needs Windows to play.
   In Heroic, choose the same folder for Epic and GOG games: Epic's launcher in
   Windows takes them over, and GOG's games start by themselves.
 - **Your own photo, painted:** Settings → Light & Wallpaper → **Your photo**
@@ -328,25 +352,93 @@ Windows. Pair Bluetooth devices once in each OS and use **Back to Monet** so
 Monet can read Windows' saved pairing after a full restart.
 
 **A Steam game runs slowly on a laptop.** Plug in before pressing Play.
-In Monet 0.9.9-4, use Automatic power and check **Settings → Games &
+Use Automatic power and check **Settings → Games &
 Controllers → Game boost**. On supported hybrid laptops, open Steam from
 Monet and leave the game's launch options empty. Newly installed games
 can use the dedicated GPU right away. Existing custom options are preserved.
+
+After playing, open **Settings → Games & Controllers → Last game**.
+The summary appears after a game has stayed in front for two seconds.
+It shows whether Game boost used Performance mode. Choose **Show details**
+when available to see voice priority and background limits.
+The graphics card appears when Monet confirms activity for the game
+process. If the line is absent, the check was inconclusive. In CS2, Game
+boost can slow Steam downloads and shader work to leave more room for
+the game. This keeps your chosen resolution and frame cap.
+A heat warning means the CPU reported
+slowing down to cool off during play. Some processors have no such counter.
+Switching back to the same game keeps the summary. Starting a different
+game replaces it, and signing out clears it.
 
 **Steam on battery** lets new games use the dedicated GPU even if Steam
 started before you plugged in. This can shorten battery life. If you turn
 it off, start Steam while plugged in to get that default. Changes take
 effect when Steam starts. A running game keeps its GPU until it closes.
 
-**Fortnite and Easy Anti-Cheat.** Search Settings for **Fortnite** or open
+**Windows downloads.** Double-click a downloaded `.exe` or `.msi` in Files.
+Check the name and folder. If **View in Store** appears, look for a Linux
+version there. A matching filename does not verify who made the download.
+Choose **Run in Monet** only for files you trust. Proton can run many Windows
+apps and gives them access to your files. Initial setup can take several
+minutes. **More options…** opens the Windows program chooser.
+
+**Fortnite and Easy Anti-Cheat.** Choose **Game setup** on a recognized
+Epic installer, search Settings for **Fortnite** or open
 **Games & Controllers → Easy Anti-Cheat**. For [Epic’s Linux beta](https://onlineservices.epicgames.com/news/eac-linux-v2-brings-fortnite-to-linux-in-beta),
-use **Install Epic** and open the launcher to sign in and install Fortnite.
-If Secure Boot is off, use **Open Security** to verify that this PC trusts
-Monet’s key before enabling Secure Boot in the firmware. Return to **Check PC**
-and review any changes to startup. If you apply them, restart and check again.
+choose **Install Epic**. If you already installed Epic from Settings,
+**Add shortcut** puts it in Applications without another download. Monet
+keeps your existing choice of app for Epic links. Select **Epic Games
+Launcher** in Applications. Choose **Open** to sign in and install Fortnite
+or **Fortnite setup** to return to the checks.
+If Secure Boot is off, choose **Open Security**.
+
+1. Keep a working disk recovery key outside the PC before changing firmware.
+   [Changing Secure Boot affects the TPM’s automatic unlock](https://www.freedesktop.org/software/systemd/man/latest/systemd-cryptenroll.html).
+   Search for the words **Disk recovery key** in Settings or Applications.
+   On supported TPM installations, choose **Check key…** to verify your saved
+   Monet key before restarting. Enter the eight groups only in the separate
+   window and approve the system prompt. The check runs locally. If you made
+   a typing mistake, **Try again** gives you a blank field.
+   If you lost the original, **Add key…** opens a separate window.
+   **Create key** asks for administrator approval. **Show key**
+   displays an additional key. Write down all eight groups with their dashes,
+   check them carefully and keep them offline. Existing keys still work.
+   If you cannot confirm a recovery method, leave the firmware unchanged.
+2. Confirm Monet’s kernel key is enrolled. If you see **Trust Monet…**,
+   follow the enrollment instructions and return to Security before continuing.
+3. Keep recovery keys for any other encrypted drives, including Windows,
+   outside the PC too. Save your work. Under **Security → Secure Boot**, use
+   the option your PC offers.
+   - **Set up…** appears on supported ThinkPads that need the Microsoft
+     third-party UEFI certificate. Review what the certificate trusts, choose
+     **Allow certificate**, approve the system prompt and restart normally.
+     At sign-in, choose **Open Security** in the notification for the
+     next step. You can also return through **Settings → Security**.
+   - **Enable…** lets you review and choose **Enable Secure Boot**. Approve
+     the system prompt and restart normally. A firmware request can still be
+     declined by the PC. Return to Security and check that it says **On**.
+   - If only **Firmware settings…** is available and the certificate is
+     missing, leave Secure Boot off. On [supported ThinkPads](https://download.lenovo.com/pccbbs/mobiles_pdf/Enable_Secure_Boot_for_Linux_Secured-core_PCs.pdf),
+     go to **Security → Secure Boot**, enable only **Allow Microsoft 3rd
+     Party UEFI CA** and press **F10** to save. Return to Monet’s Security
+     page after restarting. Wait for the certificate check to pass before
+     enabling Secure Boot. If the check still fails, leave Secure Boot off.
+
+   Leave the TPM and enrolled keys intact. Enter the disk recovery key at
+   startup if asked.
+4. Once Secure Boot is on, return to **Games & Controllers → Easy Anti-Cheat → Check PC**.
+   Review any startup changes. If you apply them, restart and check again.
+
 See the [player guide](https://www.easy.ac/support/articles#linux-setup) for
 hardware requirements. Steam games have separate requirements. Use **Open in
-Steam** if a supported game needs the Proton EasyAntiCheat Runtime.
+Steam** if a supported game needs the Proton EasyAntiCheat or BattlEye runtime.
+Each publisher must [enable Proton support](https://partner.steamgames.com/doc/steamhardware/proton).
+
+If hibernation or hardware controls stop working after setup, go to
+**Protected game startup → Turn off…**, review the change, then restart.
+This option appears when Monet can verify that it added all the startup
+options and they are unchanged. It leaves Secure Boot alone. Protected games
+that need these options will require setup again.
 
 **Calls break up during downloads.** Monet gives voice apps priority over busy
 background work. If Steam fills your connection, open **Settings → Games &

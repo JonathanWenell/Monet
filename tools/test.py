@@ -161,6 +161,13 @@ def run(command, env, timeout):
         stop(process)
 
 
+def terminate(signum, _frame):
+    # Workers and the private bus have their own sessions. Let the same
+    # finally blocks that handle Ctrl+C reap them when a job is cancelled.
+    signal.signal(signum, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("modules", nargs="*", help="unittest module/class/test names (default: all)")
@@ -171,6 +178,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.worker:
         return worker(*args.worker)
+    if __name__ == "__main__" and sys.platform == "linux":
+        signal.signal(signal.SIGTERM, terminate)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     modules = args.modules or [f"tests.{p.stem}" for p in sorted((ROOT / "tests").glob("test_*.py"))]

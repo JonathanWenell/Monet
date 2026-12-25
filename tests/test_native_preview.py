@@ -23,6 +23,35 @@ def load(name, filename):
 
 
 class NativePreview(unittest.TestCase):
+    def test_menu_search_preview_pairs_the_two_commands_and_preserves_the_installed_menu(self):
+        import shlex
+        p = load('menu_search_preview', 'install-desktop-preview.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            p.DATA = Path(tmp) / "User's data"
+            p.PRIVATE = p.DATA / 'monet-desktop-preview'
+            system = Path(tmp) / 'system'
+            package = Path('plasma/plasmoids/org.monet.menu')
+            ui = package / 'contents/ui'
+            (system / ui).mkdir(parents=True)
+            (system / package / 'metadata.json').write_text('{}')
+            main = system / ui / 'main.qml'
+            source = (ROOT / 'linux/share' / ui / 'main.qml').read_text()
+            main.write_text(source.replace('@LIBEXECDIR@', '/usr/libexec'))
+            (main.parent / 'ClockFormat.qml').write_text('shared')
+            (main.parent / 'main.qmlc').write_text('stale')
+            files = p.menu_search_plan(system)
+            self.assertEqual(len(files), 3)
+            self.assertEqual(files[p.DATA / ui / 'ClockFormat.qml'][0], b'shared')
+            preview = files[p.DATA / ui / 'main.qml'][0].decode()
+            helper = shlex.quote(str(p.PRIVATE / 'settings-preview/libexec/monet-quick'))
+            self.assertIn('everydaySource = ' + json.dumps(helper + ' menu-search '), preview)
+            self.assertIn('openingResult = ' + json.dumps(helper + ' '), preview)
+            self.assertIn("'/usr/libexec/monet-quick' menu-games", preview)
+            self.assertIn("'/usr/libexec/monet-quick' recent-downloads", preview)
+            main.write_text('Item {}')
+            with self.assertRaises(ValueError):
+                p.menu_search_plan(system)
+
     def test_steam_preview_preserves_personal_shortcuts_and_rolls_back(self):
         preview = load('steam_shortcuts', 'install-desktop-preview.py')
         with tempfile.TemporaryDirectory() as folder:
@@ -196,6 +225,40 @@ class NativePreview(unittest.TestCase):
             self.assertNotIn(p.DATA / launcher, full)
             self.assertIn(f'Exec="{p.BIN}/monet-files" usage %u'.encode(), full[p.DATA / menu][0])
 
+    def test_settings_preview_uses_checked_bytecode_and_restores_old_source_link(self):
+        p = load('cached_settings_preview', 'install-desktop-preview.py')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            p.PRIVATE, p.STATE = root / 'private', root / 'state'
+            share = root / 'share'
+            (share / 'monet').mkdir(parents=True)
+            helpers = root / 'helpers'
+            helpers.mkdir()
+            installed = helpers / 'monet_quick.py'
+            installed.write_text('raise RuntimeError("installed deployment")')
+            command = p.PRIVATE / 'settings-preview/libexec/monet-quick'
+            source = command.with_name('monet_quick.py')
+            cache = command.parent / '__pycache__' / Path(importlib.util.cache_from_source(str(source))).name
+            command.parent.mkdir(parents=True)
+            command.write_bytes(b'old preview')
+            source.symlink_to(installed)
+            plan = p.settings_plan(share, helpers)
+            self.assertEqual(plan[command], ((ROOT / 'linux/launchers/monet-quick').read_bytes(), 0o755))
+            self.assertEqual(plan[cache][0][4:8], (3).to_bytes(4, 'little'))
+            with contextlib.redirect_stdout(io.StringIO()) as result:
+                p.apply({f: entry for f, entry in plan.items() if f in (command, source, cache)})
+            receipt = Path(json.loads(result.getvalue())['receipt'])
+            self.assertFalse(source.is_symlink())
+            self.assertEqual(cache.read_bytes()[8:16], importlib.util.source_hash(source.read_bytes()))
+            self.assertEqual(subprocess.check_output([sys.executable, '-I', '-B', command, 'say', 'Ready'],
+                                                     text=True, timeout=15).strip(), 'Ready')
+            with contextlib.redirect_stdout(io.StringIO()):
+                p.restore(receipt)
+            self.assertEqual(command.read_bytes(), b'old preview')
+            self.assertEqual(source.readlink(), installed)
+            self.assertEqual(installed.read_text(), 'raise RuntimeError("installed deployment")')
+            self.assertFalse(cache.exists())
+
     def test_settings_preview_is_scoped_and_keeps_system_paths(self):
         p = load('settings_preview', 'install-desktop-preview.py')
         with tempfile.TemporaryDirectory() as folder:
@@ -209,8 +272,18 @@ class NativePreview(unittest.TestCase):
             (system / library).touch()
             helpers = base / 'system-helpers'; helpers.mkdir()
             (helpers / 'monet-resume').write_text('# installed sibling')
+            (helpers / 'monet-store').touch()
             files = p.settings_plan(system, helpers)
             private = p.PRIVATE / 'settings-preview'
+            store = private / 'libexec/monet-store'
+            self.assertEqual(files[store][0], helpers / 'monet-store')
+            paired = p.PRIVATE / 'own-windows/libexec/monet-store'
+            paired.parent.mkdir(parents=True)
+            store.parent.mkdir(parents=True)
+            store.symlink_to(paired)
+            self.assertEqual(p.settings_plan(system, helpers)[store][0], helpers / 'monet-store')
+            paired.touch()
+            self.assertEqual(p.settings_plan(system, helpers)[store][0], paired)
             self.assertIn(private / library, files)
             self.assertEqual(files[private / 'libexec/monet-game-keys'][0],
                              (ROOT / 'linux/libexec/monet-game-keys').read_bytes())
@@ -221,9 +294,19 @@ class NativePreview(unittest.TestCase):
             for name in ('GuidedRestore.qml', 'VpnControls.qml', 'PrinterControls.qml'):
                 self.assertEqual(files[private / 'monet/settings-app' / name][0],
                                  (ROOT / 'linux/share/monet/settings-app' / name).read_bytes())
-            helper = files[private / 'libexec/monet-quick'][0].decode()
+            helper = files[private / 'libexec/monet_quick.py'][0].decode()
+            notice = p.CONFIG / 'systemd/user/monet-secure-boot-result.service'
+            self.assertIn(b'ConditionPathExists=%S/monet/secure-boot-request.json', files[notice][0])
+            self.assertIn(f'ExecStart="{private}/libexec/monet-quick" secure-boot-result'.encode(), files[notice][0])
+            self.assertEqual(files[notice.parent / 'graphical-session.target.wants' / notice.name], (notice, None))
+            self.assertNotIn(b'secure-boot-apply', files[notice][0])
             self.assertIn('DATADIR = "' + str(private) + '"', helper)
             self.assertIn('LIBEXECDIR = "' + str(helpers) + '"', helper)
+            self.assertEqual(files[private / 'libexec/monet-security-status.py'],
+                             ((ROOT / 'linux/libexec/monet-secure').read_bytes(), 0o644))
+            self.assertIn('with_name("monet-security-status.py")', helper)
+            self.assertIn('ok("pkexec", f"{LIBEXECDIR}/monet-secure"', helper)
+            self.assertIn('f"{LIBEXECDIR}/monet-secure", "capabilities"', helper)
             self.assertIn('f"{LIBEXECDIR}/monet-files-tools"', helper)
             self.assertNotIn(str(p.HELPERS / 'monet-files-tools'), helper)
             self.assertNotIn(str(p.BIN / 'monet-files'), helper)
@@ -559,6 +642,22 @@ class NativePreview(unittest.TestCase):
             for module in ('tool_pages.py','compact_capture.py','compact_system.py','inline_dialogs.py','notch_settings_style.py'):
                 self.assertIn(p.PRIVATE / 'notch/utilities' / module,files)
             self.assertFalse(any(path.is_relative_to(root / 'system') for path in files))
+
+    def test_installer_menu_pairs_the_preview_commands_and_preserves_a_personal_menu(self):
+        p = load('native_preview_installer_menu', 'install-desktop-preview.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            p.DATA = Path(tmp) / 'local data'
+            launcher = p.DATA / 'preview helpers/monet-store'
+            target = p.DATA / 'kio/servicemenus/monet-windows-program.desktop'
+            data, mode = p.store_installers(launcher)[target]
+            self.assertEqual(mode, 0o755)
+            self.assertIn(f'Exec="{launcher}" --windows-options %f', data.decode())
+            self.assertIn(f'Exec="{launcher.parent / "monet-quick"}" program-here %f', data.decode())
+            target.parent.mkdir(parents=True)
+            target.write_bytes(data)
+            self.assertIn(target, p.store_installers(launcher))
+            target.write_text("Personal action")
+            self.assertNotIn(target, p.store_installers(launcher))
 
     def test_service_menu_mode_only_update_is_installed_and_reversible(self):
         p = load('native_preview_mode_test', 'install-desktop-preview.py')

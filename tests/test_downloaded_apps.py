@@ -57,16 +57,16 @@ class DownloadedApps(unittest.TestCase):
     def test_click_uses_existing_windows_prompt_with_literal_path(self):
         exe = self.file('ChatGPT $(touch BAD) `%U` å.exe')
         token = self.q.downloaded_apps('chatgpt')[0]['id'][9:]
-        with patch.object(self.q, 'windows_program', return_value=True) as open_app:
+        with patch.object(self.q.subprocess, 'Popen') as open_app:
             self.assertTrue(self.q.open_downloaded_app(token))
-            open_app.assert_called_once_with(str(exe))
+            open_app.assert_called_once_with([f"{self.q.LIBEXECDIR}/monet-store", "--windows-program", str(exe)], start_new_session=True)
         self.assertFalse((self.root / 'BAD').exists())
 
     def test_stale_and_replaced_results_fail_without_launching(self):
         exe = self.file('ChatGPT.exe'); token = str(exe).encode().hex()
         exe.unlink()
         outside = self.root / 'outside.exe'; outside.write_bytes(b'MZfixture')
-        with patch.object(self.q, 'windows_program') as open_app:
+        with patch.object(self.q.subprocess, 'Popen') as open_app:
             self.assertFalse(self.q.open_downloaded_app(token))
             exe.symlink_to(outside)
             self.assertFalse(self.q.open_downloaded_app(token))
@@ -110,9 +110,9 @@ class DownloadedApps(unittest.TestCase):
         rows = self.q.downloaded_apps('chatgpt')
         self.assertEqual([row['name'] for row in rows], [exact.name, 'Chat GPT - 2.0 · Setup.exe'])
         self.assertIn('Chat GPT - 2.0/win64/bin', rows[1]['detail'])
-        with patch.object(self.q, 'windows_program', return_value=True) as start:
+        with patch.object(self.q.subprocess, 'Popen') as start:
             self.assertTrue(self.q.open_downloaded_app(rows[1]['id'][9:]))
-            start.assert_called_once_with(str(exe))
+            start.assert_called_once_with([f"{self.q.LIBEXECDIR}/monet-store", "--windows-program", str(exe)], start_new_session=True)
         self.assertEqual(self.q.downloaded_apps('unins')[0]['name'], 'unins000.exe')
 
     def test_home_export_folders_still_require_matching_filenames(self):

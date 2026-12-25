@@ -11,6 +11,9 @@ column names, which have grown over the years. Prints one line of JSON:
 ok is false when no driver here reports use per program. part names Monet's own desktop
 ("windows", "desktop", "xwayland"), which Task Manager words in the person's language.
 
+With --device gpuN, only report clients of the selected card. The reply includes
+the requested device ID, even when the device is unavailable.
+
 With --watch it keeps going for Task Manager's Graphics column, a line every two seconds
 with each process's own share, until whoever reads it stops:
 
@@ -37,6 +40,7 @@ PROC = Path("/proc")
 PARTS = {"kwin_wayland": "windows", "plasmashell": "desktop", "Xwayland": "xwayland"}
 STEAM = {"steam.desktop", "com.valvesoftware.Steam.desktop"}
 SHOWN = 8
+RECHECK_GROUPS = 3  # Rediscover same-count replacements within three Graphics column polls.
 # The graphics devices KDE's system monitor reads (ksystemstats): PCI display devices of these
 # makers, numbered in the order udev lists them, which is their place in /sys/devices.
 PCI = Path("/sys/bus/pci/devices")
@@ -84,32 +88,63 @@ def drm_client(text):
     return fields.get("drm-pdev") or fields.get("drm-driver", ""), client, engines
 
 
-def drm_clients(proc=PROC, nvidia_users=None):
+def graphics_handles(directory, numbers):
+    """Keep only graphics handles. Never retain paths for a process's other files."""
+    handles = {}
+    for fd in numbers:
+        try:
+            device = os.readlink(fd, dir_fd=directory)
+        except OSError:
+            continue
+        if device.startswith("/dev/dri/"):
+            handles[fd] = "drm"
+        elif device.startswith("/dev/nvidia") and device[11:].isdigit():
+            handles[fd] = "nvidia"
+    return handles
+
+
+def drm_clients(proc=PROC, nvidia_users=None, *, pids=None, card=None, cache=None, refresh=None):
     """Every DRM client this account can see: {(device, client): (pid, engines)}. A client
     open in several processes (a parent and its children) belongs to the first one."""
     found = {}
-    for pid in sorted(int(name) for name in os.listdir(proc) if name.isdigit()):
-        task = proc / str(pid)
+    previous = {}
+    if cache is not None:
+        previous = cache.copy()
+        cache.clear()  # A departed process or an unreadable directory loses its hints.
+    if pids is None:
+        pids = sorted(int(name) for name in os.listdir(proc) if name.isdigit())
+    for pid in pids:
+        task = f"{proc}/{pid}"
         try:
             # Resolve thousands of fd links against their already-open directory.
-            directory = os.open(task / "fd", os.O_RDONLY | os.O_DIRECTORY)
+            directory = os.open(task + "/fd", os.O_RDONLY | os.O_DIRECTORY)
         except OSError:
             continue
         try:
-            for fd in os.listdir(directory):
-                try:
-                    device = os.readlink(fd, dir_fd=directory)
-                except OSError:
-                    continue
-                if device.startswith("/dev/dri/"):
-                    client = drm_client(read(task / "fdinfo" / fd))
-                    if client and client[2]:
+            handles = None
+            if cache is not None:
+                # On Linux procfs reports the open descriptor count as st_size.
+                # Treat it only as a hint. Recheck each known link every time.
+                info = os.fstat(directory)
+                key = (info.st_ino, info.st_size)
+                last = previous.get(pid)
+                if info.st_size and last and key == last[0] and pid % RECHECK_GROUPS != refresh:
+                    checked = graphics_handles(directory, last[1])
+                    if checked == last[1]:
+                        handles = checked
+            if handles is None:
+                handles = graphics_handles(directory, os.listdir(directory))
+            if cache is not None:
+                cache[pid] = key, handles
+            if (nvidia_users is not None and "nvidia" in handles.values()
+                    and read(task + "/comm").strip() != "nvidia-smi"):
+                # Ignore control nodes, the monitor itself and KDE's dmon.
+                nvidia_users.add(pid)
+            for fd, kind in handles.items():
+                if kind == "drm":
+                    client = drm_client(read(task + "/fdinfo/" + fd))
+                    if client and client[2] and (card is None or client[0] == card):
                         found.setdefault(client[:2], (pid, client[2]))
-                elif (nvidia_users is not None and device.startswith("/dev/nvidia")
-                      and device[11:].isdigit() and read(task / "comm").strip() != "nvidia-smi"):
-                    # Ignore control nodes, the monitor itself and KDE's dmon.
-                    # Opening a numbered node is evidence of a real GPU client.
-                    nvidia_users.add(pid)
         except OSError:
             # The process can exit while its descriptors are being enumerated.
             continue
@@ -123,7 +158,8 @@ def drm_use(before, after, seconds):
     use = {}
     for key, (pid, engines) in after.items():
         earlier = before.get(key)
-        if not earlier:
+        # A shared client can change hands when its original owner exits.
+        if not earlier or earlier[0] != pid:
             continue
         busiest = 0.0
         for name, (busy, total, capacity) in engines.items():
@@ -147,25 +183,25 @@ def nvidia_columns(line):
 
 
 def nvidia_row(columns, line):
-    """(card, pid, percent) from one line of `nvidia-smi pmon`, or None ("-": no work this sample)."""
+    """Keep the PID even on an idle sample so a previous reading can be cleared."""
     parts = line.split()
     if not columns or line.startswith("#") or len(parts) < columns.index("sm") + 1:
         return None
     row = dict(zip(columns, parts))
     try:
-        return row.get("gpu", "0"), int(row["pid"]), float(row["sm"])
+        return row.get("gpu", "0"), int(row["pid"]), 0.0 if row["sm"] == "-" else float(row["sm"])
     except (KeyError, ValueError):
         return None
 
 
-def nvidia_use(text):
+def nvidia_use(text, index=None):
     """{pid: percent} from `nvidia-smi pmon`: the sm column of each program, found by name.
     A program on several cards counts its busiest one."""
     columns, use = None, {}
     for line in text.splitlines():
         columns = nvidia_columns(line) or columns
         row = nvidia_row(columns, line)
-        if row:
+        if row and row[2] > 0 and (index is None or row[0] == index):
             use[row[1]] = max(use.get(row[1], 0.0), row[2])
     return use
 
@@ -190,14 +226,19 @@ class NvidiaStream:
             row = nvidia_row(columns, line)
             if row:
                 with self.lock:
-                    self.latest[row[:2]] = (row[2], self.clock())
+                    if row[2] > 0:
+                        self.latest[row[:2]] = (row[2], self.clock())
+                    else:
+                        self.latest.pop(row[:2], None)
 
     def use(self, fresh=3.0):
         """{pid: percent} from the samples of the last few seconds; a program gone since isn't in it."""
         now, use = self.clock(), {}
         with self.lock:
-            for (card, pid), (share, at) in self.latest.items():
-                if now - at <= fresh:
+            for (card, pid), (share, at) in list(self.latest.items()):
+                if now - at > fresh:
+                    del self.latest[card, pid]
+                else:
                     use[pid] = max(use.get(pid, 0.0), share)
         return use
 
@@ -207,13 +248,15 @@ class NvidiaStream:
             self.process.wait()
 
 
-def nvidia_report():
+def nvidia_report(index=None):
     """One sample of nvidia-smi pmon (it takes about a second), or "" without NVIDIA's driver."""
     if not shutil.which("nvidia-smi"):
         return ""
     try:
-        done = subprocess.run(["nvidia-smi", "pmon", "-c", "1", "-s", "u"], capture_output=True, text=True,
-                              timeout=10)
+        command = ["nvidia-smi", "pmon", "-c", "1", "-s", "u"]
+        if index is not None:
+            command.extend(["-i", index])
+        done = subprocess.run(command, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return done.stdout if done.returncode == 0 else ""
@@ -293,17 +336,31 @@ def owner(pid, proc=PROC):
     return "program:" + name, name, ""
 
 
-def measure(proc=PROC, nvidia=nvidia_report, clock=time.monotonic, wait=time.sleep, gap=1.0):
+def measure(proc=PROC, nvidia=None, clock=time.monotonic, wait=time.sleep, gap=1.0, *, card=None):
     """The apps using the graphics card, busiest first, as the JSON-ready result."""
-    before, start = drm_clients(proc), clock()
-    report = nvidia()  # about a second already: the DRM readings' gap while it samples
+    cache = {}
+    before, start = drm_clients(proc, card=card, cache=cache), clock()
+    # Even a single pmon call can keep a suspended laptop GPU awake for
+    # tens of seconds. The aggregate view needs the same care as --watch.
+    report = ""
+    if card is None:
+        if nvidia is not None:
+            report = nvidia()
+        elif not desktop_policy()["sleepingDevices"] or nvidia_awake():
+            report = nvidia_report()
     left = gap - (clock() - start)
     if before and left > 0:
         wait(left)
-    after, seconds = drm_clients(proc), clock() - start
+    # Only clients with a starting reading can contribute a delta.
+    pids = sorted({pid for pid, _ in before.values()})
+    after, seconds = drm_clients(proc, card=card, pids=pids, cache=cache), clock() - start
     use = drm_use(before, after, seconds)
     for pid, share in nvidia_use(report).items():
         use[pid] = use.get(pid, 0.0) + share
+    return app_report(proc, use, bool(before or after or report))
+
+
+def app_report(proc, use, ok):
     apps = {}
     for pid, share in use.items():
         key, name, part = owner(pid, proc)
@@ -312,7 +369,7 @@ def measure(proc=PROC, nvidia=nvidia_report, clock=time.monotonic, wait=time.sle
     shown = sorted((a for a in apps.values() if a["percent"] >= 0.05), key=lambda a: -a["percent"])[:SHOWN]
     for app in shown:
         app["percent"] = round(min(app["percent"], 100.0), 1)
-    return {"version": 1, "ok": bool(before or after or report), "apps": shown}
+    return {"version": 1, "ok": ok, "apps": shown}
 
 
 def watch(write=print, proc=PROC, stream=None, clock=time.monotonic, wait=time.sleep, every=2.0, rounds=None):
@@ -321,26 +378,34 @@ def watch(write=print, proc=PROC, stream=None, clock=time.monotonic, wait=time.s
     # On a laptop, pmon alone would keep the card awake for as long
     # as Applications or Processes is open. Reuse the DRM descriptor scan.
     gated = stream is None and bool(desktop_policy()["sleepingDevices"])
+    cache = {}
+    refresh = 0
     def scan():
-        nonlocal stream
+        nonlocal stream, refresh
         users = set() if gated else None
-        clients = drm_clients(proc, users)
+        # A non-graphics fd can become a graphics fd without changing the
+        # count. Recheck a third of stable processes in full each round.
+        clients = drm_clients(proc, users, cache=cache, refresh=refresh)
+        refresh = (refresh + 1) % RECHECK_GROUPS
         if gated and not users:
             if stream:
                 stream.stop()
                 stream = None
-        elif stream is None:
+        elif stream is None and (not gated or nvidia_awake()):
             stream = NvidiaStream()
-        return clients
+        return clients, users
     try:
-        before, then = scan(), clock()
+        before, _ = scan()
+        then = clock()
         while rounds is None or rounds > 0:
             wait(every)
-            after, now = scan(), clock()
+            after, users = scan()
+            now = clock()
             use = drm_use(before, after, now - then)
             if stream:
                 for pid, share in stream.use().items():
-                    use[pid] = use.get(pid, 0.0) + share
+                    if users is None or pid in users:
+                        use[pid] = use.get(pid, 0.0) + share
             write(json.dumps({"version": 1, "ok": bool(before or after or (stream and stream.process)),
                               "pids": {str(pid): round(min(share, 100.0), 1) for pid, share in use.items()
                                        if share >= 0.05}}))
@@ -387,23 +452,124 @@ def built_in(maker, model, path):
     return False
 
 
-def devices(pci=PCI, files=PCI_IDS):
-    """Each graphics device KDE's system monitor reads, by its id there (gpu0, gpu1...)."""
+def device_name(vendor, model):
+    maker = MAKERS[vendor]
+    product = re.search(r"\[(.*)\]", model)
+    name = product[1].strip() if product else ""
+    if name and not name.lower().startswith(maker.lower()):
+        name = maker + " " + name
+    return name or FALLBACK[maker]
+
+
+def game_gpu(pid, proc=PROC, pci=PCI, *, wait=time.sleep, report=nvidia_report, files=PCI_IDS):
+    """Look only at this window's process. None means no sample was taken,
+    an empty name means the sample was inconclusive. An open node or a
+    launch hint alone is insufficient. Never start a persistent monitor."""
+    users = set()
+    before = drm_clients(proc, users, pids=[pid])
+    if not before and not users:
+        return None
+    cards = {path.name: path for path in pci.iterdir() if read(path / "class").strip() in DISPLAY}
+    active = set()
+    if users:
+        # pmon queries all NVIDIA devices. Avoid waking a spare GPU and
+        # avoid guessing which card an index refers to on multi-card hosts.
+        nvidia = [path for path in cards.values() if read(path / "vendor").strip() == "0x10de"]
+        if len(nvidia) == 1 and read(nvidia[0] / "power/runtime_status").strip() == "active":
+            if nvidia_use(report()).get(pid, 0) > 0:
+                active.add(nvidia[0].name)
+        elif not before:
+            return None
+    if before:
+        wait(0.35)
+        after = drm_clients(proc, pids=[pid])
+        for key, (_, engines) in after.items():
+            if key not in before or key[0] not in cards:
+                continue
+            for name, (busy, _, _) in engines.items():
+                if name.lower().rstrip("0123456789") not in {"gfx", "graphics", "render", "3d", "rcs"}:
+                    continue
+                old = before[key][1].get(name)
+                if old and busy > old[0]:
+                    active.add(key[0])
+    if len(active) != 1:
+        return ""
+    path = cards[active.pop()]
+    vendor = read(path / "vendor").strip()
+    if vendor not in MAKERS:
+        return ""
+    return device_name(vendor, pci_model(vendor, read(path / "device").strip(), files))
+
+
+def display_cards(pci):
+    """Keep the sensor inventory and per-card readings in the same udev order."""
     found = []
     for link in pci.glob("*") if pci.is_dir() else []:
         vendor, kind = read(link / "vendor").strip(), read(link / "class").strip()
         if kind in DISPLAY and vendor in MAKERS:
             found.append((link.resolve(), vendor, read(link / "device").strip()))
+    return sorted(found, key=lambda item: item[0].parts)
+
+
+def devices(pci=PCI, files=PCI_IDS):
+    """Each graphics device KDE's system monitor reads, by its id there (gpu0, gpu1...)."""
     named = []
-    for number, (path, vendor, device) in enumerate(sorted(found, key=lambda item: item[0].parts)):
+    for number, (path, vendor, device) in enumerate(display_cards(pci)):
         maker, model = MAKERS[vendor], pci_model(vendor, device, files)
-        product = re.search(r"\[(.*)\]", model)
-        name = product[1].strip() if product else ""
-        if name and not name.lower().startswith(maker.lower()):
-            name = maker + " " + name
-        named.append({"id": f"gpu{number}", "maker": maker, "name": name or FALLBACK[maker],
+        named.append({"id": f"gpu{number}", "maker": maker, "name": device_name(vendor, model),
                       "builtIn": built_in(maker, model, path)})
     return named
+
+
+def nvidia_awake(pci=PCI):
+    """An old open device handle alone is no reason to wake a laptop card."""
+    cards = [path for path, vendor, _ in display_cards(pci) if vendor == "0x10de"]
+    return bool(cards) and all(read(path / "power/runtime_status").strip() == "active" for path in cards)
+
+
+def nvidia_index(address):
+    """The driver's numbering can differ from both PCI order and KDE's gpuN."""
+    try:
+        result = subprocess.run(["nvidia-smi", "--query-gpu=index,pci.bus_id", "--format=csv,noheader"],
+                                capture_output=True, text=True, check=True, timeout=4)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in result.stdout.splitlines():
+        index, _, bus = line.partition(",")
+        # nvidia-smi uses an eight-digit domain, sysfs normally uses four.
+        if index.strip().isdigit() and bus.strip().lower().lstrip("0") == address.lower().lstrip("0"):
+            return index.strip()
+    return None
+
+
+def device_report(device, pci=PCI, proc=PROC, *, wait=time.sleep, clock=time.monotonic):
+    """Never use another GPU's clients to fill an empty or unavailable reading."""
+    empty = {"version": 1, "device": device, "ok": False, "apps": []}
+    cards = display_cards(pci)
+    target = next((card for i, card in enumerate(cards) if f"gpu{i}" == device), None)
+    if not target:
+        return empty
+    path, vendor, _ = target
+    if vendor != "0x10de":
+        return dict(measure(proc, wait=wait, clock=clock, card=path.name), device=device)
+
+    # pmon alone can wake a laptop's sleeping GPU. On a multi-card host
+    # its inventory query also touches cards outside the selected one.
+    status = read(path / "power/runtime_status").strip()
+    if status == "suspended":
+        return dict(empty, ok=True)
+    if status in ("suspending", "resuming"):
+        return empty
+    others = [p for p, v, _ in cards if v == vendor and p != path]
+    index = None
+    if others:
+        if any(read(p / "power/runtime_status").strip() != "active" for p in others):
+            return empty
+        index = nvidia_index(path.name)
+        if index is None:
+            return empty
+    report = nvidia_report(index)
+    return dict(app_report(proc, nvidia_use(report, index), bool(report)), device=device)
 
 
 def desktop_policy(pci=PCI, supplies=Path("/sys/class/power_supply")):
@@ -423,12 +589,34 @@ def desktop_policy(pci=PCI, supplies=Path("/sys/class/power_supply")):
     return {"version": 1, "sleepingDevices": sleeping, "summaryGpu": summary if sleeping else "gpu/all"}
 
 
+def skip_monitor_inventory(args, parent):
+    """Only the stock process provider's startup enumeration can be omitted.
+    It blocks Applications on a sleeping card even when its column is hidden."""
+    if parent != "plasma-systemmonitor" or args != [
+            "--query-gpu=pci.bus_id,index,memory.total", "--format=csv,noheader,nounits"]:
+        return False
+    return bool(desktop_policy()["sleepingDevices"]) and not nvidia_awake()
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--devices"]:
+    if Path(sys.argv[0]).name == "nvidia-smi":
+        # This link lives in Task Manager's private directory, never in the
+        # session PATH. Forward live readings and commands from other apps.
+        try:
+            parent = Path(os.readlink(f"/proc/{os.getppid()}/exe")).name
+        except OSError:
+            parent = ""
+        if not skip_monitor_inventory(sys.argv[1:], parent):
+            os.execv("/usr/bin/nvidia-smi", ["/usr/bin/nvidia-smi", *sys.argv[1:]])
+    elif sys.argv[1:] == ["--devices"]:
         print(json.dumps({"version": 1, "devices": devices()}))
     elif sys.argv[1:] == ["--policy"]:
         print(json.dumps(desktop_policy()))
     elif sys.argv[1:] == ["--watch"]:
         watch(lambda line: print(line, flush=True))
-    else:
+    elif len(sys.argv) == 3 and sys.argv[1] == "--device" and re.fullmatch("gpu[0-9]+", sys.argv[2]):
+        print(json.dumps(device_report(sys.argv[2])))
+    elif not sys.argv[1:]:
         print(json.dumps(measure()))
+    else:
+        sys.exit(2)

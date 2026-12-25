@@ -5,8 +5,8 @@ import QtQuick.Window
 // detached face object, whose Window.window remains null.
 QtObject {
     required property Item item
-    property bool compositorMinimized: Qt.application.name === "plasma-systemmonitor" && MonitorWindows.minimized
-    readonly property bool windowVisible: !compositorMinimized && !!item && (!item.Window.window
+    property bool compositorHidden: Qt.application.name === "plasma-systemmonitor" && MonitorWindows.hidden
+    readonly property bool windowVisible: !compositorHidden && !!item && (!item.Window.window
         || (item.Window.window.visible && item.Window.window.visibility !== Window.Minimized))
     readonly property bool active: !!item && item.visible && windowVisible
 }

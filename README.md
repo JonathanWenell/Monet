@@ -20,11 +20,15 @@ back when you're done.
 2. Choose a USB stick of 2 GB or more: it downloads Monet and writes the stick.
 3. Restart from the stick and follow Monet Setup.
 
-In 0.9.9-4, a clean install gives the drive to Monet by default. Choose
+Starting with 0.9.9-4, a clean install gives the drive to Monet by default. Choose
 **Save room for Windows** if you want to add Windows later from
 **Settings → Play on Windows**. On Linux or a Mac, write the release's
 Setup.iso with your disk tool.
 The **[install guide](docs/INSTALL.md)** has every step.
+
+The [0.9.9-5 development preview](docs/NEXT-BETA.md) focuses on game
+responsiveness and voice chat while Steam is busy. Check the release page
+for builds available to install.
 
 The same USB maker works for supported x86-64 UEFI PCs with NVIDIA, AMD or Intel
 graphics. The installer detects the destination PC, not the PC used to make the stick.

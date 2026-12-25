@@ -54,7 +54,8 @@ ColumnLayout {
     // The battery, on a laptop: how full, and charging or how long it lasts.
     SettingsControls.Card {
         tone: look
-        visible: typeof sheet.info.battery === "number" || sheet.currentAnchor === "battery-limit"
+        visible: typeof sheet.info.battery === "number" || sheet.batteryCare.supported === true
+            || sheet.currentAnchor === "battery-limit"
         SettingsControls.SettingRow {
             tone: look
             divider: false
@@ -90,18 +91,17 @@ ColumnLayout {
             checked: sheet.batteryCare.limit <= 80
             tone: look
             visible: sheet.batteryCare.supported === true || sheet.currentAnchor === "battery-limit"
-            tappable: sheet.batteryCare.supported === true
+            tappable: sheet.batteryCare.supported === true && !sheet.batterySaving
             objectName: "search-battery-limit"
+            divider: typeof sheet.info.battery === "number"
             title: i18n("Protect the battery")
-            detail: sheet.batteryCare.supported === true
+            detail: sheet.batterySaving ? i18n("Changing…")
+                : sheet.batteryFailed ? i18n("Could not save this setting. Try again.")
+                : sheet.batteryCare.supported === true
                 ? i18n("Stops charging at 80%, so the battery lasts more years. Best for a laptop that's mostly plugged in.")
                 : sheet.batteryCare.supported === false ? i18n("This PC doesn't report support for a charging limit.")
                 : i18n("Checking charging-limit support…")
-            onTapped: {
-                const limit = sheet.batteryCare.limit <= 80 ? 100 : 80
-                sheet.batteryCare = { supported: true, limit: limit }
-                sheet.ask("battery-limit " + limit, () => sheet.ask("battery-care", out => sheet.batteryCare = sheet.json(out, sheet.batteryCare)))
-            }
+            onTapped: sheet.toggleBatteryLimit()
             SettingsControls.Switch {
                 tone: look
                 visible: sheet.batteryCare.supported === true
@@ -111,6 +111,7 @@ ColumnLayout {
     }
     // Native demand scaling in Automatic; fixed preferences remain available.
     SettingsControls.ChoiceGrid {
+        id: powerModes
         optionCount: powerModeOptions.count
         visible: (sheet.powerInfo.modes || []).length > 0
         Repeater {
@@ -129,11 +130,15 @@ ColumnLayout {
             Rectangle {
                 id: modeChoice
                 objectName: "powerMode-" + modelData[0]
+                required property int index
                 required property var modelData
                 readonly property bool picked: sheet.powerInfo.mode === modelData[0]
                 enabled: !sheet.powerBusy
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                // Give a lone final choice room for its description on small screens.
+                Layout.columnSpan: index === powerModes.optionCount - 1 && index % powerModes.columns === 0
+                    ? powerModes.columns : 1
                 Layout.preferredWidth: 1
                 implicitHeight: modeColumn.implicitHeight + 28
                 radius: 18
@@ -202,6 +207,28 @@ ColumnLayout {
     }
     SettingsControls.Card {
         tone: look
+        visible: sheet.programGraphics !== ""
+        SettingsControls.SettingRow {
+            objectName: "windowsGraphicsRow"
+            tone: look
+            divider: false
+            wrapTitle: true
+            minimumTextWidth: 315
+            title: i18n("Integrated graphics for Windows apps")
+            detail: sheet.programGraphicsFailed ? i18n("Could not save this setting. Try again.")
+                : i18n("Choose On to use integrated graphics even outside Power saver. Applies at launch, except for recognized games and manual GPU choices.")
+            SettingsControls.Segments {
+                tone: look
+                objectName: "windowsGraphicsOptions"
+                enabled: !sheet.programGraphicsSaving
+                options: [["off", i18n("Off")], ["power-saver", i18n("Power saver")], ["on", i18n("On")]]
+                current: sheet.programGraphics
+                onPicked: value => sheet.windowsAppGraphics(value)
+            }
+        }
+    }
+    SettingsControls.Card {
+        tone: look
         visible: sheet.powerInfo.hasBattery === true && (sheet.powerInfo.modes || []).indexOf("power-saver") !== -1
         SettingsControls.SettingRow {
             tone: look
@@ -261,8 +288,9 @@ ColumnLayout {
                     tone: look
                     divider: false
                     title: i18n("Turn off the screen")
-                    detail: i18n("After this long untouched")
+                    detail: sheet.powerDetail(powerState.modelData[0] + "-screen", i18n("After this long untouched"))
                     SettingsControls.Segments {
+                        objectName: powerState.modelData[0] + "-screen"
                         tone: look
                         options: powerColumn.screenTimes
                         current: powerState.times.screen
@@ -272,8 +300,9 @@ ColumnLayout {
                 SettingsControls.SettingRow {
                     tone: look
                     title: i18n("Sleep")
-                    detail: i18n("It wakes where you left off")
+                    detail: sheet.powerDetail(powerState.modelData[0] + "-sleep", i18n("It wakes where you left off"))
                     SettingsControls.Segments {
+                        objectName: powerState.modelData[0] + "-sleep"
                         tone: look
                         options: powerState.modelData[0] === "battery" ? powerColumn.batterySleepTimes : powerColumn.sleepTimes
                         current: powerState.times.sleep
@@ -331,28 +360,32 @@ ColumnLayout {
             divider: false
             title: i18n("Lock the screen")
             objectName: "search-lock"
-            detail: i18n("Locks after this long untouched, even when sleep is off")
+            detail: sheet.powerDetail("lockAfter", i18n("Locks after this long untouched, even when sleep is off"))
             SettingsControls.Segments {
                 tone: look
                 objectName: "autoLockTime"
                 options: [[1, i18n("1 min")], [5, i18n("5 min")], [15, i18n("15 min")], [30, i18n("30 min")],
                           [0, i18n("Never")]]
-                current: typeof sheet.powerInfo.lockAfter === "number" ? sheet.powerInfo.lockAfter : 5
+                current: sheet.powerInfo.lockAfter
                 onPicked: value => sheet.powerLock("lockAfter", value)
             }
         }
         SettingsControls.SettingRow {
             tone: look
-            tappable: true
+            readonly property bool known: typeof sheet.powerInfo.lockOnResume === "boolean"
+            tappable: known && !sheet.powerPending("lockOnResume")
             title: i18n("Ask for the password after sleep")
             objectName: "lockOnResumeRow"
-            checkable: true
-            checked: sheet.powerInfo.lockOnResume !== false
-            detail: i18n("Waking the PC shows the lock screen")
-            onTapped: sheet.powerLock("lockOnResume", sheet.powerInfo.lockOnResume === false)
+            id: lockOnResumeRow
+            checkable: known
+            checked: sheet.powerInfo.lockOnResume === true
+            detail: !known ? i18n("Unavailable")
+                : sheet.powerDetail("lockOnResume", checked ? i18n("Waking the PC shows the lock screen") : "")
+            onTapped: if (tappable) sheet.powerLock("lockOnResume", !checked)
             SettingsControls.Switch {
                 tone: look
-                active: sheet.powerInfo.lockOnResume !== false
+                visible: lockOnResumeRow.known
+                active: lockOnResumeRow.checked
             }
         }
         SettingsControls.SettingRow {
@@ -376,7 +409,7 @@ ColumnLayout {
             tone: look
             divider: false
             title: i18n("Power button")
-            detail: i18n("What a press does")
+            detail: sheet.powerDetail("button", i18n("What a press does"))
             SettingsControls.Segments {
                 tone: look
                 options: [[16, i18n("Ask")], [1, i18n("Sleep")], [8, i18n("Shut down")], [0, i18n("Nothing")]]
@@ -388,6 +421,7 @@ ColumnLayout {
             tone: look
             visible: sheet.powerInfo.hasLid === true
             title: i18n("Closing the lid")
+            detail: sheet.powerDetail("lidAction", "")
             SettingsControls.Segments {
                 tone: look
                 objectName: "lidActionChoices"

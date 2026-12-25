@@ -114,6 +114,8 @@ class Previews(unittest.TestCase):
             previous = dialog.findChild(QToolButton, 'previewPrevious')
             following = dialog.findChild(QToolButton, 'previewNext')
             position = dialog.findChild(QLabel, 'previewPosition')
+            self.assertFalse(previous.icon().isNull())
+            self.assertFalse(following.icon().isNull())
 
             def check():
                 if not (previous.isEnabled() or following.isEnabled()):

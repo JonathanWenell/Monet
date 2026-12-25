@@ -336,8 +336,11 @@ class InstallSupervision(unittest.TestCase):
         self.assertEqual(self.steps(), [["fetch", "start"], ["fetch", "end"], ["deploy", "start"], ["deploy", "end"]])
         # Once the next part starts, a pull that goes quiet has lost Flathub again.
         self.log.unlink()
+        # A previous worker's progress must not start this worker's idle clock.
+        self.progress.clear()
         clock, _ = self.clock(15)
         self.assertEqual(self.install("next-stalls", clock=clock), {"error": "offline"})
+        self.assertIn(0.5, self.progress)
         self.assertEqual(self.steps(), [["fetch", "start"]])
         self.assertStopped(self.events()[0][0])
 

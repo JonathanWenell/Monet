@@ -12,8 +12,11 @@ html[data-monet-spotify] {
     --monet-paper: #f5f3ed;
     --monet-ink: #252b28;
     --monet-muted: #56625d;
+    --monet-dim: var(--monet-muted);
     --monet-lily: #357f72;
     --monet-lily-hover: #286b60;
+    --monet-on-lily: #fff;
+    --monet-art-anchor: var(--monet-ink) 70%;
     --monet-wash: #357f721a;
     --monet-glass: #f5f3ed99;
     --monet-content: #f8f7f2c9;
@@ -25,32 +28,52 @@ html[data-monet-spotify] {
     --monet-painting: url('./monet-mist.jpg');
     --monet-veil: #f3f1ec55;
     --monet-sun: #f2552c;
+    --monet-sun-hover: #ff7048;
+    --monet-sun-press: #df471f;
     --monet-sun-ink: #20150f;
+    --monet-photo-shade: 14 32 32;
+    --monet-photo-base: #152c2c;
+    --monet-photo-ink: #f9faf6;
+    --monet-photo-muted: #e0e8e2;
+    --monet-poster: #1d3531;
 }
+/* Ember uses the existing dark appearance slot, including in lyrics windows. */
 html[data-monet-light='smoke'] {
     color-scheme: dark;
-    --monet-ground: #1d2928;
-    --monet-paper: #242926;
-    --monet-ink: #f3f0e8;
-    --monet-muted: #b8c4bd;
-    --monet-lily: #75c9b2;
-    --monet-lily-hover: #98dfca;
-    --monet-wash: #75c9b21d;
-    --monet-glass: #1e2929b5;
-    --monet-content: #202927da;
-    --monet-pebble: #e5f0e70d;
-    --monet-hover: #e5f0e718;
-    --monet-rim: #d4eee532;
-    --monet-line: #d4eee51f;
-    --monet-shadow: #08120f4d;
+    --monet-ground: #161514;
+    --monet-paper: #211e1b;
+    --monet-ink: #fcf4e7;
+    --monet-muted: #cebfaf;
+    --monet-dim: #b3a79a;
+    --monet-lily: #ffba87;
+    --monet-lily-hover: #ffd0a8;
+    --monet-on-lily: #251a14;
+    --monet-art-anchor: var(--monet-lily) 86%;
+    --monet-wash: #fcc29316;
+    --monet-glass: var(--monet-ground);
+    --monet-content: var(--monet-paper);
+    --monet-pebble: #fbe2c30e;
+    --monet-hover: #fbe2c319;
+    --monet-rim: #fce0b514;
+    --monet-line: #fce0b520;
+    --monet-shadow: #0e090526;
     --monet-painting: url('./monet-smoke.jpg');
-    --monet-veil: #0d20224d;
+    --monet-veil: #161514ee;
+    --monet-sun: var(--monet-lily);
+    --monet-sun-hover: var(--monet-lily-hover);
+    --monet-sun-press: #e99b65;
+    --monet-sun-ink: var(--monet-on-lily);
+    --monet-photo-shade: 22 17 14;
+    --monet-photo-base: var(--monet-ground);
+    --monet-photo-ink: var(--monet-ink);
+    --monet-photo-muted: #efdfcc;
+    --monet-poster: #302821;
 }
-/* Artwork colors are local to the page or playing item. Mixing with the
-   theme ink keeps small controls readable in both Mist and Smoke. */
+/* Artwork still tints the page and player. Anchor small details to deep ink
+   in Mist and apricot in Ember so even a very dark cover stays readable. */
 html[data-monet-spotify] :is([data-monet-artist-view], [data-monet-collection-type], [data-monet-player], .NowPlayingView) {
     --monet-art: var(--monet-art-color, var(--monet-lily));
-    --monet-art-ink: color-mix(in srgb, var(--monet-ink) 70%, var(--monet-art));
+    --monet-art-ink: color-mix(in srgb, var(--monet-art-anchor), var(--monet-art));
     --monet-art-wash: color-mix(in srgb, var(--monet-art) 13%, transparent);
     --monet-art-line: color-mix(in srgb, var(--monet-art) 36%, var(--monet-line));
 }
@@ -248,12 +271,6 @@ html[data-monet-spotify] [data-testid='play-button']:is(:hover, :focus-visible, 
 html[data-monet-spotify] [data-testid='action-bar-row'] > :has([data-testid='play-button']) {
     transform: none !important;
 }
-html[data-monet-spotify] [data-testid='play-button']:hover > span {
-    background: #ff7048 !important;
-}
-html[data-monet-spotify] [data-testid='play-button']:active > span {
-    background: #df471f !important;
-}
 html[data-monet-spotify] :is(@PLAYER@) {
     margin: 0 !important;
     background: linear-gradient(110deg,var(--monet-pebble),transparent 55%),var(--monet-glass) !important;
@@ -403,7 +420,7 @@ html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] [data
     padding: 0 !important; box-sizing: border-box;
 }
 html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] [data-testid='topbar-content'] [data-testid='play-button'] > span {
-    box-shadow: 0 1px 4px #f2552c26 !important;
+    box-shadow: 0 1px 4px color-mix(in srgb, var(--monet-sun) 15%, transparent) !important;
 }
 html[data-monet-spotify] [data-testid='topbar'][data-monet-compact='true'] [data-testid='topbar-content'] [data-encore-id='text'] {
     font-size: 20px !important; line-height: 1.2 !important;
@@ -505,11 +522,18 @@ html[data-monet-spotify] :is([data-testid='control-button-playpause'],[data-test
     background: var(--monet-sun) !important;
     color: var(--monet-sun-ink) !important;
     border-radius: 50% !important;
-    box-shadow: 0 4px 13px #f2552c32;
+    box-shadow: 0 4px 13px color-mix(in srgb, var(--monet-sun) 15%, transparent);
     --background-base: var(--monet-sun) !important;
-    --background-highlight: #ff7048 !important;
+    --background-highlight: var(--monet-sun-hover) !important;
+    --background-press: var(--monet-sun-press) !important;
     --text-base: var(--monet-sun-ink) !important;
     --essential-base: var(--monet-sun-ink) !important;
+}
+html[data-monet-spotify] :is([data-testid='control-button-playpause'],[data-testid='play-button']):hover > span {
+    background: var(--monet-sun-hover) !important;
+}
+html[data-monet-spotify] :is([data-testid='control-button-playpause'],[data-testid='play-button']):active > span {
+    background: var(--monet-sun-press) !important;
 }
 html[data-monet-spotify] [data-testid='control-button-playpause'],
 html[data-monet-spotify] [data-testid='control-button-playpause'] > span {
@@ -563,6 +587,9 @@ html[data-monet-spotify] [role='menu'] :is([role='menuitem'],button) {
     color: var(--monet-ink) !important;
 }
 html[data-monet-spotify] [role='menu'] :is([role='menuitem'],button) span { color: inherit !important; }
+html[data-monet-spotify] [role='menu'] [role='menuitemradio'][aria-checked='true'] {
+    color: var(--monet-lily) !important;
+}
 html[data-monet-spotify] [role='menu'] :is([aria-disabled='true'],button:disabled) {
     color: var(--monet-muted) !important;
     opacity: .65;
@@ -574,8 +601,7 @@ html[data-monet-spotify] [data-testid='login-app'] {
     color: var(--monet-ink);
 }
 html[data-monet-spotify] .fakeWebPlayer { opacity: 0; pointer-events: none; }
-html[data-monet-spotify] [data-testid='login-app'] svg[aria-label='Spotify'] { fill: #252b28 !important; }
-html[data-monet-spotify] [data-testid='login'] svg[aria-label='Spotify'] { fill: var(--monet-ink) !important; }
+html[data-monet-spotify] :is([data-testid='login-app'], [data-testid='login']) svg[aria-label='Spotify'] { fill: var(--monet-ink) !important; }
 html[data-monet-spotify] [data-testid='login-app'] main {
     background: var(--monet-content) !important;
     border: 1px solid var(--monet-rim);
@@ -587,12 +613,9 @@ html[data-monet-spotify] [data-testid='login-app'] main {
 html[data-monet-spotify] .encore-bright-accent-set {
     --background-base: var(--monet-lily) !important;
     --background-highlight: var(--monet-lily-hover) !important;
-    --text-base: #ffffff !important;
-    --essential-base: #ffffff !important;
-}
-html[data-monet-light='smoke'] .encore-bright-accent-set {
-    --text-base: #122f26 !important;
-    --essential-base: #122f26 !important;
+    --background-press: var(--monet-lily-hover) !important;
+    --text-base: var(--monet-on-lily) !important;
+    --essential-base: var(--monet-on-lily) !important;
 }
 @media (max-width: 900px) {
     html[data-monet-spotify] :is(@SHELL@) { --panel-gap: 8px !important; padding: 8px !important; gap: 8px !important; }
@@ -798,8 +821,11 @@ html[data-monet-spotify] [data-monet-player] [aria-pressed='true'] { color: var(
 html[data-monet-spotify] [data-monet-player] [data-testid='progress-bar-background'] > div > div {
     background: var(--monet-art-ink) !important;
 }
+html[data-monet-light='smoke'] [data-monet-player] [data-testid='volume-bar'] [data-testid='progress-bar-background'] > div > div {
+    background: var(--monet-ink) !important;
+}
 html[data-monet-spotify] [data-monet-player] :is([data-testid='playback-position'], [data-testid='playback-duration']) {
-    font-variant-numeric: tabular-nums; color: var(--monet-muted);
+    font-variant-numeric: tabular-nums; color: var(--monet-dim);
 }
 html[data-monet-spotify] [data-monet-player] [data-testid='control-button-playpause'] { order: -3; }
 html[data-monet-spotify] [data-monet-player] [data-testid='control-button-skip-back'] { order: -2; }
@@ -938,10 +964,14 @@ html[data-monet-spotify] :is(@NAV@) form input { padding-inline-end: 12px; }
 html[data-monet-spotify] [data-monet-artist-hero] {
     height: var(--monet-artist-cover-height) !important;
     min-height: var(--monet-artist-cover-height) !important; max-height: var(--monet-artist-cover-height) !important;
-    background: linear-gradient(0deg, #0e2020d9, #0e202012) !important;
+    background: linear-gradient(0deg, rgb(var(--monet-photo-shade) / 85%), rgb(var(--monet-photo-shade) / 7%)) !important;
     position: relative;
-    --text-base: #f9faf6 !important; --text-subdued: #e0e8e2 !important;
-    color: #f9faf6 !important;
+    --text-base: var(--monet-photo-ink) !important; --text-subdued: var(--monet-photo-muted) !important;
+    color: var(--monet-photo-ink) !important;
+}
+html[data-monet-light='smoke'] [data-monet-artist-hero] [class*='-verified-badge'] {
+    --encore-verified-badge-background: #ffce9a;
+    --encore-verified-badge-foreground: #392817;
 }
 html[data-monet-spotify] { --monet-artist-cover-height: clamp(300px, 42vh, 480px); }
 html[data-monet-spotify] [data-monet-artist-hero] .contentSpacing { padding: 28px !important; }
@@ -949,7 +979,7 @@ html[data-monet-spotify] [data-monet-artist-hero] img { object-fit: contain; }
 html[data-monet-spotify] [data-monet-artist-hero] :is([data-encore-id='adaptiveTitle'], h1) {
     font-family: 'Monet Fraunces', Georgia, serif !important;
     font-size: 48px !important; font-weight: 400 !important; line-height: 1.1 !important;
-    letter-spacing: -.025em !important; text-shadow: 0 2px 8px #0e202080;
+    letter-spacing: -.025em !important; text-shadow: 0 2px 8px rgb(var(--monet-photo-shade) / 50%);
 }
 html[data-monet-spotify] [data-monet-artist-backdrop] {
     height: var(--monet-artist-cover-height) !important; background-position: center top !important;
@@ -960,13 +990,14 @@ html[data-monet-spotify] [data-monet-artist-artwork='1'] {
 }
 /* Keep the title legible even when a wide banner ends above it in a narrow pane. */
 html[data-monet-spotify] [data-monet-artist-artwork='1']:not([data-monet-artist-view='releases']) {
-    background: linear-gradient(color-mix(in srgb, #152c2c 87%, var(--monet-art, #152c2c)) calc(var(--monet-artist-cover-height) - 70px),
+    background: linear-gradient(color-mix(in srgb, var(--monet-photo-base) 87%, var(--monet-art, var(--monet-photo-base))) calc(var(--monet-artist-cover-height) - 70px),
         transparent calc(var(--monet-artist-cover-height) + 8px)), var(--monet-paper);
 }
 html[data-monet-spotify] [data-monet-artist-artwork='1']::before {
     content: ''; position: absolute; inset: 0 0 auto;
     height: var(--monet-artist-artwork-height); z-index: -1; pointer-events: none;
-    background-image: var(--monet-artist-shade, linear-gradient(#0e202040, #0e202040)), var(--monet-artist-photo);
+    --shade: rgb(var(--monet-photo-shade) / 25%);
+    background-image: var(--monet-artist-shade, linear-gradient(var(--shade), var(--shade))), var(--monet-artist-photo);
     background-position: center, var(--monet-artist-photo-position, center top);
     background-size: cover, var(--monet-artist-photo-size, contain); background-repeat: no-repeat;
     /* One continuous fade: no dark stripe followed by a bright image again. */
@@ -975,14 +1006,14 @@ html[data-monet-spotify] [data-monet-artist-artwork='1']::before {
 html[data-monet-spotify] [data-monet-artist-photo-fit='pending']::before { content: none; }
 /* A short track list must not gain scroll space from the backdrop. */
 html[data-monet-spotify] [data-monet-artist-view='overview']::before { max-height: 100%; }
-/* The title stays white in both themes. Mist switches to dark text at the
-   tabs, while Smoke only needs a soft shadow near the title and controls. */
+/* Mist switches to dark text at the tabs. Ember keeps cream text with
+   a soft shadow behind the title and controls. */
 html[data-monet-spotify] :is([data-monet-artist-view='overview'], [data-monet-artist-view='about'])[data-monet-artist-photo-fit='1']::before {
-    --monet-artist-shade: linear-gradient(#0e202040 calc(var(--monet-artist-cover-height) * .45),
-        #0e202091 calc(var(--monet-artist-cover-height) - 64px), var(--monet-glass) calc(var(--monet-artist-cover-height) + 8px));
+    --monet-artist-shade: linear-gradient(var(--shade) calc(var(--monet-artist-cover-height) * .45),
+        rgb(var(--monet-photo-shade) / 57%) calc(var(--monet-artist-cover-height) - 64px), var(--monet-glass) calc(var(--monet-artist-cover-height) + 8px));
 }
 html[data-monet-light='smoke'] :is([data-monet-artist-view='overview'], [data-monet-artist-view='about'])[data-monet-artist-photo-fit='1']::before {
-    --monet-artist-shade: radial-gradient(ellipse 750px 300px at 135px var(--monet-artist-cover-height), #0e2020ac 30%, #0e202040);
+    --monet-artist-shade: radial-gradient(ellipse 750px 300px at 135px var(--monet-artist-cover-height), rgb(var(--monet-photo-shade) / 72%) 30%, var(--shade));
 }
 html[data-monet-spotify] [data-monet-artist-artwork='1'][data-monet-artist-photo-fit='1']::before {
     /* Stop at the actual photo edge, before any lower black bar. Only soften
@@ -1000,7 +1031,7 @@ html[data-monet-spotify] [data-monet-artist-artwork='1'][data-monet-artist-photo
     --feather: calc(var(--monet-artist-photo-blend) - var(--monet-artist-photo-left));
     height: var(--monet-artist-photo-fade-height);
     background-color: var(--edge);
-    background-image: linear-gradient(#0e202010, #0e202050),
+    background-image: linear-gradient(rgb(var(--monet-photo-shade) / 6%), rgb(var(--monet-photo-shade) / 31%)),
         linear-gradient(to right, var(--edge) var(--monet-artist-photo-left), transparent var(--monet-artist-photo-blend),
             transparent calc(var(--monet-artist-photo-right) - var(--feather)), var(--edge) var(--monet-artist-photo-right)),
         var(--monet-artist-photo);
@@ -1081,7 +1112,7 @@ html[data-monet-spotify] .monet-artist-tabs button[aria-current='true'] {
 }
 html[data-monet-spotify] .monet-artist-tabs button[aria-current='true']::after {
     content: ''; position: absolute; inset: auto 0 3px; height: 3px; border-radius: 3px;
-    background: color-mix(in srgb, var(--monet-art, var(--monet-lily)) 62%, var(--monet-ink));
+    background: currentColor;
 }
 html[data-monet-spotify] [data-monet-artist-content] { padding: 8px 28px 28px; }
 html[data-monet-spotify] [data-monet-artist-content] > [data-monet-artist-section] { display: none; }
@@ -1300,7 +1331,7 @@ html[data-monet-spotify] .monet-personal-title > * { white-space: nowrap; overfl
 html[data-monet-spotify] .monet-personal-title > a { color: var(--monet-ink); font-size: 14px; }
 html[data-monet-spotify] .monet-personal-title > span,
 html[data-monet-spotify] .monet-track-number,
-html[data-monet-spotify] .monet-track-duration { color: var(--monet-muted); font-size: 12px; }
+html[data-monet-spotify] .monet-track-duration { color: var(--monet-dim); font-size: 12px; }
 html[data-monet-spotify] .monet-track-duration {
     display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-inline-end: 28px;
     font-size: 14px; font-variant-numeric: tabular-nums;
@@ -1319,7 +1350,7 @@ html[data-monet-spotify] .monet-personal-add::before {
 }
 html[data-monet-spotify] .monet-personal-add:hover { color: var(--monet-lily); }
 html[data-monet-spotify] .monet-personal-add[data-added]::before {
-    content: '✓'; color: var(--monet-paper); background: var(--monet-lily); border-color: var(--monet-lily);
+    content: '✓'; color: var(--monet-on-lily); background: var(--monet-lily); border-color: var(--monet-lily);
     font: bold 12px/14px sans-serif;
 }
 html[data-monet-spotify] .monet-track-picker {
@@ -1329,7 +1360,7 @@ html[data-monet-spotify] .monet-track-picker {
     border-radius: 22px; box-shadow: 0 20px 60px #0004; font: inherit; font-size: 14px;
 }
 html[data-monet-spotify] .monet-track-picker[open] { display: flex; flex-direction: column; gap: 12px; }
-html[data-monet-spotify] .monet-track-picker::backdrop { background: #10191765; }
+html[data-monet-spotify] .monet-track-picker::backdrop { background: rgb(var(--monet-photo-shade) / 40%); }
 html[data-monet-spotify] .monet-track-picker h2 { font: 400 24px/1.25 'Monet Fraunces', Georgia, serif; margin: 0; }
 html[data-monet-spotify] .monet-track-picker :is(p,small) { color: var(--monet-muted); margin: 0; }
 html[data-monet-spotify] .monet-picker-song { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
@@ -1351,7 +1382,7 @@ html[data-monet-spotify] .monet-picker-actions { display: flex; justify-content:
 html[data-monet-spotify] .monet-track-picker :is(label,button):hover { background-color: var(--monet-hover); }
 html[data-monet-spotify] .monet-track-picker :is(label:has(input:enabled),button:enabled) { cursor: pointer; }
 html[data-monet-spotify] .monet-track-picker .monet-picker-add:enabled {
-    background: var(--monet-lily); color: var(--monet-paper); font-weight: 700;
+    background: var(--monet-lily); color: var(--monet-on-lily); font-weight: 700;
 }
 html[data-monet-spotify] .monet-track-picker button:disabled { opacity: .6; }
 html[data-monet-spotify] :is(.monet-track-picker :focus-visible,.monet-personal-add:focus-visible) {
@@ -1783,7 +1814,7 @@ html[data-monet-spotify][data-monet-performance='efficiency'] img[src$="/equalis
     content: url("./images/equaliser-white.svg") !important;
 }
 html[data-monet-spotify][data-monet-performance='efficiency'] [data-monet-artist-hero] {
-    background: #1d3531 !important;
+    background: var(--monet-poster) !important;
 }
 html[data-monet-spotify][data-monet-performance='efficiency'] [data-monet-artist-hero] .contentSpacing {
     padding-block: 16px !important;
@@ -1803,7 +1834,7 @@ html[data-monet-spotify][data-monet-performance='efficiency']:is([data-monet-rou
 }
 html[data-monet-spotify][data-monet-performance='efficiency'] [data-testid='home-page'] [data-testid='grid-container']
     header + [data-encore-id='box']:has(> footer) {
-    background: #1d3531 !important; aspect-ratio: auto !important; height: 228px !important;
+    background: var(--monet-poster) !important; aspect-ratio: auto !important; height: 228px !important;
 }
 /* Important rules in this layer also override the client's per-component
    motion rules. Keep transforms used for virtual track positioning. */

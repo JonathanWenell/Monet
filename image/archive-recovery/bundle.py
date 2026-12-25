@@ -47,12 +47,13 @@ def capture():
         if re.fullmatch(r'/usr/lib(?:64)?/(?:libkerfuffle\.so\.\d+(?:\.\d+)*|qt6/plugins/kerfuffle/kerfuffle_[a-z0-9_]+\.so)', path):
             paths.add(str(Path(path).resolve()))
     if len(paths) < 3: raise ValueError('Missing native Archives plugins')
-    names = set()
+    dependencies = set()
     for path in paths:
         linked = run('ldd', path)
         if 'not found' in linked: raise ValueError('Incomplete Archives runtime')
-        for dependency in {path, *re.findall(r'(?:=>\s+|^\s*)(/\S+)', linked, re.M)}:
-            names.update(run('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n', str(Path(dependency).resolve())).splitlines())
+        dependencies.update({path, *re.findall(r'(?:=>\s+|^\s*)(/\S+)', linked, re.M)})
+    resolved = sorted({str(Path(path).resolve()) for path in dependencies})
+    names = set(run('rpm', '-qf', '--qf', '%{NAME}.%{ARCH}\n', *resolved).splitlines())
     return dict(schema=3, originals={p: digest(p) for p in sorted(paths)},
                 package_names=sorted(names), packages=packages(sorted(names)))
 

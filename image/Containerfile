@@ -26,6 +26,14 @@ RUN rustup toolchain install \
         --innoextract /usr/bin/innoextract --cache /tmp/monet-driver-downloads \
  && rm -rf /tmp/monet-driver-downloads
 
+# A mirror sync can temporarily disagree with Fedora's metalink. Retry
+# discovery before installing anything, including the optional prompt.
+# This layer is never an ancestor of the distributed desktop.
+FROM ${BASE} AS repositories
+RUN for delay in 0 3 10; do \
+      sleep "$delay" && dnf5 --refresh makecache && exit 0; \
+    done; exit 1
+
 FROM ${BASE} AS runtime
 # Fedora 45's KF 6.33 update is split between Qt 6.11 and 6.12. On the
 # Bazzite base that still pins Qt 6.11, upgrading only half of KF makes
@@ -35,109 +43,100 @@ RUN case "$(rpm -q --qf '%{VERSION}' qt6-qtbase.x86_64):$(rpm -q --qf '%{VERSION
       6.11.*:6.32.*) mkdir -p /etc/dnf/libdnf5.conf.d && \
         printf '[main]\nexcludepkgs=kf6-*-6.33.*\n' > /etc/dnf/libdnf5.conf.d/90-monet-build.conf ;; \
     esac
-RUN dnf -y install filelight flatpak-libs && dnf clean all
-# Tools for installing Windows from Monet: splitting Windows' install image
-# (wimlib), formatting its partition (ntfsprogs), and boot entries; ntfs-3g's
-# probe, which says when Windows' drive is safe to write (its Games folder for
-# Steam on both sides); NumPy and Pillow, with which monet-paint paints your photo;
-# rsync for the copies on a backup drive; Qt for Python, which Games and the Store are
-# written in, as Monet Setup is, and the Store's way to Flatpak (PyGObject). Then the look:
-# Kvantum draws Monet's glass app windows, Inter is the reading font, and
-# Plymouth's script plugin plays Monet's boot screen; umu-launcher runs Windows programs
-# opened in Files through Proton, as Windows games run.
-# cryptsetup and tpm2-tss unlock a disk Monet Setup encrypted, with the PC's security chip.
-# Carlito and Caladea are as wide as Calibri and Cambria, so Word and PowerPoint files keep their
-# lines and pages in the office apps (the image has Liberation for Arial, Times and Courier).
-# rclone puts OneDrive in Files (Settings → Storage → OneDrive).
-RUN dnf5 -y install wimlib-utils ntfsprogs ntfs-3g dosfstools exfatprogs e2fsprogs udisks2 efibootmgr python3 python3-numpy python3-pillow python3-zxing-cpp rsync \
-    python3-pyside6 python3-pynacl python3-dbus python3-evdev python3-pyudev python3-gobject libgudev ibus ibus-panel ibus-setup at-spi2-core lz4-libs binutils \
-    cryptsetup tpm2-tss rclone procps-ng kvantum \
-    NetworkManager-openvpn cups cups-client cups-ipptool sane-backends sane-backends-drivers-scanners sane-airscan \
- && dnf5 -y install --skip-unavailable rsms-inter-fonts plymouth-plugin-script umu-launcher \
-    google-carlito-fonts google-crosextra-caladea-fonts \
- && dnf5 clean all
-# The everyday apps, built in rather than downloaded: Photos, Documents, Video,
-# Music, Calculator and Archives. Built against the Plasma already here they
-# take tens of megabytes (from Flathub they'd bring KDE's runtime, about a
-# gigabyte), wear Monet's glass app style, and are there at the first sign-in.
-# With them, Files shows pictures of what's in PDFs and videos. No skipping:
-# if one can't be installed, the build stops and says which.
-RUN dnf5 -y install gwenview okular haruna elisa-player kcalc ark 7zip \
-        kdegraphics-thumbnailers ffmpegthumbs \
- && dnf5 clean all
-# Screenshot's Extract Text (copy the text in a picture, on the PC) reads every
-# language Monet speaks: Bazzite has fifteen of them; these are the rest.
-RUN dnf5 -y install --skip-unavailable tesseract-langpack-ara tesseract-langpack-dan tesseract-langpack-fin \
-        tesseract-langpack-heb tesseract-langpack-hin tesseract-langpack-hun tesseract-langpack-ind \
-        tesseract-langpack-kor tesseract-langpack-nor tesseract-langpack-ron tesseract-langpack-swe \
-        tesseract-langpack-tha tesseract-langpack-ukr tesseract-langpack-vie \
- && dnf5 clean all
-# A fingerprint reader unlocks the screen and answers administrator prompts once a
-# finger is set up (Settings → Lock & Privacy). fprintd is Bazzite's already, but
-# its sign-in settings leave the fingerprint step out; Bluefin turns it on the same
-# way. (The sign-in screen, Plasma Login Manager, can't take a finger yet.)
-RUN dnf5 -y install fprintd-pam && dnf5 clean all \
- && { authselect enable-feature with-fingerprint || { echo "fingerprint left off: authselect refused" >&2; authselect current; }; }
-
+# Use the same repository snapshot for Setup, the desktop and native plugins.
+# Security uses fwupd to request Secure Boot and checks signed kernels first.
+# Require the built-in apps and thumbnailers. Extra fonts (including Calibri
+# and Cambria substitutes), OCR languages and UMU have optional packages.
+# Bazzite includes fprintd but needs the authselect feature for screen unlock.
 # A stable base can lag the repository's native development headers. Upgrade
 # the actual desktop dependency closure in the shipped runtime first. Every
 # native stage still verifies that installing headers leaves this ABI unchanged.
-RUN --mount=type=bind,source=image,target=/tmp/monet-native-runtime,ro \
-    python3 /tmp/monet-native-runtime/refresh-native-runtime.py --upgrade \
+# RPM triggers run tmpfiles and populate the journal catalog and random seed.
+# Keep that per-machine state out of the layer that creates it. Removing it in
+# finish-image.sh would still leave the seed in a distributed lower layer.
+RUN --mount=type=tmpfs,target=/run \
+    --mount=type=tmpfs,target=/tmp \
+    --mount=type=tmpfs,target=/var/lib/systemd \
+    --mount=type=tmpfs,target=/var/lib/containers \
+    --mount=type=tmpfs,target=/var/lib/tpm2-tss \
+    --mount=type=bind,from=repositories,source=/var/cache/libdnf5,target=/tmp/monet-repos,ro \
+    --mount=type=bind,source=image,target=/tmp/monet-native-runtime,ro \
+    mkdir -p /var/cache/libdnf5 && cp -a /tmp/monet-repos/. /var/cache/libdnf5/ \
+ && dnf5 -y install filelight flatpak-libs \
+ && dnf5 -y install wimlib-utils ntfsprogs ntfs-3g dosfstools exfatprogs e2fsprogs udisks2 efibootmgr python3 python3-numpy python3-pillow python3-zxing-cpp rsync \
+    python3-pyside6 python3-pynacl python3-dbus python3-evdev python3-pyudev python3-gobject libgudev ibus ibus-panel ibus-setup at-spi2-core lz4-libs binutils \
+    cryptsetup tpm2-tss rclone procps-ng kvantum fwupd mokutil sbsigntools \
+    NetworkManager-openvpn cups cups-client cups-ipptool sane-backends sane-backends-drivers-scanners sane-airscan \
+ && dnf5 -y install --skip-unavailable rsms-inter-fonts plymouth-plugin-script umu-launcher \
+    google-carlito-fonts google-crosextra-caladea-fonts \
+ && dnf5 -y install gwenview okular haruna elisa-player kcalc ark 7zip \
+        kdegraphics-thumbnailers ffmpegthumbs \
+ && dnf5 -y install --skip-unavailable tesseract-langpack-ara tesseract-langpack-dan tesseract-langpack-fin \
+        tesseract-langpack-heb tesseract-langpack-hin tesseract-langpack-hun tesseract-langpack-ind \
+        tesseract-langpack-kor tesseract-langpack-nor tesseract-langpack-ron tesseract-langpack-swe \
+        tesseract-langpack-tha tesseract-langpack-ukr tesseract-langpack-vie \
+ && dnf5 -y install fprintd-pam \
+ && { authselect enable-feature with-fingerprint || { echo "fingerprint left off: authselect refused" >&2; authselect current; }; } \
+ && python3 /tmp/monet-native-runtime/refresh-native-runtime.py --upgrade \
  && dnf5 clean all
 
+# Each native builder inherits its own writable copy of the metadata.
+FROM runtime AS native-base
+COPY --from=repositories /var/cache/libdnf5/ /var/cache/libdnf5/
+RUN dnf5 -y install --setopt=install_weak_deps=False python3-koji
+
 # Build the password prompt against that same aligned runtime too.
-FROM runtime AS password
+FROM native-base AS password
 COPY image/password /src/password
 RUN mkdir -p /out && { sh /src/password/build.sh /out || rm -rf /out/*; }
 
 # Build the native notification applet against the fully assembled runtime.
 # Development packages stay in this stage; a mismatch fails rather than shipping
 # a plugin built against libraries absent from the actual image.
-FROM runtime AS notifications
+FROM native-base AS notifications
 COPY image/notifications /src/notifications
 RUN sh /src/notifications/build.sh /out
 
-FROM runtime AS wallet
+FROM native-base AS wallet
 COPY image/wallet /src/wallet
 COPY image/download-source-rpm.py /src/wallet/download-source-rpm.py
 RUN sh /src/wallet/build.sh /out
 
-FROM runtime AS dock
+FROM native-base AS dock
 COPY image/dock /src/dock
 RUN sh /src/dock/build.sh /out
 
 # On Qt 6.11, Fedora's archive metadata can skip the installed KParts
 # build. Resolve its signed headers before DNF can downgrade the library.
 # Only these builders need KParts headers. The final image uses runtime.
-FROM runtime AS parts-builder
+FROM native-base AS parts-builder
 RUN --mount=type=bind,source=image/download-source-rpm.py,target=/tmp/monet-rpm.py,ro \
     if test -f /etc/dnf/libdnf5.conf.d/90-monet-build.conf; then \
       python3 /tmp/monet-rpm.py --devel kf6-kparts /tmp/monet-parts && \
       dnf5 -y install --setopt=install_weak_deps=False /tmp/monet-parts/kf6-kparts-devel-*.rpm && \
-      rm -r /tmp/monet-parts && dnf5 clean all; \
+      rm -r /tmp/monet-parts; \
     fi
 
 FROM parts-builder AS editor-recovery
 COPY image/editor-recovery /src/editor-recovery
 RUN sh /src/editor-recovery/build.sh /out
 
-FROM runtime AS task-manager
+FROM native-base AS task-manager
 COPY image/task-manager /src/task-manager
 COPY image/download-source-rpm.py /src/task-manager/download-source-rpm.py
 RUN sh /src/task-manager/build.sh /out
 
-FROM runtime AS login
+FROM native-base AS login
 COPY image/login /src/login
 COPY image/download-source-rpm.py /src/login/download-source-rpm.py
 RUN sh /src/login/build.sh /out
 
-FROM runtime AS session
+FROM native-base AS session
 COPY image/session /src/session
 COPY image/download-source-rpm.py /src/session/download-source-rpm.py
 RUN sh /src/session/build.sh /out
 
-FROM runtime AS file-dialogs
+FROM native-base AS file-dialogs
 COPY image/file-dialogs /src/file-dialogs
 COPY linux/share/Kvantum/Monet /src/file-dialogs/tests/Monet
 COPY image/download-source-rpm.py /src/file-dialogs/download-source-rpm.py
@@ -158,22 +157,22 @@ COPY image/archive-recovery /src/archive-recovery
 COPY image/download-source-rpm.py /src/archive-recovery/download-source-rpm.py
 RUN sh /src/archive-recovery/build.sh /out
 
-FROM runtime AS activity
+FROM native-base AS activity
 COPY image/activity /src/activity
 COPY LICENSE /src/activity/LICENSE
 RUN sh /src/activity/build.sh /out
 
-FROM runtime AS launcher
+FROM native-base AS launcher
 COPY image/launcher /src/launcher
 COPY LICENSE /src/launcher/LICENSE
 RUN sh /src/launcher/build.sh /out
 
-FROM runtime AS panel-editor
+FROM native-base AS panel-editor
 COPY image/panel-editor /src/panel-editor
 RUN sh /src/panel-editor/build.sh /out
 
 # Task Manager's Graphics column: each program's share of the graphics card.
-FROM runtime AS graphics
+FROM native-base AS graphics
 COPY image/graphics /src/graphics
 COPY LICENSE /src/graphics/LICENSE
 RUN sh /src/graphics/build.sh /out
@@ -184,26 +183,34 @@ COPY image/pdf-recovery /src/pdf-recovery
 COPY image/download-source-rpm.py /src/pdf-recovery/download-source-rpm.py
 RUN sh /src/pdf-recovery/build.sh /out
 
-FROM runtime AS recording-clicks
+FROM native-base AS recording-clicks
 COPY image/recording-clicks /src/recording-clicks
 COPY image/download-source-rpm.py /src/recording-clicks/download-source-rpm.py
 RUN sh /src/recording-clicks/build.sh /out
 
-FROM runtime AS window-identity
+FROM native-base AS window-identity
 COPY image/window-identity /src/window-identity
 COPY LICENSE /src/window-identity/LICENSE
 RUN sh /src/window-identity/build.sh /out
 
-FROM runtime AS color-preview
+FROM native-base AS color-preview
 COPY image/color-preview /src/color-preview
 COPY LICENSE /src/color-preview/LICENSE
 RUN sh /src/color-preview/build.sh /out
 
 FROM runtime
-RUN dnf5 -y install python3-pulsectl libcanberra-gtk3 && dnf5 clean all
 # Keep common contractions and multi-error typos ahead of unrelated words in
 # native spelling menus. Apps with their own dictionaries remain app-managed.
-RUN dnf5 -y install hunspell-en-US hunspell-en-GB hunspell-en-CA hunspell-en-AU kf6-sonnet-hunspell \
+# Reuse the builders' metadata and the runtime stage's tmpfiles isolation.
+RUN --mount=type=tmpfs,target=/run \
+    --mount=type=tmpfs,target=/tmp \
+    --mount=type=tmpfs,target=/var/lib/systemd \
+    --mount=type=tmpfs,target=/var/lib/containers \
+    --mount=type=tmpfs,target=/var/lib/tpm2-tss \
+    --mount=type=bind,from=repositories,source=/var/cache/libdnf5,target=/tmp/monet-repos,ro \
+    mkdir -p /var/cache/libdnf5 && cp -a /tmp/monet-repos/. /var/cache/libdnf5/ \
+ && dnf5 -y install python3-pulsectl libcanberra-gtk3 \
+        hunspell-en-US hunspell-en-GB hunspell-en-CA hunspell-en-AU kf6-sonnet-hunspell \
  && dnf5 clean all \
  && rm -f /etc/dnf/libdnf5.conf.d/90-monet-build.conf
 COPY image/spelling /tmp/monet-spelling
@@ -291,5 +298,7 @@ RUN --mount=type=bind,from=build,source=/out,target=/tmp/monet-build-package,ro 
  && python3 /tmp/monet-precompile-qml.py --compiler /tmp/monet-qmlcachegen \
     --extra-source /usr/lib64/qt6/qml/org/kde/milou/MonetResultsView.qml \
  && python3 /tmp/monet-check-editor-package.py \
- && python3 /tmp/monet-check-desktop-package.py \
- && bootc container lint
+ && python3 /tmp/monet-check-desktop-package.py
+
+# Check the assembled filesystem after all temporary inputs have unmounted.
+RUN bootc container lint --fatal-warnings

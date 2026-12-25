@@ -18,6 +18,7 @@ if QT:
     from PySide6.QtTest import QTest
 
     class Shop(QObject):
+        windowsChecked = Signal(str)
         loaded = Signal(); changed = Signal(str, bool, str); progress = Signal(str, float)
         installedChanged = Signal()
         fusionFinished = Signal(str)
@@ -56,8 +57,14 @@ if QT:
         def reviewInstaller(self, value):
             from tests.test_store_downloads import store
             return store.installer(value, {a["id"]: dict(a, ref="app/" + a["id"] + "/x86_64/stable") for a in self.apps})
-        @Slot(result=bool)
-        def continueInstaller(self):
+        @Slot()
+        def discardInstaller(self): pass
+        @Slot()
+        def cancelWindowsCheck(self): pass
+        @Slot()
+        def checkWindows(self): self.windowsChecked.emit("no-windows")
+        @Slot(str, result=bool)
+        def continueInstaller(self, action):
             self.actions.append(("continue", "installer"))
             return True
         @Slot(str)
@@ -195,6 +202,164 @@ class StoreNavigation(unittest.TestCase):
         self.assertTrue(self.item("storeSearch").hasActiveFocus())
         QTest.keyClick(self.window, Qt.Key_Tab)
         self.assertTrue(first_section.hasActiveFocus())
+
+    def test_standalone_downloads_settle_before_show_and_never_run_on_escape(self):
+        from tests.test_store_downloads import store
+        from PySide6.QtQuick import QQuickItem
+        for name in ("Utility.exe", "SpotifySetup.exe", "EpicInstaller-18.2.0-fortnite.msi"):
+            with self.subTest(name=name), patch.object(store.shutil, "which", return_value="/usr/bin/umu-run"), \
+                    patch.object(store.subprocess, "Popen") as start:
+                file = Path(self.temporary.name) / name
+                file.write_bytes(b"fixture")
+                review = store.review_type()()
+                engine = QQmlApplicationEngine()
+                engine.rootContext().setContextObject(self.words)
+                engine.rootContext().setContextProperty("shop", review)
+                engine.rootContext().setContextProperty("downloadUrl", file.as_uri())
+                engine.load(QUrl.fromLocalFile(str(ROOT / "linux/share/monet/store-app/InstallerWindow.qml")))
+                window = engine.rootObjects()[0]
+                sizes = []
+                window.visibleChanged.connect(lambda: sizes.append(window.size()))
+                self.wait_for(window.isVisible)
+                QTest.qWait(120)
+                self.assertEqual(sizes[0], window.size())
+                self.assertEqual(window.findChild(QQuickItem, "installerContinue").isVisible(),
+                                 not name.startswith("Epic"))
+                self.assertEqual(window.findChild(QQuickItem, "installerAlternative").isVisible(),
+                                 name != "Utility.exe")
+                QTest.keyClick(window, Qt.Key_Escape)
+                self.wait_for(lambda: not window.isVisible())
+                start.assert_not_called()
+                engine.deleteLater()
+                QTest.qWait(10)
+
+    def open_windows_review(self, path, *, options=False):
+        from tests.test_store_downloads import store
+        from PySide6.QtQuick import QQuickItem
+        engine = QQmlApplicationEngine()
+        self.addCleanup(engine.deleteLater)
+        review = store.review_type()()
+        review.setParent(engine)
+        engine.warnings.connect(lambda errors: self.errors.extend(e.toString() for e in errors))
+        context = engine.rootContext()
+        context.setContextObject(self.words)
+        context.setContextProperty("shop", review)
+        context.setContextProperty("downloadUrl", path.as_uri())
+        context.setContextProperty("downloadOptions", options)
+        engine.load(QUrl.fromLocalFile(str(ROOT / "linux/share/monet/store-app/InstallerWindow.qml")))
+        window = engine.rootObjects()[0]
+        self.addCleanup(window.close)
+        self.wait_for(window.isVisible)
+        return window, review, lambda name: window.findChild(QQuickItem, "installer" + name)
+
+    def windows_probe(self):
+        # A real asynchronous child without loading user settings or touching Windows.
+        from tests.test_store_downloads import store
+        folder = Path(self.temporary.name)
+        probe = folder / "monet-quick"
+        probe.write_text("""#!/usr/bin/python3
+import sys, json, time
+from pathlib import Path
+assert sys.argv[1] == "program-options" and len(sys.argv) == 4
+if Path(sys.argv[2]).name.startswith("Slow"):
+    time.sleep(.35)
+status = "no-windows" if Path(sys.argv[2]).name.startswith("Missing") else "ok"
+print(json.dumps({"path": sys.argv[2], "windows": status}))
+""")
+        probe.chmod(0o700)
+        self.enterContext(patch.object(store, "LIBEXECDIR", str(folder)))
+        self.enterContext(patch.object(store.shutil, "which", return_value="/usr/bin/umu-run"))
+        return folder, self.enterContext(patch.object(store.subprocess, "Popen"))
+
+    def test_two_windows_choices_use_their_own_files_and_restart_needs_a_click(self):
+        from tests.test_store_downloads import store
+        folder, launch = self.windows_probe()
+        a = folder / "First & $quoted.exe"
+        b = folder / "Other's copy.msi"
+        a.write_bytes(b"first")
+        b.write_bytes(b"second")
+        first, one, left = self.open_windows_review(a)
+        QMetaObject.invokeMethod(left("Options"), "clicked")
+        second, two, right = self.open_windows_review(b, options=True)
+        self.wait_for(lambda: left("Windows").isVisible() and right("Windows").isVisible())
+        self.assertEqual(left("Name").property("text"), a.name)
+        self.assertEqual(right("Name").property("text"), b.name)
+        self.assertFalse(right("Windows").hasActiveFocus())
+        launch.assert_not_called()
+        QMetaObject.invokeMethod(left("Back"), "clicked")
+        self.assertFalse(left("Windows").isVisible())
+        self.assertTrue(left("Continue").isVisible())
+        QMetaObject.invokeMethod(left("Continue"), "clicked")
+        self.wait_for(lambda: not first.isVisible())
+        self.assertTrue(second.isVisible())
+        QMetaObject.invokeMethod(right("Windows"), "clicked")
+        self.wait_for(lambda: not second.isVisible())
+        self.assertEqual([c.args[0][1:] for c in launch.call_args_list],
+                         [[cmd, str(file), ":".join(map(str, store.installer_revision(str(file))))]
+                          for cmd, file in (("program-here", a), ("program-windows", b))])
+        self.assertFalse(one.continueInstaller("monet"))
+        self.assertFalse(two.continueInstaller("windows"))
+
+    def test_missing_windows_opens_only_settings_and_back_revokes_the_check(self):
+        folder, launch = self.windows_probe()
+        path = folder / "Missing Windows.exe"
+        path.write_bytes(b"fixture")
+        window, review, item = self.open_windows_review(path, options=True)
+        self.wait_for(lambda: item("Settings").isVisible())
+        self.assertFalse(item("Windows").isVisible())
+        QMetaObject.invokeMethod(item("Back"), "clicked")
+        self.assertTrue(item("Continue").isVisible())
+        self.assertFalse(review.windows_status)
+        QMetaObject.invokeMethod(item("Options"), "clicked")
+        self.wait_for(lambda: item("Settings").isVisible())
+        launch.assert_not_called()
+        QMetaObject.invokeMethod(item("Settings"), "clicked")
+        self.wait_for(lambda: not window.isVisible())
+        launch.assert_called_once_with([str(folder / "monet-settings"), "windows"], start_new_session=True)
+
+    def test_unavailable_helper_and_wrong_file_reply_can_retry_without_launching(self):
+        folder, launch = self.windows_probe()
+        path = folder / "Setup.exe"
+        path.write_bytes(b"fixture")
+        probe = folder / "monet-quick"
+        saved = probe.read_text()
+        probe.unlink()
+        window, review, item = self.open_windows_review(path, options=True)
+        self.wait_for(lambda: item("Retry").isVisible())
+        self.assertFalse(item("Windows").isVisible())
+        probe.write_text(saved.replace('"path": sys.argv[2]', '"path": "Another.exe"'))
+        probe.chmod(0o700)
+        QMetaObject.invokeMethod(item("Retry"), "clicked")
+        self.wait_for(lambda: item("Retry").isVisible())
+        self.assertFalse(item("Windows").isVisible())
+        probe.write_text(saved)
+        QMetaObject.invokeMethod(item("Retry"), "clicked")
+        self.wait_for(lambda: item("Windows").isVisible())
+        window.close()
+        self.assertFalse(review.continueInstaller("windows"))
+        launch.assert_not_called()
+
+    def test_changed_windows_file_needs_a_new_review_and_escape_discards_pending_probe(self):
+        folder, launch = self.windows_probe()
+        path = folder / "Slow installer.exe"
+        path.write_bytes(b"original")
+        window, review, item = self.open_windows_review(path, options=True)
+        self.assertIsNotNone(review.probe)
+        path.write_bytes(b"replaced")
+        self.wait_for(lambda: item("Retry").isVisible())
+        self.assertFalse(item("Windows").isVisible())
+        self.assertFalse(item("Continue").isVisible())
+        QMetaObject.invokeMethod(item("Retry"), "clicked")
+        self.assertTrue(item("Continue").isVisible())
+        self.assertFalse(item("Windows").isVisible())
+        QMetaObject.invokeMethod(item("Options"), "clicked")
+        self.assertIsNotNone(review.probe)
+        QTest.keyClick(window, Qt.Key_Escape)
+        self.wait_for(lambda: not window.isVisible())
+        QTest.qWait(100)
+        self.assertFalse(review.continueInstaller("monet"))
+        self.assertIsNone(review.probe)
+        launch.assert_not_called()
 
     def test_installer_review_fusion_options_and_escape(self):
         self.assertTrue(self.item("storeOpenInstaller").isVisible())

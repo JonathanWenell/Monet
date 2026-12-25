@@ -99,5 +99,82 @@ class InstallerFiles(unittest.TestCase):
             path = self.root / "Installer with spaces.msi"
             path.write_bytes(b"fixture")
             shop.reviewInstaller(path.as_uri())
-            self.assertTrue(shop.continueInstaller())
-            self.assertEqual(start.call_args.args[0][-2:], ["windows-program", str(path)])
+            self.assertFalse(shop.continueInstaller())  # No handoff through a shared panel.
+            shop.reviewInstaller(path.as_uri())
+            self.assertFalse(shop.continueInstaller("windows"))  # Not checked for Windows.
+            shop.reviewInstaller(path.as_uri())
+            shop.discardInstaller()
+            self.assertFalse(shop.continueInstaller("monet"))
+            start.assert_called_once()
+
+    def test_direct_review_uses_one_literal_file_and_never_a_shared_panel_slot(self):
+        from tests.test_look import quick_helper
+        q = quick_helper()
+        path = self.root / "File with spaces & $variables.EXE"
+        other = self.root / "App.msi"
+        path.write_bytes(b"fixture")
+        other.write_bytes(b"other")
+        first, second = store.review_type()(), store.review_type()()
+        with patch.object(store.shutil, "which", return_value="/usr/bin/umu-run"), \
+                patch.object(store.subprocess, "Popen") as start:
+            self.assertTrue(first.reviewInstaller(path.as_uri())["here"])
+            second.reviewInstaller(other.as_uri())
+            start.assert_not_called()
+            self.assertTrue(first.continueInstaller("monet"))
+            self.assertEqual(start.call_args.args[0][1:], ["program-here", str(path), q.program_revision(path)])
+            self.assertFalse(first.continueInstaller("monet"))
+            other.write_bytes(b"changed")
+            self.assertFalse(second.continueInstaller("monet"))
+            start.assert_called_once()
+            old = q.program_revision(path)
+            path.write_bytes(b"replacement")
+            with patch.object(q, "ok") as run, patch.object(q, "program_notice"):
+                self.assertFalse(q.program_here(str(path), revision=old))
+                self.assertEqual(q.program_proton(str(path), revision=old), 1)
+                run.assert_not_called()
+
+    def test_protected_game_installers_open_settings_and_never_run_the_download(self):
+        with patch.object(store.subprocess, "Popen") as start:
+            for name in ("EpicInstaller-18.2.0-fortnite.msi", "EpicGamesLauncherInstaller.msi",
+                         "EasyAntiCheat_EOS_Setup.exe", "Install_BattlEye (1).EXE"):
+                path = self.root / name
+                path.write_bytes(b"fixture")
+                review = store.review_type()()
+                self.assertTrue(review.reviewInstaller(path.as_uri())["games"])
+                self.assertFalse(review.continueInstaller("monet"))
+                review.reviewInstaller(path.as_uri())
+                self.assertTrue(review.continueInstaller("alternative"))
+                self.assertEqual(start.call_args.args[0], [f"{store.LIBEXECDIR}/monet-settings", "games#eac"])
+            self.assertFalse(store.windows_offer(self.root / "EpicInstaller.exe.exe"))
+            self.assertEqual(store.windows_offer(self.root / "LibreOffice_26.2.5_Win_x86-64.msi"),
+                             "org.libreoffice.LibreOffice")
+
+    def test_runtime_checks_are_not_postponed_by_cached_launches(self):
+        from tests.test_look import quick_helper
+        import subprocess
+        q = quick_helper()
+        q.PROGRAMS_PREFIX = self.root / "programs"
+        q.DATA_HOME = self.root
+        runner = self.root / "Steam/compatibilitytools.d/UMU-Proton-11.0"
+        for filename in ("toolmanifest.vdf", "proton", "files/bin/wine"):
+            (runner / filename).parent.mkdir(parents=True, exist_ok=True)
+            (runner / filename).touch()
+        (q.PROGRAMS_PREFIX / "drive_c/windows/system32").mkdir(parents=True)
+        marker = q.PROGRAMS_PREFIX / ".monet-runtime-checked"
+        path = self.root / "App.exe"
+        path.write_bytes(b"fixture")
+        with patch.dict(q.os.environ, {}, clear=True), patch.object(q, "steam_proton", return_value=None), \
+                patch.object(q.shutil, "which", return_value="/usr/bin/umu-run"), \
+                patch.object(q, "program_notice"), patch.object(q, "program_menu"), \
+                patch.object(q.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertEqual(q.program_proton(str(path)), 0)
+            self.assertNotIn("UMU_RUNTIME_UPDATE", run.call_args.kwargs["env"])
+            checked = marker.stat().st_mtime_ns
+            self.assertEqual(q.program_proton(str(path)), 0)
+            self.assertEqual(run.call_args.kwargs["env"]["UMU_RUNTIME_UPDATE"], "0")
+            self.assertEqual(run.call_args.kwargs["env"]["PROTONPATH"], str(runner))
+            self.assertEqual(marker.stat().st_mtime_ns, checked)
+            with patch.dict(q.os.environ, {"UMU_RUNTIME_UPDATE": "1"}):
+                self.assertEqual(q.program_environment()["UMU_RUNTIME_UPDATE"], "1")
+            os.utime(marker, (1, 1))
+            self.assertNotIn("UMU_RUNTIME_UPDATE", q.program_environment())

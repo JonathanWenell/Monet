@@ -7,13 +7,14 @@ can resume from its recorded partitions without downloading another copy.
 
 1. Downloads the Microsoft consumer image pinned by Monet or opens a
    provided ISO, then checks the setup and install images.
-2. Uses the space the installer reserved for Windows and its setup files.
+2. Uses reserved space or a separately reviewed unallocated extent.
 3. Copies Windows Setup to the setup partition, with Monet's own install
    script and an answer file requesting a local account and Monet Bridge.
    Windows can still ask its own setup questions.
 4. Starts the setup partition once, at the next restart.
 
-    monet-prepare-windows [--iso FILE]
+    monet-prepare-windows --inspect-space
+    monet-prepare-windows [--use-space REVIEW] [--iso FILE]
     monet-prepare-windows --windows-zone     Monet's time zone as Windows names it (for a trip)
 """
 
@@ -234,6 +235,8 @@ def reserved_mib():
 
 def setup_mib():
     """Never expand an existing reservation to the new installer default."""
+    if (STATE / "windows-space.json").exists():
+        return 10240
     try:
         raw = (STATE / "windows-setup-mib").read_text().strip()
     except FileNotFoundError:
@@ -243,6 +246,91 @@ def setup_mib():
     return int(raw)
 
 
+def space_token(disk_id, size, sector_size, layout, start_mib, windows_gib):
+    identity = [disk_id.lower(), size, sector_size, sorted(layout), start_mib, windows_gib]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def inspect_space(devices):
+    """Offer only a trailing, unallocated extent on the live Monet disk.
+
+    lsblk is readable without authentication. Its START column uses Linux
+    512-byte sectors. This is a review, never the source of a partition write.
+    """
+    def contains_root(node):
+        return (any(m in ("/", "/sysroot") for m in node.get("mountpoints") or [])
+                or any(contains_root(child) for child in node.get("children", [])))
+
+    unsupported = {"state": "unsupported"}
+    disks = [d for d in devices if d["type"] == "disk" and contains_root(d)]
+    if len(disks) != 1:
+        return unsupported
+    disk = disks[0]
+    parts = disk.get("children", [])
+    if (disk.get("pttype") != "gpt" or disk["ro"] or disk["rm"] or not disk.get("ptuuid")
+            or disk["log-sec"] not in (512, 4096) or not parts):
+        return unsupported
+    for other in devices:
+        if other["type"] == "disk" and not other["rm"] and any(
+                str(p.get("fstype")).lower() in ("ntfs", "bitlocker")
+                or str(p.get("parttype")).upper() == BASIC_DATA for p in other.get("children", [])):
+            return {"state": "existing"}
+    if (any(p["type"] != "part" or not p.get("partuuid") or not p.get("parttype")
+            or p["fstype"] not in ("vfat", "ext4", "crypto_LUKS", "btrfs", "swap")
+            or p.get("partlabel") in (WINDOWS_LABEL, SETUP_LABEL) for p in parts)
+            or sum(p["parttype"].upper() == EFI_SYSTEM and p["fstype"] == "vfat" for p in parts) != 1):
+        return unsupported
+    layout = [(p["partuuid"].lower(), p["start"] * 512, p["size"], p["parttype"].lower()) for p in parts]
+    if len({p[0] for p in layout}) != len(parts):
+        return unsupported
+    end = max(start + length for _, start, length, _ in layout)
+    start = (end + 1024**2 - 1) // 1024**2
+    # Leave space for the backup GPT and alignment. Never use free bytes
+    # inside a filesystem, shrink a partition, or fill a different gap.
+    free = max(0, disk["size"] // 1024**2 - start - 2)
+    windows = min(128, free // 1024 - 10)
+    if windows < 100:
+        return {"state": "short", "availableGiB": free // 1024}
+    return {"state": "available", "drive": disk["path"], "windowsGiB": windows, "setupGiB": 10,
+            "token": space_token(disk["ptuuid"], disk["size"], disk["log-sec"], layout, start, windows)}
+
+
+def space_review():
+    if not Path("/sys/firmware/efi").is_dir():
+        return {"state": "unsupported"}
+    try:
+        data = subprocess.run(["lsblk", "-Jbp", "--tree", "-o",
+            "PATH,TYPE,SIZE,START,LOG-SEC,PTTYPE,PTUUID,PARTUUID,PARTTYPE,PARTLABEL,FSTYPE,RO,RM,MOUNTPOINTS"],
+            capture_output=True, check=True, timeout=6)
+        return inspect_space(json.loads(data.stdout)["blockdevices"])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+        return {"state": "unknown"}
+
+
+def reviewed_space(disk, table, token):
+    """Confirm the review against both the kernel and the actual GPT."""
+    review = space_review()
+    error = Stop("no-space", "The space saved for Windows has changed. Check the drive layout before trying again.")
+    if (review.get("state") != "available" or review["token"] != token or review["drive"] != disk
+            or reserved_mib() is not None or (STATE / "windows-setup-mib").exists()):
+        raise error
+    unit = sector_size(disk)
+    mib = 1024**2 // unit
+    parts = table["partitions"]
+    if not parts or unit != table["sectorsize"] or any(not p.get("uuid") for p in parts):
+        raise error
+    start = -(-max(p["start"] + p["size"] for p in parts) // mib) * mib
+    length = (review["windowsGiB"] + review["setupGiB"]) * 1024 * mib
+    if start + length > table["lastlba"] + 1 or start < table["firstlba"]:
+        raise error
+    # The reviewed layout must be exactly the layout sfdisk will append to.
+    layout = [(p["uuid"].lower(), p["start"] * unit, p["size"] * unit, p["type"].lower()) for p in parts]
+    size = int(run("blockdev", "--getsize64", disk, capture=True, timeout=5))
+    if space_token(table["id"], size, unit, layout, start // mib, review["windowsGiB"]) != token:
+        raise error
+    return start, review["windowsGiB"] * 1024 * mib
+
+
 def new_partition_plan(disk, table):
     """Do not adopt old partitions based on a friendly name or a missing signature."""
     before = [part_identity(p) for p in table.get("partitions", [])]
@@ -250,22 +338,26 @@ def new_partition_plan(disk, table):
         raise Stop("failed", "existing Windows setup partitions have no ownership record; recovery must verify them before formatting")
 
     mib = 1024 * 1024 // sector_size(disk)
-    free_start, free_sectors = largest_free(disk)
-    start = -(-free_start // mib) * mib
-    usable = (free_start + free_sectors - start) // mib * mib
     setup_sectors = setup_mib() * mib
-    win_sectors = usable - setup_sectors - mib
     reserved = reserved_mib()
-    if reserved is not None:
-        # Both installers budget 4 GiB for boot partitions and alignment.
-        # Fedora's reqpart sizes can leave more than 1 GiB unused. Only
-        # consume the reviewed Windows size, never another gap or the slack.
-        last = max((part["start"] + part["size"] for part in before), default=0)
-        if (not last or not last <= start <= last + mib
-                or not reserved * mib <= win_sectors <= (reserved + 4 * 1024) * mib
-                or not 0 <= table["lastlba"] + 1 - (free_start + free_sectors) < mib):
-            raise Stop("no-space", "The space saved for Windows has changed. Check the drive layout before trying again.")
-        win_sectors = reserved * mib
+    reviewed = STATE / "windows-space.json"
+    if reviewed.exists():
+        start, win_sectors = reviewed_space(disk, table, json.loads(reviewed.read_text())["token"])
+    else:
+        free_start, free_sectors = largest_free(disk)
+        start = -(-free_start // mib) * mib
+        usable = (free_start + free_sectors - start) // mib * mib
+        win_sectors = usable - setup_sectors - mib
+        if reserved is not None:
+            # Both installers budget 4 GiB for boot partitions and alignment.
+            # Fedora's reqpart sizes can leave more than 1 GiB unused. Only
+            # consume the reviewed Windows size, never another gap or the slack.
+            last = max((part["start"] + part["size"] for part in before), default=0)
+            if (not last or not last <= start <= last + mib
+                    or not reserved * mib <= win_sectors <= (reserved + 4 * 1024) * mib
+                    or not 0 <= table["lastlba"] + 1 - (free_start + free_sectors) < mib):
+                raise Stop("no-space", "The space saved for Windows has changed. Check the drive layout before trying again.")
+            win_sectors = reserved * mib
     if win_sectors < MIN_WINDOWS_MIB * mib:
         raise Stop("no-space", "there isn't enough free space on the disk for Windows")
 
@@ -1236,6 +1328,7 @@ def prepare_main():
     parser.add_argument("--iso", type=Path)
     parser.add_argument("--windows-zone", action="store_true")
     recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument("--use-space", metavar="REVIEW", help=argparse.SUPPRESS)
     recovery.add_argument("--continue-setup", metavar="MONET", help=argparse.SUPPRESS)
     recovery.add_argument("--inspect-recovery", type=Path, metavar="PLAN", help="check a reviewed legacy partition plan without changing storage")
     recovery.add_argument("--recover-plan", type=Path, metavar="PLAN", help="adopt verified unformatted legacy partitions and prepare Windows")
@@ -1272,17 +1365,36 @@ def prepare_main():
 
     downloaded = None
     media_checked = False
+    started = False
     try:
         try:
             previous = STATUS.read_text().strip()
         except FileNotFoundError:
             previous = ""
         was_pending = previous == "pending"
+        review = STATE / "windows-space.json"
+        if args.use_space is not None:
+            # A missing reservation is never permission to use the largest
+            # gap. Check the reviewed tail before changing any setup state.
+            try:
+                if (previous not in ("", "not-found") or not re.fullmatch("[0-9a-f]{64}", args.use_space)
+                        or (STATE / "windows-partitions.json").exists()):
+                    return 2
+                require_setup_payload()
+                target = root_disk()
+                reviewed_space(target, partition_table(target), args.use_space)
+                save_state(review.name, {"token": args.use_space})
+            except (Stop, OSError, ValueError, KeyError, TypeError) as error:
+                log(f"Windows disk review stopped: {error}")
+                return 2
+        elif previous not in ("waiting", "reserved", "preparing", "download-failed", "failed", "no-space", "pending") and not args.recover_plan:
+            return 2
         if previous == "reserved" and not (STATE / "windows-reserved-mib").is_file():
             # Keep the reservation state so a retry cannot take the legacy path.
             progress(0, "Monet could not verify the space saved for Windows.")
             return 2
         set_status("preparing")
+        started = True
         progress(0, "Getting Windows ready")
         disk = root_disk()
         require_setup_payload()
@@ -1304,7 +1416,7 @@ def prepare_main():
             raise Stop("failed", "the prepared Windows installation could not be found")
         # Check before a multi-gigabyte download. make_partitions checks
         # again just before recording and applying the actual partition plan.
-        if reserved_mib() is not None and not (STATE / "windows-partitions.json").exists():
+        if (review.exists() or reserved_mib() is not None) and not (STATE / "windows-partitions.json").exists():
             new_partition_plan(disk, partition_table(disk))
         check_work_dir()
         ui, locale, keyboard, timezone = region()
@@ -1339,10 +1451,14 @@ def prepare_main():
             status = STATUS.read_text()
             if status == "pending" or (not media_checked and status == "download-failed"):
                 discard_download(downloaded)
-        shutil.rmtree(STATE / "wifi", ignore_errors=True)
+        if started:
+            shutil.rmtree(STATE / "wifi", ignore_errors=True)
 
 
 def main():
+    if sys.argv[1:] == ["--inspect-space"]:
+        print(json.dumps(space_review()))
+        return 0
     if "--windows-zone" in sys.argv[1:] or os.geteuid() != 0:
         return prepare_main()
     MOUNT.mkdir(parents=True, exist_ok=True)

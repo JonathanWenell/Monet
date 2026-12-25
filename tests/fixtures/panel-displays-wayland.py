@@ -83,16 +83,22 @@ with private_session() as env:
         added = state('(function(){var p=new Panel;p.location="top";p.screen=screenForConnector('+json.dumps(second)+');'
             'p.lengthMode="custom";p.minimumLength=420;p.maximumLength=420;p.height=48;'
             'p.addWidget("org.monet.fixture.display");return p.id;})()')
-        time.sleep(.5)
         identities = state('panels().map(p=>({id:p.id,widgets:p.widgets().map(w=>w.id)})).sort((a,b)=>a.id-b.id)')
+        assert len(identities) == 2 and all(row['widgets'] for row in identities), identities
         def check():
+            # Plasma reports assignments before KWin has mapped the panels.
+            # Wait for both windows, then inspect their actual placement.
+            drawn = drawn_panels()
+            deadline = time.monotonic() + 6
+            while len(drawn) < len(identities) and time.monotonic() < deadline:
+                time.sleep(.1)
+                drawn = drawn_panels()
             assert shell.poll() is None, 'Private Plasma stopped'
             assert state('panelById('+str(existing)+').screen') == state('screenForConnector('+json.dumps(first)+')')
             assert state('panelById('+str(added)+').screen') == state('screenForConnector('+json.dumps(second)+')')
             assert state('panels().map(p=>({id:p.id,widgets:p.widgets().map(w=>w.id)})).sort((a,b)=>a.id-b.id)') == identities
             assert state('panelById('+str(added)+').maximumLength') == 420
             assert state('panelById('+str(added)+').height') == 48
-            drawn = drawn_panels()
             assert sorted(row['output'] for row in drawn) == sorted(names), drawn
             for row in drawn:
                 rect, screen = row['rect'], row['screen']

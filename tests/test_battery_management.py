@@ -14,6 +14,27 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PowerProfiles(unittest.TestCase):
+    def test_limit_needs_a_successful_write_and_matching_hardware_readback(self):
+        q = quick_helper()
+        with patch.object(q, "run") as run, patch.object(q, "battery_care") as read, patch.object(q, "emit") as emit:
+            for result, supported, limit, saved in (("", True, 80, True), ("", True, 100, False),
+                                                    (None, True, 80, False), ("", False, 80, False)):
+                run.return_value = result
+                read.return_value = dict(supported=supported, limit=limit)
+                self.assertEqual(q.main(["battery-limit", "80"]), 0 if saved else 1)
+                emit.assert_called_with(dict(ok=saved, state=read.return_value))
+
+    def test_last_game_is_read_only_and_tolerates_older_services(self):
+        q = quick_helper()
+        with patch.object(q, "busjson") as call:
+            for bad in (None, {}, [], ["tracked"], [["boost"]], [["tracked", 0]]):
+                call.return_value = bad
+                self.assertEqual(q.game_session(), [])
+            call.return_value = [["tracked", "voice", "unexpected", "heat"]]
+            self.assertEqual(q.game_session(), ["tracked", "voice", "heat"])
+            call.assert_called_with("--user", "--auto-start=no", "--timeout=1s", "call",
+                                    "org.monet.Priority", "/org/monet/Priority", "org.monet.Priority", "LastGame")
+
     def test_steam_battery_preference_is_independent_of_game_boost_and_power_mode(self):
         q = quick_helper()
         with tempfile.TemporaryDirectory() as temp, patch.object(q, "busctl") as notify, patch.object(q, "emit") as emit:
@@ -81,11 +102,56 @@ class NativeBatteryPolicy(unittest.TestCase):
                          XDG_STATE_HOME=str(self.root / "state"), XDG_CACHE_HOME=str(self.root / "cache"))
         env.start(); self.addCleanup(env.stop)
         for name, value in (("power_mode", ("balanced", ["power-saver", "balanced", "performance"])),
-                            ("reload_power", ""), ("has_battery", True), ("has_lid", True), ("virtual_machine", False)):
+                            ("reload_power", ""), ("reload_locker", ""), ("has_battery", True),
+                            ("has_lid", True), ("virtual_machine", False)):
             mock = patch.object(self.q, name, return_value=value); mock.start(); self.addCleanup(mock.stop)
 
     def value(self, group, key="PowerProfile", default=""):
         return self.q.kread("powerdevilrc", group, key, default)
+
+    def save(self, *args, ok=True):
+        with patch.object(self.q, "emit") as emit:
+            self.assertEqual(self.q.main(list(args)), 0 if ok else 1)
+            emit.assert_called_once_with({"ok": ok})
+
+    def test_locked_lid_action_keeps_all_three_profiles_intact(self):
+        (self.config / "powerdevilrc").write_text("[Battery][SuspendAndShutdown]\nLidAction[$i]=1\n")
+        self.save("power-lid", "32", ok=False)
+        for group, value in (("AC", ""), ("Battery", "1"), ("LowBattery", "")):
+            self.assertEqual(self.value((group, "SuspendAndShutdown"), "LidAction"), value)
+        self.save("power-button", "16")
+        for group in ("AC", "Battery", "LowBattery"):
+            self.assertEqual(self.value((group, "SuspendAndShutdown"), "PowerButtonAction"), "16")
+
+    def test_unavailable_configuration_reader_stops_before_writing(self):
+        with patch.object(self.q, "run", return_value=None), patch.object(self.q, "kwrite") as write:
+            self.save("lock-after", "5", ok=False)
+            self.save("power-button", "1", ok=False)
+            write.assert_not_called()
+            self.q.reload_locker.assert_not_called()
+            self.q.reload_power.assert_not_called()
+
+    def test_failed_reload_restores_timers_including_disabled_state(self):
+        for kind, group, key, switch, off in (
+                ("screen", "Display", "TurnOffDisplayIdleTimeoutSec", "TurnOffDisplayWhenIdle", "false"),
+                ("sleep", "SuspendAndShutdown", "AutoSuspendIdleTimeoutSec", "AutoSuspendAction", "0")):
+            self.save("power-time", "ac", kind, "900")
+            self.save("power-time", "ac", kind, "0")
+            with patch.object(self.q, "reload_power", return_value=None):
+                self.save("power-time", "ac", kind, "1800", ok=False)
+            self.assertEqual(self.value(("AC", group), switch), off)
+            self.assertEqual(self.value(("AC", group), key), "900")
+        self.assertEqual(self.value(("AC", "Display"), "DimDisplayIdleTimeoutSec"), "450")
+
+    def test_lock_changes_require_the_screen_locker_to_reload(self):
+        self.save("lock-after", "5")
+        self.save("lock-resume", "on")
+        with patch.object(self.q, "reload_locker", return_value=None):
+            self.save("lock-after", "15", ok=False)
+            self.save("lock-after", "0", ok=False)
+            self.save("lock-resume", "off", ok=False)
+        for key, value in (("Timeout", "5"), ("Autolock", "true"), ("LockOnResume", "true")):
+            self.assertEqual(self.q.kread("kscreenlockerrc", "Daemon", key), value)
 
     def test_automatic_configures_native_charger_and_low_battery_transitions(self):
         result = self.q.set_power_mode("automatic")
