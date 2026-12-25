@@ -657,10 +657,19 @@ QtObject {
 }
 """,
     "org/kde/taskmanager/qmldir": "module org.kde.taskmanager\nTasksModel 1.0 TasksModel.qml\nAbstractTasksModel 1.0 AbstractTasksModel.qml\n"
+                                 "VirtualDesktopInfo 1.0 VirtualDesktopInfo.qml\n"
                                   "singleton Windows 1.0 Windows.qml\n",
     "org/kde/taskmanager/Windows.qml": "pragma Singleton\nimport QtQuick\nQtObject { property var list: []; property var actions: [] }\n",
+    "org/kde/taskmanager/VirtualDesktopInfo.qml": """import QtQuick
+QtObject {
+    property string currentDesktop: "desktop-1"
+    signal currentDesktopForScreenChanged()
+    function currentDesktopByScreenGeometry(screen) { return currentDesktop }
+}
+""",
     "org/kde/taskmanager/AbstractTasksModel.qml": "import QtQuick\nQtObject { enum AdditionalRoles { AppId = 257, AppName, "
-                                                  "IsWindow, IsActive, IsMinimized, AppPid, StackingOrder, WinIdList, SkipTaskbar } }\n",
+                                                  "IsWindow, IsActive, IsMinimized, AppPid, StackingOrder, WinIdList, SkipTaskbar, "
+                                                  "IsKeepAbove, Geometry, IsOnAllVirtualDesktops, VirtualDesktops, ScreenGeometry, IsFullScreen } }\n",
     "org/kde/taskmanager/TasksModel.qml": """import QtQuick
 QtObject {
     id: tasks
@@ -695,6 +704,12 @@ QtObject {
         case AbstractTasksModel.AppPid: return w.pid
         case AbstractTasksModel.StackingOrder: return w.order || 0
         case AbstractTasksModel.WinIdList: return w.ids || []
+        case AbstractTasksModel.IsKeepAbove: return !!w.above
+        case AbstractTasksModel.Geometry: return w.frame
+        case AbstractTasksModel.IsOnAllVirtualDesktops: return !!w.pinned
+        case AbstractTasksModel.VirtualDesktops: return w.memberships || ["desktop-1"]
+        case AbstractTasksModel.ScreenGeometry: return w.screen
+        case AbstractTasksModel.IsFullScreen: return !!w.fullScreen
         }
         return undefined
     }
