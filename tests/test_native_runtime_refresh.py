@@ -26,6 +26,26 @@ class NativeRuntimeRefresh(unittest.TestCase):
                     self.assertIn(f"--mount=type=tmpfs,target={path}", install.split())
         self.assertEqual(recipe.rstrip().splitlines()[-1], "RUN bootc container lint --fatal-warnings")
 
+    def test_only_empty_rpm_mount_points_are_cleaned_up(self):
+        finish = (ROOT / "image/finish-image.sh").read_text()
+        start = finish.index("for mount in /var/lib/containers /var/lib/tpm2-tss; do")
+        command = finish[start:finish.index("\ndone", start) + len("\ndone")]
+        with tempfile.TemporaryDirectory() as folder:
+            script = command.replace("/var/lib/", "./")
+            def cleanup():
+                return subprocess.run(["bash", "-eu", "-c", script], cwd=folder, capture_output=True)
+
+            self.assertEqual(cleanup().returncode, 0)
+            for name in ("containers", "tpm2-tss"):
+                (Path(folder) / name).mkdir()
+            self.assertEqual(cleanup().returncode, 0)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+            state = Path(folder) / "tpm2-tss" / "state"
+            state.parent.mkdir()
+            state.write_text("unexpected")
+            self.assertNotEqual(cleanup().returncode, 0)
+            self.assertEqual(state.read_text(), "unexpected")
+
     def test_builders_share_verified_metadata_and_only_retry_before_installing(self):
         recipe = (ROOT / "image/Containerfile").read_text()
         command = recipe.split("FROM ${BASE} AS repositories\nRUN ", 1)[1].split("\n\n", 1)[0]

@@ -31,3 +31,11 @@ fi
 # Package-manager scratch data and the linker cache are regenerated when needed.
 rm -rf /run/dnf /var/cache/libdnf5 /var/lib/dnf/repos
 rm -f /var/log/dnf5.log* /var/cache/ldconfig/aux-cache
+
+# Some builders leave empty mount points after the RPM tmpfs mounts go
+# away. Never discard real state here. A nonempty mount point fails the build.
+for mount in /var/lib/containers /var/lib/tpm2-tss; do
+    if [ -d "$mount" ]; then
+        rmdir -- "$mount"
+    fi
+done
