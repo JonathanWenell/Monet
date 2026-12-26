@@ -336,7 +336,7 @@ pub struct WriteError {
     pub layout_change_started: bool,
 }
 
-pub fn write(stick: &Stick, image: &mut File, progress: impl FnMut(u32, u64, u64)) -> Result<(), WriteError> {
+pub fn write(stick: &Stick, image: &mut File, legacy: bool, progress: impl FnMut(u32, u64, u64)) -> Result<(), WriteError> {
     let mut disk = Disk {
         file: None,
         selected: stick.target,
@@ -346,7 +346,16 @@ pub fn write(stick: &Stick, image: &mut File, progress: impl FnMut(u32, u64, u64
     let result = (|| -> io::Result<()> {
         let total = image.metadata()?.len();
         disk.file = Some(open_disk(stick.target, total)?);
-        writer::write(image, &mut disk, total, progress)?;
+        if legacy {
+            writer::write(image, &mut disk, total, progress)?;
+        } else {
+            use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+            let mut ids = [0; 32];
+            if unsafe { BCryptGenRandom(null_mut(), ids.as_mut_ptr(), 32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) } < 0 {
+                return Err(io::Error::other("Windows could not create USB partition identifiers."));
+            }
+            writer::write_setup(image, &mut disk, total, stick.target.bytes, ids, progress)?;
+        }
         disk.reopen(total)?;
         control(disk.file.as_ref().unwrap().as_raw_handle() as HANDLE, IOCTL_DISK_UPDATE_PROPERTIES)
             .map_err(|e| io::Error::other(format!("Refreshing Disk {} after verification: {e}", stick.target.number)))?;

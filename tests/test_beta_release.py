@@ -270,6 +270,8 @@ class Publish(unittest.TestCase):
         notes = betas.notes("0.9.8-7", 1, "# Monet\n\nOpening.\n\n### New in 0.9.8-7: Things\n\n- **A.** B.\n\n### New in 0.9.8-6: Old\n\n- old\n")
         self.assertTrue(notes.startswith("**Monet 0.9.8-7 beta 1: not fully tested yet.**"))
         self.assertIn("Install beta", notes)
+        self.assertIn("Monet-0.9.8-7-Make-USB-Stick.exe", notes)
+        self.assertIn("one writable FAT32", notes)
         self.assertIn("### New in 0.9.8-7: Things", notes)
         self.assertNotIn("New in 0.9.8-6", notes)
 
@@ -471,6 +473,12 @@ class Workflows(unittest.TestCase):
         self.assertIn('release-images.py downloads "$VERSION" "$GITHUB_SHA" dist this-release.md --beta "$NUMBER"', beta_release)
         self.assertLess(beta_release.index("release-images.py downloads"), beta_release.index("beta-release.py publish"))
         self.assertNotIn("latest", beta_release)
+
+    def test_beta_usb_uses_its_reserved_tag_without_replacing_the_stable_asset(self):
+        self.assertIn("MONET_USB_RELEASE: ${{ steps.number.outputs.tag }}", self.build_text)
+        self.assertIn("if: github.ref != 'refs/heads/beta' && !inputs.prepare_beta", self.build_text)
+        self.assertIn("cargo build --locked --release -p monet-usb",
+                      "\n".join(step.get("run", "") for step in self.build["beta"]["steps"]))
 
     def test_a_beta_never_pushes_latest_or_the_version(self):
         self.assertIn("\n  schedule:\n", self.image_text)   # the weekly rebuild: no inputs, the release path

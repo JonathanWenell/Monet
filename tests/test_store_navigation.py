@@ -206,7 +206,7 @@ class StoreNavigation(unittest.TestCase):
     def test_standalone_downloads_settle_before_show_and_never_run_on_escape(self):
         from tests.test_store_downloads import store
         from PySide6.QtQuick import QQuickItem
-        for name in ("Utility.exe", "SpotifySetup.exe", "EpicInstaller-18.2.0-fortnite.msi"):
+        for name in ("Utility.exe", "SpotifySetup.exe", "EpicInstaller-18.2.0-fortnite.msi", "MediaCreationTool.exe"):
             with self.subTest(name=name), patch.object(store.shutil, "which", return_value="/usr/bin/umu-run"), \
                     patch.object(store.subprocess, "Popen") as start:
                 file = Path(self.temporary.name) / name
@@ -224,7 +224,7 @@ class StoreNavigation(unittest.TestCase):
                 QTest.qWait(120)
                 self.assertEqual(sizes[0], window.size())
                 self.assertEqual(window.findChild(QQuickItem, "installerContinue").isVisible(),
-                                 not name.startswith("Epic"))
+                                 not name.startswith(("Epic", "MediaCreationTool")))
                 self.assertEqual(window.findChild(QQuickItem, "installerAlternative").isVisible(),
                                  name != "Utility.exe")
                 QTest.keyClick(window, Qt.Key_Escape)

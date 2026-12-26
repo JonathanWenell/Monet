@@ -82,16 +82,16 @@ msgstr "세부 정보"
 #: linux/share/monet/games/Games.qml:2089 linux/share/monet/logout/Logout.qml:425 linux/share/monet/settings-app/NotificationPositionOverlay.qml:90
 #: linux/share/monet/settings-app/OutputOrder.qml:166 linux/share/monet/settings-app/SettingsGames.qml:384 linux/share/monet/settings-app/SettingsGames.qml:427
 #: linux/share/monet/settings-app/SettingsRecovery.qml:156 linux/share/monet/settings-app/SettingsSecurity.qml:317 linux/share/monet/settings-app/SettingsSecurity.qml:558
-#: linux/share/monet/settings-app/SettingsSound.qml:109 linux/share/monet/settings-app/SettingsStorage.qml:491 linux/share/monet/settings-app/SettingsStorage.qml:614
+#: linux/share/monet/settings-app/SettingsSound.qml:109 linux/share/monet/settings-app/SettingsStorage.qml:531 linux/share/monet/settings-app/SettingsStorage.qml:654
 #: linux/share/monet/settings-app/SettingsUsers.qml:113 linux/share/monet/settings-app/SettingsUsers.qml:200 linux/share/monet/settings-app/SettingsWifi.qml:239
-#: linux/share/monet/settings-app/SettingsWindows.qml:226 linux/share/monet/settings-app/StorageDetails.qml:86 linux/share/monet/store-app/AppPage.qml:344
+#: linux/share/monet/settings-app/SettingsWindows.qml:272 linux/share/monet/settings-app/StorageDetails.qml:86 linux/share/monet/store-app/AppPage.qml:344
 #: linux/share/monet/store-app/Downloads.qml:209 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:125 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/DayNoteDialog.qml:32
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandClipboardHistory.qml:39 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NoticeInbox.qml:194 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:181
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:112 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:291 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:406
 #: linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:445 linux/share/plasma/plasmoids/org.monet.weather/contents/ui/main.qml:524 linux/libexec/monet-leave:59
 #: linux/share/monet/utilities/compress_page.py:146 linux/share/monet/utilities/script_page.py:47 linux/share/monet/utilities/ports.py:116
 #: linux/share/monet/monet_runtime/disk_recovery.py:118 linux/share/monet/monet_runtime/disk_recovery.py:159 linux/share/monet/monet_runtime/disk_recovery.py:254
-#: crates/monet/src/main.rs:1535
+#: crates/monet/src/main.rs:1547
 msgid "Cancel"
 msgstr "취소"
 
@@ -140,7 +140,7 @@ msgstr ""
 msgid "Other open apps"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1029 linux/libexec/monet-quick:11347
+#: linux/share/ksysguard/sensorfaces/org.monet.applications/contents/ui/OpenWindows.qml:120 linux/share/plasma/plasmoids/org.monet.menu/contents/ui/main.qml:1029 linux/libexec/monet-quick:11515
 #: linux/libexec/monet-files-tools:864
 msgid "Application"
 msgstr ""
@@ -588,7 +588,7 @@ msgid "System Logs"
 msgstr ""
 
 #: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:16 linux/share/monet/settings-app/SettingsInput.qml:225 linux/share/monet/settings-app/SettingsPhone.qml:104
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:44 image/files-recovery/patch.py:59 linux/libexec/monet-quick:11259
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:44 image/files-recovery/patch.py:59 linux/libexec/monet-quick:11427
 #: linux/libexec/monet-files-tools:1002 linux/libexec/monet-file-jobs:34 linux/share/monet/utilities/actions.py:124
 #: linux/share/monet/utilities/actions.py:262 linux/share/monet/monet_files/find_window.py:184
 msgid "Files"
@@ -600,17 +600,17 @@ msgstr ""
 
 #: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:18 linux/share/monet/settings-app/MonetSettings.qml:926 linux/share/monet/settings-app/MonetSettings.qml:2586
 #: linux/share/monet/settings-app/MonetSettings.qml:3039 linux/share/monet/settings-app/SettingsInput.qml:223 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSettingsButton.qml:24
-#: linux/libexec/monet-quick:11254 linux/libexec/monet-quick:12561 linux/libexec/monet-quick:12776
-#: linux/libexec/monet-quick:13299
+#: linux/libexec/monet-quick:11422 linux/libexec/monet-quick:12729 linux/libexec/monet-quick:12944
+#: linux/libexec/monet-quick:13476
 msgid "Settings"
 msgstr "설정"
 
 #: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:20 linux/share/monet/widgets/TaskManagerAction.qml:9 linux/share/plasma/plasmoids/org.monet.network/contents/ui/main.qml:52
-#: image/dock/patch.py:371 image/dock/patch.py:397 linux/libexec/monet-quick:11263
+#: image/dock/patch.py:371 image/dock/patch.py:397 linux/libexec/monet-quick:11431
 msgid "Task Manager"
 msgstr ""
 
-#: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:21 linux/share/monet/settings-app/AppPermissions.qml:25 linux/share/monet/settings-app/SettingsStorage.qml:543
+#: linux/share/ksysguard/sensorfaces/org.monet.performance/contents/ui/ProcessNames.qml:21 linux/share/monet/settings-app/AppPermissions.qml:25 linux/share/monet/settings-app/SettingsStorage.qml:583
 #: linux/share/monet/utilities/actions.py:131 linux/share/monet/utilities/actions.py:263
 msgid "Desktop"
 msgstr ""
@@ -981,11 +981,11 @@ msgstr ""
 
 #: linux/share/kwin/scripts/monet-titles/contents/ui/TitleBar.qml:241 linux/share/monet/games/Games.qml:1206 linux/share/monet/games/Games.qml:1256
 #: linux/share/monet/games/Games.qml:1913 linux/share/monet/games/MonetWindow.qml:211 linux/share/monet/panel/WindowControls.qml:13
-#: linux/share/monet/store-app/FusionSetup.qml:93 linux/share/monet/store-app/InstallerReview.qml:156 linux/share/monet/store-app/Store.qml:1330
+#: linux/share/monet/store-app/FusionSetup.qml:93 linux/share/monet/store-app/InstallerReview.qml:158 linux/share/monet/store-app/Store.qml:1330
 #: linux/share/monet/widgets/DayNotes.qml:188 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:135 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1430 linux/libexec/monet-leave:282 linux/share/monet/utilities/ports.py:75
 #: linux/share/monet/monet_files/preview.py:272 linux/share/monet/monet_runtime/disk_recovery.py:141 linux/share/monet/monet_runtime/disk_recovery.py:278
-#: linux/share/monet/passwords/app_support_ui.py:42 crates/monet-usb/src/gui.rs:157
+#: linux/share/monet/passwords/app_support_ui.py:42 crates/monet-usb/src/gui.rs:161
 msgid "Close"
 msgstr "닫기"
 
@@ -1160,7 +1160,7 @@ msgid "Added by you"
 msgstr "직접 추가함"
 
 #: linux/share/monet/games/Apps.qml:189 linux/share/monet/store-app/InstallerWindow.qml:9 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:29
-#: linux/libexec/monet-quick:8271 linux/libexec/monet-quick:11485 linux/libexec/monet-quick:13666
+#: linux/libexec/monet-quick:8345 linux/libexec/monet-quick:11653 linux/libexec/monet-quick:13843
 #: linux/libexec/monet-files-tools:923
 msgid "Windows program"
 msgstr "Windows 프로그램"
@@ -1236,7 +1236,7 @@ msgid "Windows programs"
 msgstr "Windows 프로그램"
 
 #: linux/share/monet/games/Apps.qml:379 linux/share/monet/games/Apps.qml:399 linux/share/monet/settings-app/SettingsNotifications.qml:187
-#: linux/share/monet/store-app/InstallerReview.qml:227 linux/share/monet/store-app/Store.qml:728 linux/share/monet/store-app/Store.qml:740
+#: linux/share/monet/store-app/InstallerReview.qml:229 linux/share/monet/store-app/Store.qml:728 linux/share/monet/store-app/Store.qml:740
 msgid "Find an app"
 msgstr "앱 찾기"
 
@@ -1521,7 +1521,7 @@ msgid ""
 msgstr "이번 시작에서는 Monet가 Windows 안을 살펴보지 못해서, 설치할 때 먼저 무엇이 있는지 확인해요."
 
 #: linux/share/monet/games/GamePage.qml:80 linux/share/monet/settings-app/SettingsSecurity.qml:112 linux/libexec/monet-quick:2542
-#: linux/libexec/monet-quick:11161
+#: linux/libexec/monet-quick:11329
 msgid "Secure Boot"
 msgstr "보안 부팅"
 
@@ -1568,7 +1568,7 @@ msgstr ""
 "Windows에서 꺼짐. FACEIT는 일부 플레이어에게 이 기능을 요구해요. 펌웨어 설정에서 가상화와 IOMMU를 켠 다음, Windows 보안에서 메모리 무결성을 켜세요."
 
 #: linux/share/monet/games/GamePage.qml:249 linux/share/monet/panel/MonetPanelConfiguration.qml:1280 linux/share/monet/store-app/AppPage.qml:114
-#: linux/share/monet/store-app/InstallerReview.qml:163 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/CameraFeed.qml:149 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:128
+#: linux/share/monet/store-app/InstallerReview.qml:165 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/CameraFeed.qml:149 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:128
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandNavigationButton.qml:8 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchSearch.qml:29 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1543
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:158 setup/qml/Main.qml:228 linux/share/monet/utilities/favorites_wheel.py:202
 #: linux/share/monet/utilities/favorites_wheel.py:259 linux/share/monet/monet_files/find_window.py:163 linux/share/monet/monet_files/usage_window.py:245
@@ -1597,8 +1597,8 @@ msgid "Show downloads"
 msgstr "다운로드 보기"
 
 #: linux/share/monet/games/GamePage.qml:274 linux/share/monet/games/Games.qml:617 linux/share/monet/games/Games.qml:621
-#: linux/share/monet/settings-app/MonetSettings.qml:334 linux/share/monet/settings-app/SettingsWelcome.qml:49 linux/share/monet/settings-app/SettingsWindows.qml:75
-#: linux/libexec/monet-quick:11155
+#: linux/share/monet/settings-app/MonetSettings.qml:334 linux/share/monet/settings-app/SettingsWelcome.qml:49 linux/share/monet/settings-app/SettingsWindows.qml:111
+#: linux/libexec/monet-quick:11323
 msgid "Play on Windows"
 msgstr "Windows에서 플레이"
 
@@ -1690,7 +1690,7 @@ msgid "Windows executables"
 msgstr ""
 
 #: linux/share/monet/games/Games.qml:352 linux/share/monet/settings-app/MonetSettings.qml:1379 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:79
-#: linux/libexec/monet-quick:13673
+#: linux/libexec/monet-quick:13850
 msgid "Monet couldn't switch to Windows."
 msgstr "Monet가 Windows로 전환하지 못했어요."
 
@@ -1719,8 +1719,8 @@ msgid ""
 msgstr "Steam에 연결할 수 없었어요. 키는 저장되어 있고, 게임을 열 때 다시 시도해요."
 
 #: linux/share/monet/games/Games.qml:443 linux/share/monet/games/Games.qml:444 linux/share/monet/settings-app/SettingsAbout.qml:68
-#: linux/share/monet/settings-app/SettingsWindows.qml:124 linux/libexec/monet-quick:8375 linux/libexec/monet-quick:12214
-#: linux/libexec/monet-quick:12214 linux/libexec/monet-quick:12283
+#: linux/share/monet/settings-app/SettingsWindows.qml:161 linux/libexec/monet-quick:8449 linux/libexec/monet-quick:12382
+#: linux/libexec/monet-quick:12382 linux/libexec/monet-quick:12451
 msgid "Windows"
 msgstr "Windows"
 
@@ -1831,7 +1831,7 @@ msgstr "스토어"
 msgid "Open Windows"
 msgstr "Windows 열기"
 
-#: linux/share/monet/games/Games.qml:939 linux/share/monet/settings-app/SettingsWindows.qml:199
+#: linux/share/monet/games/Games.qml:939 linux/share/monet/settings-app/SettingsWindows.qml:241
 msgid "Install Windows…"
 msgstr ""
 
@@ -1862,9 +1862,9 @@ msgid "Size"
 msgstr "크기"
 
 #: linux/share/monet/games/Games.qml:1102 linux/share/monet/settings-app/SettingsBackups.qml:67 linux/share/monet/settings-app/SettingsGames.qml:547
-#: linux/share/monet/settings-app/SettingsGames.qml:654 linux/share/monet/settings-app/SettingsGames.qml:677 linux/share/monet/settings-app/SettingsStorage.qml:547
-#: linux/share/monet/settings-app/SettingsStorage.qml:587 setup/qml/Main.qml:1395 linux/libexec/monet-quick:5852
-#: linux/libexec/monet-quick:11081 linux/libexec/monet-quick:12283 linux/share/monet/utilities/window_switcher.py:34
+#: linux/share/monet/settings-app/SettingsGames.qml:654 linux/share/monet/settings-app/SettingsGames.qml:677 linux/share/monet/settings-app/SettingsStorage.qml:587
+#: linux/share/monet/settings-app/SettingsStorage.qml:627 setup/qml/Main.qml:1395 linux/libexec/monet-quick:5926
+#: linux/libexec/monet-quick:11249 linux/libexec/monet-quick:12451 linux/share/monet/utilities/window_switcher.py:34
 #: linux/share/monet/passwords/app.py:183 linux/share/monet/passwords/app.py:211
 msgid "Show"
 msgstr "보기"
@@ -1988,7 +1988,7 @@ msgstr "여기서 Steam, Heroic, Lutris로 게임을 설치하거나 Windows에�
 msgid "Open Steam"
 msgstr "Steam 열기"
 
-#: linux/share/monet/games/Games.qml:1847 linux/share/monet/settings-app/SettingsWindows.qml:103
+#: linux/share/monet/games/Games.qml:1847 linux/share/monet/settings-app/SettingsWindows.qml:139
 msgid "Couldn't open Windows"
 msgstr "Windows를 열 수 없어요"
 
@@ -2008,11 +2008,11 @@ msgstr "Windows에 FACEIT를 설치할까요?"
 msgid "Play %1 on FACEIT?"
 msgstr "FACEIT에서 %1을(를) 플레이할까요?"
 
-#: linux/share/monet/games/Games.qml:1853 linux/share/monet/settings-app/SettingsWindows.qml:104
+#: linux/share/monet/games/Games.qml:1853 linux/share/monet/settings-app/SettingsWindows.qml:140
 msgid "Play %1?"
 msgstr "%1 플레이할까요?"
 
-#: linux/share/monet/games/Games.qml:1854 linux/share/monet/settings-app/SettingsWindows.qml:107 crates/monet/src/main.rs:399
+#: linux/share/monet/games/Games.qml:1854 linux/share/monet/settings-app/SettingsWindows.qml:143 crates/monet/src/main.rs:399
 msgid "Restart in Windows?"
 msgstr "Windows로 다시 시작할까요?"
 
@@ -2045,16 +2045,16 @@ msgid ""
 msgstr ""
 "PC가 Windows로 다시 시작해서 열어요. 거기서 %1이(가) 설치하라고 하면, 대신 게임 위치를 찾는 옵션을 고르고 %2을(를) 선택하세요. 이미 거기 있어요."
 
-#: linux/share/monet/games/Games.qml:1885 linux/share/monet/settings-app/SettingsWindows.qml:156
+#: linux/share/monet/games/Games.qml:1885 linux/share/monet/settings-app/SettingsWindows.qml:194
 msgid ""
 "Your PC restarts in Windows and opens the game. When you quit, you're back here. Save your work first."
 msgstr "PC가 Windows로 다시 시작되고 게임이 열려요. 게임을 끝내면 여기로 돌아와요. 먼저 작업을 저장하세요."
 
-#: linux/share/monet/games/Games.qml:1886 linux/share/monet/settings-app/SettingsWindows.qml:160
+#: linux/share/monet/games/Games.qml:1886 linux/share/monet/settings-app/SettingsWindows.qml:198
 msgid "Your PC restarts in Windows. Open apps close, so save your work first."
 msgstr "PC가 Windows로 다시 시작돼요. 열린 앱이 닫히니 먼저 작업을 저장하세요."
 
-#: linux/share/monet/games/Games.qml:1892 linux/share/monet/settings-app/SettingsWindows.qml:180 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:265
+#: linux/share/monet/games/Games.qml:1892 linux/share/monet/settings-app/SettingsWindows.qml:221 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:265
 msgid ""
 "Unsaved changes and private tabs aren't captured. Downloads stop during the restart; check Store's Downloads when you return."
 msgstr ""
@@ -2067,15 +2067,15 @@ msgstr ""
 msgid "Restart & Set up"
 msgstr "다시 시작 & 설치"
 
-#: linux/share/monet/games/Games.qml:1927 linux/share/monet/settings-app/SettingsWindows.qml:238
+#: linux/share/monet/games/Games.qml:1927 linux/share/monet/settings-app/SettingsWindows.qml:284
 msgid "Restart & Play"
 msgstr "다시 시작 & 플레이"
 
 #: linux/share/monet/games/Games.qml:1927 linux/share/monet/logout/Logout.qml:346 linux/share/monet/logout/Logout.qml:355
 #: linux/share/monet/logout/Logout.qml:400 linux/share/monet/logout/Logout.qml:409 linux/share/monet/settings-app/MonetSettings.qml:1776
 #: linux/share/monet/settings-app/SettingsSecurity.qml:269 linux/share/monet/settings-app/SettingsSecurity.qml:347 linux/share/monet/settings-app/SettingsSecurity.qml:672
-#: linux/share/monet/settings-app/SettingsWindows.qml:239 setup/qml/Main.qml:236 crates/monet/src/main.rs:411
-#: crates/monet/src/main.rs:946
+#: linux/share/monet/settings-app/SettingsWindows.qml:285 setup/qml/Main.qml:236 crates/monet/src/main.rs:411
+#: crates/monet/src/main.rs:958
 msgid "Restart"
 msgstr "다시 시작"
 
@@ -2426,7 +2426,7 @@ msgid "Taskbar"
 msgstr ""
 
 #: linux/share/monet/panel/MonetPanelConfiguration.qml:577 linux/share/monet/settings-app/MonetSettings.qml:261 linux/share/monet/settings-app/NotchPreferences.qml:54
-#: linux/libexec/monet-quick:11151
+#: linux/libexec/monet-quick:11319
 msgid "Notch"
 msgstr ""
 
@@ -2878,7 +2878,7 @@ msgstr ""
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AwakeControls.qml:33 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:574 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1592
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/TimePage.qml:180 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:57 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:32
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:819 linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:819
-#: linux/libexec/monet-quick:11191 linux/share/monet/utilities/actions.py:81 linux/share/monet/utilities/actions.py:242
+#: linux/libexec/monet-quick:11359 linux/share/monet/utilities/actions.py:81 linux/share/monet/utilities/actions.py:242
 msgid "Keep awake"
 msgstr "절전 방지"
 
@@ -2886,7 +2886,7 @@ msgstr "절전 방지"
 #: linux/share/plasma/plasmoids/org.monet.bluetooth/contents/ui/main.qml:835 linux/share/plasma/plasmoids/org.monet.brightness/contents/ui/main.qml:835 linux/share/plasma/plasmoids/org.monet.nightlight/contents/ui/main.qml:835
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandControls.qml:106 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:185 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:51
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/main.qml:835 linux/share/plasma/plasmoids/org.monet.quiet/contents/ui/main.qml:835 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:533
-#: linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:835 linux/libexec/monet-quick:11212
+#: linux/share/plasma/plasmoids/org.monet.wifi/contents/ui/main.qml:835 linux/libexec/monet-quick:11380
 msgid "Microphone"
 msgstr "마이크"
 
@@ -2894,7 +2894,7 @@ msgstr "마이크"
 msgid "App icons"
 msgstr ""
 
-#: linux/share/monet/panel/PanelItemsEditor.qml:31 linux/share/monet/settings-app/SettingsStorage.qml:511 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:44
+#: linux/share/monet/panel/PanelItemsEditor.qml:31 linux/share/monet/settings-app/SettingsStorage.qml:551 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:44
 msgid "Trash"
 msgstr "휴지통"
 
@@ -3087,11 +3087,11 @@ msgid "System configuration"
 msgstr ""
 
 #: linux/share/monet/settings-app/AppPermissions.qml:25 linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:32 setup/monet_setup/app.py:60
-#: linux/libexec/monet-quick:11269 linux/share/monet/monet_files/find_window.py:185
+#: linux/libexec/monet-quick:11437 linux/share/monet/monet_files/find_window.py:185
 msgid "Documents"
 msgstr "문서"
 
-#: linux/share/monet/settings-app/AppPermissions.qml:26 linux/share/monet/settings-app/SettingsStorage.qml:542 linux/share/monet/store-app/Downloads.qml:74
+#: linux/share/monet/settings-app/AppPermissions.qml:26 linux/share/monet/settings-app/SettingsStorage.qml:582 linux/share/monet/store-app/Downloads.qml:74
 #: linux/share/monet/store-app/Store.qml:192 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:268 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:298
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1867 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:35 linux/share/monet/utilities/actions.py:240
 msgid "Downloads"
@@ -3446,7 +3446,7 @@ msgid "Couldn't open this result. Try again."
 msgstr ""
 
 #: linux/share/monet/settings-app/MonetSettings.qml:258 linux/share/monet/settings-app/SettingsLight.qml:21 linux/share/monet/settings-app/SettingsWelcome.qml:54
-#: linux/libexec/monet-quick:11151
+#: linux/libexec/monet-quick:11319
 msgid "Light & Wallpaper"
 msgstr "빛 & 배경 화면"
 
@@ -3518,7 +3518,7 @@ msgstr ""
 "디스플레이 화면 밝기 야간 조명 모니터 해상도 배율 크기 hdr vrr freesync g-sync 주사율 티어링 display screen brightness"
 
 #: linux/share/monet/settings-app/MonetSettings.qml:282 linux/share/monet/settings-app/SettingsSound.qml:27 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:50
-#: linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:82 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:380 linux/libexec/monet-quick:11208
+#: linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:82 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:380 linux/libexec/monet-quick:11376
 #: linux/share/monet/utilities/actions.py:127
 msgid "Sound"
 msgstr "소리"
@@ -3552,8 +3552,8 @@ msgctxt "Settings search words, space-separated"
 msgid "guest visitor"
 msgstr "게스트 손님 guest"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:292 linux/share/monet/settings-app/SettingsInput.qml:23 linux/libexec/monet-quick:11182
-#: linux/libexec/monet-quick:11185 linux/libexec/monet-quick:11188
+#: linux/share/monet/settings-app/MonetSettings.qml:292 linux/share/monet/settings-app/SettingsInput.qml:23 linux/libexec/monet-quick:11350
+#: linux/libexec/monet-quick:11353 linux/libexec/monet-quick:11356
 msgid "Mouse & Keyboard"
 msgstr "마우스 & 키보드"
 
@@ -3584,7 +3584,7 @@ msgid "privacy recent files history forget remember fingerprint finger"
 msgstr ""
 
 #: linux/share/monet/settings-app/MonetSettings.qml:304 linux/share/monet/settings-app/SettingsApps.qml:347 linux/share/monet/settings-app/SettingsPasswords.qml:21
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:62 linux/libexec/monet-quick:11193 linux/share/monet/passwords/app.py:304
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:62 linux/libexec/monet-quick:11361 linux/share/monet/passwords/app.py:304
 #: linux/share/monet/passwords/app.py:334 linux/share/monet/passwords/app.py:886
 msgid "Passwords"
 msgstr "비밀번호"
@@ -3595,8 +3595,8 @@ msgid ""
 "password passwords wallet vault autofill saved logins app access unlock password manager"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:306 linux/share/monet/settings-app/SettingsSecurity.qml:62 linux/libexec/monet-quick:11161
-#: linux/libexec/monet-quick:11164
+#: linux/share/monet/settings-app/MonetSettings.qml:306 linux/share/monet/settings-app/SettingsSecurity.qml:62 linux/libexec/monet-quick:11329
+#: linux/libexec/monet-quick:11332
 msgid "Security"
 msgstr "보안"
 
@@ -3660,8 +3660,8 @@ msgid ""
 msgstr ""
 "백업 복사본 복원 이전 버전 기록 스냅샷 되돌리기 잃어버린 삭제된 usb 드라이브 backup restore time machine"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:329 linux/share/monet/settings-app/SettingsGames.qml:34 linux/libexec/monet-quick:11167
-#: linux/libexec/monet-quick:11170
+#: linux/share/monet/settings-app/MonetSettings.qml:329 linux/share/monet/settings-app/SettingsGames.qml:34 linux/libexec/monet-quick:11335
+#: linux/libexec/monet-quick:11338
 msgid "Games & Controllers"
 msgstr "게임 & 컨트롤러"
 
@@ -3689,7 +3689,7 @@ msgctxt "Settings search words, space-separated"
 msgid "apps reopen again session"
 msgstr "앱 다시 열기 세션"
 
-#: linux/share/monet/settings-app/MonetSettings.qml:338 linux/share/monet/settings-app/SettingsUpdates.qml:31 linux/share/monet/settings-app/SettingsWindows.qml:307
+#: linux/share/monet/settings-app/MonetSettings.qml:338 linux/share/monet/settings-app/SettingsUpdates.qml:31 linux/share/monet/settings-app/SettingsWindows.qml:412
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:46
 msgid "Updates"
 msgstr "업데이트"
@@ -3912,7 +3912,7 @@ msgstr ""
 msgid "Keyboard and pointer"
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:1580 linux/libexec/monet-quick:11173
+#: linux/share/monet/settings-app/MonetSettings.qml:1580 linux/libexec/monet-quick:11341
 msgid "Screen locking"
 msgstr "화면 잠금"
 
@@ -4159,7 +4159,7 @@ msgid "See the details below for what Monet could verify."
 msgstr ""
 
 #: linux/share/monet/settings-app/MonetSettings.qml:1783 linux/share/monet/settings-app/SettingsGames.qml:358 linux/share/monet/settings-app/SettingsSecurity.qml:224
-#: linux/share/monet/settings-app/SettingsSecurity.qml:473 linux/share/monet/settings-app/SettingsWindows.qml:200 linux/share/monet/store-app/InstallerReview.qml:176
+#: linux/share/monet/settings-app/SettingsSecurity.qml:473 linux/share/monet/settings-app/SettingsWindows.qml:244 linux/share/monet/store-app/InstallerReview.qml:178
 #: linux/share/monet/passwords/browser_ui.py:27
 msgid "Check again"
 msgstr ""
@@ -4504,7 +4504,7 @@ msgstr "디스크 작업을 끝내지 못했어요."
 msgid "Password settings couldn't finish. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/MonetSettings.qml:2443 linux/share/monet/settings-app/SettingsStorage.qml:322 image/files-recovery/patch.py:365
+#: linux/share/monet/settings-app/MonetSettings.qml:2443 linux/share/monet/settings-app/SettingsStorage.qml:362 image/files-recovery/patch.py:365
 #: image/files-recovery/patch.py:381
 msgid "%1 free"
 msgstr "%1 사용 가능"
@@ -4780,7 +4780,7 @@ msgid ""
 "Could not apply your output order. Check that your audio session is running and try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/OutputOrder.qml:82 linux/libexec/monet-quick:11210
+#: linux/share/monet/settings-app/OutputOrder.qml:82 linux/libexec/monet-quick:11378
 msgid "Preferred output order"
 msgstr ""
 
@@ -4806,7 +4806,7 @@ msgid ""
 "Your first available choice plays. You can still switch manually until the next device change."
 msgstr ""
 
-#: linux/share/monet/settings-app/OutputOrder.qml:100 linux/libexec/monet-quick:11208
+#: linux/share/monet/settings-app/OutputOrder.qml:100 linux/libexec/monet-quick:11376
 msgid "Lower speakers when headphones disconnect"
 msgstr ""
 
@@ -5041,7 +5041,7 @@ msgstr "%1초"
 msgid "Save a report"
 msgstr "보고서 저장"
 
-#: linux/share/monet/settings-app/SettingsAbout.qml:115 linux/libexec/monet-quick:11082
+#: linux/share/monet/settings-app/SettingsAbout.qml:115 linux/libexec/monet-quick:11250
 msgid "In Documents, as %1."
 msgstr "문서 폴더에 %1(으)로 저장했어요."
 
@@ -5089,7 +5089,7 @@ msgstr "보통"
 msgid "Larger"
 msgstr "더 크게"
 
-#: linux/share/monet/settings-app/SettingsAccessibility.qml:50 linux/libexec/monet-quick:11202
+#: linux/share/monet/settings-app/SettingsAccessibility.qml:50 linux/libexec/monet-quick:11370
 msgid "Reduce motion"
 msgstr "동작 줄이기"
 
@@ -5143,15 +5143,15 @@ msgstr "PDF 문서"
 msgid "Text files"
 msgstr "텍스트 파일"
 
-#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:11243
+#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:11411
 msgid "Presentations"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:11246
+#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:11414
 msgid "Spreadsheets"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:11249
+#: linux/share/monet/settings-app/SettingsApps.qml:22 linux/libexec/monet-quick:11417
 msgid "Word documents"
 msgstr ""
 
@@ -5296,7 +5296,7 @@ msgstr "Windows 북마크"
 msgid "Choose HTML file"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsApps.qml:233 linux/share/monet/settings-app/SettingsApps.qml:337 linux/libexec/monet-quick:12284
+#: linux/share/monet/settings-app/SettingsApps.qml:233 linux/share/monet/settings-app/SettingsApps.qml:337 linux/libexec/monet-quick:12452
 msgid "From Windows"
 msgstr "Windows에서"
 
@@ -5353,13 +5353,13 @@ msgid ""
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsApps.qml:282 linux/share/monet/settings-app/SettingsPhone.qml:38 linux/share/monet/settings-app/SettingsRecovery.qml:53
-#: linux/share/monet/settings-app/SettingsUpdates.qml:98 linux/share/monet/settings-app/SettingsWindows.qml:200 linux/share/monet/settings-app/SettingsWindows.qml:454
+#: linux/share/monet/settings-app/SettingsUpdates.qml:98 linux/share/monet/settings-app/SettingsWindows.qml:244 linux/share/monet/settings-app/SettingsWindows.qml:559
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickTools.qml:24
 msgid "Checking…"
 msgstr "점검 중…"
 
 #: linux/share/monet/settings-app/SettingsApps.qml:282 linux/share/monet/settings-app/SettingsSecurity.qml:79 linux/share/monet/settings-app/SettingsSecurity.qml:547
-#: linux/libexec/monet-quick:12064
+#: linux/libexec/monet-quick:12232
 msgid "Review"
 msgstr ""
 
@@ -5615,7 +5615,7 @@ msgstr "연결됨"
 msgid "Not connected"
 msgstr "연결 안 됨"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:97 linux/share/monet/settings-app/SettingsStorage.qml:595
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:97 linux/share/monet/settings-app/SettingsStorage.qml:635
 msgid "Disconnecting…"
 msgstr "연결 해제 중…"
 
@@ -5623,12 +5623,12 @@ msgstr "연결 해제 중…"
 msgid "Connecting…"
 msgstr "연결 중…"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:98 linux/share/monet/settings-app/SettingsStorage.qml:596 linux/share/monet/settings-app/VpnControls.qml:84
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:98 linux/share/monet/settings-app/SettingsStorage.qml:636 linux/share/monet/settings-app/VpnControls.qml:84
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:73 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:203 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:235
 msgid "Disconnect"
 msgstr "연결 해제"
 
-#: linux/share/monet/settings-app/SettingsBluetooth.qml:98 linux/share/monet/settings-app/SettingsStorage.qml:596 linux/share/monet/settings-app/VpnControls.qml:84
+#: linux/share/monet/settings-app/SettingsBluetooth.qml:98 linux/share/monet/settings-app/SettingsStorage.qml:636 linux/share/monet/settings-app/VpnControls.qml:84
 #: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/AgentDetail.qml:73 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:203 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:220
 #: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/QuickOptions.qml:235 linux/share/monet/passwords/browser_prompt.py:48
 msgid "Connect"
@@ -5769,7 +5769,7 @@ msgstr ""
 msgid "Wake display"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsDisplay.qml:142 linux/share/monet/settings-app/SettingsDisplay.qml:148 linux/libexec/monet-quick:11197
+#: linux/share/monet/settings-app/SettingsDisplay.qml:142 linux/share/monet/settings-app/SettingsDisplay.qml:148 linux/libexec/monet-quick:11365
 msgid "Display colors"
 msgstr "디스플레이 색상"
 
@@ -5925,16 +5925,16 @@ msgstr ""
 msgid "Background CPU use limited"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsGames.qml:143 linux/share/monet/settings-app/SettingsStorage.qml:109 setup/qml/Main.qml:967
+#: linux/share/monet/settings-app/SettingsGames.qml:143 linux/share/monet/settings-app/SettingsStorage.qml:110 setup/qml/Main.qml:967
 #: setup/qml/Main.qml:1041
 msgid "Hide details"
 msgstr "세부 정보 숨기기"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:143 linux/share/monet/settings-app/SettingsStorage.qml:109
+#: linux/share/monet/settings-app/SettingsGames.qml:143 linux/share/monet/settings-app/SettingsStorage.qml:110
 msgid "Show details"
 msgstr "세부 정보 보기"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:181 linux/libexec/monet-quick:11170
+#: linux/share/monet/settings-app/SettingsGames.qml:181 linux/libexec/monet-quick:11338
 msgid "Game boost"
 msgstr "게임 성능 향상"
 
@@ -5948,7 +5948,7 @@ msgstr ""
 msgid "Plug in before pressing Play to use %1. Steam can stay open."
 msgstr "%1을 사용하려면 플레이를 누르기 전에 전원을 연결하세요. Steam은 열어 두어도 됩니다."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:197 linux/libexec/monet-quick:11167
+#: linux/share/monet/settings-app/SettingsGames.qml:197 linux/libexec/monet-quick:11335
 msgid "Steam downloads and voice chat"
 msgstr ""
 
@@ -6013,7 +6013,7 @@ msgid ""
 msgstr ""
 "Windows 키 + Alt + G를 누르면 화면의 마지막 30초가 동영상 폴더에 저장됩니다. 처음에는 녹화할 화면을 고르세요."
 
-#: linux/share/monet/settings-app/SettingsGames.qml:278 linux/libexec/monet-quick:11158
+#: linux/share/monet/settings-app/SettingsGames.qml:278 linux/libexec/monet-quick:11326
 msgid "Easy Anti-Cheat"
 msgstr ""
 
@@ -6230,15 +6230,15 @@ msgid ""
 "Install this from Steam if a supported game asks for BattlEye. The publisher must enable Proton support."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsGames.qml:507 linux/share/monet/settings-app/SettingsGames.qml:650 linux/libexec/monet-quick:8992
+#: linux/share/monet/settings-app/SettingsGames.qml:507 linux/share/monet/settings-app/SettingsGames.qml:650 linux/libexec/monet-quick:9066
 msgid "Shared with Windows"
 msgstr "Windows와 공유"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:519 linux/share/monet/settings-app/SettingsWindows.qml:402 linux/libexec/monet-quick:5408
+#: linux/share/monet/settings-app/SettingsGames.qml:519 linux/share/monet/settings-app/SettingsWindows.qml:507 linux/libexec/monet-quick:5482
 msgid "Windows games"
 msgstr "Windows 게임"
 
-#: linux/share/monet/settings-app/SettingsGames.qml:520 linux/share/monet/settings-app/SettingsWindows.qml:397
+#: linux/share/monet/settings-app/SettingsGames.qml:520 linux/share/monet/settings-app/SettingsWindows.qml:502
 msgid "Install each game once"
 msgstr "게임은 한 번만 설치하세요"
 
@@ -6458,7 +6458,7 @@ msgstr "입력 중에는 끄기"
 msgid "A palm on it won't move the pointer"
 msgstr "손바닥이 닿아도 포인터가 움직이지 않아요"
 
-#: linux/share/monet/settings-app/SettingsInput.qml:89 linux/libexec/monet-quick:11182 linux/share/monet/utilities/actions.py:85
+#: linux/share/monet/settings-app/SettingsInput.qml:89 linux/libexec/monet-quick:11350 linux/share/monet/utilities/actions.py:85
 msgid "Window switcher"
 msgstr ""
 
@@ -6575,7 +6575,7 @@ msgid "Next keyboard layout"
 msgstr "다음 자판"
 
 #: linux/share/monet/settings-app/SettingsInput.qml:235 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:1594 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:41
-#: linux/libexec/monet-quick:11265
+#: linux/libexec/monet-quick:11433
 msgid "Screenshot"
 msgstr "스크린샷"
 
@@ -6945,7 +6945,7 @@ msgstr "알림을 보낸 앱이 여기에 표시돼요."
 msgid "More notification settings…"
 msgstr "알림 설정 더 보기…"
 
-#: linux/share/monet/settings-app/SettingsPasswords.qml:22 linux/share/monet/settings-app/SettingsPrivacy.qml:63 linux/libexec/monet-quick:11193
+#: linux/share/monet/settings-app/SettingsPasswords.qml:22 linux/share/monet/settings-app/SettingsPrivacy.qml:63 linux/libexec/monet-quick:11361
 msgid "Saved logins, app access and vault unlocking"
 msgstr ""
 
@@ -7224,7 +7224,7 @@ msgstr "휴대폰에서 수락하세요"
 msgid "Nearby, not paired"
 msgstr "근처에 있음, 페어링 안 됨"
 
-#: linux/share/monet/settings-app/SettingsPhone.qml:150
+#: linux/share/monet/settings-app/SettingsPhone.qml:150 linux/share/monet/settings-app/SettingsWindows.qml:243
 msgid "Waiting…"
 msgstr "기다리는 중…"
 
@@ -7499,7 +7499,7 @@ msgstr "화면 끄기"
 msgid "When you restart"
 msgstr "다시 시작할 때"
 
-#: linux/share/monet/settings-app/SettingsPower.qml:449 linux/share/monet/settings-app/SettingsWindows.qml:503 linux/libexec/monet-quick:11240
+#: linux/share/monet/settings-app/SettingsPower.qml:449 linux/share/monet/settings-app/SettingsWindows.qml:608 linux/libexec/monet-quick:11408
 msgid "Reopen your work"
 msgstr "작업 다시 열기"
 
@@ -7579,7 +7579,7 @@ msgstr "지웠습니다. 파일은 그대로 있습니다."
 msgid "Clears the list, not the files"
 msgstr "파일이 아니라 목록만 지워요"
 
-#: linux/share/monet/settings-app/SettingsPrivacy.qml:102 linux/share/monet/settings-app/SettingsStorage.qml:520
+#: linux/share/monet/settings-app/SettingsPrivacy.qml:102 linux/share/monet/settings-app/SettingsStorage.qml:560
 msgid "Keep it"
 msgstr "그대로 두기"
 
@@ -7681,7 +7681,7 @@ msgstr ""
 msgid "Copy report"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsRecovery.qml:82 linux/libexec/monet-quick:11236
+#: linux/share/monet/settings-app/SettingsRecovery.qml:82 linux/libexec/monet-quick:11404
 msgid "Undo desktop changes"
 msgstr ""
 
@@ -7939,7 +7939,7 @@ msgstr ""
 msgid "Enable Secure Boot"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:385 linux/libexec/monet-quick:11164 linux/share/monet/monet_runtime/disk_recovery.py:89
+#: linux/share/monet/settings-app/SettingsSecurity.qml:385 linux/libexec/monet-quick:11332 linux/share/monet/monet_runtime/disk_recovery.py:89
 #: linux/share/monet/monet_runtime/disk_recovery.py:106 linux/share/monet/monet_runtime/disk_recovery.py:225
 msgid "Disk recovery key"
 msgstr ""
@@ -8253,7 +8253,7 @@ msgstr ""
 msgid "No speakers or headphones"
 msgstr "스피커나 헤드폰이 없어요"
 
-#: linux/share/monet/settings-app/SettingsSound.qml:28 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:394 linux/libexec/monet-quick:12773
+#: linux/share/monet/settings-app/SettingsSound.qml:28 linux/share/plasma/plasmoids/org.monet.sound/contents/ui/main.qml:394 linux/libexec/monet-quick:12941
 msgid "Playing through %1"
 msgstr "%1에서 재생 중"
 
@@ -8261,7 +8261,7 @@ msgstr "%1에서 재생 중"
 msgid "Play sound through"
 msgstr "소리를 재생할 장치"
 
-#: linux/share/monet/settings-app/SettingsSound.qml:50 linux/libexec/monet-quick:11204
+#: linux/share/monet/settings-app/SettingsSound.qml:50 linux/libexec/monet-quick:11372
 msgid "Headphones and speakers"
 msgstr ""
 
@@ -8294,7 +8294,7 @@ msgstr "선택한 출력만 보기"
 msgid "Show all %1 outputs"
 msgstr "출력 %1개 모두 보기"
 
-#: linux/share/monet/settings-app/SettingsSound.qml:156 linux/libexec/monet-quick:11230
+#: linux/share/monet/settings-app/SettingsSound.qml:156 linux/libexec/monet-quick:11398
 msgid "Notification volume"
 msgstr "알림 음량"
 
@@ -8323,7 +8323,7 @@ msgid "Couldn't play the test sound."
 msgstr "테스트 소리를 재생하지 못했어요."
 
 #: linux/share/monet/settings-app/SettingsSound.qml:203 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:267 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:298
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:58 linux/libexec/monet-quick:11206 linux/share/monet/utilities/actions.py:90
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:58 linux/libexec/monet-quick:11374 linux/share/monet/utilities/actions.py:90
 #: linux/share/monet/utilities/actions.py:224
 msgid "Volume mixer"
 msgstr ""
@@ -8398,7 +8398,7 @@ msgstr ""
 msgid "More storage settings"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:74 linux/libexec/monet-quick:11177
+#: linux/share/monet/settings-app/SettingsStorage.qml:74 linux/libexec/monet-quick:11345
 msgid "Disks and partitions"
 msgstr "디스크 및 파티션"
 
@@ -8423,341 +8423,392 @@ msgid "Read-only or in use"
 msgstr "읽기 전용 또는 사용 중"
 
 #: linux/share/monet/settings-app/SettingsStorage.qml:105
+msgid "USB installer"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:106
 msgid "Removable drive"
 msgstr "이동식 드라이브"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:127
+#: linux/share/monet/settings-app/SettingsStorage.qml:123
+msgid "Use as a storage drive"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:125
+msgid ""
+"Setup can leave a read-only volume and a boot partition. Erase the entire stick to use its full capacity again."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:126
+msgid "Replace all partitions with a single volume for files or Monet Setup."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:131
+msgid "Reset USB stick…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:143
 msgid "Unnamed volume"
 msgstr "이름 없는 볼륨"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:137
+#: linux/share/monet/settings-app/SettingsStorage.qml:153
 msgid "Unmount…"
 msgstr "마운트 해제…"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:137
+#: linux/share/monet/settings-app/SettingsStorage.qml:153
 msgid "Volume actions…"
 msgstr "볼륨 작업…"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:155
+#: linux/share/monet/settings-app/SettingsStorage.qml:171
 msgid "Unallocated space"
 msgstr "할당되지 않은 공간"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:156
+#: linux/share/monet/settings-app/SettingsStorage.qml:172
 msgid "Starts at %1"
 msgstr "%1에서 시작"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:162
+#: linux/share/monet/settings-app/SettingsStorage.qml:178
 msgid "Create partition…"
 msgstr "파티션 만들기…"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:170
+#: linux/share/monet/settings-app/SettingsStorage.qml:186
 msgid "Partition table"
 msgstr "파티션 테이블"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:171
+#: linux/share/monet/settings-app/SettingsStorage.qml:187
 msgid "No partition table"
 msgstr "파티션 테이블 없음"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:176
+#: linux/share/monet/settings-app/SettingsStorage.qml:192
 msgid "Erase disk…"
 msgstr "디스크 지우기…"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:176
+#: linux/share/monet/settings-app/SettingsStorage.qml:192
 msgid "Initialize disk…"
 msgstr "디스크 초기화…"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:194
+#: linux/share/monet/settings-app/SettingsStorage.qml:210
+msgid "Erase USB stick"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:211
 msgid "Create GPT"
 msgstr "GPT 만들기"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:194
+#: linux/share/monet/settings-app/SettingsStorage.qml:211
 msgid "Create"
 msgstr "만들기"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:195
+#: linux/share/monet/settings-app/SettingsStorage.qml:212
 msgid "Unmount"
 msgstr "마운트 해제"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:195 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:123 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:184
+#: linux/share/monet/settings-app/SettingsStorage.qml:212 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Agenda.qml:123 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/Scratchpad.qml:184
 msgid "Delete"
 msgstr "삭제"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:195
+#: linux/share/monet/settings-app/SettingsStorage.qml:212
 msgid "Format"
 msgstr "포맷"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:205
+#: linux/share/monet/settings-app/SettingsStorage.qml:226
+msgid "Erase the entire USB stick?"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:227
 msgid "Create a new GPT partition table"
 msgstr "새 GPT 파티션 테이블 만들기"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:206
+#: linux/share/monet/settings-app/SettingsStorage.qml:228
 msgid "Create partition"
 msgstr "파티션 만들기"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:207
+#: linux/share/monet/settings-app/SettingsStorage.qml:229
 msgid "Unmount volume"
 msgstr "볼륨 마운트 해제"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:208 linux/share/monet/settings-app/SettingsStorage.qml:233
+#: linux/share/monet/settings-app/SettingsStorage.qml:230 linux/share/monet/settings-app/SettingsStorage.qml:273
 msgid "Delete partition"
 msgstr "파티션 삭제"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:208 linux/share/monet/settings-app/SettingsStorage.qml:233
+#: linux/share/monet/settings-app/SettingsStorage.qml:230 linux/share/monet/settings-app/SettingsStorage.qml:273
 msgid "Format volume"
 msgstr "볼륨 포맷"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:222
+#: linux/share/monet/settings-app/SettingsStorage.qml:247
+msgid ""
+"Monet will unmount this stick and permanently erase all its files and partitions. Back up anything you need first."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:248
 msgid "This removes every partition and its files from the selected drive."
 msgstr "선택한 드라이브에서 모든 파티션과 그 안의 파일이 삭제돼요."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:224
+#: linux/share/monet/settings-app/SettingsStorage.qml:250
 msgid "This deletes all files on the selected volume."
 msgstr "선택한 볼륨의 모든 파일이 삭제돼요."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:225
+#: linux/share/monet/settings-app/SettingsStorage.qml:251
 msgid "Close any files on this volume before unmounting it."
 msgstr "마운트를 해제하기 전에 이 볼륨에서 연 파일을 모두 닫으세요."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:231
+#: linux/share/monet/settings-app/SettingsStorage.qml:260
+msgid "Use USB stick for"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:261
+msgid "Everyday storage · exFAT"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:261
+msgid "Monet Setup · FAT32"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:267
+msgid ""
+"Creates an empty drive named MONETLIVE. Then copy the EFI, LiveOS and images folders directly onto it."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:271
 msgid "Volume action"
 msgstr "볼륨 작업"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:241
+#: linux/share/monet/settings-app/SettingsStorage.qml:281
 msgid "File system"
 msgstr "파일 시스템"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:244
+#: linux/share/monet/settings-app/SettingsStorage.qml:284
 msgid "Ext4 · Monet"
 msgstr "Ext4 · Monet"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:245
+#: linux/share/monet/settings-app/SettingsStorage.qml:285
 msgid "NTFS · Windows"
 msgstr "NTFS · Windows"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:246
+#: linux/share/monet/settings-app/SettingsStorage.qml:286
 msgid "exFAT · Shared storage"
 msgstr "exFAT · 공유 저장 공간"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:254
+#: linux/share/monet/settings-app/SettingsStorage.qml:294
 msgid "Volume name (optional)"
 msgstr "볼륨 이름(선택 사항)"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:261
+#: linux/share/monet/settings-app/SettingsStorage.qml:301
 msgid "Size in MiB"
 msgstr "크기(MiB)"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:274
+#: linux/share/monet/settings-app/SettingsStorage.qml:314
 msgid "%1 selected · %2 available"
 msgstr "%1 선택됨 · %2 사용 가능"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:286 linux/libexec/monet-quick:11222
+#: linux/share/monet/settings-app/SettingsStorage.qml:326 linux/libexec/monet-quick:11390
 msgid "Windows files"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:288
+#: linux/share/monet/settings-app/SettingsStorage.qml:328
 msgid ""
 "The shared folder opens in Files. In Windows, it is called Shared with Monet."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:290
+#: linux/share/monet/settings-app/SettingsStorage.qml:330
 msgid ""
 "Shut down Windows completely, then return to Monet to use the shared folder."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:292
+#: linux/share/monet/settings-app/SettingsStorage.qml:332
 msgid "Windows' drive is locked. Open its access settings to unlock it."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:294
+#: linux/share/monet/settings-app/SettingsStorage.qml:334
 msgid ""
 "Windows' drive needs checking. Start Windows and shut it down fully before trying again."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:296
+#: linux/share/monet/settings-app/SettingsStorage.qml:336
 msgid "The shared folder isn't available to this account."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:298
+#: linux/share/monet/settings-app/SettingsStorage.qml:338
 msgid "Start Windows once to finish setting up the shared folder."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:299
+#: linux/share/monet/settings-app/SettingsStorage.qml:339
 msgid "Shared files become available after Windows is set up on this PC."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:302 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:412 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:452
+#: linux/share/monet/settings-app/SettingsStorage.qml:342 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:412 linux/share/plasma/plasmoids/org.monet.transfers/contents/ui/main.qml:452
 #: linux/libexec/monet-files-tools:525
 msgid "Open folder"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:302 linux/share/monet/store-app/InstallerReview.qml:187
+#: linux/share/monet/settings-app/SettingsStorage.qml:342 linux/share/monet/store-app/InstallerReview.qml:189
 msgid "Windows settings"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:323
+#: linux/share/monet/settings-app/SettingsStorage.qml:363
 msgid "Free space couldn't be read."
 msgstr "여유 공간을 읽지 못했어요."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:323 linux/share/monet/settings-app/SettingsStorage.qml:402
+#: linux/share/monet/settings-app/SettingsStorage.qml:363 linux/share/monet/settings-app/SettingsStorage.qml:442
 msgid "Measuring…"
 msgstr "계산 중…"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:334
+#: linux/share/monet/settings-app/SettingsStorage.qml:374
 msgid "of %1"
 msgstr "전체 %1"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:391
+#: linux/share/monet/settings-app/SettingsStorage.qml:431
 msgid "Measuring folder sizes…"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:392
+#: linux/share/monet/settings-app/SettingsStorage.qml:432
 msgid ""
 "Some files are shared between folders, so the folders add up to more than the space in use. The bar shows only what is in use."
 msgstr ""
 "일부 파일은 여러 폴더가 함께 쓰고 있어서, 폴더 크기를 합치면 사용 중인 공간보다 커요. 막대에는 실제로 사용 중인 공간만 표시돼요."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:393
+#: linux/share/monet/settings-app/SettingsStorage.qml:433
 msgid ""
 "Partial measurement. Some folders could not be measured within this scan. Other or unmeasured space includes them."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:394
+#: linux/share/monet/settings-app/SettingsStorage.qml:434
 msgid ""
 "Folder sizes are measured only when you ask, to keep disk activity low."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:402
+#: linux/share/monet/settings-app/SettingsStorage.qml:442
 msgid "Measure folder sizes"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:409
+#: linux/share/monet/settings-app/SettingsStorage.qml:449
 msgid "Unfinished installations"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:414
+#: linux/share/monet/settings-app/SettingsStorage.qml:454
 msgid ""
 "Setup keeps an unfinished installation when you retry. Review its files before making room. Your current system and its rollback are protected."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:417
+#: linux/share/monet/settings-app/SettingsStorage.qml:457
 msgid "Working…"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:417
+#: linux/share/monet/settings-app/SettingsStorage.qml:457
 msgid "Find saved installations"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:423
+#: linux/share/monet/settings-app/SettingsStorage.qml:463
 msgid "No unfinished installations found."
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsStorage.qml:423
-msgid ""
-"This check requires administrator permission. Nothing is removed automatically."
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsStorage.qml:426
-msgid "Open recovered archive"
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsStorage.qml:439
-msgid "Saved installation · %1"
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsStorage.qml:443
-msgid "Review files and cleanup"
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsStorage.qml:452
-msgid "Referenced data: %1. Shared data means the space freed may be smaller."
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsStorage.qml:453
-msgid "Size is unavailable. No data has been removed."
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsStorage.qml:455
-msgid ""
-"Save your account's files as an archive first. Choose another drive if this disk is low on space. Other accounts' files are not exported. Removing this installation permanently removes all accounts' files inside it, including any saved boot files."
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsStorage.qml:457
-msgid "Save my files…"
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsStorage.qml:463
 msgid ""
-"A unique home folder for this account was not found. Keep this installation if it may contain files you need."
+"This check requires administrator permission. Nothing is removed automatically."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:468
-msgid "I have checked and saved everything I need."
+#: linux/share/monet/settings-app/SettingsStorage.qml:466
+msgid "Open recovered archive"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:479
+msgid "Saved installation · %1"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:483
+msgid "Review files and cleanup"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:492
+msgid "Referenced data: %1. Shared data means the space freed may be smaller."
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsStorage.qml:493
+msgid "Size is unavailable. No data has been removed."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:495
+msgid ""
+"Save your account's files as an archive first. Choose another drive if this disk is low on space. Other accounts' files are not exported. Removing this installation permanently removes all accounts' files inside it, including any saved boot files."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:497
+msgid "Save my files…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:503
+msgid ""
+"A unique home folder for this account was not found. Keep this installation if it may contain files you need."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:508
+msgid "I have checked and saved everything I need."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsStorage.qml:533
 msgid "Permanently remove this installation"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:504
+#: linux/share/monet/settings-app/SettingsStorage.qml:544
 msgid "Make room"
 msgstr "공간 확보"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:512
+#: linux/share/monet/settings-app/SettingsStorage.qml:552
 msgid "Everything in it is gone for good. Sure?"
 msgstr "안에 있는 모든 항목이 영구히 삭제돼요. 정말 비울까요?"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:513
+#: linux/share/monet/settings-app/SettingsStorage.qml:553
 msgid "Not measured"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:514
+#: linux/share/monet/settings-app/SettingsStorage.qml:554
 msgid "Empty"
 msgstr "비어 있음"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:526
+#: linux/share/monet/settings-app/SettingsStorage.qml:566
 msgid "Empty for good"
 msgstr "영구히 비우기"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:526 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:33 linux/share/monet/utilities/quick_actions.py:35
+#: linux/share/monet/settings-app/SettingsStorage.qml:566 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:33 linux/share/monet/utilities/quick_actions.py:35
 #: linux/share/monet/utilities/quick_actions.py:39
 msgid "Empty Trash"
 msgstr "휴지통 비우기"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:555
+#: linux/share/monet/settings-app/SettingsStorage.qml:595
 msgid ""
 "What apps leave behind when they update is cleared away with each update, by itself."
 msgstr "앱이 업데이트하면서 남긴 파일은 업데이트할 때마다 자동으로 정리돼요."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:565
+#: linux/share/monet/settings-app/SettingsStorage.qml:605
 msgid "In the cloud"
 msgstr "클라우드"
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:576
+#: linux/share/monet/settings-app/SettingsStorage.qml:616
 msgid ""
 "Sign in with Microsoft in the browser that opened. Settings carries on once you're in."
 msgstr "열린 브라우저에서 Microsoft로 로그인하세요. 로그인하면 설정이 이어서 진행합니다."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:578
+#: linux/share/monet/settings-app/SettingsStorage.qml:618
 msgid ""
 "In Files, with your places: %1 of %2 used. Files come down as you open them."
 msgstr "파일에서 내 위치와 함께: %2 중 %1 사용. 파일은 열 때 내려받습니다."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:579
+#: linux/share/monet/settings-app/SettingsStorage.qml:619
 msgid "In Files, with your places. Files come down as you open them."
 msgstr "파일에서 내 위치와 함께. 파일은 열 때 내려받습니다."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:580
+#: linux/share/monet/settings-app/SettingsStorage.qml:620
 msgid ""
 "OneDrive wasn't connected. Try again, and sign in with Microsoft in the browser."
 msgstr "OneDrive를 연결하지 못했습니다. 다시 시도하고 브라우저에서 Microsoft로 로그인하세요."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:581
+#: linux/share/monet/settings-app/SettingsStorage.qml:621
 msgid ""
 "Your OneDrive in Files, with your places, its files coming down as you open them. Sign in with Microsoft once, in the browser."
 msgstr ""
 "내 OneDrive를 파일에서 내 위치와 함께. 파일은 열 때 내려받습니다. 브라우저에서 Microsoft로 한 번만 로그인하세요."
 
-#: linux/share/monet/settings-app/SettingsStorage.qml:594
+#: linux/share/monet/settings-app/SettingsStorage.qml:634
 msgid "Signing in…"
 msgstr "로그인하는 중…"
 
@@ -8773,7 +8824,7 @@ msgstr "Monet와 앱이 알아서 최신 상태를 유지해요."
 msgid "Choose when Monet and your apps update."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsUpdates.qml:103 linux/libexec/monet-quick:11234
+#: linux/share/monet/settings-app/SettingsUpdates.qml:103 linux/libexec/monet-quick:11402
 msgid "Check for updates"
 msgstr "업데이트 확인"
 
@@ -9026,7 +9077,7 @@ msgstr "관리자"
 msgid "Standard account"
 msgstr "표준 계정"
 
-#: linux/share/monet/settings-app/SettingsUsers.qml:254 linux/libexec/monet-quick:13067
+#: linux/share/monet/settings-app/SettingsUsers.qml:254 linux/libexec/monet-quick:13235
 msgid "Guest"
 msgstr "게스트"
 
@@ -9230,385 +9281,490 @@ msgstr "휴대폰이나 태블릿에서 이 PC의 인터넷을 쓸 수 있어요
 msgid "More Wi-Fi settings…"
 msgstr "Wi-Fi 설정 더 보기…"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:48
+#: linux/share/monet/settings-app/SettingsWindows.qml:71
 msgid ""
 "Use %1 GiB for Windows and %2 GiB for setup on %3. Existing partitions stay intact. Back up your files first."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:50
+#: linux/share/monet/settings-app/SettingsWindows.qml:73
+msgid ""
+"Allow Monet to clear the failed attempt and check the drive again. This keeps the Windows download and doesn’t change any partitions."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:74
+msgid "Waiting for authorization…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:75
 msgid "Checking the drive without making changes…"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:51
+#: linux/share/monet/settings-app/SettingsWindows.qml:76
 msgid ""
 "Only %1 GiB is unallocated at the end of the drive. Setup needs about 110 GiB there. Free space inside Monet doesn’t count. Back up before changing partitions."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:52
+#: linux/share/monet/settings-app/SettingsWindows.qml:77
 msgid ""
 "A Windows or data partition may already exist. If Windows is installed, try finding its boot entry before installing another copy."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:53
+#: linux/share/monet/settings-app/SettingsWindows.qml:78
 msgid ""
 "Monet couldn’t identify a suitable UEFI drive for automatic setup. Check your drives before continuing."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:54
+#: linux/share/monet/settings-app/SettingsWindows.qml:79
 msgid ""
 "Update Monet to use unallocated space on this drive. No changes were made."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:55
+#: linux/share/monet/settings-app/SettingsWindows.qml:80
 msgid ""
 "Check whether this drive has room for Windows 11. The check won’t change your files or start a download."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:56
+#: linux/share/monet/settings-app/SettingsWindows.qml:81
 msgid "Monet couldn’t check the drive. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:64
+#: linux/share/monet/settings-app/SettingsWindows.qml:88
+msgid "Monet will check the selected ISO before making any changes."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:90
+msgid "Setup needs %1 MiB. The setup area holds %2 MiB."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:91
+msgid "The Windows image and drivers didn’t fit in the setup area."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:93
+msgid "Check the drive for a larger setup area. Your partitions stay intact."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:94
+msgid ""
+"Choose a smaller Windows 11 ISO. Freeing space inside Monet won’t help."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:100
 msgid "Choose a Windows 11 ISO"
 msgstr "Windows 11 ISO 선택"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:65
+#: linux/share/monet/settings-app/SettingsWindows.qml:101
 msgid "Disk images"
 msgstr "디스크 이미지"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:76
+#: linux/share/monet/settings-app/SettingsWindows.qml:112
 msgid "Games that need Windows, a restart away."
 msgstr "Windows가 필요한 게임도 다시 시작 한 번이면 돼요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:77
+#: linux/share/monet/settings-app/SettingsWindows.qml:113
 msgid "Windows is optional. You can play compatible games directly in Monet."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:102 linux/libexec/monet-leave:212
+#: linux/share/monet/settings-app/SettingsWindows.qml:138 linux/libexec/monet-leave:212
 msgid "Restarting in Windows…"
 msgstr "Windows로 다시 시작하는 중…"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:105 crates/monet/src/main.rs:396
+#: linux/share/monet/settings-app/SettingsWindows.qml:141 crates/monet/src/main.rs:396
 msgid "Sign in to your game launchers?"
 msgstr "게임 런처에 로그인할까요?"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:106 crates/monet/src/main.rs:398
+#: linux/share/monet/settings-app/SettingsWindows.qml:142 crates/monet/src/main.rs:398
 msgid "Update Windows games?"
 msgstr "Windows 게임을 업데이트할까요?"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:108
+#: linux/share/monet/settings-app/SettingsWindows.qml:144
 msgid "Windows is ready to install"
 msgstr "Windows를 설치할 준비가 됐어요"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:109 linux/libexec/monet-prepare-windows:1398 crates/monet/src/main.rs:1022
+#: linux/share/monet/settings-app/SettingsWindows.qml:145 linux/libexec/monet-prepare-windows:1419 crates/monet/src/main.rs:1034
 msgid "Getting Windows ready"
 msgstr "Windows 준비 중"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:110 linux/libexec/monet-quick:10855
+#: linux/share/monet/settings-app/SettingsWindows.qml:146 linux/libexec/monet-quick:11010
 msgid "Windows setup did not finish"
 msgstr "Windows 설치가 끝나지 않았어요"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:111 linux/share/monet/settings-app/SettingsWindows.qml:116 crates/monet/src/main.rs:964
+#: linux/share/monet/settings-app/SettingsWindows.qml:147 linux/share/monet/settings-app/SettingsWindows.qml:153 crates/monet/src/main.rs:976
 msgid "Windows setup stopped"
 msgstr "Windows 설치가 중단됐어요"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:112
-msgid "Windows needs more disk space"
-msgstr "Windows에 디스크 공간이 더 필요해요"
-
-#: linux/share/monet/settings-app/SettingsWindows.qml:113
-msgid "Windows ISO ready to use"
-msgstr "Windows ISO를 사용할 준비가 됐어요"
-
-#: linux/share/monet/settings-app/SettingsWindows.qml:115
-msgid "Windows couldn't read that ISO"
-msgstr "Windows가 그 ISO를 읽지 못했어요"
-
-#: linux/share/monet/settings-app/SettingsWindows.qml:115
-msgid "Windows download didn't finish"
-msgstr "Windows 다운로드가 끝나지 않았어요"
-
-#: linux/share/monet/settings-app/SettingsWindows.qml:117
-msgid "Space saved for Windows"
-msgstr ""
-
-#: linux/share/monet/settings-app/SettingsWindows.qml:118
+#: linux/share/monet/settings-app/SettingsWindows.qml:148 linux/share/monet/settings-app/SettingsWindows.qml:155
 msgid "Space available for Windows"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:119
+#: linux/share/monet/settings-app/SettingsWindows.qml:148
+msgid "Windows setup files didn’t fit"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:149
+msgid "Windows needs more disk space"
+msgstr "Windows에 디스크 공간이 더 필요해요"
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:150
+msgid "Windows ISO ready to use"
+msgstr "Windows ISO를 사용할 준비가 됐어요"
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:152
+msgid "Windows couldn't read that ISO"
+msgstr "Windows가 그 ISO를 읽지 못했어요"
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:152
+msgid "Windows download didn't finish"
+msgstr "Windows 다운로드가 끝나지 않았어요"
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:154
+msgid "Space saved for Windows"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:156
 msgid "Set up Windows"
 msgstr "Windows 설치"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:120
+#: linux/share/monet/settings-app/SettingsWindows.qml:157
 msgid "Check for an existing Windows installation"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:121
+#: linux/share/monet/settings-app/SettingsWindows.qml:158
 msgid "The last trip didn't reach Windows"
 msgstr "지난번에는 Windows로 전환하지 못했어요"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:122
+#: linux/share/monet/settings-app/SettingsWindows.qml:159
 msgid "No Windows on this PC"
 msgstr "이 PC에는 Windows가 없어요"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:123 crates/monet/src/main.rs:944
+#: linux/share/monet/settings-app/SettingsWindows.qml:160 crates/monet/src/main.rs:956
 msgid "Windows is ready"
 msgstr "Windows가 준비됐어요"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:125
+#: linux/share/monet/settings-app/SettingsWindows.qml:162
 msgid "Windows isn't ready"
 msgstr "Windows가 준비되지 않았어요"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:135
+#: linux/share/monet/settings-app/SettingsWindows.qml:172
 msgid "Your PC restarts in a moment."
 msgstr "곧 PC가 다시 시작돼요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:137
+#: linux/share/monet/settings-app/SettingsWindows.qml:174
 msgid ""
 "Restart to install Windows. Your PC may restart several times. Choose your local password when Windows opens, then return to Monet."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:138 linux/share/monet/settings-app/SettingsWindows.qml:159
+#: linux/share/monet/settings-app/SettingsWindows.qml:175 linux/share/monet/settings-app/SettingsWindows.qml:197
 msgid "Plug in the charger first."
 msgstr "먼저 충전기를 연결하세요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:139
+#: linux/share/monet/settings-app/SettingsWindows.qml:176
 msgid ""
 "You can keep using Monet while Windows is prepared. Monet asks before restarting."
 msgstr "Windows를 준비하는 동안에도 Monet를 계속 사용할 수 있어요. 다시 시작하기 전에 Monet가 물어봐요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:140
+#: linux/share/monet/settings-app/SettingsWindows.qml:177
 msgid ""
 "This PC returned to Monet before Windows setup finished. Try again to resume the prepared installation."
 msgstr "Windows 설치가 끝나기 전에 이 PC가 Monet로 돌아왔어요. 다시 시도하면 준비된 설치를 이어서 진행해요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:142
+#: linux/share/monet/settings-app/SettingsWindows.qml:179
 msgid "Open Check Monet below for details about the failure."
 msgstr "실패에 대한 자세한 내용은 아래의 Monet 점검을 열어 확인하세요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:143
+#: linux/share/monet/settings-app/SettingsWindows.qml:181
 msgid ""
 "Check that your disk has room reserved for Windows and enough free space in Monet to download it."
 msgstr "디스크에 Windows용 공간이 확보되어 있는지, 그리고 Monet에 다운로드할 만큼 여유 공간이 있는지 확인하세요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:145
+#: linux/share/monet/settings-app/SettingsWindows.qml:183
 msgid ""
 "Monet will prepare Windows in the reserved space and ask before restarting."
 msgstr "Monet가 확보된 공간에 Windows를 준비하고, 다시 시작하기 전에 물어봐요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:147
+#: linux/share/monet/settings-app/SettingsWindows.qml:185
 msgid ""
 "Try the download again or choose a Windows 11 x64 ISO from any folder or connected drive."
 msgstr "다시 다운로드하거나, 아무 폴더나 연결된 드라이브에서 Windows 11 x64 ISO를 선택하세요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:148 linux/libexec/monet-prepare-windows:1394
+#: linux/share/monet/settings-app/SettingsWindows.qml:186 linux/libexec/monet-prepare-windows:1414
 msgid "Monet could not verify the space saved for Windows."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:150
+#: linux/share/monet/settings-app/SettingsWindows.qml:188
 msgid ""
 "About %1 GiB for Windows and %2 GiB for setup files. Download Windows 11 from Microsoft or choose an ISO. Monet asks before restarting."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:151
+#: linux/share/monet/settings-app/SettingsWindows.qml:189
 msgid ""
 "Download Windows 11 from Microsoft for games that need it. Monet asks before restarting."
 msgstr ""
 "Windows가 필요한 게임을 위해 Microsoft에서 Windows 11을 다운로드해요. 다시 시작하기 전에 Monet가 물어봐요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:152
+#: linux/share/monet/settings-app/SettingsWindows.qml:190
 msgid ""
 "Monet will look for Windows Boot Manager and restore its boot entry if needed. If found, this PC will restart in Windows. Save your work first."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:154
+#: linux/share/monet/settings-app/SettingsWindows.qml:192
 msgid "Windows was detected before, but its boot entry is missing."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:157
+#: linux/share/monet/settings-app/SettingsWindows.qml:195
 msgid ""
 "Your PC restarts in Windows with your game launchers ready. Sign in to each once, then choose Back to Monet. Save your work first."
 msgstr ""
 "PC가 Windows로 다시 시작되고 게임 런처가 준비돼요. 각 런처에 한 번씩 로그인한 다음 Monet로 돌아가기를 선택하세요. 먼저 작업을 저장하세요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:158
+#: linux/share/monet/settings-app/SettingsWindows.qml:196
 msgid ""
 "Your PC restarts in Windows, updates it and your games, and switches off when they're done, within an hour and a half. Save your work first."
 msgstr ""
 "PC가 Windows로 다시 시작되어 Windows와 게임을 업데이트하고, 끝나면 전원이 꺼져요. 1시간 30분 안에 끝나요. 먼저 작업을 저장하세요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:161
+#: linux/share/monet/settings-app/SettingsWindows.qml:199
 msgid ""
 "Games that need Windows start there, and you come back here when you quit."
 msgstr "Windows가 필요한 게임은 Windows에서 시작되고, 게임을 끝내면 여기로 돌아와요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:162
+#: linux/share/monet/settings-app/SettingsWindows.qml:200
 msgid "Windows: %1. Check Monet below to see what's missing."
 msgstr "Windows: %1. 아래 Monet 점검에서 빠진 부분을 확인하세요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:171
+#: linux/share/monet/settings-app/SettingsWindows.qml:211
+msgid "Monet checks the saved download first and reuses it if it matches."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:212
 msgid "About 7 GB to download. Keep 17 GiB free in Monet."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:209
+#: linux/share/monet/settings-app/SettingsWindows.qml:241
+msgid "Check space"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:242
+msgid "Reset failed setup"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:254
 msgid "Try setup again"
 msgstr "설치 다시 시도"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:210
+#: linux/share/monet/settings-app/SettingsWindows.qml:255
+msgid "Continue setup"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:256
 msgid "Retry download"
 msgstr "다운로드 다시 시도"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:211
+#: linux/share/monet/settings-app/SettingsWindows.qml:257
 msgid "Download Windows 11"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:220
+#: linux/share/monet/settings-app/SettingsWindows.qml:266
 msgid "Set up Windows…"
 msgstr "Windows 설치…"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:237
+#: linux/share/monet/settings-app/SettingsWindows.qml:283
 msgid "Find & restart"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:237
+#: linux/share/monet/settings-app/SettingsWindows.qml:283
 msgid "Find Windows…"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:240
+#: linux/share/monet/settings-app/SettingsWindows.qml:286
 msgid "Restart and install"
 msgstr "다시 시작 후 설치"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:241 linux/share/monet/store-app/InstallerReview.qml:194
+#: linux/share/monet/settings-app/SettingsWindows.qml:287 linux/share/monet/store-app/InstallerReview.qml:196
 msgid "Restart in Windows"
 msgstr "Windows로 다시 시작"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:261
+#: linux/share/monet/settings-app/SettingsWindows.qml:307
 msgid "Setup progress: %1%"
 msgstr "설치 진행률: %1%"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:272
+#: linux/share/monet/settings-app/SettingsWindows.qml:318
 msgid "Windows setup"
 msgstr "Windows 설치"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:302
+#: linux/share/monet/settings-app/SettingsWindows.qml:369
+msgid "Windows 11 USB installer"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:371
+msgid "Couldn’t open the USB tool. Check your downloads and try again."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:373
+msgid "Preparing the USB image in Downloads · %1%"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:374
+msgid ""
+"%1 is ready in Downloads. Choose a blank USB stick of 16 GB or more in Disks. Restoring the image erases the selected drive."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:375
+msgid "Move or rename %1 before creating another image."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:376
+msgid "Keep 38 GiB free in Monet to prepare the USB image."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:377
+msgid "The Windows download could not be verified. Try again."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:378
+msgid "This edition is too large for the USB image."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:379
+msgid ""
+"Couldn’t prepare the Windows USB image. Check your free space and try again."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:380
+msgid ""
+"Create an installer in Downloads using Microsoft’s Windows files. Keep 38 GiB free. You’ll choose a USB stick separately."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:387
+msgid "Open USB writer…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:387
+msgid "Preparing…"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:387
+msgid "Create USB image"
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsWindows.qml:407
 msgid "Monet updates"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:302
+#: linux/share/monet/settings-app/SettingsWindows.qml:407
 msgid "Other installation options"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:303
+#: linux/share/monet/settings-app/SettingsWindows.qml:408
 msgid ""
 "You can also install Windows separately on another drive. Monet checks for Windows at startup."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:307
+#: linux/share/monet/settings-app/SettingsWindows.qml:412
 msgid "View drives"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:313
+#: linux/share/monet/settings-app/SettingsWindows.qml:418
 msgid "Windows 11 installation media"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:316 linux/share/monet/settings-app/SettingsWindows.qml:351
+#: linux/share/monet/settings-app/SettingsWindows.qml:421 linux/share/monet/settings-app/SettingsWindows.qml:456
 msgid "Open Microsoft’s download page"
 msgstr "Microsoft 다운로드 페이지 열기"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:327
+#: linux/share/monet/settings-app/SettingsWindows.qml:432
 msgid "Local Windows account"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:328
+#: linux/share/monet/settings-app/SettingsWindows.qml:433
 msgid ""
 "When Windows opens, choose a password for your new local administrator account. Your Monet password stays separate. Windows needs a license and may still ask for a Microsoft account."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:333
+#: linux/share/monet/settings-app/SettingsWindows.qml:438
 msgid "Windows 11 ISO"
 msgstr "Windows 11 ISO"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:339
+#: linux/share/monet/settings-app/SettingsWindows.qml:444
 msgid "Choose ISO…"
 msgstr "ISO 선택…"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:339
+#: linux/share/monet/settings-app/SettingsWindows.qml:444
 msgid "Change ISO…"
 msgstr "ISO 변경…"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:347
+#: linux/share/monet/settings-app/SettingsWindows.qml:452
 msgid "Need an ISO?"
 msgstr "ISO가 필요한가요?"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:353
+#: linux/share/monet/settings-app/SettingsWindows.qml:458
 msgid "Monet couldn't open Microsoft’s download page."
 msgstr "Monet가 Microsoft 다운로드 페이지를 열지 못했어요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:386
+#: linux/share/monet/settings-app/SettingsWindows.qml:491
 msgid ""
 "Your Windows games show up here once Windows has started with Monet Bridge."
 msgstr "Windows가 Monet Bridge와 함께 시작되면 Windows 게임이 여기에 표시돼요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:398
+#: linux/share/monet/settings-app/SettingsWindows.qml:503
 msgid ""
 "After Windows starts with Monet Bridge, add Windows games to Steam here. Choose it when installing or move a download there from Steam’s Installed Files."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:408
+#: linux/share/monet/settings-app/SettingsWindows.qml:513
 msgid "Game launchers"
 msgstr "게임 런처"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:409
+#: linux/share/monet/settings-app/SettingsWindows.qml:514
 msgid ""
 "Sign in once to Steam, Riot, Battle.net and the rest in Windows, and the games you play from here start without asking. If you use Discord here, it comes along, so a call carries on in Windows."
 msgstr ""
 "Windows에서 Steam, Riot, Battle.net 등에 한 번만 로그인하면 여기서 플레이하는 게임이 묻지 않고 바로 시작돼요. 여기서 Discord를 쓰고 있다면 함께 들어가서, 통화가 Windows에서도 이어집니다."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:412
+#: linux/share/monet/settings-app/SettingsWindows.qml:517
 msgid "Sign in…"
 msgstr "로그인…"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:423
+#: linux/share/monet/settings-app/SettingsWindows.qml:528
 msgid "Update Windows games"
 msgstr "Windows 게임 업데이트"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:425
+#: linux/share/monet/settings-app/SettingsWindows.qml:530
 msgid "Last done %1."
 msgstr "%1에 마지막으로 실행했어요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:426
+#: linux/share/monet/settings-app/SettingsWindows.qml:531
 msgid ""
 "Windows updates itself and your games, then switches the PC off. Good before you go to bed."
 msgstr "Windows가 자신과 게임을 업데이트한 다음 PC 전원을 꺼요. 자기 전에 하면 좋아요."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:429
+#: linux/share/monet/settings-app/SettingsWindows.qml:534
 msgid "Update & switch off"
 msgstr "업데이트 후 전원 끄기"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:450
+#: linux/share/monet/settings-app/SettingsWindows.qml:555
 msgid "Check Monet"
 msgstr "Monet 점검"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:451
+#: linux/share/monet/settings-app/SettingsWindows.qml:556
 msgid "See that Windows, Secure Boot and switching are all set up"
 msgstr "Windows, 보안 부팅, 전환이 모두 제대로 설정됐는지 확인해요"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:454
+#: linux/share/monet/settings-app/SettingsWindows.qml:559
 msgid "Check"
 msgstr "점검"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:484
+#: linux/share/monet/settings-app/SettingsWindows.qml:589
 msgid "Ready when you come back"
 msgstr "돌아오면 바로 준비"
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:485
+#: linux/share/monet/settings-app/SettingsWindows.qml:590
 msgid ""
 "After Windows, Monet starts your desktop behind the lock screen, so it's there as soon as you type your password."
 msgstr ""
 "Windows를 사용한 뒤 Monet이 잠금 화면 뒤에서 바탕 화면을 미리 시작해 두어, 비밀번호를 입력하면 바로 사용할 수 있습니다."
 
-#: linux/share/monet/settings-app/SettingsWindows.qml:504
+#: linux/share/monet/settings-app/SettingsWindows.qml:609
 msgid ""
 "After Windows or a restart, your apps come back where they were, with saved documents and Files tabs. Zen follows its tab-restore preference. Unsaved changes and private tabs aren't kept."
 msgstr ""
@@ -9710,7 +9866,7 @@ msgstr ""
 msgid "Disk Usage couldn't open. Try again."
 msgstr ""
 
-#: linux/share/monet/settings-app/TouchpadClicks.qml:53 linux/libexec/monet-quick:11188
+#: linux/share/monet/settings-app/TouchpadClicks.qml:53 linux/libexec/monet-quick:11356
 msgid "Touchpad clicks"
 msgstr ""
 
@@ -9919,7 +10075,7 @@ msgstr ""
 msgid "Checking saved VPNs…"
 msgstr ""
 
-#: linux/share/monet/settings-app/WindowFocus.qml:20 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:49 linux/libexec/monet-quick:11185
+#: linux/share/monet/settings-app/WindowFocus.qml:20 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/ToolDirectory.qml:49 linux/libexec/monet-quick:11353
 msgid "Window focus"
 msgstr ""
 
@@ -9984,7 +10140,7 @@ msgstr ""
 msgid "Advanced window behavior"
 msgstr ""
 
-#: linux/share/monet/store-app/AppCard.qml:82 linux/libexec/monet-quick:8944
+#: linux/share/monet/store-app/AppCard.qml:82 linux/libexec/monet-quick:9018
 msgid "Opens in Windows"
 msgstr "Windows에서 열립니다"
 
@@ -10183,129 +10339,138 @@ msgstr "갓 칠한 그림"
 msgid "Updated in the last few weeks."
 msgstr "최근 몇 주 사이에 업데이트됐어요."
 
-#: linux/share/monet/store-app/InstallerReview.qml:96 linux/share/monet/store-app/Store.qml:640
+#: linux/share/monet/store-app/InstallerReview.qml:97 linux/share/monet/store-app/Store.qml:640
 msgid "Open installer"
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:110
+#: linux/share/monet/store-app/InstallerReview.qml:111
 msgid "Checking Windows…"
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:111
+#: linux/share/monet/store-app/InstallerReview.qml:112
 msgid "Windows isn’t set up on this PC."
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:112 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:277
+#: linux/share/monet/store-app/InstallerReview.qml:113 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:277
 msgid ""
 "Windows can't get it this time, because its drive isn't open to Monet. After your next trip to Windows, it can."
 msgstr ""
 "Windows 드라이브가 Monet에 열려 있지 않아서 이번에는 Windows로 보낼 수 없어요. 다음에 Windows를 다녀오면 보낼 수 있어요."
 
-#: linux/share/monet/store-app/InstallerReview.qml:113 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:278
+#: linux/share/monet/store-app/InstallerReview.qml:114 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:278
 msgid "There isn't room for it on Windows' drive."
 msgstr "Windows 드라이브에 공간이 없어요."
 
-#: linux/share/monet/store-app/InstallerReview.qml:114 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:279
+#: linux/share/monet/store-app/InstallerReview.qml:115 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:279
 msgid "Only the person who set up this PC can send programs to Windows."
 msgstr "이 PC를 설정한 사람만 Windows로 프로그램을 보낼 수 있어요."
 
-#: linux/share/monet/store-app/InstallerReview.qml:115
+#: linux/share/monet/store-app/InstallerReview.qml:116
 msgid "The download changed. Review it again before opening it."
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:116
+#: linux/share/monet/store-app/InstallerReview.qml:117
 msgid "Monet couldn’t check Windows. Try again."
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:117
+#: linux/share/monet/store-app/InstallerReview.qml:118
 msgid ""
 "Save your work first. Monet will share this file with Windows, restart the PC and open the file there. Only open files you trust."
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:121
-msgid ""
-"Use Epic’s Linux launcher for Fortnite or Steam’s anti-cheat runtimes for supported games. Game setup opens Settings and leaves this download untouched."
-msgstr ""
-
 #: linux/share/monet/store-app/InstallerReview.qml:122
 msgid ""
-"The Store has %1 for Monet. You can install it without running this Windows file. Only open the file if you trust its source."
+"Create a Windows 11 USB installer directly in Monet Settings. This opens Settings without running the downloaded program."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:123
 msgid ""
-"Fusion is designed for Windows. Running it on Monet is experimental. Only open this installer if you got it from Autodesk."
+"Use Epic’s Linux launcher for Fortnite or Steam’s anti-cheat runtimes for supported games. Game setup opens Settings and leaves this download untouched."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:124
 msgid ""
-"Look for the Monet version in the Store or run this Windows file with Proton. Only run files you trust."
+"The Store has %1 for Monet. You can install it without running this Windows file. Only open the file if you trust its source."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:125
 msgid ""
-"Monet opens Windows programs with Proton. Only run programs you trust. They can change your files."
+"Fusion is designed for Windows. Running it on Monet is experimental. Only open this installer if you got it from Autodesk."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:126
 msgid ""
-"This Windows program may make changes to your files. Only open it if you trust the publisher."
+"Look for the Monet version in the Store or run this Windows file with Proton. Only run files you trust."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:127
 msgid ""
-"This app comes from outside Flathub. Review the source and permissions in Bazaar before installing."
+"Monet opens Windows programs with Proton. Only run programs you trust. They can change your files."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:128
 msgid ""
-"This file contains an app. Review it in Bazaar and install only if you trust the source."
+"This Windows program may make changes to your files. Only open it if you trust the publisher."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:129
 msgid ""
-"This version is missing from the Store catalog. Search for another version or check the publisher’s website."
+"This app comes from outside Flathub. Review the source and permissions in Bazaar before installing."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:130
 msgid ""
-"The installer could not open. Check that the download is complete and try again."
+"This file contains an app. Review it in Bazaar and install only if you trust the source."
 msgstr ""
 
 #: linux/share/monet/store-app/InstallerReview.qml:131
 msgid ""
+"This version is missing from the Store catalog. Search for another version or check the publisher’s website."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:132
+msgid ""
+"The installer could not open. Check that the download is complete and try again."
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:133
+msgid ""
 "The Store could not read this installer. Choose a Flatpak app, a Flatpak reference or a Windows installer."
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:176
+#: linux/share/monet/store-app/InstallerReview.qml:178
 msgid "Review again"
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:202
+#: linux/share/monet/store-app/InstallerReview.qml:204
+msgid "Windows USB setup"
+msgstr ""
+
+#: linux/share/monet/store-app/InstallerReview.qml:204
 msgid "Game setup"
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:202
+#: linux/share/monet/store-app/InstallerReview.qml:204
 msgid "Fusion options"
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:202 linux/share/monet/monet_files/office.py:58
+#: linux/share/monet/store-app/InstallerReview.qml:204 linux/share/monet/monet_files/office.py:58
 msgid "View in Store"
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:217
+#: linux/share/monet/store-app/InstallerReview.qml:219
 msgid "More options…"
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:226 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:309
+#: linux/share/monet/store-app/InstallerReview.qml:228 linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:309
 msgid "Run in Monet"
 msgstr "Monet에서 실행"
 
-#: linux/share/monet/store-app/InstallerReview.qml:226
+#: linux/share/monet/store-app/InstallerReview.qml:228
 msgid "Open Windows program"
 msgstr ""
 
-#: linux/share/monet/store-app/InstallerReview.qml:227
+#: linux/share/monet/store-app/InstallerReview.qml:229
 msgid "Review in Bazaar"
 msgstr ""
 
@@ -10326,7 +10491,7 @@ msgstr "전체"
 msgid "No apps here yet."
 msgstr "아직 여기에 앱이 없어요."
 
-#: linux/share/monet/store-app/Store.qml:23 linux/share/monet/store-app/Store.qml:688 linux/libexec/monet-quick:11271
+#: linux/share/monet/store-app/Store.qml:23 linux/share/monet/store-app/Store.qml:688 linux/libexec/monet-quick:11439
 msgid "Store"
 msgstr "스토어"
 
@@ -11937,7 +12102,7 @@ msgstr ""
 msgid "No output connected"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:69 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:131 linux/libexec/monet-quick:12776
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:69 linux/share/plasma/plasmoids/org.monet.notch/contents/ui/IslandMixer.qml:131 linux/libexec/monet-quick:12944
 msgid "Sound output"
 msgstr ""
 
@@ -12242,7 +12407,7 @@ msgstr ""
 msgid "File shelf"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293 linux/libexec/monet-quick:11495 linux/share/monet/monet_files/computer.py:103
+#: linux/share/plasma/plasmoids/org.monet.notch/contents/ui/NotchView.qml:293 linux/libexec/monet-quick:11663 linux/share/monet/monet_files/computer.py:103
 #: linux/share/monet/monet_files/usage_window.py:252
 msgid "Home"
 msgstr "홈"
@@ -13065,7 +13230,7 @@ msgstr "Windows 앱 실행기를 시작하지 못했어요. 파일에서 다시 
 msgid "A Windows installer"
 msgstr "Windows 설치 프로그램"
 
-#: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:229 linux/libexec/monet-quick:8509
+#: linux/share/plasma/plasmoids/org.monet.quick/contents/ui/WindowsProgram.qml:229 linux/libexec/monet-quick:8583
 msgid "A Windows program"
 msgstr "Windows 프로그램"
 
@@ -13146,7 +13311,7 @@ msgstr "소리를 재생 중인 앱"
 msgid "Sound settings…"
 msgstr "소리 설정…"
 
-#: linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:32 linux/libexec/monet-quick:11267 linux/share/monet/monet_files/find_window.py:186
+#: linux/share/plasma/plasmoids/org.monet.stacks/contents/ui/main.qml:32 linux/libexec/monet-quick:11435 linux/share/monet/monet_files/find_window.py:186
 msgid "Archives"
 msgstr ""
 
@@ -13230,7 +13395,7 @@ msgstr ""
 msgid "Reading drive space…"
 msgstr ""
 
-#: linux/share/plasma/plasmoids/org.monet.storage/contents/ui/main.qml:77 linux/libexec/monet-quick:12578
+#: linux/share/plasma/plasmoids/org.monet.storage/contents/ui/main.qml:77 linux/libexec/monet-quick:12746
 msgid "Open Files"
 msgstr "파일 열기"
 
@@ -13887,7 +14052,7 @@ msgstr ""
 msgid "Devices and drives"
 msgstr ""
 
-#: image/files-recovery/patch.py:71 linux/libexec/monet-quick:13726
+#: image/files-recovery/patch.py:71 linux/libexec/monet-quick:13903
 msgid "This PC"
 msgstr "내 PC"
 
@@ -13958,8 +14123,8 @@ msgstr ""
 msgid "Opening %1 wasn't confirmed"
 msgstr ""
 
-#: image/launcher/coordinator.cpp:360 linux/libexec/monet-quick:8351 linux/libexec/monet-quick:8367
-#: linux/libexec/monet-quick:8389 linux/libexec/monet-quick:13683
+#: image/launcher/coordinator.cpp:360 linux/libexec/monet-quick:8425 linux/libexec/monet-quick:8441
+#: linux/libexec/monet-quick:8463 linux/libexec/monet-quick:13860
 msgid "Couldn't open %1"
 msgstr ""
 
@@ -14103,7 +14268,7 @@ msgstr "다시 묻고 다시 시작"
 msgid "You're online"
 msgstr "인터넷에 연결됐어요"
 
-#: setup/qml/Main.qml:456 linux/libexec/monet-quick:11216
+#: setup/qml/Main.qml:456 linux/libexec/monet-quick:11384
 msgid "Connect to Wi-Fi"
 msgstr "Wi-Fi에 연결"
 
@@ -15116,847 +15281,859 @@ msgstr ""
 msgid "Choose a folder without line breaks in its name."
 msgstr ""
 
-#: linux/libexec/monet-quick:4617
+#: linux/libexec/monet-quick:4630 linux/libexec/monet-quick:4689
 msgid "The disk changed. Refresh the list and choose it again."
 msgstr "디스크가 바뀌었어요. 목록을 새로 고친 다음 다시 선택하세요."
 
-#: linux/libexec/monet-quick:4619
-msgid "This drive is in use by the system or is read-only."
-msgstr "이 드라이브는 시스템에서 사용 중이거나 읽기 전용이에요."
+#: linux/libexec/monet-quick:4634
+msgid "Use a USB stick of 2 GB or more for Monet Setup."
+msgstr ""
 
-#: linux/libexec/monet-quick:4623
+#: linux/libexec/monet-quick:4639 linux/libexec/monet-quick:4697
 msgid "Unmount the volumes on this drive first."
 msgstr "먼저 이 드라이브의 볼륨을 마운트 해제하세요."
 
-#: linux/libexec/monet-quick:4630
+#: linux/libexec/monet-quick:4642
+msgid "This PC can’t create the selected file system."
+msgstr ""
+
+#: linux/libexec/monet-quick:4673
+msgid "Couldn’t verify the new USB volume. Refresh the drive list."
+msgstr ""
+
+#: linux/libexec/monet-quick:4691
+msgid "This drive is in use by the system or is read-only."
+msgstr "이 드라이브는 시스템에서 사용 중이거나 읽기 전용이에요."
+
+#: linux/libexec/monet-quick:4704
 msgid "Choose a size that fits the free space."
 msgstr "여유 공간에 맞는 크기를 선택하세요."
 
-#: linux/libexec/monet-quick:4641
+#: linux/libexec/monet-quick:4715
 msgid "This volume changed, is in use, or is read-only."
 msgstr "이 볼륨이 바뀌었거나, 사용 중이거나, 읽기 전용이에요."
 
-#: linux/libexec/monet-quick:4647
+#: linux/libexec/monet-quick:4721
 msgid "Unmount this volume before making changes."
 msgstr "변경하기 전에 이 볼륨을 마운트 해제하세요."
 
-#: linux/libexec/monet-quick:4660
+#: linux/libexec/monet-quick:4734
 msgid "The disk service did not respond."
 msgstr "디스크 서비스가 응답하지 않았어요."
 
-#: linux/libexec/monet-quick:4662
+#: linux/libexec/monet-quick:4736
 msgid "Check the selected disk, format, size and volume name."
 msgstr "선택한 디스크, 포맷, 크기, 볼륨 이름을 확인하세요."
 
-#: linux/libexec/monet-quick:4840
+#: linux/libexec/monet-quick:4914
 msgid "Recovered installations"
 msgstr ""
 
-#: linux/libexec/monet-quick:5207
+#: linux/libexec/monet-quick:5281
 msgid "Send to your phone"
 msgstr "휴대폰으로 보내기"
 
-#: linux/libexec/monet-quick:5408
+#: linux/libexec/monet-quick:5482
 msgid "Steam on %1"
 msgstr "%1의 Steam"
 
-#: linux/libexec/monet-quick:5413
+#: linux/libexec/monet-quick:5487
 msgid "Games folder"
 msgstr "게임 폴더"
 
-#: linux/libexec/monet-quick:5852 linux/share/monet/utilities/monitor_alerts.py:129 linux/share/monet/utilities/tool_search.py:28
+#: linux/libexec/monet-quick:5926 linux/share/monet/utilities/monitor_alerts.py:129 linux/share/monet/utilities/tool_search.py:28
 #: linux/share/monet/utilities/tool_search.py:155 linux/share/monet/utilities/tool_search.py:157 linux/share/monet/utilities/plain_paste.py:212
 #: linux/share/monet/utilities/window.py:129 linux/share/monet/utilities/window.py:190
 msgid "Monet Utilities"
 msgstr ""
 
-#: linux/libexec/monet-quick:5853
+#: linux/libexec/monet-quick:5927
 msgid "Saved the last 30 seconds"
 msgstr "마지막 30초를 저장했습니다"
 
-#: linux/libexec/monet-quick:5853
+#: linux/libexec/monet-quick:5927
 msgid "In Videos."
 msgstr "동영상 폴더에 있습니다."
 
-#: linux/libexec/monet-quick:8270
+#: linux/libexec/monet-quick:8344
 msgid "Run %1 in Monet? Only run files you trust."
 msgstr ""
 
-#: linux/libexec/monet-quick:8352 linux/libexec/monet-quick:8396 linux/libexec/monet-quick:8412
-#: linux/libexec/monet-quick:13669
+#: linux/libexec/monet-quick:8426 linux/libexec/monet-quick:8470 linux/libexec/monet-quick:8486
+#: linux/libexec/monet-quick:13846
 msgid "The download changed. Open the file again to review it."
 msgstr ""
 
-#: linux/libexec/monet-quick:8368
+#: linux/libexec/monet-quick:8442
 msgid "The Windows app launcher couldn't start. Try again from Files."
 msgstr "Windows 앱 실행기가 시작되지 않았어요. 파일에서 다시 시도하세요."
 
-#: linux/libexec/monet-quick:8391
+#: linux/libexec/monet-quick:8465
 msgid "The program or installer is missing."
 msgstr "프로그램이나 설치 프로그램이 없어요."
 
-#: linux/libexec/monet-quick:8399
+#: linux/libexec/monet-quick:8473
 msgid ""
 "Windows app support is missing. You can open the file in Windows instead."
 msgstr "Windows 앱 지원 기능이 없어요. 대신 Windows에서 파일을 열 수 있어요."
 
-#: linux/libexec/monet-quick:8404
+#: linux/libexec/monet-quick:8478
 msgid "Starting %1"
 msgstr "%1 시작하는 중"
 
-#: linux/libexec/monet-quick:8404
+#: linux/libexec/monet-quick:8478
 msgid "Opening with Proton…"
 msgstr ""
 
-#: linux/libexec/monet-quick:8405
+#: linux/libexec/monet-quick:8479
 msgid "Preparing Windows app support can take a few minutes the first time."
 msgstr "처음에는 Windows 앱 지원을 준비하는 데 몇 분 걸릴 수 있어요."
 
-#: linux/libexec/monet-quick:8417
+#: linux/libexec/monet-quick:8491
 msgid "Windows app support couldn't start. Try opening the file in Windows."
 msgstr "Windows 앱 지원을 시작하지 못했어요. Windows에서 파일을 열어 보세요."
 
-#: linux/libexec/monet-quick:8429
+#: linux/libexec/monet-quick:8503
 msgid ""
 "Proton exited with code %1. Check the file and your connection, or try opening it in Windows."
 msgstr "Proton이 코드 %1(으)로 종료됐어요. 파일과 연결을 확인하거나 Windows에서 열어 보세요."
 
-#: linux/libexec/monet-quick:9634
+#: linux/libexec/monet-quick:9708
 msgid "Open it again"
 msgstr "다시 열기"
 
-#: linux/libexec/monet-quick:9634
+#: linux/libexec/monet-quick:9708
 msgid "%1 closed unexpectedly"
 msgstr "%1 앱이 예기치 않게 종료됐어요"
 
-#: linux/libexec/monet-quick:10316
+#: linux/libexec/monet-quick:10390
 msgid "Choose a connected screen and a supported size."
 msgstr ""
 
-#: linux/libexec/monet-quick:10321
+#: linux/libexec/monet-quick:10395
 msgid ""
 "The screen size couldn't be changed. Check the display connection and try again."
 msgstr ""
 
-#: linux/libexec/monet-quick:10962
+#: linux/libexec/monet-quick:11130
 msgid "%1 GB free of %2 GB"
 msgstr "%2GB 중 %1GB 사용 가능"
 
-#: linux/libexec/monet-quick:11082
+#: linux/libexec/monet-quick:11250
 msgid "Saved a report"
 msgstr "보고서를 저장했어요"
 
-#: linux/libexec/monet-quick:11151
+#: linux/libexec/monet-quick:11319
 msgid "Customize Home Bar"
 msgstr ""
 
-#: linux/libexec/monet-quick:11152 linux/share/monet/monet_files/find_window.py:128
+#: linux/libexec/monet-quick:11320 linux/share/monet/monet_files/find_window.py:128
 msgid "Find files"
 msgstr ""
 
-#: linux/libexec/monet-quick:11152
+#: linux/libexec/monet-quick:11320
 msgid "Search by name in a folder"
 msgstr ""
 
-#: linux/libexec/monet-quick:11153
+#: linux/libexec/monet-quick:11321
 msgid "find files; search files; find folders; search folders; search by name"
 msgstr ""
 
-#: linux/libexec/monet-quick:11155
+#: linux/libexec/monet-quick:11323
 msgid "Install Windows or restart into it"
 msgstr ""
 
-#: linux/libexec/monet-quick:11156
+#: linux/libexec/monet-quick:11324
 msgid ""
 "install windows; download windows; add windows; windows setup; switch to windows; jump to windows; windows 11; dual boot"
 msgstr ""
 
-#: linux/libexec/monet-quick:11158
+#: linux/libexec/monet-quick:11326
 msgid "Games & Controllers · Fortnite and Steam"
 msgstr ""
 
-#: linux/libexec/monet-quick:11159
+#: linux/libexec/monet-quick:11327
 msgid ""
 "fortnite; easy anti cheat; easyanticheat; eac; epic games launcher; proton runtime; install fortnite; battleye; battl eye"
 msgstr ""
 
-#: linux/libexec/monet-quick:11162
+#: linux/libexec/monet-quick:11330
 msgid ""
 "secure boot; secureboot; enable secure boot; turn on secure boot; set up secure boot; BIOS settings; UEFI; TPM; firmware settings; boot certificate"
 msgstr ""
 
-#: linux/libexec/monet-quick:11165
+#: linux/libexec/monet-quick:11333
 msgid ""
 "disk recovery key; disk unlock; recovery key; check key; add key; spare key; lost recovery key; disk encryption; LUKS"
 msgstr ""
 
-#: linux/libexec/monet-quick:11168
+#: linux/libexec/monet-quick:11336
 msgid ""
 "discord lag; steam downloads; shader processing; download speed; stuttering games"
 msgstr ""
 
-#: linux/libexec/monet-quick:11171
+#: linux/libexec/monet-quick:11339
 msgid ""
 "last game; game performance; CPU throttling; game lag; low FPS; game GPU; graphics card in use"
 msgstr ""
 
-#: linux/libexec/monet-quick:11173
+#: linux/libexec/monet-quick:11341
 msgid "Power & Sleep · Automatic screen locking"
 msgstr "전원 & 절전 · 자동 화면 잠금"
 
-#: linux/libexec/monet-quick:11174
+#: linux/libexec/monet-quick:11342
 msgid ""
 "stop screen locking; screen keeps locking; automatic screen lock; screen lock timer; disable screen lock; lock the screen"
 msgstr "화면 잠금 끄기; 자동 화면 잠금; 화면 잠금 타이머"
 
-#: linux/libexec/monet-quick:11175
+#: linux/libexec/monet-quick:11343
 msgid "Download folder"
 msgstr "다운로드 폴더"
 
-#: linux/libexec/monet-quick:11175
+#: linux/libexec/monet-quick:11343
 msgid "Storage · Where downloads are saved"
 msgstr "저장 공간 · 다운로드 저장 위치"
 
-#: linux/libexec/monet-quick:11176
+#: linux/libexec/monet-quick:11344
 msgid ""
 "download folder; downloads folder; download path; download location; where downloads go; save downloads"
 msgstr "다운로드 폴더; 다운로드 위치; 다운로드 경로"
 
-#: linux/libexec/monet-quick:11177
+#: linux/libexec/monet-quick:11345
 msgid "Storage · Manage physical drives"
 msgstr "저장 공간 · 물리 드라이브 관리"
 
-#: linux/libexec/monet-quick:11178
+#: linux/libexec/monet-quick:11346
 msgid ""
 "disks; disk management; format disk; erase disk; create partition; partition manager; external drive"
 msgstr "디스크; 디스크 관리; 디스크 포맷; 디스크 지우기; 파티션 만들기; 파티션 관리자; 외장 드라이브"
 
-#: linux/libexec/monet-quick:11180
+#: linux/libexec/monet-quick:11348
 msgid "Battery charge limit"
 msgstr "배터리 충전 제한"
 
-#: linux/libexec/monet-quick:11180
+#: linux/libexec/monet-quick:11348
 msgid "Power & Sleep · Protect the battery"
 msgstr "전원 & 절전 · 배터리 보호"
 
-#: linux/libexec/monet-quick:11181
+#: linux/libexec/monet-quick:11349
 msgid ""
 "battery limit; battery charge limit; charge limit; protect battery; stop charging at 80; battery protection"
 msgstr "배터리 충전 제한; 배터리 보호; 80에서 충전 중지"
 
-#: linux/libexec/monet-quick:11183
+#: linux/libexec/monet-quick:11351
 msgid ""
 "Alt Tab; switch apps; open windows; window previews; current monitor; display filter"
 msgstr ""
 
-#: linux/libexec/monet-quick:11186
+#: linux/libexec/monet-quick:11354
 msgid ""
 "focus follows mouse; focus follows pointer; click to focus; hover delay; first click; inactive window"
 msgstr ""
 
-#: linux/libexec/monet-quick:11189
+#: linux/libexec/monet-quick:11357
 msgid ""
 "touchpad clicks; trackpad; three finger middle click; two finger tap; clickfinger; tap and drag; test clicks"
 msgstr ""
 
-#: linux/libexec/monet-quick:11191
+#: linux/libexec/monet-quick:11359
 msgid "Power & Sleep · Temporarily prevent idle sleep and locking"
 msgstr "전원 & 절전 · 사용하지 않을 때 절전과 잠금을 일시적으로 방지"
 
-#: linux/libexec/monet-quick:11192
+#: linux/libexec/monet-quick:11360
 msgid ""
 "keep awake; stay awake; prevent sleep temporarily; presentation mode; keep screen on; prevent sleep on battery; stay awake unplugged; keep laptop awake"
 msgstr "화면 켜진 상태로 유지; 절전 방지; 프레젠테이션 모드"
 
-#: linux/libexec/monet-quick:11194
+#: linux/libexec/monet-quick:11362
 msgid ""
 "password; passwords; wallet; vault; autofill; save passwords; password manager"
 msgstr ""
 
-#: linux/libexec/monet-quick:11195
+#: linux/libexec/monet-quick:11363
 msgid "Make text and windows bigger"
 msgstr ""
 
-#: linux/libexec/monet-quick:11195
+#: linux/libexec/monet-quick:11363
 msgid "Accessibility · Size of everything"
 msgstr ""
 
-#: linux/libexec/monet-quick:11196
+#: linux/libexec/monet-quick:11364
 msgid ""
 "make text bigger; larger text; bigger fonts; text size; screen scaling; small writing; zoom display"
 msgstr ""
 
-#: linux/libexec/monet-quick:11197
+#: linux/libexec/monet-quick:11365
 msgid "Display · Color profiles and test patterns"
 msgstr "디스플레이 · 색상 프로필과 테스트 패턴"
 
-#: linux/libexec/monet-quick:11198
+#: linux/libexec/monet-quick:11366
 msgid ""
 "color profile; colour profile; ICC; OLED; color calibration; colour calibration; display test; monitor test; colors look wrong"
 msgstr "색상 프로필; ICC; OLED; 색 보정; 캘리브레이션; 디스플레이 테스트; 모니터 테스트; 색이 이상함"
 
-#: linux/libexec/monet-quick:11200
+#: linux/libexec/monet-quick:11368
 msgid "Make the pointer easier to see"
 msgstr ""
 
-#: linux/libexec/monet-quick:11200
+#: linux/libexec/monet-quick:11368
 msgid "Accessibility · Pointer size"
 msgstr ""
 
-#: linux/libexec/monet-quick:11201
+#: linux/libexec/monet-quick:11369
 msgid "mouse pointer; cursor size; bigger cursor; larger pointer; find mouse"
 msgstr ""
 
-#: linux/libexec/monet-quick:11202
+#: linux/libexec/monet-quick:11370
 msgid "Accessibility · Animation and movement"
 msgstr ""
 
-#: linux/libexec/monet-quick:11203
+#: linux/libexec/monet-quick:11371
 msgid "reduce motion; stop animations; less movement; disable animation"
 msgstr ""
 
-#: linux/libexec/monet-quick:11204
+#: linux/libexec/monet-quick:11372
 msgid "Sound · Choose where sound plays"
 msgstr ""
 
-#: linux/libexec/monet-quick:11205
+#: linux/libexec/monet-quick:11373
 msgid ""
 "headphones; earphones; earbuds; speakers; no sound; change audio output; play sound through"
 msgstr ""
 
-#: linux/libexec/monet-quick:11206
+#: linux/libexec/monet-quick:11374
 msgid "Sound · App volume and output"
 msgstr ""
 
-#: linux/libexec/monet-quick:11207
+#: linux/libexec/monet-quick:11375
 msgid "volume mixer; mute an app; route app audio; per-app sound"
 msgstr ""
 
-#: linux/libexec/monet-quick:11209
+#: linux/libexec/monet-quick:11377
 msgid "speaker limit; unplug headphones; headphone disconnect volume"
 msgstr ""
 
-#: linux/libexec/monet-quick:11210
+#: linux/libexec/monet-quick:11378
 msgid "Sound · Automatic output switching"
 msgstr ""
 
-#: linux/libexec/monet-quick:11211
+#: linux/libexec/monet-quick:11379
 msgid ""
 "preferred output order; audio device priority; automatically switch sound outputs"
 msgstr ""
 
-#: linux/libexec/monet-quick:11212
+#: linux/libexec/monet-quick:11380
 msgid "Sound · Microphone volume"
 msgstr ""
 
-#: linux/libexec/monet-quick:11213
+#: linux/libexec/monet-quick:11381
 msgid "microphone; mic; people cannot hear me; input volume; recording sound"
 msgstr ""
 
-#: linux/libexec/monet-quick:11214
+#: linux/libexec/monet-quick:11382
 msgid "Connect a Bluetooth device"
 msgstr ""
 
-#: linux/libexec/monet-quick:11214
+#: linux/libexec/monet-quick:11382
 msgid "Bluetooth · Pair headphones, a mouse or a controller"
 msgstr ""
 
-#: linux/libexec/monet-quick:11215
+#: linux/libexec/monet-quick:11383
 msgid ""
 "bluetooth; pair headphones; connect wireless headphones; pair controller; wireless mouse"
 msgstr ""
 
-#: linux/libexec/monet-quick:11216
+#: linux/libexec/monet-quick:11384
 msgid "Internet · Wireless networks"
 msgstr "인터넷 · 무선 네트워크"
 
-#: linux/libexec/monet-quick:11217
+#: linux/libexec/monet-quick:11385
 msgid ""
 "wifi; wi-fi; wireless internet; connect internet; no internet; network connection"
 msgstr ""
 
-#: linux/libexec/monet-quick:11218
+#: linux/libexec/monet-quick:11386
 msgid "LAN settings"
 msgstr "LAN 설정"
 
-#: linux/libexec/monet-quick:11218
+#: linux/libexec/monet-quick:11386
 msgid "Internet · Ethernet and IP settings"
 msgstr "인터넷 · 이더넷 및 IP 설정"
 
-#: linux/libexec/monet-quick:11219
+#: linux/libexec/monet-quick:11387
 msgid "lan; ethernet; wired network; network cable; ip address; gateway; dns"
 msgstr "랜; LAN; 이더넷; 유선 네트워크; 랜선; 네트워크 케이블; IP 주소; 게이트웨이; DNS"
 
-#: linux/libexec/monet-quick:11220
+#: linux/libexec/monet-quick:11388
 msgid "Birthdays and repeating notes"
 msgstr ""
 
-#: linux/libexec/monet-quick:11220
+#: linux/libexec/monet-quick:11388
 msgid "Calendar · Notes that repeat every year, month, week or day"
 msgstr ""
 
-#: linux/libexec/monet-quick:11221
+#: linux/libexec/monet-quick:11389
 msgid ""
 "birthday; birthdays; anniversary; anniversaries; calendar; repeat a note; repeating notes; yearly reminder; monthly reminder; weekly reminder; daily reminder"
 msgstr ""
 
-#: linux/libexec/monet-quick:11222
+#: linux/libexec/monet-quick:11390
 msgid "Storage · Your shared folder and access to Windows files"
 msgstr ""
 
-#: linux/libexec/monet-quick:11223
+#: linux/libexec/monet-quick:11391
 msgid ""
 "windows files; files from windows; shared with windows; shared folder; windows documents"
 msgstr ""
 
-#: linux/libexec/monet-quick:11224
+#: linux/libexec/monet-quick:11392
 msgid "Quiet notifications"
 msgstr ""
 
-#: linux/libexec/monet-quick:11224
+#: linux/libexec/monet-quick:11392
 msgid "Notifications · Do Not Disturb"
 msgstr ""
 
-#: linux/libexec/monet-quick:11225
+#: linux/libexec/monet-quick:11393
 msgid "do not disturb; quiet notifications; stop notifications; focus time"
 msgstr ""
 
-#: linux/libexec/monet-quick:11226
+#: linux/libexec/monet-quick:11394
 msgid "App notifications"
 msgstr ""
 
-#: linux/libexec/monet-quick:11226
+#: linux/libexec/monet-quick:11394
 msgid "Notifications · Popups and taskbar badges"
 msgstr ""
 
-#: linux/libexec/monet-quick:11227
+#: linux/libexec/monet-quick:11395
 msgid ""
 "mute app; app popups; popups; taskbar badge; badge count; notification badges"
 msgstr ""
 
-#: linux/libexec/monet-quick:11228
+#: linux/libexec/monet-quick:11396
 msgid "Notification sounds"
 msgstr ""
 
-#: linux/libexec/monet-quick:11228
+#: linux/libexec/monet-quick:11396
 msgid "Notifications · Sounds for individual apps"
 msgstr ""
 
-#: linux/libexec/monet-quick:11229
+#: linux/libexec/monet-quick:11397
 msgid "notification sound; app sounds; change alert sound"
 msgstr ""
 
-#: linux/libexec/monet-quick:11230
+#: linux/libexec/monet-quick:11398
 msgid "Sound · Adjust notification volume"
 msgstr ""
 
-#: linux/libexec/monet-quick:11231
+#: linux/libexec/monet-quick:11399
 msgid ""
 "notification volume; alert volume; quieter notifications; louder notifications"
 msgstr ""
 
-#: linux/libexec/monet-quick:11232
+#: linux/libexec/monet-quick:11400
 msgid "Back up or restore files"
 msgstr ""
 
-#: linux/libexec/monet-quick:11232
+#: linux/libexec/monet-quick:11400
 msgid "Backups · Copies and earlier versions"
 msgstr ""
 
-#: linux/libexec/monet-quick:11233
+#: linux/libexec/monet-quick:11401
 msgid ""
 "backup; back up; restore files; lost file; deleted document; earlier version; undo file changes; file history; time machine; deja dup"
 msgstr ""
 
-#: linux/libexec/monet-quick:11234
+#: linux/libexec/monet-quick:11402
 msgid "Updates · New versions and recovery"
 msgstr ""
 
-#: linux/libexec/monet-quick:11235
+#: linux/libexec/monet-quick:11403
 msgid ""
 "update; updates; upgrade; new version; system rollback; previous working version"
 msgstr ""
 
-#: linux/libexec/monet-quick:11236
+#: linux/libexec/monet-quick:11404
 msgid "Recovery · Review saved settings and shortcuts"
 msgstr ""
 
-#: linux/libexec/monet-quick:11237
+#: linux/libexec/monet-quick:11405
 msgid ""
 "recovery; undo desktop changes; restore settings; undo settings update; repair desktop preferences"
 msgstr ""
 
-#: linux/libexec/monet-quick:11238
+#: linux/libexec/monet-quick:11406
 msgid "Restore work after Windows"
 msgstr ""
 
-#: linux/libexec/monet-quick:11238
+#: linux/libexec/monet-quick:11406
 msgid "Play on Windows · Reopen apps when you return"
 msgstr ""
 
-#: linux/libexec/monet-quick:11239
+#: linux/libexec/monet-quick:11407
 msgid ""
 "restore browser tabs; reopen documents; remember windows; restore session; return from windows; switching systems"
 msgstr ""
 
-#: linux/libexec/monet-quick:11240
+#: linux/libexec/monet-quick:11408
 msgid "Power & Sleep · Your apps come back after a restart"
 msgstr "전원 & 절전 · 다시 시작해도 앱이 그대로 돌아옴"
 
-#: linux/libexec/monet-quick:11241
+#: linux/libexec/monet-quick:11409
 msgid ""
 "reopen apps after restart; apps after reboot; open apps again after restart; remember open apps; restore apps after shutdown; windows where they were"
 msgstr "다시 시작 후 앱 다시 열기; 재부팅 후 앱; 열린 앱 기억; 종료 후 앱 복원; 창 원래 위치"
 
-#: linux/libexec/monet-quick:11243
+#: linux/libexec/monet-quick:11411
 msgid "Default Apps · Open PowerPoint and OpenDocument slides"
 msgstr ""
 
-#: linux/libexec/monet-quick:11244
+#: linux/libexec/monet-quick:11412
 msgid ""
 "ppt; pptx; ppsx; odp; powerpoint; impress; slide deck; default presentation app; open slides; powerpoint opens as zip"
 msgstr ""
 
-#: linux/libexec/monet-quick:11246
+#: linux/libexec/monet-quick:11414
 msgid "Default Apps · Open Excel and OpenDocument spreadsheets"
 msgstr ""
 
-#: linux/libexec/monet-quick:11247
+#: linux/libexec/monet-quick:11415
 msgid ""
 "xls; xlsx; ods; excel; calc; default spreadsheet app; open workbook; open excel files"
 msgstr ""
 
-#: linux/libexec/monet-quick:11249
+#: linux/libexec/monet-quick:11417
 msgid "Default Apps · Open Word and OpenDocument text"
 msgstr ""
 
-#: linux/libexec/monet-quick:11250
+#: linux/libexec/monet-quick:11418
 msgid ""
 "doc; docx; odt; microsoft word; writer; word processor; default document app; open word files"
 msgstr ""
 
-#: linux/libexec/monet-quick:11252
+#: linux/libexec/monet-quick:11420
 msgid "Choose default apps"
 msgstr ""
 
-#: linux/libexec/monet-quick:11252
+#: linux/libexec/monet-quick:11420
 msgid "Default Apps · Browser, email and files"
 msgstr ""
 
-#: linux/libexec/monet-quick:11253
+#: linux/libexec/monet-quick:11421
 msgid ""
 "default apps; change default browser; open with; email app; pdf app; office apps; file associations; choose app by file type"
 msgstr ""
 
-#: linux/libexec/monet-quick:11254
+#: linux/libexec/monet-quick:11422
 msgid "Personalize Monet and manage your devices"
 msgstr ""
 
-#: linux/libexec/monet-quick:11255
+#: linux/libexec/monet-quick:11423
 msgid ""
 "control panel; system preferences; system settings; gnome settings; kde settings"
 msgstr ""
 
-#: linux/libexec/monet-quick:11259
+#: linux/libexec/monet-quick:11427
 msgid "Browse folders and connected drives"
 msgstr ""
 
-#: linux/libexec/monet-quick:11260
+#: linux/libexec/monet-quick:11428
 msgid ""
 "file explorer; windows explorer; finder; file manager; dolphin; nautilus; nemo; thunar"
 msgstr ""
 
-#: linux/libexec/monet-quick:11261
+#: linux/libexec/monet-quick:11429
 msgid "Text Editor"
 msgstr ""
 
-#: linux/libexec/monet-quick:11261
+#: linux/libexec/monet-quick:11429
 msgid "Edit plain text and code"
 msgstr ""
 
-#: linux/libexec/monet-quick:11262
+#: linux/libexec/monet-quick:11430
 msgid ""
 "notepad; notepad++; textedit; text editor; kate; gedit; gnome text editor; mousepad"
 msgstr ""
 
-#: linux/libexec/monet-quick:11263
+#: linux/libexec/monet-quick:11431
 msgid "See running apps, CPU, graphics, memory, network and temperatures"
 msgstr ""
 
-#: linux/libexec/monet-quick:11264
+#: linux/libexec/monet-quick:11432
 msgid ""
 "task manager; activity monitor; system monitor; running apps; cpu usage; memory usage; processes; performance; graphics; gpu; temperature; fans; network; disk activity"
 msgstr ""
 
-#: linux/libexec/monet-quick:11265
+#: linux/libexec/monet-quick:11433
 msgid "Capture your screen or a selected area"
 msgstr ""
 
-#: linux/libexec/monet-quick:11266
+#: linux/libexec/monet-quick:11434
 msgid ""
 "snipping tool; snip and sketch; screenshot; screen capture; spectacle; gnome screenshot"
 msgstr ""
 
-#: linux/libexec/monet-quick:11267
+#: linux/libexec/monet-quick:11435
 msgid "Open and extract compressed files"
 msgstr ""
 
-#: linux/libexec/monet-quick:11268
+#: linux/libexec/monet-quick:11436
 msgid ""
 "7-zip; 7zip; winrar; archive utility; archive manager; file roller; extract zip; unzip"
 msgstr ""
 
-#: linux/libexec/monet-quick:11269
+#: linux/libexec/monet-quick:11437
 msgid "Read PDFs and annotate documents"
 msgstr ""
 
-#: linux/libexec/monet-quick:11270
+#: linux/libexec/monet-quick:11438
 msgid ""
 "preview; adobe reader; acrobat reader; pdf reader; document viewer; okular; evince"
 msgstr ""
 
-#: linux/libexec/monet-quick:11271
+#: linux/libexec/monet-quick:11439
 msgid "Find and install apps for Monet"
 msgstr ""
 
-#: linux/libexec/monet-quick:11272
+#: linux/libexec/monet-quick:11440
 msgid ""
 "app store; microsoft store; software center; software centre; gnome software; discover; bazaar"
 msgstr ""
 
-#: linux/libexec/monet-quick:11300
+#: linux/libexec/monet-quick:11468
 msgid "how can i do please my the a an to where is are find open"
 msgstr ""
 
-#: linux/libexec/monet-quick:11485
+#: linux/libexec/monet-quick:11653
 msgid "Windows installer"
 msgstr "Windows 설치 프로그램"
 
-#: linux/libexec/monet-quick:11486
+#: linux/libexec/monet-quick:11654
 msgid "Linux package"
 msgstr "Linux 패키지"
 
-#: linux/libexec/monet-quick:11487 linux/libexec/monet-files-tools:923
+#: linux/libexec/monet-quick:11655 linux/libexec/monet-files-tools:923
 msgid "Linux application"
 msgstr ""
 
-#: linux/libexec/monet-quick:11487
+#: linux/libexec/monet-quick:11655
 msgid "Downloaded app"
 msgstr "다운로드한 앱"
 
-#: linux/libexec/monet-quick:11532
+#: linux/libexec/monet-quick:11700
 msgid "Open application?"
 msgstr "애플리케이션을 열까요?"
 
-#: linux/libexec/monet-quick:11533
+#: linux/libexec/monet-quick:11701
 msgid "Open this downloaded application?"
 msgstr "다운로드한 이 애플리케이션을 열까요?"
 
-#: linux/libexec/monet-quick:11983
+#: linux/libexec/monet-quick:12151
 msgid "Waiting to reopen."
 msgstr ""
 
-#: linux/libexec/monet-quick:11984
+#: linux/libexec/monet-quick:12152
 msgid ""
 "The Windows trip hasn't been confirmed. Your saved recovery checkpoint is still available."
 msgstr ""
 
-#: linux/libexec/monet-quick:11985
+#: linux/libexec/monet-quick:12153
 msgid "Opening and checking its window…"
 msgstr ""
 
-#: linux/libexec/monet-quick:11986
+#: linux/libexec/monet-quick:12154
 msgid "Opened a window. The app controls its own tabs and documents."
 msgstr ""
 
-#: linux/libexec/monet-quick:11987
+#: linux/libexec/monet-quick:12155
 msgid "Already running; left as it was. Its saved work was not opened again."
 msgstr ""
 
-#: linux/libexec/monet-quick:11988
+#: linux/libexec/monet-quick:12156
 msgid ""
 "Opening wasn't confirmed. Retry checks an existing launch before opening another."
 msgstr ""
 
-#: linux/libexec/monet-quick:11989
+#: linux/libexec/monet-quick:12157
 msgid ""
 "A previous version left this app closed because the password vault was locked."
 msgstr ""
 
-#: linux/libexec/monet-quick:11990
+#: linux/libexec/monet-quick:12158
 msgid "This app is no longer installed. Install it again, then retry."
 msgstr ""
 
-#: linux/libexec/monet-quick:11991
+#: linux/libexec/monet-quick:12159
 msgid "Saved folder tabs and split views reopened."
 msgstr ""
 
-#: linux/libexec/monet-quick:11992
+#: linux/libexec/monet-quick:12160
 msgid ""
 "Folder tabs could not be confirmed. Reconnect any missing drives, then retry."
 msgstr ""
 
-#: linux/libexec/monet-quick:11993
+#: linux/libexec/monet-quick:12161
 msgid "Files reopened. Its previous folders and tabs could not be saved."
 msgstr "파일을 다시 열었어요. 이전 폴더와 탭은 저장하지 못했어요."
 
-#: linux/libexec/monet-quick:11994
+#: linux/libexec/monet-quick:12162
 msgid "The browser reopened its saved normal tabs. Private tabs stay closed."
 msgstr ""
 
-#: linux/libexec/monet-quick:11995
+#: linux/libexec/monet-quick:12163
 msgid "Browser opened normally, following its own tab-restore preference."
 msgstr ""
 
-#: linux/libexec/monet-quick:11996
+#: linux/libexec/monet-quick:12164
 msgid ""
 "The saved browser session is no longer available. You can open the browser normally."
 msgstr ""
 
-#: linux/libexec/monet-quick:11997
+#: linux/libexec/monet-quick:12165
 msgid ""
 "Private or unsupported browser session left closed. You can open the browser normally."
 msgstr ""
 
-#: linux/libexec/monet-quick:11998
+#: linux/libexec/monet-quick:12166
 msgid ""
 "Some windows or browser profiles reopened. Others are unavailable or still waiting to be confirmed."
 msgstr ""
 
-#: linux/libexec/monet-quick:11999
+#: linux/libexec/monet-quick:12167
 msgid ""
 "The app opened with requests for its saved documents. Check the app for any unsaved changes."
 msgstr ""
 
-#: linux/libexec/monet-quick:12000
+#: linux/libexec/monet-quick:12168
 msgid ""
 "Some saved documents are unavailable. Reconnect their drive, then choose Retry documents, or check Backups."
 msgstr ""
 
-#: linux/libexec/monet-quick:12001
+#: linux/libexec/monet-quick:12169
 msgid ""
 "The editor's final document list could not be confirmed. Files saved under new names during switching may need to be opened from the editor's recent files."
 msgstr ""
 
-#: linux/libexec/monet-quick:12002
+#: linux/libexec/monet-quick:12170
 msgid "This recovery checkpoint has expired. You can open the app normally."
 msgstr ""
 
-#: linux/libexec/monet-quick:12006
+#: linux/libexec/monet-quick:12174
 msgid "Private browsing stays closed. You can open the browser normally."
 msgstr "사생활 보호 모드는 닫힌 채로 있어요. 브라우저는 평소처럼 열 수 있어요."
 
-#: linux/libexec/monet-quick:12062
+#: linux/libexec/monet-quick:12230
 msgid "Some apps didn't reopen"
 msgstr "일부 앱이 다시 열리지 않았어요"
 
-#: linux/libexec/monet-quick:12063
+#: linux/libexec/monet-quick:12231
 msgid ""
 "Everything else is back where it was. Review what's missing and try again."
 msgstr "나머지는 모두 원래대로 돌아왔어요. 빠진 항목을 확인하고 다시 시도하세요."
 
-#: linux/libexec/monet-quick:12067
+#: linux/libexec/monet-quick:12235
 msgid "Back in Monet"
 msgstr ""
 
-#: linux/libexec/monet-quick:12067
+#: linux/libexec/monet-quick:12235
 msgid "Review return"
 msgstr ""
 
-#: linux/libexec/monet-quick:12068
+#: linux/libexec/monet-quick:12236
 msgid "Some work needs attention. Review what opened and what you can retry."
 msgstr ""
 
-#: linux/libexec/monet-quick:12069
+#: linux/libexec/monet-quick:12237
 msgid "Review which apps reopened and how they handled your saved work."
 msgstr ""
 
-#: linux/libexec/monet-quick:12277
+#: linux/libexec/monet-quick:12445
 msgid "Your screenshots and clips from Windows are in Pictures and Videos."
 msgstr "Windows의 스크린샷과 클립은 사진과 비디오에 있어요."
 
-#: linux/libexec/monet-quick:12279
+#: linux/libexec/monet-quick:12447
 msgid "Your screenshots from Windows are in Pictures › Screenshots."
 msgstr "Windows의 스크린샷은 사진 › Screenshots에 있어요."
 
-#: linux/libexec/monet-quick:12281
+#: linux/libexec/monet-quick:12449
 msgid "Your clips from Windows are in Videos."
 msgstr "Windows의 클립은 비디오에 있어요."
 
-#: linux/libexec/monet-quick:12492
+#: linux/libexec/monet-quick:12660
 msgid "The drive couldn't be opened. Try plugging it in again."
 msgstr "드라이브를 열 수 없습니다. 다시 연결해 보세요."
 
-#: linux/libexec/monet-quick:12496
+#: linux/libexec/monet-quick:12664
 msgid "earlier"
 msgstr "이전"
 
-#: linux/libexec/monet-quick:12500
+#: linux/libexec/monet-quick:12668
 msgid "Monet can't write on this drive."
 msgstr "Monet이 이 드라이브에 쓸 수 없습니다."
 
-#: linux/libexec/monet-quick:12520 linux/libexec/monet-quick:12545
+#: linux/libexec/monet-quick:12688 linux/libexec/monet-quick:12713
 msgid ""
 "The copy didn't finish. Monet tries again the next time the drive is plugged in."
 msgstr "복사를 마치지 못했습니다. 다음에 드라이브를 연결하면 Monet이 다시 시도합니다."
 
-#: linux/libexec/monet-quick:12561
+#: linux/libexec/monet-quick:12729
 msgid "Your last backup was over a week ago"
 msgstr ""
 
-#: linux/libexec/monet-quick:12562
+#: linux/libexec/monet-quick:12730
 msgid "Plug in %1 and Monet copies them."
 msgstr "%1을 연결하면 Monet이 복사합니다."
 
-#: linux/libexec/monet-quick:12562
+#: linux/libexec/monet-quick:12730
 msgid "your backup drive"
 msgstr "백업 드라이브"
 
-#: linux/libexec/monet-quick:12579
+#: linux/libexec/monet-quick:12747
 msgid "Your files from Windows are here"
 msgstr "Windows의 파일이 여기 있습니다"
 
-#: linux/libexec/monet-quick:12580
+#: linux/libexec/monet-quick:12748
 msgid "In Documents, Pictures, Music, Videos, Downloads and on the desktop."
 msgstr "문서, 사진, 음악, 동영상, 다운로드 폴더와 바탕 화면에 있습니다."
 
-#: linux/libexec/monet-quick:12767
+#: linux/libexec/monet-quick:12935
 msgid "Only one sound output is available."
 msgstr ""
 
-#: linux/libexec/monet-quick:12767
+#: linux/libexec/monet-quick:12935
 msgid "No sound output is available."
 msgstr ""
 
-#: linux/libexec/monet-quick:12774
+#: linux/libexec/monet-quick:12942
 msgid "The sound output could not be changed."
 msgstr ""
 
-#: linux/libexec/monet-quick:13095 linux/libexec/monet-quick:13107
+#: linux/libexec/monet-quick:13272 linux/libexec/monet-quick:13284
 msgid "Choose a complete Windows 11 ISO file on this PC or a connected drive."
 msgstr "이 PC나 연결된 드라이브에 있는 완전한 Windows 11 ISO 파일을 선택하세요."
 
-#: linux/libexec/monet-quick:13098
+#: linux/libexec/monet-quick:13275
 msgid "Check the drive again before installing Windows."
 msgstr ""
 
-#: linux/libexec/monet-quick:13299
+#: linux/libexec/monet-quick:13476
 msgid "Low accessory battery"
 msgstr ""
 
-#: linux/libexec/monet-quick:13300
+#: linux/libexec/monet-quick:13477
 msgid "%1 has %2% battery remaining."
 msgstr ""
 
-#: linux/libexec/monet-quick:13369
+#: linux/libexec/monet-quick:13546
 msgid "Couldn't check phones. Try again."
 msgstr ""
 
-#: linux/libexec/monet-quick:13660
+#: linux/libexec/monet-quick:13837
 msgid "Windows can't get this program this time."
 msgstr "이번에는 이 프로그램을 Windows로 보낼 수 없어요."
 
-#: linux/libexec/monet-quick:13666
+#: linux/libexec/monet-quick:13843
 msgid "Copying %1 to Windows…"
 msgstr ""
 
@@ -22032,55 +22209,55 @@ msgstr ""
 msgid "This connection could not be closed."
 msgstr ""
 
-#: linux/libexec/monet-prepare-windows:548
+#: linux/libexec/monet-prepare-windows:558
 msgid "Making room for Windows"
 msgstr "Windows용 공간 확보 중"
 
-#: linux/libexec/monet-prepare-windows:770 linux/libexec/monet-prepare-windows:779
+#: linux/libexec/monet-prepare-windows:780 linux/libexec/monet-prepare-windows:789
 msgid "Checking the Windows download"
 msgstr ""
 
-#: linux/libexec/monet-prepare-windows:777
+#: linux/libexec/monet-prepare-windows:787
 msgid "Connecting to Microsoft"
 msgstr ""
 
-#: linux/libexec/monet-prepare-windows:864
+#: linux/libexec/monet-prepare-windows:874
 msgid "Downloading Windows (%1 of %2 GB)"
 msgstr "Windows 다운로드 중(%1/%2GB)"
 
-#: linux/libexec/monet-prepare-windows:1168 linux/libexec/monet-prepare-windows:1265
+#: linux/libexec/monet-prepare-windows:1181 linux/libexec/monet-prepare-windows:1281
 msgid "Preparing Windows Setup"
 msgstr "Windows 설치 프로그램 준비 중"
 
-#: linux/libexec/monet-prepare-windows:1189
+#: linux/libexec/monet-prepare-windows:1202
 msgid "Preparing %1 (%2%)"
 msgstr ""
 
-#: linux/libexec/monet-prepare-windows:1232
+#: linux/libexec/monet-prepare-windows:1245
 msgid "Preparing %1"
 msgstr "%1 준비 중"
 
-#: linux/libexec/monet-prepare-windows:1237
+#: linux/libexec/monet-prepare-windows:1250
 msgid "Checking Windows Setup"
 msgstr ""
 
-#: linux/libexec/monet-prepare-windows:1257
+#: linux/libexec/monet-prepare-windows:1273
 msgid "Copying Windows Setup"
 msgstr "Windows 설치 프로그램 복사 중"
 
-#: linux/libexec/monet-prepare-windows:1409
+#: linux/libexec/monet-prepare-windows:1430
 msgid "Windows is ready to start"
 msgstr ""
 
-#: linux/libexec/monet-prepare-windows:1413
+#: linux/libexec/monet-prepare-windows:1434
 msgid "Windows setup continues at the next restart"
 msgstr ""
 
-#: linux/libexec/monet-prepare-windows:1435
+#: linux/libexec/monet-prepare-windows:1456
 msgid "Getting ready to restart"
 msgstr "다시 시작할 준비 중"
 
-#: linux/libexec/monet-prepare-windows:1438
+#: linux/libexec/monet-prepare-windows:1459
 msgid "Windows installs itself at the next restart"
 msgstr "다음에 다시 시작하면 Windows가 알아서 설치돼요"
 
@@ -23335,57 +23512,56 @@ msgstr ""
 msgid "This copy of Monet can't install Windows by itself."
 msgstr "이 Monet에서는 Windows를 알아서 설치할 수 없어요."
 
-#: crates/monet/src/main.rs:913
+#: crates/monet/src/main.rs:920 crates/monet/src/main.rs:986
+msgid "Open Play on Windows to check the space available for setup."
+msgstr ""
+
+#: crates/monet/src/main.rs:925
 msgid ""
 "Monet can install Windows from %1. Your PC restarts and Windows installs itself."
 msgstr "Monet가 %1 파일로 Windows를 설치할 수 있어요. PC가 다시 시작되고 Windows가 알아서 설치돼요."
 
-#: crates/monet/src/main.rs:916
+#: crates/monet/src/main.rs:928
 msgid ""
 "Windows isn't installed yet. Monet downloads it from Microsoft (about 7 GB) and installs it. This takes about 30 minutes."
 msgstr ""
 "Windows가 아직 설치되지 않았어요. Monet가 Microsoft에서 Windows(약 7GB)를 다운로드해 설치해요. 30분 정도 걸려요."
 
-#: crates/monet/src/main.rs:920
+#: crates/monet/src/main.rs:932
 msgid "Set up Windows?"
 msgstr "Windows를 설정할까요?"
 
-#: crates/monet/src/main.rs:920
+#: crates/monet/src/main.rs:932
 msgid "Set Up"
 msgstr "설정하기"
 
-#: crates/monet/src/main.rs:945
+#: crates/monet/src/main.rs:957
 msgid ""
 "Restart now to install Windows? It takes about 10 minutes, then you're back in Monet."
 msgstr "지금 다시 시작해서 Windows를 설치할까요? 10분 정도 걸리고, 끝나면 Monet로 돌아와요."
 
-#: crates/monet/src/main.rs:955
+#: crates/monet/src/main.rs:967
 msgid ""
 "The restart was blocked. Save your work, then choose Restart and install in Play on Windows."
 msgstr "다시 시작이 차단됐어요. 작업을 저장한 다음 Windows에서 플레이의 다시 시작 후 설치를 선택하세요."
 
-#: crates/monet/src/main.rs:961
+#: crates/monet/src/main.rs:973
 msgid "Windows setup stopped before it could use the installation media"
 msgstr "Windows 설치가 설치 미디어를 사용하기 전에 중단됐어요"
 
-#: crates/monet/src/main.rs:963
+#: crates/monet/src/main.rs:975
 msgid "Open Play on Windows to retry the download or choose a Windows 11 ISO."
 msgstr "Windows에서 플레이를 열어 다운로드를 다시 시도하거나 Windows 11 ISO를 선택하세요."
 
-#: crates/monet/src/main.rs:964
+#: crates/monet/src/main.rs:976
 msgid "Open Settings"
 msgstr "설정 열기"
 
-#: crates/monet/src/main.rs:973
+#: crates/monet/src/main.rs:985
 msgid "there isn't enough free space for Windows"
 msgstr "Windows를 설치할 여유 공간이 부족해요"
 
-#: crates/monet/src/main.rs:974
-msgid ""
-"Windows needs about 72 GB of the disk to itself, and 16 GB free in Monet while it downloads."
-msgstr "Windows에는 디스크 공간이 따로 약 72GB 필요하고, 다운로드하는 동안 Monet에도 16GB의 여유 공간이 필요해요."
-
-#: crates/monet/src/main.rs:979
+#: crates/monet/src/main.rs:991
 msgid ""
 "Windows couldn't be set up this time. Choose Windows in the app menu to try again."
 msgstr "이번에는 Windows를 설정하지 못했어요. 다시 시도하려면 앱 메뉴에서 Windows를 선택하세요."
@@ -23426,106 +23602,106 @@ msgid ""
 "Windows could not finish writing the USB device. It is not ready to use."
 msgstr ""
 
-#: crates/monet-usb/src/gui.rs:96
+#: crates/monet-usb/src/gui.rs:100
 msgid "Make a Monet USB stick stopped unexpectedly."
 msgstr "Monet USB 메모리 만들기가 예기치 않게 멈췄어요."
 
-#: crates/monet-usb/src/gui.rs:97 crates/monet-usb/src/gui.rs:128 crates/monet-usb/src/gui.rs:148
-#: crates/monet-usb/src/gui.rs:258 crates/monet-usb/src/gui.rs:452 crates/monet-usb/src/gui.rs:474
+#: crates/monet-usb/src/gui.rs:101 crates/monet-usb/src/gui.rs:132 crates/monet-usb/src/gui.rs:152
+#: crates/monet-usb/src/gui.rs:262 crates/monet-usb/src/gui.rs:458 crates/monet-usb/src/gui.rs:480
 msgid "Make a Monet USB stick"
 msgstr "Monet USB 메모리 만들기"
 
-#: crates/monet-usb/src/gui.rs:150
+#: crates/monet-usb/src/gui.rs:154
 msgid ""
 "Monet %1 installs from a USB stick of 2 GB or more. Choose the stick: everything on it is erased."
 msgstr "Monet %1 버전은 2GB 이상의 USB 메모리로 설치해요. USB 메모리를 선택하세요. 안에 있는 모든 내용이 지워져요."
 
-#: crates/monet-usb/src/gui.rs:156
+#: crates/monet-usb/src/gui.rs:160
 msgid "Make USB stick"
 msgstr "USB 메모리 만들기"
 
-#: crates/monet-usb/src/gui.rs:236
+#: crates/monet-usb/src/gui.rs:240
 msgid "Plug in a USB stick (2 GB or more)."
 msgstr "USB 메모리(2GB 이상)를 꽂으세요."
 
-#: crates/monet-usb/src/gui.rs:264
+#: crates/monet-usb/src/gui.rs:272
 msgid ""
-"Everything on %1 will be erased.\n"
-"\n"
-"Make it a Monet USB stick?"
+"Erase everything on %1 and write the fallback installer? It creates separate system partitions."
 msgstr ""
-"%1의 모든 내용이 지워져요.\n"
-"\n"
-"Monet USB 메모리로 만들까요?"
 
-#: crates/monet-usb/src/gui.rs:288
+#: crates/monet-usb/src/gui.rs:274
+msgid ""
+"Erase everything on %1 and create one writable FAT32 partition for Monet Setup?"
+msgstr ""
+
+#: crates/monet-usb/src/gui.rs:296
 msgid "The release checksum could not be downloaded. Nothing was written."
 msgstr ""
 
-#: crates/monet-usb/src/gui.rs:290
+#: crates/monet-usb/src/gui.rs:298
 msgid "This release has no valid installer checksum. Nothing was written."
 msgstr ""
 
-#: crates/monet-usb/src/gui.rs:297
+#: crates/monet-usb/src/gui.rs:305
 msgid "Checking the installer before writing…"
 msgstr ""
 
-#: crates/monet-usb/src/gui.rs:302
+#: crates/monet-usb/src/gui.rs:310
 msgid "The failed download was removed. Try again for a fresh copy."
 msgstr ""
 
-#: crates/monet-usb/src/gui.rs:304
+#: crates/monet-usb/src/gui.rs:312
 msgid "Delete the cached ISO from your temporary folder and try again."
 msgstr ""
 
-#: crates/monet-usb/src/gui.rs:310
+#: crates/monet-usb/src/gui.rs:318
 msgid "Checking the USB stick before writing…"
 msgstr ""
 
-#: crates/monet-usb/src/gui.rs:316
+#: crates/monet-usb/src/gui.rs:324
 msgid "Writing the USB stick · %1 of %2 GB"
 msgstr "USB 메모리에 쓰는 중 · %1/%2GB"
 
-#: crates/monet-usb/src/gui.rs:318
+#: crates/monet-usb/src/gui.rs:326
 msgid "Checking the USB stick · %1 of %2 GB"
 msgstr "USB 메모리 확인 중 · %1/%2GB"
 
-#: crates/monet-usb/src/gui.rs:325
+#: crates/monet-usb/src/gui.rs:333
 msgid ""
 "The USB device is not ready to use. A partial write may require reformatting. This error does not establish whether the hardware is damaged. See Monet-USB-Stick.log in your temporary folder."
 msgstr ""
 
-#: crates/monet-usb/src/gui.rs:345
+#: crates/monet-usb/src/gui.rs:353
 msgid ""
 "This Windows can't download Monet by itself: it needs Windows 10 (2018) or newer."
 msgstr "이 Windows에서는 Monet를 직접 다운로드할 수 없어요. Windows 10(2018) 이상이 필요해요."
 
-#: crates/monet-usb/src/gui.rs:354
+#: crates/monet-usb/src/gui.rs:361
 msgid "Getting ready to download Monet…"
 msgstr "Monet 다운로드 준비 중…"
 
-#: crates/monet-usb/src/gui.rs:363 crates/monet-usb/src/gui.rs:406
+#: crates/monet-usb/src/gui.rs:369 crates/monet-usb/src/gui.rs:412
 msgid ""
 "Monet couldn't be downloaded. Check the internet connection, then try again: it picks up where it stopped."
 msgstr "Monet를 다운로드하지 못했어요. 인터넷 연결을 확인한 다음 다시 시도하세요. 멈춘 곳부터 이어서 받아요."
 
-#: crates/monet-usb/src/gui.rs:389
+#: crates/monet-usb/src/gui.rs:395
 msgid "Downloading Monet · %1 of %2 GB"
 msgstr "Monet 다운로드 중 · %1/%2GB"
 
-#: crates/monet-usb/src/gui.rs:391
+#: crates/monet-usb/src/gui.rs:397
 msgid "Downloading Monet · %1 GB"
 msgstr "Monet 다운로드 중 · %1GB"
 
-#: crates/monet-usb/src/gui.rs:396
+#: crates/monet-usb/src/gui.rs:402
 msgid "about %1 min left"
 msgstr "약 %1분 남음"
 
-#: crates/monet-usb/src/gui.rs:403
+#: crates/monet-usb/src/gui.rs:409
 msgid "The connection dropped. Picking up where it stopped…"
 msgstr "연결이 끊겼어요. 멈춘 곳부터 이어서 받는 중…"
 
-#: crates/monet-usb/src/gui.rs:446
+#: crates/monet-usb/src/gui.rs:452
 msgid ""
 "Your Monet USB stick is ready.\n"
 "\n"
@@ -23535,11 +23711,11 @@ msgstr ""
 "\n"
 "USB 메모리를 꽂은 채로 이 PC를 다시 시작하고, PC의 부팅 메뉴에서 USB 메모리를 선택하세요."
 
-#: crates/monet-usb/src/gui.rs:454
+#: crates/monet-usb/src/gui.rs:460
 msgid "Done."
 msgstr "완료됐어요."
 
-#: crates/monet-usb/src/gui.rs:474
+#: crates/monet-usb/src/gui.rs:480
 msgid "The USB stick isn't finished. Stop anyway?"
 msgstr "USB 메모리가 아직 다 만들어지지 않았어요. 그래도 중지할까요?"
 
@@ -23568,15 +23744,23 @@ msgstr ""
 msgid "The selected USB device changed. Select it again. Nothing was written."
 msgstr ""
 
-#: crates/monet-usb/src/plan.rs:90
+#: crates/monet-usb/src/plan.rs:90 crates/monet-usb/src/setup.rs:206
 msgid "The installer does not fit on this USB device. Nothing was written."
 msgstr ""
 
-#: crates/monet-usb/src/writer.rs:70
+#: crates/monet-usb/src/setup.rs:13
+msgid "Choose a Monet Setup ISO with MONETLIVE support. Nothing was written."
+msgstr ""
+
+#: crates/monet-usb/src/setup.rs:159
+msgid "Use a USB stick between 2 GB and 2 TiB. Nothing was written."
+msgstr ""
+
+#: crates/monet-usb/src/writer.rs:94
 msgid "The installer image is empty. Nothing was written."
 msgstr ""
 
-#: crates/monet-usb/src/writer.rs:114
+#: crates/monet-usb/src/writer.rs:136
 msgid "The USB device did not keep what was written. Verification failed."
 msgstr ""
 

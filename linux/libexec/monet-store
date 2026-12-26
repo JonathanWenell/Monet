@@ -519,6 +519,7 @@ FLATHUB_REPOS = {"https://dl.flathub.org/repo", "https://flathub.org/repo"}
 
 # A filename is a hint for an alternative, never proof of a publisher.
 WINDOWS_INSTALLERS = (
+    (r"(?:mediacreationtool(?:win(?:dows)?11|_?\d{2}h[12]|_?\d{4})?|windows11installationassistant|windows7-usb-dvd-download-tool-installer(?:-[a-z]{2}-[a-z]{2})?)\.exe", "windows-usb"),
     (r"fusion (?:(?:360 )?client downloader|admin install)\.exe", "fusion"),
     (r"epic(?:gameslauncher(?:installer)?|installer(?:-[\d.]+)?(?:-fortnite)?)\.(?:msi|exe)", "protected-games"),
     (r"(?:easyanticheat(?:_eos)?_setup|install_battleye)\.exe", "protected-games"),
@@ -601,7 +602,9 @@ def installer(value, apps):
         if ext in (".exe", ".msi"):
             result = {"kind": "windows", "name": path.name}
             offer = windows_offer(path)
-            if offer == "protected-games":
+            if offer == "windows-usb":
+                result["usb"] = True
+            elif offer == "protected-games":
                 result["games"] = True
             elif offer == "fusion":
                 result["fusion"] = True
@@ -1181,7 +1184,7 @@ def review_type():
                 return
             self.windows_status = ""
             checked = self.reviewed()
-            if not checked or checked[2]["kind"] != "windows" or checked[2].get("games"):
+            if not checked or checked[2]["kind"] != "windows" or checked[2].get("games") or checked[2].get("usb"):
                 self.windowsChecked.emit("changed")
                 return
             path, revision, _ = checked
@@ -1225,7 +1228,7 @@ def review_type():
             path, revision, request = checked
             if request["kind"] == "windows":
                 offer = windows_offer(path)
-                if request.get("games") and action != "alternative":
+                if (request.get("games") or request.get("usb")) and action != "alternative":
                     return False
                 if action == "monet" and shutil.which("umu-run"):
                     command = [f"{LIBEXECDIR}/monet-quick", "program-here", str(path), revision]
@@ -1233,6 +1236,8 @@ def review_type():
                     command = [f"{LIBEXECDIR}/monet-quick", "program-windows", str(path), revision]
                 elif action == "settings" and status in ("no-windows", "closed", "full"):
                     command = [f"{LIBEXECDIR}/monet-settings", "windows"]
+                elif action == "alternative" and offer == "windows-usb":
+                    command = [f"{LIBEXECDIR}/monet-settings", "windows#windows-usb"]
                 elif action == "alternative" and offer == "protected-games":
                     command = [f"{LIBEXECDIR}/monet-settings", "games#eac"]
                 elif action == "alternative" and offer:

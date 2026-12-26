@@ -37,6 +37,57 @@ class ManualWindowsMedia(unittest.TestCase):
             stream.write(descriptor)
             stream.truncate(blocks_written * sector)
 
+    def test_setup_capacity_failure_requires_a_review_or_an_explicit_iso(self):
+        state = self.folder / "windows-setup"
+        state.write_text("no-space")
+        progress = self.folder / "progress"
+        progress.write_text("0\tThe Windows image and drivers exceed the space saved for setup files. Choose a smaller Windows 11 ISO.")
+        token = "b" * 64
+        iso = self.folder / "Windows 11.iso"
+        self.write_iso(iso)
+        q = self.quick
+        with patch.object(q, "WINDOWS_SETUP_STATUS", state), patch.object(q, "WINDOWS_SETUP_PROGRESS", progress), \
+                patch.object(q, "windows_setup_running", return_value=False), \
+                patch.object(q, "downloaded_windows_iso", side_effect=AssertionError("do not reselect rejected media")), \
+                patch.object(q, "check_windows_space", return_value={"state": "available", "token": token}), \
+                patch.object(q, "ok", return_value=True) as launch:
+            info = q.windows_setup_state()
+            self.assertTrue(info["reviewSetupSpace"])
+            self.assertFalse(info["iso"])
+            self.assertFalse(q.start_windows_setup())
+            self.assertFalse(q.start_windows_setup(retry=True))
+            self.assertFalse(q.start_windows_setup(review="a" * 64))
+            launch.assert_not_called()
+            self.assertTrue(q.start_windows_setup(review=token))
+            self.assertEqual(launch.call_args.args[-2:], ("prepare-windows-space", token))
+            progress.unlink()
+            marker = self.folder / "windows-media-limit"
+            marker.write_text("download 8412 8192\n")
+            self.assertEqual(q.windows_setup_state()["mediaLimit"]["required"], 8412)
+            for name in ("windows-partitions.json", "windows-space.json", "windows-reserved-mib", "windows-setup-mib"):
+                receipt = self.folder / name
+                receipt.touch()
+                self.assertFalse(q.windows_setup_state()["reviewSetupSpace"])
+                self.assertFalse(q.start_windows_setup(review=token))
+                receipt.unlink()
+            marker.write_text("iso 11500 8192\n")
+            self.assertFalse(q.windows_setup_state()["reviewSetupSpace"])
+            self.assertFalse(q.start_windows_setup(review=token))
+            self.assertTrue(q.start_windows_setup(iso))
+            self.assertEqual(launch.call_args.args[-2:], ("--iso", str(iso)))
+
+    def test_download_filesystem_shortage_is_still_retryable(self):
+        state = self.folder / "windows-setup"
+        state.write_text("no-space")
+        progress = self.folder / "progress"
+        progress.write_text("0\tThere isn't enough free space to download and prepare Windows.")
+        q = self.quick
+        with patch.object(q, "WINDOWS_SETUP_STATUS", state), patch.object(q, "WINDOWS_SETUP_PROGRESS", progress), \
+                patch.object(q, "windows_setup_running", return_value=False), \
+                patch.object(q, "downloaded_windows_iso", return_value=None), patch.object(q, "ok", return_value=True):
+            self.assertIsNone(q.windows_setup_state()["mediaLimit"])
+            self.assertTrue(q.start_windows_setup())
+
     def test_saved_space_only_downloads_on_request_and_does_not_guess_an_iso(self):
         state = self.folder / "windows-setup"
         state.write_text("reserved\n")
@@ -224,6 +275,70 @@ class ManualWindowsMedia(unittest.TestCase):
                 self.assertEqual(len(starts), int(should_retry))
                 if starts:
                     self.assertEqual(starts[0][-2:], ("helper", "prepare-windows"))
+
+
+class Beta3Repair(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = self.p = load("tools/repair-beta3-windows.py", "reset_fixture")
+        p.STATE = Path(tmp.name)
+        p.HELPER = p.STATE / "preparer"
+        p.HELPER.write_bytes(b"fixture")
+        p.ORIGINAL = hashlib.sha256(p.HELPER.read_bytes()).hexdigest()
+        p.LOCK = p.STATE / "lock"
+        p.PROGRESS = p.STATE / "progress"
+        p.STATUS = p.STATE / "windows-setup"
+        p.STATUS.write_bytes(b"no-space")
+        probe = patch.object(p.subprocess, "check_output", return_value=b'{"state":"available","setupGiB":10}')
+        self.probe = probe.start()
+        self.addCleanup(probe.stop)
+
+    def test_preview_reset_is_only_for_an_unplanned_legacy_failure(self):
+        p = self.p
+        self.assertTrue(p.eligible())
+        with patch.object(p.subprocess, "run", return_value=SimpleNamespace(returncode=126)) as authenticate:
+            for name in ("windows-partitions.json", "windows-space.json", "windows-reserved-mib",
+                         "windows-staging.json", "windows-setup-mib", "windows-media-limit"):
+                guard = p.STATE / name
+                guard.touch()
+                self.assertFalse(p.reset())
+                guard.unlink()
+            p.PROGRESS.write_text("0\tThere isn't enough free space to download and prepare Windows.")
+            self.assertFalse(p.reset())
+            p.PROGRESS.unlink()
+            self.probe.return_value = b'{"state":"existing"}'
+            self.assertFalse(p.reset())
+            self.probe.return_value = b'{"state":"available","setupGiB":10}'
+            authenticate.assert_not_called()
+            self.assertFalse(p.reset())  # user cancelled
+            authenticate.assert_called_once()
+            self.assertEqual(p.STATUS.read_bytes(), b"no-space")
+            p.HELPER.write_bytes(b"new helper")
+            self.assertFalse(p.eligible())
+
+    @unittest.skipUnless(shutil.which("flock") and shutil.which("sed"), "requires flock and sed")
+    def test_preview_uses_the_preparer_lock_and_exact_status_only(self):
+        p = self.p
+        run = subprocess.run
+        def as_user(command):
+            self.assertEqual(command[:4], ["/usr/bin/pkexec", "/usr/bin/flock", "-n", str(p.LOCK)])
+            self.assertEqual(command[4:7], ["/usr/bin/sed", "-z", "-i"])
+            self.assertEqual(command[-1], str(p.STATUS))
+            return run(command[1:])  # disposable marker, no authentication
+
+        with patch.object(p.subprocess, "run", side_effect=as_user) as repair:
+            with p.LOCK.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertFalse(p.reset())
+                self.assertEqual(p.STATUS.read_bytes(), b"no-space")
+            self.assertTrue(p.reset())
+            self.assertEqual(p.STATUS.read_text(), "not-found")
+            self.assertFalse(p.reset())
+            self.assertEqual(repair.call_count, 2)
+            p.STATUS.write_bytes(b"preparing")
+            as_user(repair.call_args.args[0])
+            self.assertEqual(p.STATUS.read_bytes(), b"preparing")
 
 
 class DownloadRecovery(unittest.TestCase):
@@ -668,6 +783,53 @@ class ExistingMonetDisk(unittest.TestCase):
             stage.assert_called_once()
             boot.assert_called_once_with(self.disk["path"], 4)
 
+    def test_legacy_recovery_reuses_only_reviewed_unallocated_space_and_cached_media(self):
+        p = self.p
+        self.disk["children"][-1]["size"] = 374 << 30
+        self.table["partitions"][-1]["size"] = 374 << 21
+        review = p.inspect_space([self.disk])
+        self.assertEqual((review["windowsGiB"], review["setupGiB"]), (126, 10))
+        p.STATUS.write_text("no-space")
+        p.PROGRESS = p.STATE / "progress"
+        p.WORK = p.STATE / "cache"
+        p.WORK.mkdir()
+        cached = p.WORK / "windows.esd"
+        cached.write_bytes(b"fixture")
+        marker = p.STATE / "windows-media-limit"
+        marker.write_text("download 8300 8192\n")
+        plans = []
+        def prepare(disk):
+            plan = p.new_partition_plan(disk, self.table)
+            self.assertEqual(p.check_partition_plan(self.table, plan), plan["owned"])
+            plans.append(plan)
+            return ("win", "setup", 4)
+
+        with patch.object(p.sys, "argv", ["monet-prepare-windows", "--use-space", review["token"]]), \
+                patch.object(p.os, "geteuid", return_value=0), patch.object(p.Path, "is_dir", return_value=True), \
+                patch.object(p, "require_setup_payload"), patch.object(p, "root_disk", return_value=self.disk["path"]), \
+                patch.object(p, "partition_table", return_value=self.table), patch.object(p, "space_review", return_value=review), \
+                patch.object(p, "sector_size", return_value=512), patch.object(p, "run", return_value=str(self.disk["size"])), \
+                patch.object(p, "check_work_dir"), patch.object(p, "largest_free", side_effect=AssertionError), \
+                patch.object(p, "windows_download_link", return_value=("unused", cached.stat().st_size, p.file_digest(cached))), \
+                patch.object(p, "download", side_effect=AssertionError("cached download should be reused")), \
+                patch.object(p, "windows_media", return_value=nullcontext("fixture")) as media, \
+                patch.object(p, "make_partitions", side_effect=prepare), patch.object(p, "deployment_manifest", return_value={}), \
+                patch.object(p, "stage"), patch.object(p, "boot_setup_once"), redirect_stdout(StringIO()):
+            for name in ("windows-space.json", "windows-partitions.json", "windows-reserved-mib", "windows-setup-mib"):
+                receipt = p.STATE / name
+                receipt.write_text("102400")
+                self.assertEqual(p.prepare_main(), 2)
+                self.assertEqual(receipt.read_text(), "102400")
+                self.assertEqual(p.STATUS.read_text(), "no-space")
+                self.assertTrue(marker.exists())
+                self.assertFalse(plans)
+                receipt.unlink()
+            self.assertEqual(p.prepare_main(), 0)
+            media.assert_called_once_with(None, downloaded=cached)
+            self.assertEqual([x["size"] for x in plans[0]["owned"]], [126 << 21, 10 << 21])
+            self.assertFalse(marker.exists())
+            self.assertEqual(p.STATUS.read_text(), "pending")
+
 
 class Recovery(unittest.TestCase):
     def setUp(self):
@@ -1081,6 +1243,11 @@ class Recovery(unittest.TestCase):
                 partitions.assert_not_called()
                 stage.assert_not_called()
             self.assertEqual(self.p.STATUS.read_text(), "no-space" if failure == "oversize" else "download-failed")
+            marker = self.p.STATE / "windows-media-limit"
+            if failure == "oversize":
+                self.assertRegex(marker.read_text(), r"^iso [0-9]+ 8\n$")
+            else:
+                self.assertFalse(marker.exists())
             self.assertTrue(iso.exists())
             self.assertEqual(list(self.p.WORK.iterdir()), [])
             if failure != "mount":

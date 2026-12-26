@@ -879,6 +879,95 @@ class SettingsNavigation(unittest.TestCase):
         self.wait_for(lambda: ["helper", "windows-setup-start", "--space", "a" * 64] in self.helper.commands)
         self.assertNotIn(["monet", "windows"], self.helper.commands)
 
+    def test_windows_usb_writer_is_separate_from_local_setup(self):
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"waiting"}', "library": "[]",
+                                    "windows-setup-status": '{"status":"waiting"}',
+                                    "windows-usb-status": '{"state":"new"}'})
+        self.open("windows#windows-usb")
+        button = self.item("windowsUsb")
+        self.wait_for(lambda: button.property("enabledPill"))
+        self.assertNotIn(["helper", "windows-usb-start"], self.helper.commands)
+        self.helper.replies["windows-usb-status"] = '{"state":"ready","edition":"Windows 11 Home"}'
+        button.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: button.property("text") == self.words.i18n("Open USB writer…"))
+        self.assertIn(["helper", "windows-usb-start"], self.helper.commands)
+        self.assertNotIn(["helper", "windows-usb-open"], self.helper.commands)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: ["helper", "windows-usb-open"] in self.helper.commands)
+        self.assertFalse(any("windows-setup-start" in c for c in self.helper.commands))
+
+    def test_windows_oversized_download_needs_a_fresh_space_review(self):
+        state = {"status": "no-space", "mediaLimit": {"required": 8290, "available": 8192},
+                 "reviewSetupSpace": True}
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"no-space"}',
+                                    "library": "[]", "windows-setup-status": json.dumps(state)})
+        self.open("windows")
+        check = self.item("checkWindowsSpace")
+        start = self.item("startWindowsSetup")
+        detail = self.item("windowsSetupDetail")
+        self.wait_for(check.isVisible)
+        self.assertIn("8290", detail.property("text"))
+        self.assertIn("8192", detail.property("text"))
+        self.assertFalse(start.isVisible())
+        self.assertTrue(self.item("chooseWindowsIso").isVisible())
+        for result in ({"state": "short", "availableGiB": 32}, {"state": "update"}):
+            self.helper.replies["windows-check-space"] = json.dumps(result)
+            check.forceActiveFocus()
+            QTest.keyClick(self.window, Qt.Key_Return)
+            self.wait_for(lambda: self.item("windowsSpaceNext").isVisible())
+            self.assertFalse(start.isVisible())
+        self.helper.replies["windows-check-space"] = json.dumps(
+            {"state": "available", "drive": "/dev/nvme0n1", "windowsGiB": 126, "setupGiB": 10, "token": "b" * 64})
+        check.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(start.isVisible)
+        self.assertIn("126", detail.property("text"))
+        self.assertIn("10 GiB", detail.property("text"))
+        self.assertNotIn(["helper", "windows-setup-start"], self.helper.commands)
+        start.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: ["helper", "windows-setup-start", "--space", "b" * 64] in self.helper.commands)
+
+    def test_windows_legacy_reset_returns_to_review_without_starting_setup(self):
+        state = {"status": "no-space", "mediaLimit": {"required": 0, "available": 8192},
+                 "reviewSetupSpace": True}
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"no-space"}',
+                                    "library": "[]", "windows-setup-status": json.dumps(state),
+                                    "windows-check-space": '{"state":"reset"}'})
+        self.open("windows")
+        check = self.item("checkWindowsSpace")
+        self.wait_for(check.isVisible)
+        check.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: check.property("text") == self.words.i18n("Reset failed setup"))
+        self.assertNotIn(["helper", "windows-reset-failed"], self.helper.commands)
+        self.helper.replies["windows-setup-status"] = '{"status":"not-found"}'
+        self.helper.replies["windows-check-space"] = json.dumps(
+            {"state": "available", "drive": "/dev/nvme0n1", "windowsGiB": 126, "setupGiB": 10, "token": "b" * 64})
+        check.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        start = self.item("startWindowsSetup")
+        self.wait_for(start.isVisible)
+        self.assertEqual(start.property("text"), self.words.i18n("Continue setup"))
+        self.assertIn("126", self.item("windowsSetupDetail").property("text"))
+        self.assertIn(["helper", "windows-reset-failed"], self.helper.commands)
+        self.assertFalse(any("windows-setup-start" in c for c in self.helper.commands))
+
+    def test_windows_oversized_fixed_setup_keeps_iso_picker_without_download_loop(self):
+        state = {"status": "no-space", "mediaLimit": {"required": 11300, "available": 10240},
+                 "reviewSetupSpace": False}
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"no-space"}',
+                                    "library": "[]", "windows-setup-status": json.dumps(state)})
+        self.open("windows")
+        self.wait_for(lambda: "11300" in self.item("windowsSetupDetail").property("text"))
+        self.assertFalse(self.item("startWindowsSetup").isVisible())
+        self.assertFalse(self.item("checkWindowsSpace").isVisible())
+        self.assertTrue(self.item("chooseWindowsIso").isVisible())
+        self.window.setProperty("windowsIso", QUrl("file:///tmp/other.iso"))
+        self.wait_for(self.item("prepareWindowsIso").isVisible)
+        self.assertNotIn(["helper", "windows-setup-start"], self.helper.commands)
+
     def test_reserved_windows_waits_for_explicit_download(self):
         self.helper.replies.update({"about": '{"windows":"Not found","setup":"reserved"}', "library": "[]",
                                     "windows-setup-status": '{"status":"reserved","reservedMiB":131072,"setupMiB":10240}'})
@@ -1665,11 +1754,12 @@ class SettingsNavigation(unittest.TestCase):
         controls = self.item("windowsGraphicsOptions")
         self.assertEqual(controls.property("current"), "on")
         helper.complete(pick("off"), '{"ok":false}', 1)
-        self.assertIn("Try again", self.item("windowsGraphicsRow").property("detail"))
+        failure = self.words.i18n("Could not save this setting. Try again.")
+        self.assertEqual(failure, self.item("windowsGraphicsRow").property("detail"))
         self.assertEqual(controls.property("current"), "on")
         helper.complete(pick("off"), '{"ok":true,"mode":"off"}')
         self.assertEqual(controls.property("current"), "off")
-        self.assertNotIn("Try again", self.item("windowsGraphicsRow").property("detail"))
+        self.assertNotEqual(failure, self.item("windowsGraphicsRow").property("detail"))
 
     def test_automatic_battery_saver_is_available_from_the_keyboard(self):
         state = dict(mode="automatic", activeMode="balanced", modes=["automatic", "power-saver", "performance"],

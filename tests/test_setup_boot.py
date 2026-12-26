@@ -9,6 +9,18 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class SetupMenu(unittest.TestCase):
+    def test_file_copy_and_hybrid_boot_use_the_same_two_entries(self):
+        menu = (ROOT / 'image/setup/grub.cfg').read_text().replace('@LABEL@', 'Monet-test')
+        self.assertIn('CDLABEL=Monet-test', menu)
+        self.assertIn('LABEL=MONETLIVE', menu)
+        self.assertIn('[ -f /LiveOS/squashfs.img ]', menu)
+        self.assertIn('"$monet_usb" = "$root"', menu)
+        self.assertEqual(menu.count('root=live:${live_source}'), 2)
+        if shutil.which('grub2-script-check'):
+            subprocess.run(['grub2-script-check'], input=menu, text=True, check=True, timeout=5)
+
+
 @unittest.skipUnless(os.name != 'nt' and shutil.which('cmp'), 'Linux ISO build tools')
 class BootPackaging(unittest.TestCase):
     def test_missing_signer_and_mismatched_usb_payload_fail_the_build(self):

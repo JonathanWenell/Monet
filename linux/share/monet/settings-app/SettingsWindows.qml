@@ -25,20 +25,43 @@ ColumnLayout {
     readonly property bool setupActive: sheet.windowsSetupStarting || sheet.windowsSetup.active === true || setupState === "preparing"
     readonly property int setupPercent: setupState === "preparing" ? Math.max(0, Math.min(100, sheet.windowsSetup.percent || 0)) : 0
     readonly property bool missingReservation: setupState === "reserved" && sheet.windowsSetup.reservationMissing === true
-    readonly property bool needsSetup: reviewToken !== "" || (!missingReservation && ["reserved", "waiting", "preparing", "download-failed", "failed", "no-space", "interrupted"].includes(setupState))
+    readonly property var mediaLimit: setupState === "no-space" ? sheet.windowsSetup.mediaLimit : null
+    readonly property bool reviewSetupSpace: !!mediaLimit && sheet.windowsSetup.reviewSetupSpace === true
+    readonly property bool needsSetup: reviewToken !== "" || (!missingReservation
+        && (setupState !== "no-space" || sheet.windowsSetup.status === "no-space")
+        && ["reserved", "waiting", "preparing", "download-failed", "failed", "no-space", "interrupted"].includes(setupState))
     readonly property bool noWindows: sheet.pc.windows === "Not found" && ["", "not-found"].includes(setupState)
     readonly property bool canFindWindows: sheet.pc.windows === "Not found"
         && (space.state === "existing" || ["staged", "installed", "bitlocker", "hibernated"].includes(setupState))
     property var space: ({})
-    readonly property string reviewToken: noWindows && space.state === "available" && /^[a-f0-9]{64}$/.test(space.token || "") ? space.token : ""
-    onNoWindowsChanged: if (!noWindows) space = ({})
+    readonly property bool canCheckSpace: noWindows || reviewSetupSpace
+    property bool recoveredSetup: false
+    readonly property string reviewToken: canCheckSpace && space.state === "available" && /^[a-f0-9]{64}$/.test(space.token || "") ? space.token : ""
+    onCanCheckSpaceChanged: space = ({})
     function checkSpace() {
-        if (!noWindows || setupActive || space.state === "checking") return
+        if (!canCheckSpace || setupActive || space.state === "checking") return
+        if (space.state === "reset" && reviewSetupSpace) {
+            space = {state: "resetting"}
+            sheet.ask("windows-reset-failed", (out, code) => {
+                if (sheet.page !== "windows") return
+                space = code === 0 ? {} : {state: "reset"}
+                if (code !== 0) return
+                sheet.ask("windows-setup-status", (status, error) => {
+                    if (sheet.page !== "windows" || error !== 0) return
+                    sheet.windowsSetup = sheet.json(status, sheet.windowsSetup)
+                    if (windowsColumn.noWindows) {
+                        windowsColumn.recoveredSetup = true
+                        Qt.callLater(windowsColumn.checkSpace)
+                    }
+                })
+            })
+            return
+        }
         space = {state: "checking"}
         sheet.windowsSetupProblem = ""
         sheet.switchProblem = ""
         sheet.ask("windows-check-space", (out, code) => {
-            if (!windowsColumn.noWindows || sheet.page !== "windows") return
+            if (!windowsColumn.canCheckSpace || sheet.page !== "windows") return
             const result = code === 0 ? sheet.json(out, {}) : {}
             space = result && result.state ? result : {state: "unknown"}
         })
@@ -47,6 +70,8 @@ ColumnLayout {
         if (reviewToken)
             return i18n("Use %1 GiB for Windows and %2 GiB for setup on %3. Existing partitions stay intact. Back up your files first.", space.windowsGiB, space.setupGiB, space.drive)
         switch (space.state) {
+        case "reset": return i18n("Allow Monet to clear the failed attempt and check the drive again. This keeps the Windows download and doesn’t change any partitions.")
+        case "resetting": return i18n("Waiting for authorization…")
         case "checking": return i18n("Checking the drive without making changes…")
         case "short": return i18n("Only %1 GiB is unallocated at the end of the drive. Setup needs about 110 GiB there. Free space inside Monet doesn’t count. Back up before changing partitions.", space.availableGiB)
         case "existing": return i18n("A Windows or data partition may already exist. If Windows is installed, try finding its boot entry before installing another copy.")
@@ -57,6 +82,17 @@ ColumnLayout {
         }
     }
     readonly property string setupIso: String(sheet.windowsIso) || (sheet.windowsSetup.iso || "")
+    readonly property string capacityDetail: {
+        if (!mediaLimit) return ""
+        if (space.state && reviewSetupSpace) return spaceDetail
+        if (setupIso) return i18n("Monet will check the selected ISO before making any changes.")
+        const sizes = mediaLimit.required
+            ? i18n("Setup needs %1 MiB. The setup area holds %2 MiB.", mediaLimit.required, mediaLimit.available)
+            : i18n("The Windows image and drivers didn’t fit in the setup area.")
+        return sizes + " " + (reviewSetupSpace
+            ? i18n("Check the drive for a larger setup area. Your partitions stay intact.")
+            : i18n("Choose a smaller Windows 11 ISO. Freeing space inside Monet won’t help."))
+    }
     readonly property string isoName: decodeURIComponent(setupIso.split("/").pop())
     spacing: 20
     FileDialog {
@@ -109,6 +145,7 @@ ColumnLayout {
                             : windowsColumn.setupActive ? (sheet.windowsSetup.message || i18n("Getting Windows ready"))
                             : windowsColumn.setupState === "interrupted" ? i18n("Windows setup did not finish")
                             : windowsColumn.setupState === "failed" ? i18n("Windows setup stopped")
+                            : windowsColumn.mediaLimit ? (windowsColumn.reviewToken ? i18n("Space available for Windows") : i18n("Windows setup files didn’t fit"))
                             : windowsColumn.setupState === "no-space" ? i18n("Windows needs more disk space")
                             : windowsColumn.needsSetup && windowsColumn.setupIso !== "" ? i18n("Windows ISO ready to use")
                             : windowsColumn.setupState === "download-failed" ? (sheet.windowsSetup.mediaError
@@ -140,6 +177,7 @@ ColumnLayout {
                             : windowsColumn.setupState === "interrupted" ? i18n("This PC returned to Monet before Windows setup finished. Try again to resume the prepared installation.")
                             : windowsColumn.setupState === "failed" ? (sheet.windowsSetup.message
                                 || i18n("Open Check Monet below for details about the failure."))
+                            : windowsColumn.mediaLimit ? windowsColumn.capacityDetail
                             : windowsColumn.setupState === "no-space" ? (sheet.windowsSetup.message || i18n("Check that your disk has room reserved for Windows and enough free space in Monet to download it."))
                             : windowsColumn.reviewToken ? windowsColumn.spaceDetail
                             : windowsColumn.needsSetup && windowsColumn.setupIso !== "" ? i18n("Monet will prepare Windows in the reserved space and ask before restarting.")
@@ -166,8 +204,11 @@ ColumnLayout {
                     }
                     Text {
                         visible: windowsColumn.needsSetup && !windowsColumn.setupActive && windowsColumn.setupState !== "interrupted"
+                            && (!windowsColumn.mediaLimit || !!windowsColumn.reviewToken || !!sheet.windowsSetupProblem || !!windowsColumn.isoName)
                         Layout.fillWidth: true
                         text: sheet.windowsSetupProblem || (windowsColumn.isoName ? windowsColumn.isoName
+                            : windowsColumn.reviewToken && (windowsColumn.mediaLimit || windowsColumn.recoveredSetup)
+                                ? i18n("Monet checks the saved download first and reuses it if it matches.")
                             : i18n("About 7 GB to download. Keep 17 GiB free in Monet."))
                         textFormat: Text.PlainText
                         color: look.dim
@@ -192,11 +233,14 @@ ColumnLayout {
                 SettingsControls.Pill {
                     id: checkButton
                     objectName: "checkWindowsSpace"
-                    visible: windowsColumn.noWindows && !windowsColumn.setupActive && !sheet.asking && !sheet.switching
+                    visible: windowsColumn.canCheckSpace && !windowsColumn.setupActive && !sheet.asking && !sheet.switching
+                        && !(windowsColumn.mediaLimit && (windowsColumn.reviewToken || windowsColumn.setupIso))
                     tone: look
                     kind: windowsColumn.space.state ? "plain" : "sun"
-                    enabledPill: windowsColumn.space.state !== "checking"
-                    text: !windowsColumn.space.state ? i18n("Install Windows…")
+                    enabledPill: !["checking", "resetting"].includes(windowsColumn.space.state)
+                    text: !windowsColumn.space.state ? (windowsColumn.reviewSetupSpace ? i18n("Check space") : i18n("Install Windows…"))
+                        : windowsColumn.space.state === "reset" ? i18n("Reset failed setup")
+                        : windowsColumn.space.state === "resetting" ? i18n("Waiting…")
                         : windowsColumn.space.state === "checking" ? i18n("Checking…") : i18n("Check again")
                     onClicked: windowsColumn.checkSpace()
                 }
@@ -205,8 +249,10 @@ ColumnLayout {
                     tone: look
                     kind: "sun"
                     visible: windowsColumn.needsSetup && !windowsColumn.setupActive && (windowsColumn.setupState === "interrupted" || windowsColumn.setupIso === "")
+                        && (!windowsColumn.mediaLimit || !!windowsColumn.reviewToken)
                     enabledPill: !windowsColumn.setupActive
                     text: windowsColumn.setupState === "interrupted" ? i18n("Try setup again")
+                        : windowsColumn.reviewToken && (windowsColumn.mediaLimit || windowsColumn.recoveredSetup) ? i18n("Continue setup")
                         : windowsColumn.setupState === "download-failed" ? i18n("Retry download")
                         : i18n("Download Windows 11")
                     onClicked: sheet.startWindowsSetup("", ["interrupted", "download-failed"].includes(windowsColumn.setupState), windowsColumn.reviewToken)
@@ -293,8 +339,67 @@ ColumnLayout {
         }
     }
     SettingsControls.Card {
+        id: usb
         tone: look
-        visible: windowsColumn.noWindows && ["existing", "short", "unsupported", "update"].includes(windowsColumn.space.state)
+        visible: !windowsColumn.setupActive && !sheet.asking && !sheet.switching
+        property var info: ({})
+        property bool busy: false
+        property bool failed: false
+        readonly property bool ready: info.state === "ready"
+        readonly property bool working: info.state === "working"
+        function refresh() {
+            if (busy) return
+            busy = true
+            sheet.ask("windows-usb-status", (out, code) => {
+                usb.info = code === 0 ? sheet.json(out, {}) : {}
+                usb.busy = false
+            })
+        }
+        Component.onCompleted: refresh()
+        Timer {
+            interval: 3000
+            running: usb.visible && (usb.working || usb.info.state === "exists")
+            repeat: true
+            onTriggered: usb.refresh()
+        }
+        SettingsControls.SettingRow {
+            objectName: "search-windows-usb"
+            tone: look
+            divider: false
+            title: i18n("Windows 11 USB installer")
+            detail: {
+                if (usb.failed) return i18n("Couldn’t open the USB tool. Check your downloads and try again.")
+                switch (usb.info.state) {
+                case "working": return i18n("Preparing the USB image in Downloads · %1%", usb.info.percent || 0)
+                case "ready": return i18n("%1 is ready in Downloads. Choose a blank USB stick of 16 GB or more in Disks. Restoring the image erases the selected drive.", usb.info.edition)
+                case "exists": return i18n("Move or rename %1 before creating another image.", usb.info.file)
+                case "no-space": return i18n("Keep 38 GiB free in Monet to prepare the USB image.")
+                case "download-failed": return i18n("The Windows download could not be verified. Try again.")
+                case "too-large": return i18n("This edition is too large for the USB image.")
+                case "failed": return i18n("Couldn’t prepare the Windows USB image. Check your free space and try again.")
+                default: return i18n("Create an installer in Downloads using Microsoft’s Windows files. Keep 38 GiB free. You’ll choose a USB stick separately.")
+                }
+            }
+            SettingsControls.Pill {
+                objectName: "windowsUsb"
+                tone: look
+                enabledPill: !!usb.info.state && !usb.busy && !usb.working && !["exists", "too-large"].includes(usb.info.state)
+                text: usb.ready ? i18n("Open USB writer…") : usb.working ? i18n("Preparing…") : i18n("Create USB image")
+                onClicked: {
+                    if (usb.busy || usb.working) return
+                    usb.busy = true
+                    sheet.ask(usb.ready ? "windows-usb-open" : "windows-usb-start", (out, code) => {
+                        usb.busy = false
+                        usb.failed = code !== 0
+                        usb.refresh()
+                    })
+                }
+            }
+        }
+    }
+    SettingsControls.Card {
+        tone: look
+        visible: windowsColumn.canCheckSpace && ["existing", "short", "unsupported", "update"].includes(windowsColumn.space.state)
         SettingsControls.SettingRow {
             tone: look
             id: spaceOptions

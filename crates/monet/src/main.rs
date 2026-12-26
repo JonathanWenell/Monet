@@ -860,7 +860,9 @@ fn helper_prepare_windows(iso: Option<String>, review: Option<&str>) -> Res<()> 
         .ok_or(t!("This copy of Monet can't install Windows by itself."))?;
     let mut cmd = Command::new(script);
     if let Some(review) = review {
-        if !matches!(windows_setup_status(), None | Some(Outcome::NotFound)) || find_windows(&efi()?).is_ok() {
+        // A failed legacy setup may review the unused end of the drive.
+        // The preparer rechecks the GPT and refuses existing reservations or plans.
+        if !matches!(windows_setup_status(), None | Some(Outcome::NotFound | Outcome::NoSpace)) || find_windows(&efi()?).is_ok() {
             return Err("The Windows setup state changed. Open Play on Windows and check again.".into());
         }
         cmd.args(["--use-space", review]);
@@ -907,6 +909,16 @@ fn helper_start_windows_setup(guid: &str, zone: &str) -> Res<()> {
 /// in Downloads if there is one, then restart into the Windows install.
 /// An explicit request from the Windows shortcut. Always review the source first.
 fn finish_windows_setup() -> Res<()> {
+    // A repeat of the same download can't fix an undersized setup volume.
+    // Settings can review an unused extent or take a different ISO.
+    if windows_setup_status() == Some(Outcome::NoSpace) {
+        if !is_root() && windows_setup::libexec_dir().is_some_and(|dir| {
+            Command::new(dir.join("monet-quick")).args(["open", "windows"]).status().is_ok_and(|s| s.success())
+        }) {
+            return Ok(());
+        }
+        return Err(t!("Open Play on Windows to check the space available for setup.").into());
+    }
     let iso = downloaded_windows_iso();
     let question = match &iso {
         Some(p) => say(
@@ -971,7 +983,7 @@ fn finish_windows_setup() -> Res<()> {
         Some(Outcome::NoSpace) => Err(format!(
             "{}. {}\n\n{}",
             capitalized(&say(reason.as_deref().unwrap_or(t!("there isn't enough free space for Windows")), &[])),
-            say(t!("Windows needs about 72 GB of the disk to itself, and 16 GB free in Monet while it downloads."), &[]),
+            say(t!("Open Play on Windows to check the space available for setup."), &[]),
             windows_log_tail()
         )),
         _ => Err(format!(

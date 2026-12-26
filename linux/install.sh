@@ -133,6 +133,7 @@ if [ "$IMAGE" = 0 ] && [ -d "$SRC/libexec/pulsectl" ]; then
     install -D -m 644 "$SRC/share/doc/monet/pulsectl/COPYING" "$DATADIR/doc/monet/pulsectl/COPYING"
 fi
 install -D -m 755 "$SRC/libexec/monet-prepare-windows" "$LIBEXECDIR/monet-prepare-windows"
+install -D -m 755 "$SRC/libexec/monet-windows-usb" "$LIBEXECDIR/monet-windows-usb"
 # Ready when you come back (Settings → Play on Windows): root's part.
 put 755 "$SRC/libexec/monet-ready" "$LIBEXECDIR/monet-ready"
 # Earlier versions of everyone's files (Settings → Backups): root's part.

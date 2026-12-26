@@ -35,7 +35,7 @@ ISO=$W/iso
 rm -rf "$W"
 mkdir -p "$ROOT" "$ISO/LiveOS" "$ISO/images/pxeboot" "$ISO/EFI/BOOT"
 
-dnf -y -q install dracut squashfs-tools xorriso mtools dosfstools python3 sbsigntools diffutils skopeo >/dev/null
+dnf -y -q install dracut squashfs-tools xorriso mtools dosfstools grub2-tools python3 sbsigntools diffutils skopeo >/dev/null
 
 echo "== The live system (Fedora $FEDORA)"
 dnf -y -q --installroot="$ROOT" --releasever="$FEDORA" --use-host-config \
@@ -128,6 +128,7 @@ trap - EXIT
 echo "== The USB stick's start: Microsoft-signed shim, Fedora-signed GRUB, Monet's menu"
 EFI=$ROOT/boot/efi/EFI/fedora
 sed "s|@LABEL@|$LABEL|g" "$HERE/grub.cfg" > "$W/grub.cfg"
+grub2-script-check "$W/grub.cfg"
 cp "$EFI/shimx64.efi" "$ISO/EFI/BOOT/BOOTX64.EFI"
 cp "$EFI/grubx64.efi" "$EFI/mmx64.efi" "$W/grub.cfg" "$ISO/EFI/BOOT/"
 mkfs.fat -C -n MONETEFI "$W/efiboot.img" 8192 >/dev/null

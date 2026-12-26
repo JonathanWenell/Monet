@@ -102,6 +102,7 @@ ColumnLayout {
                     detail: sheet.bytes(diskRow.drive.size) + " · " + diskRow.drive.path
                         + (diskRow.drive.system ? " · " + i18n("System drive")
                         : diskRow.drive.locked ? " · " + i18n("Read-only or in use")
+                        : diskRow.drive.installer ? " · " + i18n("USB installer")
                         : diskRow.drive.removable ? " · " + i18n("Removable drive") : "")
                     SettingsControls.Pill {
                         objectName: "diskDetails-" + diskRow.drive.path
@@ -116,6 +117,21 @@ ColumnLayout {
                     Layout.leftMargin: 16
                     Layout.rightMargin: 16
                     spacing: 0
+                    SettingsControls.SettingRow {
+                        tone: look
+                        visible: diskRow.drive.usb === true && !diskRow.drive.locked
+                        title: i18n("Use as a storage drive")
+                        detail: diskRow.drive.installer
+                            ? i18n("Setup can leave a read-only volume and a boot partition. Erase the entire stick to use its full capacity again.")
+                            : i18n("Replace all partitions with a single volume for files or Monet Setup.")
+                        SettingsControls.Pill {
+                            objectName: "resetUsb-" + diskRow.drive.path
+                            tone: look
+                            enabledPill: !sheet.diskBusy && !sheet.disksLoading
+                            text: i18n("Reset USB stick…")
+                            onClicked: diskChange.review("reset-usb", diskRow.drive, null)
+                        }
+                    }
                     Repeater {
                         model: diskRow.drive.table ? diskRow.drive.partitions
                             : diskRow.drive.format ? [diskRow.drive] : []
@@ -190,41 +206,65 @@ ColumnLayout {
         property string action: ""
         property var drive: ({})
         property var target: ({})
-        onOpened: standardButton(QQC2.Dialog.Ok).text = Qt.binding(() => action === "erase"
-            ? i18n("Create GPT") : action === "create" ? i18n("Create")
-            : action === "unmount" ? i18n("Unmount") : action === "delete" ? i18n("Delete") : i18n("Format"))
+        onOpened: {
+            standardButton(QQC2.Dialog.Ok).text = Qt.binding(() => action === "reset-usb" ? i18n("Erase USB stick")
+                : action === "erase" ? i18n("Create GPT") : action === "create" ? i18n("Create")
+                : action === "unmount" ? i18n("Unmount") : action === "delete" ? i18n("Delete") : i18n("Format"))
+            if (action === "reset-usb") standardButton(QQC2.Dialog.Cancel).forceActiveFocus()
+        }
         function review(operation, drive, target) {
             action = operation
             this.drive = drive
             this.target = target || ({})
             fileSystem.currentIndex = 0
+            // Prepare an installer by default on sticks large enough for Setup.
+            usbPurpose.currentIndex = operation === "reset-usb" && drive.size >= 2000000000 ? 1 : 0
             volumeName.text = ""
             sizeMiB.value = operation === "create" ? sizeMiB.to : 1
             open()
         }
-        title: action === "erase" ? i18n("Create a new GPT partition table")
+        title: action === "reset-usb" ? i18n("Erase the entire USB stick?")
+            : action === "erase" ? i18n("Create a new GPT partition table")
             : action === "create" ? i18n("Create partition")
             : action === "unmount" ? i18n("Unmount volume")
             : action === "delete" ? i18n("Delete partition") : i18n("Format volume")
         onAccepted: sheet.changeDisk(action, drive,
             action === "create" ? target.offset : target.path ? sheet.hex(target.path) : "-",
-            fileSystem.currentValue || "-", sizeMiB.value, volumeName.text)
+            action === "reset-usb" ? (usbPurpose.currentIndex === 1 ? "vfat" : "exfat") : fileSystem.currentValue || "-",
+            sizeMiB.value, volumeName.text)
         contentItem: ColumnLayout {
             spacing: 12
             QQC2.Label {
                 Layout.fillWidth: true
                 text: (diskChange.drive.name || "") + " · " + (diskChange.target.path || diskChange.drive.path || "")
+                    + (diskChange.action === "reset-usb" ? " · " + sheet.bytes(diskChange.drive.size) : "")
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
             QQC2.Label {
                 Layout.fillWidth: true
-                text: diskChange.action === "erase" ? i18n("This removes every partition and its files from the selected drive.")
+                text: diskChange.action === "reset-usb"
+                    ? i18n("Monet will unmount this stick and permanently erase all its files and partitions. Back up anything you need first.")
+                    : diskChange.action === "erase" ? i18n("This removes every partition and its files from the selected drive.")
                     : diskChange.action === "delete" || diskChange.action === "format"
                         ? i18n("This deletes all files on the selected volume.")
                     : diskChange.action === "unmount" ? i18n("Close any files on this volume before unmounting it.") : ""
                 visible: text !== ""
                 wrapMode: Text.Wrap
+            }
+            QQC2.ComboBox {
+                id: usbPurpose
+                objectName: "usbPurpose"
+                visible: diskChange.action === "reset-usb"
+                Layout.fillWidth: true
+                Accessible.name: i18n("Use USB stick for")
+                model: [i18n("Everyday storage · exFAT"), i18n("Monet Setup · FAT32")]
+            }
+            QQC2.Label {
+                visible: diskChange.action === "reset-usb" && usbPurpose.currentIndex === 1
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: i18n("Creates an empty drive named MONETLIVE. Then copy the EFI, LiveOS and images folders directly onto it.")
             }
             QQC2.ComboBox {
                 visible: diskChange.action === "format" && !!diskChange.drive.table || diskChange.action === "delete"

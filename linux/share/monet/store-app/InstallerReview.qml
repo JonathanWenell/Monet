@@ -12,7 +12,8 @@ QQC2.Popup {
     property string windowsState: ""
     property bool standalone: false
     readonly property bool windows: request.kind === "windows"
-    readonly property bool alternative: !!request.offer || !!request.fusion || !!request.games
+    readonly property bool settingsOnly: !!request.games || !!request.usb
+    readonly property bool alternative: !!request.offer || !!request.fusion || settingsOnly
         || (standalone && !!request.suggest)
     signal showApp(string appId)
     signal searchFor(string name)
@@ -58,7 +59,7 @@ QQC2.Popup {
     }
 
     function checkWindows() {
-        if (!windows || request.games || windowsState === "checking") return
+        if (!windows || settingsOnly || windowsState === "checking") return
         windowsState = "checking"
         cancel.forceActiveFocus()
         shop.checkWindows()
@@ -118,6 +119,7 @@ QQC2.Popup {
                 }
                 switch (popup.request.kind) {
                 case "windows":
+                    if (popup.request.usb) return i18n("Create a Windows 11 USB installer directly in Monet Settings. This opens Settings without running the downloaded program.")
                     if (popup.request.games) return i18n("Use Epic’s Linux launcher for Fortnite or Steam’s anti-cheat runtimes for supported games. Game setup opens Settings and leaves this download untouched.")
                     if (popup.request.offer) return i18n("The Store has %1 for Monet. You can install it without running this Windows file. Only open the file if you trust its source.", popup.request.title)
                     if (popup.request.fusion) return i18n("Fusion is designed for Windows. Running it on Monet is experimental. Only open this installer if you got it from Autodesk.")
@@ -199,9 +201,9 @@ QQC2.Popup {
                 tone: popup.tone
                 kind: "lily"
                 visible: popup.alternative && !popup.windowsState
-                text: popup.request.games ? i18n("Game setup") : popup.request.fusion ? i18n("Fusion options") : i18n("View in Store")
+                text: popup.request.usb ? i18n("Windows USB setup") : popup.request.games ? i18n("Game setup") : popup.request.fusion ? i18n("Fusion options") : i18n("View in Store")
                 onClicked: {
-                    if (popup.standalone || popup.request.games) {
+                    if (popup.standalone || popup.settingsOnly) {
                         popup.proceed("alternative")
                         return
                     }
@@ -213,7 +215,7 @@ QQC2.Popup {
             Pill {
                 objectName: "installerOptions"
                 tone: popup.tone
-                visible: popup.windows && !popup.request.games && !popup.windowsState && !!popup.request.here
+                visible: popup.windows && !popup.settingsOnly && !popup.windowsState && !!popup.request.here
                 text: i18n("More options…")
                 onClicked: if (visible) popup.checkWindows()
             }
@@ -221,7 +223,7 @@ QQC2.Popup {
                 objectName: "installerContinue"
                 tone: popup.tone
                 kind: popup.alternative ? "plain" : "lily"
-                visible: !popup.windowsState && !popup.request.games
+                visible: !popup.windowsState && !popup.settingsOnly
                          && ["windows", "external", "bundle", "unavailable"].includes(popup.request.kind)
                 text: popup.windows ? (popup.request.here ? i18n("Run in Monet") : i18n("Open Windows program"))
                     : popup.request.kind === "unavailable" ? i18n("Find an app") : i18n("Review in Bazaar")

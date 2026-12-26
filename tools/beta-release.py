@@ -252,8 +252,9 @@ def notes(version, number, text):
             "what's next and say what they find. A PC gets it only when someone chooses Install beta in "
             "Settings → Updates, with Show beta versions on. When Monet "
             f"{version} itself is released, a PC on this beta moves to it by itself, with its daily update.\n\n"
-            f"To make a USB stick of this beta, download Monet-{version}-Setup.iso and drop it onto "
-            "Make-USB-Stick.exe.\n\n" + this)
+            f"On Windows, run **Monet-{version}-Make-USB-Stick.exe** from this beta. It downloads this "
+            "beta’s Setup ISO and makes one writable FAT32 partition. Back up the stick first. "
+            "Creating the installer erases it.\n\n" + this)
 
 
 def output(**values):

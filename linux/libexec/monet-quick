@@ -4498,6 +4498,7 @@ DISK_TABLE = DISK_SERVICE + ".PartitionTable"
 DISK_FILESYSTEM = DISK_SERVICE + ".Filesystem"
 DISK_FORMATS = {"ext4", "ntfs", "exfat", "vfat"}
 DISK_ALIGNMENT = 1024**2
+USB_DATA_TYPE = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 
 
 def disk_string(raw):
@@ -4589,7 +4590,13 @@ def disk_layouts(objects):
                     gaps.append({"offset": aligned, "size": free})
                 next_byte = max(next_byte, part["offset"] + part["size"])
         name = str(drive.get("Model") or drive.get("Vendor") or path).strip()
+        usb = (drive.get("ConnectionBus") == "usb" and bool(drive.get("Removable"))
+               and not drive.get("Optical") and not block.get("HintSystem")
+               and (64 << 20) <= whole["size"] < (2 << 40))
+        installer = usb and (whole["format"] == "iso9660" or any(
+            part["format"] == "iso9660" or part["name"] in ("MONETEFI", "WIN11") for part in parts))
         disk = dict(whole, name=name, table=partition_table, system=system, locked=locked,
+                    usb=usb, installer=installer, drive=str(block.get("Drive", "")),
                     partitions=parts, gaps=gaps, sequence=sequence,
                     removable=bool(drive.get("Removable") or drive.get("ConnectionBus") == "usb"))
         disk["token"] = hashlib.sha256(json.dumps(disk, sort_keys=True).encode()).hexdigest()
@@ -4600,6 +4607,71 @@ def disk_layouts(objects):
 def disk_manager(bus):
     obj = bus.get_object(DISK_SERVICE, "/org/freedesktop/UDisks2", introspect=False)
     return obj.GetManagedObjects(dbus_interface="org.freedesktop.DBus.ObjectManager", timeout=8)
+
+
+def reset_usb(bus, disk, options, fmt):
+    """Reclaim an installer stick. Never format an individual EFI or ISO volume."""
+    import dbus
+    import pwd
+
+    def error(message):
+        return {"ok": False, "message": message}
+
+    def eligible(row):
+        return (row["usb"] and not row["locked"] and not row["system"]
+                and not any(part["busy"] for part in row["partitions"]))
+
+    def current():
+        # A device node can be reused after unplugging. In particular,
+        # check the kernel sequence again between the two UDisks calls.
+        return next((row for row in disk_layouts(disk_manager(bus)) if eligible(row)
+                     and all(row[k] == disk[k] for k in ("path", "size", "object", "drive", "sequence"))), None)
+
+    changed = tr("The disk changed. Refresh the list and choose it again.")
+    if not eligible(disk) or fmt not in ("exfat", "vfat"):
+        return error(changed)
+    if fmt == "vfat" and disk["size"] < 2_000_000_000:
+        return error(tr("Use a USB stick of 2 GB or more for Monet Setup."))
+    user = pwd.getpwuid(os.getuid()).pw_name
+    volumes = [disk, *disk["partitions"]]
+    if any(not mount.startswith((f"/run/media/{user}/", f"/media/{user}/"))
+           for volume in volumes for mount in volume["mounts"]):
+        return error(tr("Unmount the volumes on this drive first."))
+    manager = bus.get_object(DISK_SERVICE, "/org/freedesktop/UDisks2/Manager", introspect=False)
+    if not manager.CanFormat(fmt, signature="s", dbus_interface=DISK_SERVICE + ".Manager", timeout=8)[0]:
+        return error(tr("This PC can’t create the selected file system."))
+    # Compare every field apart from the specific mounts we just released.
+    # No force, no lazy unmount and no teardown of encrypted mappings.
+    expected = dict(disk, partitions=[dict(part) for part in disk["partitions"]])
+    for volume in [expected, *expected["partitions"]]:
+        if volume["mounts"]:
+            if current() != expected:
+                return error(changed)
+            obj = bus.get_object(DISK_SERVICE, volume["object"], introspect=False)
+            obj.Unmount(options, signature="a{sv}", dbus_interface=DISK_FILESYSTEM, timeout=45)
+            volume["mounts"] = []
+            del expected["token"]
+            expected["token"] = hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+    if current() != expected:
+        return error(changed)
+    obj = bus.get_object(DISK_SERVICE, disk["object"], introspect=False)
+    # One ordinary data partition. GPT supplies a partition UUID for GRUB
+    # without creating a protected EFI partition on a portable Setup stick.
+    obj.Format("gpt", options, signature="sa{sv}", dbus_interface=DISK_BLOCK, timeout=600)
+    empty = current()
+    if (not empty or empty["table"] != "gpt" or empty["partitions"] or empty["mounts"]
+            or empty["format"] or len(empty["gaps"]) != 1):
+        return error(changed)
+    gap = empty["gaps"][0]
+    label = "MONETLIVE" if fmt == "vfat" else "USB"
+    obj.CreatePartitionAndFormat(dbus.UInt64(gap["offset"]), dbus.UInt64(gap["size"]), USB_DATA_TYPE, "", options,
+                                 fmt, dict(options, label=label), signature="ttssa{sv}sa{sv}",
+                                 dbus_interface=DISK_TABLE, timeout=600)
+    result = current()
+    if (not result or len(result["partitions"]) != 1 or result["partitions"][0]["format"] != fmt
+            or result["partitions"][0]["name"] != label or result["partitions"][0]["size"] < gap["size"] - DISK_ALIGNMENT):
+        return error(tr("Couldn’t verify the new USB volume. Refresh the drive list."))
+    return {"ok": True}
 
 
 def manage_storage_disks(args):
@@ -4618,6 +4690,8 @@ def manage_storage_disks(args):
         if disk["locked"]:
             return {"ok": False, "message": tr("This drive is in use by the system or is read-only.")}
         options = {"auth.no_user_interaction": dbus.Boolean(False)}
+        if action == "reset-usb":
+            return reset_usb(bus, disk, options, fmt)
         if action == "erase":
             if disk["mounts"] or any(part["mounts"] or part["busy"] or part["readonly"] for part in disk["partitions"]):
                 return {"ok": False, "message": tr("Unmount the volumes on this drive first.")}
@@ -10734,6 +10808,51 @@ WINDOWS_SETUP_LOCK = Path("/run/monet/windows-setup.lock")
 WINDOWS_ISO_PAGE = "https://www.microsoft.com/en-us/software-download/windows11"
 WINDOWS_SETUP_RETRYABLE = {"reserved", "waiting", "download-failed", "failed", "no-space"}
 
+WINDOWS_USB_UNIT = "monet-windows-usb.service"
+WINDOWS_USB_WORK = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "monet/windows-usb"
+WINDOWS_USB_HELPER = Path(__file__).with_name("monet-windows-usb")
+
+
+def windows_usb_image():
+    return downloads_dir() / "Monet-Windows-11-x64.img"
+
+
+def windows_usb_status():
+    image = windows_usb_image()
+    progress = read_text(WINDOWS_USB_WORK / "progress").split("\t")
+    if ok("systemctl", "--user", "is-active", "--quiet", WINDOWS_USB_UNIT):
+        percent = int(progress[0]) if re.fullmatch(r"[0-9]{1,3}", progress[0]) else 0
+        return {"state": "working", "percent": min(percent, 100)}
+    if os.path.lexists(image):
+        receipt = read_json(WINDOWS_USB_WORK / "ready")
+        revision = program_revision(image)
+        if revision and isinstance(receipt, dict) and receipt.get("revision") == revision:
+            return {"state": "ready", "edition": receipt.get("edition", ""), "file": str(image)}
+        return {"state": "exists", "file": str(image)}
+    if progress[0] == "0" and len(progress) > 1:
+        return {"state": progress[1] if progress[1] in ("no-space", "download-failed", "too-large") else "failed"}
+    return {"state": "new"}
+
+
+def windows_usb_action(action):
+    status = windows_usb_status()
+    if action == "open" and status["state"] == "ready":
+        # Never pass a destination. The disk writer requires an explicit
+        # selection and confirmation before it can touch a USB drive.
+        try:
+            subprocess.Popen(["gnome-disks", "--restore-disk-image", status["file"]],
+                             start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except OSError:
+            return False
+    if action != "start" or status["state"] in ("ready", "working", "exists"):
+        return False
+    if windows_setup_running(read_text(WINDOWS_SETUP_STATUS)) or not WINDOWS_USB_HELPER.is_file():
+        return False
+    return ok("systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no",
+              f"--unit={WINDOWS_USB_UNIT}", "--nice=12", "--property=IOWeight=20",
+              str(WINDOWS_USB_HELPER), str(WINDOWS_USB_WORK), str(windows_usb_image()))
+
 
 def downloaded_windows_iso(*, changed_after=0):
     """Find a likely complete Windows 11 ISO in the usual download folders.
@@ -10784,6 +10903,10 @@ def downloaded_windows_iso(*, changed_after=0):
 
 
 def suggested_windows_iso(status, message):
+    # A previous ISO may itself be the oversized payload. Only retry
+    # with a file explicitly selected after this failure.
+    if status == "no-space" and windows_media_limit(message):
+        return None
     if status == "download-failed" and message.startswith("the Windows ISO"):
         # Offer a replacement that arrived after the failed check. Do not
         # immediately suggest the same unreadable file again.
@@ -10828,6 +10951,35 @@ def windows_reserved_mib():
     return 0
 
 
+def windows_media_limit(message):
+    """Distinguish a full FAT setup area from a full download filesystem."""
+    record = read_text(WINDOWS_SETUP_STATUS.with_name("windows-media-limit"))
+    match = re.fullmatch(r"(download|iso) ([0-9]{1,10}) (8192|10240)", record)
+    if match and int(match[2]) > int(match[3]):
+        return {"source": match[1], "required": int(match[2]), "available": int(match[3])}
+    # Beta 3 only left the failure reason in /run and the setup log.
+    # After a reboot, distinguish it from a download filesystem shortage.
+    legacy = "The Windows image and drivers exceed the space saved for setup files."
+    if not message and can_review_legacy_space():
+        try:
+            with Path("/var/log/monet-windows.log").open("rb") as stream:
+                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 2048))
+                lines = stream.read(2048).decode("utf-8", "replace").splitlines()
+                if lines and f"[0%] {legacy}" in lines[-1]:
+                    message = legacy
+        except OSError:
+            pass
+    if message.startswith(legacy):
+        return {"source": "unknown", "required": 0, "available": windows_setup_mib()}
+    return None
+
+
+def can_review_legacy_space():
+    return not any(WINDOWS_SETUP_STATUS.with_name(name).exists() for name in (
+        "windows-partitions.json", "windows-space.json", "windows-reserved-mib", "windows-setup-mib",
+        "windows-staging.json"))
+
+
 def windows_setup_state():
     status = read_text(WINDOWS_SETUP_STATUS)
     fields = read_text(WINDOWS_SETUP_PROGRESS).split("\t")
@@ -10840,6 +10992,7 @@ def windows_setup_state():
         status, progress = "failed", ""
     iso = None
     reserved = windows_reserved_mib() if status == "reserved" else 0
+    limit = windows_media_limit(message) if status == "no-space" else None
     if status in WINDOWS_SETUP_RETRYABLE and not active and status != "reserved":
         iso = suggested_windows_iso(status, message)
     return {
@@ -10848,6 +11001,8 @@ def windows_setup_state():
         "reservedMiB": reserved,
         "setupMiB": windows_setup_mib() if reserved else 0,
         "reservationMissing": status == "reserved" and not reserved,
+        "mediaLimit": limit,
+        "reviewSetupSpace": bool(limit and limit["required"] <= 10240 and can_review_legacy_space()),
         # An armed setup leaves progress in /run on this Linux boot. If
         # we've reached Monet again and setup is still pending, offer recovery.
         "interrupted": status == "pending" and not progress and not active,
@@ -10888,8 +11043,13 @@ def check_windows_space():
         result = json.loads(run(str(probe), "--inspect-space") or "{}")
         if not isinstance(result, dict) or not result.get("state"):
             return {"state": "unknown"}
-        if result["state"] == "available" and probe != installed and b"--use-space" not in installed.read_bytes():
-            return {"state": "update"}
+        if result["state"] == "available" and probe != installed:
+            capability = b"windows-media-limit" if read_text(WINDOWS_SETUP_STATUS) == "no-space" else b"--use-space"
+            if capability not in installed.read_bytes():
+                repair = preview.with_name("monet-windows-repair")
+                if capability == b"windows-media-limit" and repair.is_file() and ok(str(repair), "--check"):
+                    return {"state": "reset"}
+                return {"state": "update"}
         return result
     except (OSError, ValueError):
         return {"state": "unknown"}
@@ -10903,8 +11063,16 @@ def start_windows_setup(iso=None, *, retry=False, review=None):
         return False
     if status == "reserved" and not windows_reserved_mib():
         return False
+    if status == "no-space":
+        fields = read_text(WINDOWS_SETUP_PROGRESS).split("\t")
+        limit = windows_media_limit(fields[1] if len(fields) > 1 else "")
+        if review is not None:
+            if not limit or limit["required"] > 10240 or not can_review_legacy_space():
+                return False
+        elif limit and iso is None:
+            return False
     if review is not None:
-        if status not in ("", "not-found") or retry or not re.fullmatch("[0-9a-f]{64}", review):
+        if status not in ("", "not-found", "no-space") or retry or not re.fullmatch("[0-9a-f]{64}", review):
             return False
         space = check_windows_space()
         if space.get("state") != "available" or space.get("token") != review:
@@ -13079,8 +13247,17 @@ def main(argv):
              else {"ok": False, "message": "Monet couldn't change your password."})
     elif cmd == "windows-setup-status":
         emit(windows_setup_state())
+    elif cmd == "windows-usb-status" and not args:
+        emit(windows_usb_status())
+    elif cmd in ("windows-usb-start", "windows-usb-open") and not args:
+        return 0 if windows_usb_action(cmd.removeprefix("windows-usb-")) else 1
     elif cmd == "windows-check-space" and not args:
         emit(check_windows_space())
+    elif cmd == "windows-reset-failed" and not args:
+        if check_windows_space().get("state") != "reset":
+            return 1
+        repair = Path(__file__).with_name("monet-windows-repair")
+        return 0 if ok(str(repair), "--reset", timeout=150) else 1
     elif cmd == "windows-setup-iso":
         setup_status = read_text(WINDOWS_SETUP_STATUS)
         fields = read_text(WINDOWS_SETUP_PROGRESS).split("\t")

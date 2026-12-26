@@ -26,6 +26,10 @@ use crate::words::{tr, trf};
 use crate::{disk, image, plan};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const RELEASE: &str = match option_env!("MONET_USB_RELEASE") {
+    Some(release) if !release.is_empty() => release,
+    _ => VERSION,
+};
 const ID_STICKS: usize = 10;
 const ID_MAKE: usize = 11;
 const ID_CLOSE: usize = 12;
@@ -148,7 +152,7 @@ pub fn run() {
             make(w!("STATIC"), &tr("Make a Monet USB stick"), 0, 32, 26, 476, 40, 0, big),
             make(w!("STATIC"),
                  &trf("Monet %1 installs from a USB stick of 2 GB or more. Choose the stick: everything on it is erased.",
-                      &[VERSION]),
+                      &[RELEASE]),
                  0, 32, 74, 476, 44, 0, body),
             make(w!("COMBOBOX"), "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL | WS_TABSTOP, 32, 130, 476, 200, ID_STICKS, body),
             make(w!("msctls_progress32"), "", 0, 32, 184, 476, 8, 0, body),
@@ -261,7 +265,14 @@ fn start(hwnd: HWND) {
         unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
         return;
     }
-    let question = wide(&trf("Everything on %1 will be erased.\n\nMake it a Monet USB stick?", &[stick.label.as_str()]));
+    let given = std::env::args().nth(1);
+    // Only an explicitly supplied Fedora fallback gets the disk-image path.
+    let legacy = given.as_deref().is_some_and(|path| path.to_ascii_lowercase().ends_with("-installer.iso"));
+    let question = if legacy {
+        wide(&trf("Erase everything on %1 and write the fallback installer? It creates separate system partitions.", &[stick.label.as_str()]))
+    } else {
+        wide(&trf("Erase everything on %1 and create one writable FAT32 partition for Monet Setup?", &[stick.label.as_str()]))
+    };
     NEWS.lock().unwrap().busy = true;
     let answer =
         unsafe { MessageBoxW(hwnd, question.as_ptr(), title.as_ptr(), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) };
@@ -275,16 +286,13 @@ fn start(hwnd: HWND) {
         EnableWindow(control(5), 0);
     }
     std::thread::spawn(move || {
-        // An image dropped on the program is written as it is (a Setup ISO the release doesn't have yet),
-        // and checked before anything is erased.
-        let given = std::env::args().nth(1);
         let mut iso = given.clone().unwrap_or_default();
         let mut expected = None;
         let result = match &given {
             Some(path) => std::fs::metadata(path).map(|_| ()).map_err(|e| format!("{path}: {e}")),
             None => installer().and_then(|(name, url, total)| {
                 let output = Command::new(curl()?).args(["-L", "--fail", "-s", "--max-time", "60",
-                    &plan::release_url(VERSION, "SHA256SUMS.txt")]).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+                    &plan::release_url(RELEASE, "SHA256SUMS.txt")]).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
                 if !output.status.success() { return Err(tr("The release checksum could not be downloaded. Nothing was written.")); }
                 let hash = plan::checksum(&String::from_utf8_lossy(&output.stdout), &name)
                     .ok_or_else(|| tr("This release has no valid installer checksum. Nothing was written."))?;
@@ -308,7 +316,7 @@ fn start(hwnd: HWND) {
                 image::OpenError::Invalid(message) => tr(message),
             })?;
             tell(tr("Checking the USB stick before writing…"), 0.0);
-            disk::write(&stick, &mut source, |phase, done, total| {
+            disk::write(&stick, &mut source, legacy, |phase, done, total| {
                 let f = done as f64 / total.max(1) as f64;
                 let gb = |b: u64| b as f64 / 1e9;
                 let (done, total) = (format!("{:.1}", gb(done)), format!("{:.1}", gb(total)));
@@ -347,18 +355,16 @@ fn curl() -> Result<String, String> {
     Ok(curl)
 }
 
-/// The best installer this release has, with its size: Monet Setup if it's
-/// there, otherwise the other one.
+/// Never silently switch to a partitioned image on a network failure.
 fn installer() -> Result<(String, String, u64), String> {
     let curl = curl()?;
     tell(tr("Getting ready to download Monet…"), 0.0);
-    for name in plan::installer_names(VERSION) {
-        let url = plan::release_url(VERSION, &name);
-        let headers = Command::new(&curl).args(["-sIL", &url]).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
-        let headers = String::from_utf8_lossy(&headers.stdout);
-        if plan::found(&headers) {
-            return Ok((name, url, plan::content_length(&headers).unwrap_or(0)));
-        }
+    let [name, _] = plan::installer_names(VERSION);
+    let url = plan::release_url(RELEASE, &name);
+    let headers = Command::new(&curl).args(["-sIL", "--max-time", "60", &url]).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+    let headers = String::from_utf8_lossy(&headers.stdout);
+    if plan::found(&headers) {
+        return Ok((name, url, plan::content_length(&headers).unwrap_or(0)));
     }
     Err(tr("Monet couldn't be downloaded. Check the internet connection, then try again: it picks up where it stopped."))
 }

@@ -643,6 +643,8 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
     # The preview checks the current drive layout without elevation.
     # Only the OS-installed CLI can prepare the disk after approval.
     put(helpers / 'monet-windows-inspect', (ROOT / 'linux/libexec/monet-prepare-windows').read_bytes(), 0o755)
+    put(helpers / 'monet-windows-repair', (ROOT / 'tools/repair-beta3-windows.py').read_bytes(), 0o755)
+    put(helpers / 'monet-windows-usb', (ROOT / 'linux/libexec/monet-windows-usb').read_bytes(), 0o755)
     shortcut = ROOT / 'linux/share/applications/monet-windows.desktop'
     put(DATA / 'applications' / shortcut.name, shortcut.read_text().replace('@LIBEXECDIR@', str(helpers)).encode())
     put(helpers / 'monet-game-keys', (ROOT / 'linux/libexec/monet-game-keys').read_bytes(), 0o755)

@@ -2063,6 +2063,29 @@ class LookFeedback(unittest.TestCase):
         self.wait_for(lambda: not self.window.property("storageBusy"))
         self.assertTrue(self.window.property("storageProblem"))  # malformed worker response is retryable
 
+    def test_installer_usb_reset_needs_its_own_confirmation(self):
+        drive = dict(name="Test stick", path="/dev/demo", size=16 << 30, token="d" * 64, table="gpt",
+                     format="iso9660", mounts=[], partitions=[], gaps=[], system=False, locked=False,
+                     removable=True, usb=True, installer=True)
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive]))
+        select_settings_page(self.window, "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        QMetaObject.invokeMethod(self.item("diskDetails-/dev/demo"), "clicked")
+        reset = self.item("resetUsb-/dev/demo")
+        self.assertTrue(reset.isVisible())
+        dialog = self.window.findChild(QObject, "diskChangeDialog")
+        command = ["helper", "storage-disks", "reset-usb", drive["token"]]
+        QMetaObject.invokeMethod(reset, "clicked")
+        self.assertTrue(dialog.property("visible"))
+        purpose = self.item("usbPurpose")
+        self.assertEqual(purpose.property("currentIndex"), 1)
+        purpose.setProperty("currentIndex", 0)
+        QMetaObject.invokeMethod(dialog, "reject")
+        self.assertFalse(any(c[:4] == command for c in self.helper.commands))
+        QMetaObject.invokeMethod(reset, "clicked")
+        QMetaObject.invokeMethod(dialog, "accept")
+        self.assertTrue(any(c[:6] == command + ["-", "vfat"] for c in self.helper.commands))
+
     def test_storage_shows_drives_and_requires_confirmation_before_resetting_gpt(self):
         drive = dict(name="Test drive", path="/dev/fixture", size=4 * 1024**3, token="a" * 64,
                      table="gpt", format="", mounts=[], partitions=[], gaps=[],

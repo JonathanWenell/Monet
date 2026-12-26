@@ -137,6 +137,21 @@ class InstallerFiles(unittest.TestCase):
                 run.assert_not_called()
 
     @unittest.skipUnless(QtCore, "Qt desktop")
+    def test_windows_media_tools_only_open_usb_settings(self):
+        with patch.object(store.subprocess, "Popen") as start:
+            for name in ("MediaCreationTool.exe", "MediaCreationToolWin11.exe",
+                         "MediaCreationTool_22H2 (1).EXE", "Windows11InstallationAssistant.exe"):
+                path = self.root / name
+                path.write_bytes(b"fixture")
+                review = store.review_type()()
+                self.assertTrue(review.reviewInstaller(path.as_uri())["usb"])
+                self.assertFalse(review.continueInstaller("monet"))
+                review.reviewInstaller(path.as_uri())
+                self.assertTrue(review.continueInstaller("alternative"))
+                self.assertEqual(start.call_args.args[0], [f"{store.LIBEXECDIR}/monet-settings", "windows#windows-usb"])
+            self.assertFalse(store.windows_offer(self.root / "MediaCreationTool.exe.exe"))
+
+    @unittest.skipUnless(QtCore, "Qt desktop")
     def test_protected_game_installers_open_settings_and_never_run_the_download(self):
         with patch.object(store.subprocess, "Popen") as start:
             for name in ("EpicInstaller-18.2.0-fortnite.msi", "EpicGamesLauncherInstaller.msi",

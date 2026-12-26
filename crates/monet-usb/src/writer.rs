@@ -64,19 +64,50 @@ pub fn write(
     image: &mut (impl Read + Seek),
     disk: &mut impl Destination,
     total: u64,
+    progress: impl FnMut(u32, u64, u64),
+) -> io::Result<()> {
+    transfer(disk, total, None, progress, |offset, buf| {
+        image.seek(SeekFrom::Start(offset))?;
+        image.read_exact(buf)
+    })
+}
+
+pub fn write_setup(
+    image: &mut (impl Read + Seek),
+    disk: &mut impl Destination,
+    total: u64,
+    capacity: u64,
+    ids: [u8; 32],
+    progress: impl FnMut(u32, u64, u64),
+) -> io::Result<()> {
+    // Finish parsing and size checks before locking or clearing the stick.
+    let layout = crate::setup::Layout::new(image, total, capacity, ids)?;
+    transfer(disk, layout.len, Some((capacity, &layout.backup)), progress, |offset, buf| layout.read_at(image, offset, buf))
+}
+
+fn transfer(
+    disk: &mut impl Destination,
+    total: u64,
+    backup: Option<(u64, &[u8])>,
     mut progress: impl FnMut(u32, u64, u64),
+    mut read_at: impl FnMut(u64, &mut [u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     if total == 0 {
         return Err(io::Error::other(t!(
             "The installer image is empty. Nothing was written."
         )));
     }
-    image.rewind()?;
     let first = total.min(CHUNK as u64) as usize;
     let mut head = Buffer::new(first);
-    image.read_exact(&mut head[..first])?;
+    read_at(0, &mut head[..first])?;
     let capacity = disk.prepare(total)?;
-    fit_protective_mbr(&mut head[..first], total, capacity);
+    if let Some((expected, bytes)) = backup {
+        if capacity != expected || total > capacity.saturating_sub(bytes.len() as u64) {
+            return Err(io::Error::other(t!("The selected USB device changed. Select it again. Nothing was written.")));
+        }
+    } else {
+        fit_protective_mbr(&mut head[..first], total, capacity);
+    }
     disk.reset_layout(total)?;
     let mut buf = Buffer::new(CHUNK);
     let mut back = Buffer::new(CHUNK);
@@ -88,25 +119,36 @@ pub fn write(
     while done < total {
         let n = (total - done).min(CHUNK as u64) as usize;
         let padded = crate::plan::padded(n);
-        image.read_exact(&mut buf[..n])?;
+        read_at(done, &mut buf[..n])?;
         buf[n..padded].fill(0);
         disk.write_all(&buf[..padded])?;
         done += n as u64;
         progress(0, done, total);
     }
+    if let Some((_, bytes)) = backup {
+        disk.seek(SeekFrom::Start(capacity - bytes.len() as u64))?;
+        buf[..bytes.len()].copy_from_slice(bytes);
+        disk.write_all(&buf[..bytes.len()])?;
+    }
     disk.rewind()?;
     disk.write_all(&head)?;
     disk.sync_media()?;
     progress(0, total, total);
-    image.rewind()?;
+    if let Some((_, bytes)) = backup {
+        disk.seek(SeekFrom::Start(capacity - bytes.len() as u64))?;
+        disk.read_exact(&mut back[..bytes.len()])?;
+        if &back[..bytes.len()] != bytes {
+            return Err(io::Error::other(t!("The USB device did not keep what was written. Verification failed.")));
+        }
+    }
     disk.rewind()?;
     done = 0;
     while done < total {
         let n = (total - done).min(CHUNK as u64) as usize;
         let padded = crate::plan::padded(n);
-        image.read_exact(&mut buf[..n])?;
+        read_at(done, &mut buf[..n])?;
         buf[n..padded].fill(0);
-        if done == 0 {
+        if done == 0 && backup.is_none() {
             fit_protective_mbr(&mut buf[..n], total, capacity);
         }
         disk.read_exact(&mut back[..padded])?;

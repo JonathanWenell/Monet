@@ -67,7 +67,7 @@ RUN --mount=type=tmpfs,target=/run \
     --mount=type=bind,source=image,target=/monet-native-runtime,ro \
     mkdir -p /var/cache/libdnf5 && cp -a /monet-repos/. /var/cache/libdnf5/ \
  && dnf5 -y install filelight flatpak-libs \
- && dnf5 -y install wimlib-utils ntfsprogs ntfs-3g dosfstools exfatprogs e2fsprogs udisks2 efibootmgr python3 python3-numpy python3-pillow python3-zxing-cpp rsync \
+ && dnf5 -y install wimlib-utils mtools gnome-disk-utility ntfsprogs ntfs-3g dosfstools exfatprogs e2fsprogs udisks2 efibootmgr python3 python3-numpy python3-pillow python3-zxing-cpp rsync \
     python3-pyside6 python3-pynacl python3-dbus python3-evdev python3-pyudev python3-gobject libgudev ibus ibus-panel ibus-setup at-spi2-core lz4-libs binutils \
     cryptsetup tpm2-tss rclone procps-ng kvantum fwupd mokutil sbsigntools \
     NetworkManager-openvpn cups cups-client cups-ipptool sane-backends sane-backends-drivers-scanners sane-airscan \

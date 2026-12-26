@@ -1,7 +1,7 @@
 //! Make a Monet USB stick: the Windows program in each release. It lists USB
 //! sticks (never the disk Windows runs from), downloads this version's
 //! installer with Windows' own curl.exe (picking up where it stopped), writes
-//! it onto the chosen stick exactly and reads it back to check. Nothing else
+//! it onto one writable partition and reads it back to check. Nothing else
 //! to install.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -18,6 +18,10 @@ macro_rules! t {
 mod plan;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod writer;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod setup;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod gpt;
 
 #[cfg(windows)]
 mod image;

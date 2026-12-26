@@ -17,13 +17,13 @@ back when you're done.
 ## Get it
 
 1. On Windows, download **Make-USB-Stick.exe** from the [latest release](https://github.com/JonathanWenell/Monet/releases/latest) and open it.
-2. Choose a USB stick of 2 GB or more: it downloads Monet and writes the stick.
+2. Back up your USB stick (2 GB or more). Select it and confirm erasure.
 3. Restart from the stick and follow Monet Setup.
 
 Starting with 0.9.9-4, a clean install gives the drive to Monet by default. Choose
 **Save room for Windows** if you want to add Windows later from
-**Settings → Play on Windows**. On Linux or a Mac, write the release's
-Setup.iso with your disk tool.
+**Settings → Play on Windows**. From 0.9.9-5 beta 4 the USB maker creates one writable FAT32 partition.
+On Linux or macOS, follow the guide to copy Setup to a single volume.
 The **[install guide](docs/INSTALL.md)** has every step.
 
 The [0.9.9-5 development preview](docs/NEXT-BETA.md) focuses on game

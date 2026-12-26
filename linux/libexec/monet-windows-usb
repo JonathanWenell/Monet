@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Build a standard x64 Windows Setup image as the signed-in user.
+
+Only regular files in private temporary directories are partitioned. The
+desktop disk writer handles destination selection, review and authorization.
+Never call Monet's internal deployment, unattended setup or firmware paths.
+"""
+import json
+import os
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+from types import ModuleType
+
+SIZE = 10 << 30
+OFFSET = 1 << 20
+
+
+def preparer(work):
+    source = Path(__file__).with_name("monet-windows-inspect")
+    if not source.is_file():
+        source = source.with_name("monet-prepare-windows")
+    p = ModuleType("windows_media")
+    SourceFileLoader(p.__name__, str(source)).exec_module(p)
+    p.WORK = p.STATE = work
+    p.SETUP_MIB = SIZE >> 20
+    p.LOG = work / "build.log"
+    p.PROGRESS = work / "progress"
+    return p
+
+
+def pack(p, media, image):
+    """Package the entire Microsoft tree, splitting install.wim for FAT32."""
+    tree, single, name = media
+    if not (tree / "setup.exe").is_file() or (tree / "autounattend.xml").exists():
+        raise p.Stop("failed", "Unexpected setup tree")
+    p.progress(76, "Preparing Windows Setup")
+    with tempfile.TemporaryDirectory(dir=p.WORK) as tmp:
+        first = Path(tmp) / "install.swm"
+        p.run("wimlib-imagex", "split", single, first, "3800", capture=True)
+        parts = sorted(Path(tmp).glob("install*.swm"))
+        files = [f for f in tree.rglob("*") if f.is_file()] + parts
+        sizes = [f.stat().st_size for f in files]
+        if not first.is_file() or max(sizes) >= 1 << 32 or sum(sizes) + (64 << 20) > SIZE:
+            raise p.Stop("too-large", "Setup does not fit the USB image")
+        p.progress(83, "Checking Windows Setup")
+        p.run("wimlib-imagex", "verify", first, f"--ref={tmp}/install*.swm", capture=True)
+        p.progress(91, "Copying Windows Setup")
+        with image.open("xb") as stream:
+            stream.truncate(SIZE)
+        # One active FAT32 LBA partition. No backup GPT at the wrong
+        # sector when restored onto a stick larger than this image.
+        start = OFFSET // 512
+        p.run("sfdisk", "--no-reread", "--no-tell-kernel", image,
+              stdin=f"label: dos\nstart={start},size={SIZE // 512 - start},type=c,bootable\n", capture=True)
+        p.run("mkfs.fat", "-F", "32", "-n", "WIN11", "-h", start, f"--offset={start}", image, capture=True)
+        volume = f"{image}@@{OFFSET}"
+        p.run("mcopy", "-i", volume, "-s", *tree.iterdir(), "::/", capture=True)
+        p.run("mcopy", "-i", volume, *parts, "::/sources/", capture=True)
+        for file in ("efi/boot/bootx64.efi", "efi/microsoft/boot/bcd", "sources/boot.wim",
+                     "setup.exe", *(f"sources/{part.name}" for part in parts)):
+            p.run("mdir", "-i", volume, f"::/{file}", capture=True)
+        with image.open("rb") as stream:
+            os.fsync(stream.fileno())
+
+
+def publish(p, media, output):
+    # Stage beside the final path. Even a name collision during the
+    # download must not replace an existing file or follow a symlink.
+    with tempfile.TemporaryDirectory(prefix=".monet-usb-", dir=output.parent) as tmp:
+        image = Path(tmp) / "windows.img"
+        pack(p, media, image)
+        os.link(image, output)
+    info = output.lstat()
+    receipt = {"edition": media[2], "revision": f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}:{info.st_size}"}
+    (p.WORK / "ready").write_text(json.dumps(receipt))
+
+
+def build(work, output):
+    if os.geteuid() == 0 or not work.is_absolute() or not output.is_absolute():
+        return 1
+    os.umask(0o077)
+    p = preparer(work)
+    p.check_work_dir()
+    try:
+        if os.path.lexists(output):
+            raise p.Stop("exists", "The output name is in use")
+        output.parent.mkdir(exist_ok=True, parents=True)
+        same = output.parent.stat().st_dev == work.stat().st_dev
+        free = shutil.disk_usage(work).free
+        if free < (28 << 30) + (SIZE if same else 0) or shutil.disk_usage(output.parent).free < SIZE:
+            raise p.Stop("no-space", "Insufficient working space")
+        p.progress(1, "Getting Windows ready")
+        esd = p.download_windows(p.region()[0])
+        with p.windows_media(None, downloaded=esd, for_usb=True) as media:
+            publish(p, media, output)
+        p.discard_download(esd)
+        return 0
+    except (OSError, p.Stop) as error:
+        p.log(f"Windows USB: {error}")
+        p.progress(0, getattr(error, "status", "failed"))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(build(*map(Path, sys.argv[1:])) if len(sys.argv) == 3 else 2)

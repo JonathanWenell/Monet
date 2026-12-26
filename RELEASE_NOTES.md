@@ -4,6 +4,10 @@ Install Monet from one USB stick. Add Windows later if you need it for games.
 
 ### New in 0.9.9-5
 
+- **One writable USB stick.** The Windows USB maker downloads this build, checks it and makes one FAT32 volume named **MONETLIVE**. Back up the stick before confirming erasure. To reuse an older split stick in Monet, choose **Settings → Storage → Disks and partitions → Show details → Reset USB stick**. Select **Everyday storage** for exFAT.
+- **Windows setup recovery.** If the Windows image and drivers outgrow the setup area, **Check space** shows what fits before retrying. Eligible PCs can review a larger setup area and reuse the download. Existing reservations are preserved.
+- **Windows 11 USB creation.** Open **Settings → Play on Windows → Create USB image**. Monet prepares the installation media. Use **Open USB writer** to select a separate stick of at least 16 GB and confirm erasure.
+
 - **Play on Windows.** Open **Games → Install Windows…** or **Settings → Play on Windows**. If you didn't reserve space, Monet checks for unallocated space at the end of the drive without resizing existing partitions. Back up your files before approving installation. If Windows may already be installed, **Find Windows…** offers to restore its boot entry and restart after confirmation.
 - **Steam games across systems.** Search Games for **ROB RUN** to open its Steam page. With Windows and Monet Bridge ready, **Restart & Install** sends the selected game to Steam in Windows. To reuse a download from Monet, choose the **Windows games** Steam library or move the game there from **Installed Files**. Windows-only games still need Windows to play.
 - **Power & Sleep.** Quick changes to timers, buttons and lid actions now save in order, even when you switch pages. The charging limit and password-after-sleep switches wait for confirmation. If a change fails, the affected setting shows where to retry.

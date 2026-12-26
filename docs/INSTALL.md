@@ -15,7 +15,7 @@ You need:
   about 2012 can't run Monet. Every PC that runs Windows 11 has it.
 - 4 GB of memory at least, 8 GB to run many apps at once
 - A disk of 70 GB or more
-- A USB stick of 2 GB or more with 512-byte logical sectors (it will be erased)
+- A USB stick of 2 GB or more with 512-byte logical sectors. Back up the stick first.
 - Internet (Wi-Fi is fine)
 
 Setup installs onto the drive you select. **Erasing that drive deletes all of
@@ -36,25 +36,52 @@ ARM PCs, Apple Silicon Macs and BIOS-only machines are not supported.
 512e drives meet the sector requirement. They report 512-byte logical sectors
 and use 4 KiB physical sectors.
 
-On a Windows PC (this one, or any other):
+### One writable volume by default
 
-1. Download **Monet-0.9.9-5-Make-USB-Stick.exe** from the release page and
-   double-click it. Say **Yes** when Windows asks to let it make changes
-   (it writes a whole USB stick).
+**Back up the stick first. Making an installer erases the entire stick.**
+Starting with 0.9.9-5 beta 4, the Windows USB maker creates one ordinary
+FAT32 partition named `MONETLIVE` on sticks from 2 GB to 2 TiB. The
+remaining space is available for files smaller than 4 GiB each.
 
-   Windows may first say **"Windows protected your PC"**, because the program
-   isn't signed: click **More info**, then **Run anyway**.
-2. Plug in a USB stick of 2 GB or more, choose it, and click **Make USB
-   stick**. Everything on the stick is erased.
-3. It downloads Monet, writes the stick and checks it (about 10-20 minutes),
-   then says it's ready.
+On Windows
 
-The USB maker prefers **Monet-0.9.9-5-Setup.iso**. It checks the downloaded
-installer against the release checksum before writing the stick. If Monet
-Setup is unavailable, it uses **Monet-0.9.9-5-Installer.iso**, the Fedora fallback.
+1. Download **Monet-0.9.9-5-Make-USB-Stick.exe** from the release you want.
+   Open it and allow Windows to make changes. Windows may show a SmartScreen
+   warning because the USB maker is unsigned. Check the source before proceeding.
+2. Select your USB stick, click **Make USB stick** and check the drive and
+   capacity in the confirmation.
+3. The app downloads that release’s **Setup.iso**, checks its checksum,
+   writes the installer and verifies the files and partition tables. Wait
+   until it says the stick is ready before ejecting it.
 
-On Linux or a Mac, download **Monet-0.9.9-5-Setup.iso** and write it with your
-disk tool (GNOME Disks, KDE's ISO Image Writer, or balenaEtcher).
+On Monet, Linux or macOS
+
+1. Start with one FAT32 volume named `MONETLIVE`. On Monet you can use
+   **Settings → Storage → Disks and partitions → Show details → Reset USB
+   stick**. For a stick of at least 2 GB, **Monet Setup** is preselected.
+2. Open **Monet-0.9.9-5-Setup.iso** as an archive. Confirm that
+   `EFI/BOOT/grub.cfg` mentions `MONETLIVE`. Copy the **EFI**, **LiveOS**
+   and **images** folders directly to the top level and eject the stick.
+
+After installing, you can delete those three folders to reuse the space.
+Keep the label and folders intact while you still need to boot Setup.
+
+### Compatibility images
+
+Writing a raw ISO with a disk imaging tool creates a read-only installer
+volume and a separate boot partition. This is still needed for earlier
+versions without `MONETLIVE`. To use the Fedora fallback on Windows, drop
+**Monet-0.9.9-5-Installer.iso** onto **Make-USB-Stick.exe** and review the
+separate partition warning. Decline any requests to format those volumes
+while you still need the installer.
+
+### Reuse an installer stick
+
+In Monet, open **Settings → Storage → Disks and partitions**. Refresh the
+list, check the USB model and capacity, then choose **Show details → Reset
+USB stick**. This **permanently deletes everything on the stick**. Select
+**Everyday storage** for a single exFAT volume or **Monet Setup** for an
+empty FAT32 volume named `MONETLIVE`. The latter still needs the three folders.
 
 ## 2. Install
 
@@ -75,7 +102,7 @@ before changing firmware security settings.
 
 1. Restart with the USB stick plugged in, and open the boot menu: **F12**
    (Dell, Lenovo, Acer, Gigabyte), **F9** (HP), **Esc** or **F8** (ASUS),
-   **F11** (MSI). Choose the USB stick (it's called **Monet-0.9.9-5**).
+   **F11** (MSI). Choose your USB stick by name or look for **MONETLIVE**.
 2. Monet Setup opens over the harbor at dawn. Choose your language,
    keyboard and time zone (a region, then a city: Setup guesses it, and once
    online, finds where the PC is), and click **Continue**.
@@ -336,6 +363,18 @@ the system's in `/var/lib/monet/before-reset`.
 Play on Windows**. Review the error and retry or choose an ISO. If the
 reserved area has changed, verify the disk layout before trying again.
 
+If the setup files didn't fit, **Check space** reviews unallocated space
+at the end of the drive. A legacy installation can use a larger setup area
+only after you review the new layout. No existing partition is resized.
+If the setup area is already fixed, choose a smaller Windows 11 ISO.
+
+**Make a Windows installer stick.** In **Play on Windows**, choose **Create
+USB image**. Allow 38 GiB of working space. When the image is ready, choose
+**Open USB writer** and check the destination model and capacity in Disks.
+Restoring the image erases the selected drive. Use a blank stick of at least
+16 GB. This opens standard Windows Setup when booted. It does not configure
+Monet Bridge or provision a local account.
+
 **Microsoft blocked the download.** In **Play on Windows**, choose
 **Open Microsoft’s download page** and download the **Windows 11 Disk Image
 (ISO) for x64 devices**. Monet shows the downloaded filename when it finds the
@@ -509,8 +548,8 @@ If `sudo bootc status` shows `monet-amd` (AMD or Intel graphics, or an older
 NVIDIA card), use `ghcr.io/jonathanwenell/monet-amd:0.9.8-7-beta.1` instead.
 Restart when it's done. From then on, Settings → Updates has the switch.
 
-To install a beta from a USB stick, download its `Monet-X-Setup.iso` from the
-beta's release page and drop it onto Make-USB-Stick.exe. A PC installed from
+To install a beta from a USB stick, use **Make-USB-Stick.exe** from that
+beta’s own download page. A PC installed from
 it stays on that beta in the same way. Monet Bridge in Windows keeps updating
 from releases only.
 

@@ -72,6 +72,16 @@ class Stop(Exception):
         self.status = status
 
 
+class MediaLimit(Stop):
+    """The exported edition and boot files don't fit on the setup volume."""
+
+    def __init__(self, required_mib, available_mib):
+        super().__init__("no-space", f"The Windows setup files need {required_mib} MiB and exceed the "
+                         f"{available_mib} MiB saved for setup. Open Play on Windows to review your options.")
+        self.required_mib = required_mib
+        self.available_mib = available_mib
+
+
 def log(message):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + message
     print(line, flush=True)
@@ -1130,8 +1140,11 @@ def check_setup_capacity(boot_bytes, single):
             required += sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
     # Keep room for FAT tables, cluster rounding, split WIM metadata and the
     # deployment record. Reject oversized media before creating any partitions.
-    if required > (setup_mib() - 48) * 1024**2:
-        raise Stop("no-space", "The Windows image and drivers exceed the space saved for setup files. Choose a smaller Windows 11 ISO.")
+    needed = -(-required // 1024**2) + 48
+    available = setup_mib()
+    log(f"Windows setup needs {needed} MiB including overhead, {available} MiB reserved")
+    if needed > available:
+        raise MediaLimit(needed, available)
 
 
 @contextmanager
@@ -1193,7 +1206,7 @@ def export_downloaded_edition(source, index, single, name):
 
 
 @contextmanager
-def windows_media(iso, *, downloaded=None):
+def windows_media(iso, *, downloaded=None, for_usb=False):
     """Verify both images before creating or formatting any partition."""
     with (catalog_source(downloaded) if downloaded else mounted_iso(iso)) as iso_dir:
         files = set()
@@ -1242,7 +1255,10 @@ def windows_media(iso, *, downloaded=None):
                     run("wimlib-imagex", "verify", image, capture=True)
                 except Stop as error:
                     raise Stop("download-failed", "the Windows ISO contains damaged installation files") from error
-            check_setup_capacity(boot_bytes, single)
+            # A standalone USB image has its own FAT volume. The internal
+            # setup partition and driver budget do not apply to it.
+            if not for_usb:
+                check_setup_capacity(boot_bytes, single)
             yield iso_dir, single, name
 
 
@@ -1377,8 +1393,12 @@ def prepare_main():
             # A missing reservation is never permission to use the largest
             # gap. Check the reviewed tail before changing any setup state.
             try:
-                if (previous not in ("", "not-found") or not re.fullmatch("[0-9a-f]{64}", args.use_space)
-                        or (STATE / "windows-partitions.json").exists()):
+                # Legacy installs with only a waiting flag used 8 GiB. If
+                # preparation ran out of setup space, allow a fresh review
+                # before the first partition write. Never replace a receipt.
+                if (previous not in ("", "not-found", "no-space") or review.exists()
+                        or not re.fullmatch("[0-9a-f]{64}", args.use_space)
+                        or (STATE / "windows-partitions.json").exists() or (STATE / "windows-staging.json").exists()):
                     return 2
                 require_setup_payload()
                 target = root_disk()
@@ -1395,6 +1415,7 @@ def prepare_main():
             return 2
         set_status("preparing")
         started = True
+        (STATE / "windows-media-limit").unlink(missing_ok=True)
         progress(0, "Getting Windows ready")
         disk = root_disk()
         require_setup_payload()
@@ -1439,6 +1460,14 @@ def prepare_main():
         return 0
     except Stop as e:
         log(f"stopped: {e}")
+        if isinstance(e, MediaLimit):
+            # /run progress disappears at reboot. Keep just the sizes and
+            # source kind for Settings, never the filename or any user data.
+            kind = "iso" if iso is not None else "download"
+            try:
+                (STATE / "windows-media-limit").write_text(f"{kind} {e.required_mib} {e.available_mib}\n")
+            except OSError as error:
+                log(f"Could not save Windows setup size information: {error}")
         set_status(e.status)
         progress(0, str(e))
         return 2

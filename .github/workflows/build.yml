@@ -159,6 +159,7 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref != 'refs/heads/beta' && !inputs.prepare_beta
         with:
           name: release-usb
           path: dist/*.exe
@@ -371,6 +372,27 @@ jobs:
       - name: The next beta number
         id: number
         run: python3 tools/beta-release.py reserve
+
+      # The stable version names the files. The reserved tag selects the
+      # matching downloads and checksums, including for a prepared draft.
+      - name: Make the USB maker for the reserved beta
+        env:
+          MONET_USB_RELEASE: ${{ steps.number.outputs.tag }}
+        run: |
+          test -n "$MONET_USB_RELEASE"
+          tools/configure-ci-apt.sh
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-mingw-w64-x86-64
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --locked --release -p monet-usb --target x86_64-pc-windows-gnu
+          mkdir -p dist
+          cp target/x86_64-pc-windows-gnu/release/monet-usb.exe "dist/Monet-$(cat VERSION)-Make-USB-Stick.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-usb
+          path: dist/*.exe
+          if-no-files-found: error
 
   # The same images, signed the same way, under the beta's own tag only; the same
   # installers (which keep a PC on the beta) and the same install test in a VM.

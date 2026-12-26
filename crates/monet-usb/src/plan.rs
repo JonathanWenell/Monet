@@ -5,7 +5,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 /// Where one of this version's files is: the release this program came with.
 pub fn release_url(version: &str, name: &str) -> String {
-    format!("https://github.com/HappyHamster135/Monet/releases/download/v{version}/{name}")
+    format!("https://github.com/JonathanWenell/Monet/releases/download/v{version}/{name}")
 }
 
 /// A refreshed release must never resume bytes from the previous installer.
@@ -67,7 +67,7 @@ pub struct Target {
 }
 
 pub fn check_sector_size(logical: u32) -> Result<(), &'static str> {
-    // The hybrid ISO's partition table addresses 512-byte logical sectors.
+    // The FAT32 and hybrid ISO partition tables address 512-byte logical sectors.
     if logical != 512 {
         return Err(t!("Monet needs a USB stick with 512-byte logical sectors. Nothing was written."));
     }
@@ -326,7 +326,7 @@ mod tests {
     fn url_names_the_release_and_its_installer() {
         assert_eq!(
             release_url("0.6.4", "Monet-0.6.4-Installer.iso"),
-            "https://github.com/HappyHamster135/Monet/releases/download/v0.6.4/Monet-0.6.4-Installer.iso"
+            "https://github.com/JonathanWenell/Monet/releases/download/v0.6.4/Monet-0.6.4-Installer.iso"
         );
     }
 
