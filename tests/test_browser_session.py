@@ -99,6 +99,8 @@ class BrowserSession(unittest.TestCase):
         expected = copy.deepcopy(state)
         expected["windows"][0]["tabs"] = copy.deepcopy(sidebar["tabs"])
         with patch.object(b, "read_session", return_value=sidebar):
+            self.assertEqual(b.restored_summary(self.profile, state), b.summary(state))
+            (self.profile / "prefs.js").write_text('user_pref("zen.window-sync.sync-only-pinned-tabs", false);\n')
             self.assertEqual(b.restored_summary(self.profile, state)["digest"], b.summary(expected)["digest"])
             (self.profile / "user.js").write_text('user_pref("zen.window-sync.enabled", false);\n')
             self.assertEqual(b.restored_summary(self.profile, state), b.summary(state))
@@ -108,6 +110,22 @@ class BrowserSession(unittest.TestCase):
                     {"lastCollected": 6000, "tabs": [{"isPrivate": True}]}):
             with patch.object(b, "read_session", return_value=bad):
                 self.assertIsNone(b.restored_summary(self.profile, state))
+
+    def test_regular_tabs_stay_in_their_own_window_and_unsynced_windows_keep_their_pins(self):
+        state = fixture()
+        state["windows"].append({"tabs": [{"entries": [{"url": "about:blank#second"}]}]})
+        state["windows"].append({"tabs": [{"entries": [{"url": "about:blank#third"}], "pinned": True}],
+                                 "isZenUnsynced": True})
+        sidebar = {"lastCollected": 6000, "tabs": state["windows"][0]["tabs"]}
+        expected = copy.deepcopy(state)
+        expected["windows"][1]["tabs"].insert(0, sidebar["tabs"][0])
+        with patch.object(b, "read_session", return_value=sidebar):
+            self.assertEqual(b.restored_summary(self.profile, state), b.summary(expected, allow_unsynced=True))
+            (self.profile / "user.js").write_text('user_pref("zen.session-store.restore-unsynced-windows", false);\n')
+            self.assertIsNone(b.restored_summary(self.profile, state))
+            (self.profile / "user.js").unlink()
+            state["windows"][2]["isPrivate"] = True
+            self.assertIsNone(b.restored_summary(self.profile, state))
 
     def test_start_preserves_browser_preferences_and_uses_original_profile(self):
         prefs = self.profile / "prefs.js"

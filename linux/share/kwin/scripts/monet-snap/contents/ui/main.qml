@@ -120,7 +120,11 @@ Item {
         const top = y0 + z[1] * h0 + (z[1] > 0.001 ? gap / 2 : 0)
         const right = x0 + (z[0] + z[2]) * w0 - (z[0] + z[2] < 0.999 ? gap / 2 : 0)
         const bottom = y0 + (z[1] + z[3]) * h0 - (z[1] + z[3] < 0.999 ? gap / 2 : 0)
-        return Qt.rect(Math.round(left), Math.round(top), Math.round(right - left), Math.round(bottom - top))
+        // Round shared seams once. Keep the output's exact fractional edges.
+        const x = z[0] > 0.001 ? Math.round(left) : left
+        const y = z[1] > 0.001 ? Math.round(top) : top
+        return Qt.rect(x, y, (z[0] + z[2] < 0.999 ? Math.round(right) : right) - x,
+                       (z[1] + z[3] < 0.999 ? Math.round(bottom) : bottom) - y)
     }
 
     // Each window's three handlers, to let go of them if this script is stopped.

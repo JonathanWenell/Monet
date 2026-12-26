@@ -4,6 +4,9 @@ Install Monet from one USB stick. Add Windows later if you need it for games.
 
 ### New in 0.9.9-5
 
+- **Zen windows.** Regular tabs stay with their own window by default. Pinned tabs stay shared. To reopen both windows, leave them open when you quit Zen or restart Monet and keep **Open previous windows and tabs** enabled.
+- **Browser controls.** Zen waits for you to release a toolbar button before moving it around the notch. Edge swipes and middle-click paste are off by default. Your explicit browser preferences still apply.
+- **Window edges.** Windows saved against the bottom edge follow the available space as the panel settles after sign-in. Snapped windows meet at the same edges on fractionally scaled screens.
 - **One writable USB stick.** The Windows USB maker downloads this build, checks it and makes one FAT32 volume named **MONETLIVE**. Back up the stick before confirming erasure. To reuse an older split stick in Monet, choose **Settings → Storage → Disks and partitions → Show details → Reset USB stick**. Select **Everyday storage** for exFAT.
 - **Windows setup recovery.** If the Windows image and drivers outgrow the setup area, **Check space** shows what fits before retrying. Eligible PCs can review a larger setup area and reuse the download. Existing reservations are preserved.
 - **Windows 11 USB creation.** Open **Settings → Play on Windows → Create USB image**. Monet prepares the installation media. Use **Open USB writer** to select a separate stick of at least 16 GB and confirm erasure.

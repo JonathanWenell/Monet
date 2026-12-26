@@ -690,18 +690,20 @@ def window_placement_plan(system_helpers=Path('/usr/libexec'), system_config=Pat
     """Update window preferences and restart checkpoints without replacing the OS image."""
     helpers = HELPERS / 'window-placement'
     files = {}
-    folder = Path('kwin/scripts/monet-work')
-    for source in (ROOT / 'linux/share' / folder).rglob('*'):
-        if source.is_file():
-            files[DATA / folder / source.relative_to(ROOT / 'linux/share' / folder)] = (source.read_bytes(), 0o644)
-    # Keep the installed helper revision and its paths. Only the placement reader
-    # changes; sibling adapters still use their installed, compatible versions.
+    for script in ('monet-work', 'monet-snap'):
+        folder = ROOT / 'linux/share/kwin/scripts' / script
+        for source in folder.rglob('*'):
+            if source.is_file():
+                files[DATA / source.relative_to(ROOT / 'linux/share')] = (source.read_bytes(), 0o644)
+    # Keep unrelated adapters at their installed revision. The browser reader
+    # and placement reader need to match the Zen and KWin preview defaults.
     for source in system_helpers.glob('monet*'):
         if source.is_file():
             files[helpers / source.name] = (source, None)
     for name in ('monet-work', 'monet-quick'):
         files[helpers / name] = ((system_helpers / name).read_bytes(), 0o755)
-    files[helpers / 'monet-resume'] = ((ROOT / 'linux/libexec/monet-resume').read_bytes(), 0o755)
+    for name in ('monet-resume', 'monet-browser-session'):
+        files[helpers / name] = ((ROOT / 'linux/libexec' / name).read_bytes(), 0o755)
     session = (system_helpers / 'monet-session').read_text()
     restore = '"$LIBEXECDIR/monet-quick" trip-apps-again'
     if session.count(restore) != 1:

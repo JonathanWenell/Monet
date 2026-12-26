@@ -93,7 +93,39 @@ Item {
         const area = Workspace.clientArea(KWin.MaximizeArea, w)
         if (area.width <= 0 || area.height <= 0 || g.width <= 0 || g.height <= 0) return null
         return {x: g.x - area.x, y: g.y - area.y, width: g.width, height: g.height,
-                screen: screenOf(w.output), maximized: false}
+                areaWidth: area.width, areaHeight: area.height, screen: screenOf(w.output), maximized: false}
+    }
+
+    // Panel reservation changed on this screen. Follow the edge only when
+    // the saved window actually touched it. Preserve deliberate margins.
+    function bottomAligned(bounds, area) {
+        return Math.abs(bounds.areaWidth - area.width) <= 1
+            && Math.abs(bounds.areaHeight - area.height) <= 128
+            && Math.abs(bounds.y + bounds.height - bounds.areaHeight) <= 1
+    }
+
+    // A client may send its old configure after mapping, or Plasma can
+    // release a temporary panel reservation without a screensChanged signal.
+    function settleBottom(entry) {
+        const w = entry.window
+        if (!w || w.deleted || !w.output || w.move || w.resize || w.tile || w.fullScreen
+            || w.minimized || entry.reflowPending || entry.fitted || !key(w)) return
+        const vertical = Number(w.maximizeMode) & 1
+        const b = entry.edgeFrame
+        if (!vertical && (!b || !w.resizeable || Number(w.maximizeMode) !== 0)) return
+        const area = Workspace.clientArea(KWin.MaximizeArea, w)
+        const g = w.frameGeometry
+        const gap = area.y + area.height - g.y - g.height
+        if (gap <= 0.01 || gap > 128) return
+        if (!vertical && (!bottomAligned(b, area) || b.screen.name !== w.output.name
+                || Math.abs(g.x - area.x - b.x) > 1 || Math.abs(g.width - b.width) > 1
+                || Math.abs(g.y - area.y - b.y) > 1)) return
+        const height = (vertical || Math.abs(b.y) <= 1) ? area.height : Math.min(b.height, area.height)
+        const y = area.y + area.height - height
+        if (Math.abs(g.y - y) > 128 || Math.abs(g.height - height) > 128) return
+        w.frameGeometry = Qt.rect(g.x, y, g.width, height)
+        // Never repeatedly resize a client with fixed size increments.
+        entry.stopSettling()
     }
 
     function hasSibling(w, app) {
@@ -126,11 +158,16 @@ Item {
         if (!w.moveable) return
         // A window first seen fullscreen may only have a saved mode. In
         // that case keep the starting rectangle as its floating bounds.
-        const bounds = hasBounds(record) ? record : snapshot(w)
+        let bounds = hasBounds(record) ? record : snapshot(w)
         if (!bounds) return
-        const output = matchingScreen(record.screen) || w.output
+        const matched = matchingScreen(record.screen)
+        const output = matched || w.output
         const area = Workspace.clientArea(KWin.MaximizeArea, output, Workspace.currentDesktop)
         if (area.width <= 0 || area.height <= 0) return
+        if (matched && bottomAligned(bounds, area)) {
+            const height = Math.abs(bounds.y) <= 1 ? area.height : Math.min(bounds.height, area.height)
+            bounds = Object.assign({}, bounds, {height, y: area.height - height, areaHeight: area.height})
+        }
         const g = w.frameGeometry
         const border = Qt.size(g.width - w.clientGeometry.width, g.height - w.clientGeometry.height)
         const width = w.resizeable
@@ -144,9 +181,11 @@ Item {
         const target = Qt.rect(x, y, width, height)
         entry.fitted = Math.abs(width - bounds.width) > 1 || Math.abs(height - bounds.height) > 1
             || Math.abs(x - area.x - bounds.x) > 1 || Math.abs(y - area.y - bounds.y) > 1
-            || !matchingScreen(record.screen)
+            || !matched
         entry.normal = entry.fitted ? bounds
-            : {x: x - area.x, y: y - area.y, width: width, height: height, screen: screenOf(output)}
+            : {x: x - area.x, y: y - area.y, width: width, height: height, screen: screenOf(output),
+               areaWidth: area.width, areaHeight: area.height}
+        entry.edgeFrame = !entry.fitted && bottomAligned(entry.normal, area) ? entry.normal : null
         entry.applying = true
         try {
             w.frameGeometry = target
@@ -234,6 +273,23 @@ Item {
             property bool recoverNormal: false
             property var normal: null
             property var resizeStart: null
+            property var edgeFrame: null
+
+            function stopSettling() {
+                bottomLater.stop()
+                edgeFrame = null
+            }
+
+            Timer {
+                id: bottomLater
+                property int remaining: 10
+                interval: 450
+                repeat: true
+                onTriggered: {
+                    if (!entry.pending) placement.settleBottom(entry)
+                    if (--remaining <= 0) entry.stopSettling()
+                }
+            }
 
             function finishResize() {
                 if (!window || !window.resize) resizeStart = null
@@ -247,6 +303,10 @@ Item {
             }
 
             function geometryChanged() {
+                if (bottomLater.running && window && !applying && !reflowPending && !fitted && !edgeFrame) {
+                    const frame = placement.snapshot(window)
+                    if (frame && Math.abs(frame.y + frame.height - frame.areaHeight) <= 1) edgeFrame = frame
+                }
                 if (recoverNormal && !reflowPending && !window.fullScreen && Number(window.maximizeMode) === 0)
                     normalLater.restart()
                 if (pending) {
@@ -295,6 +355,7 @@ Item {
                     entry.geometryChanged()
                 }
                 function onInteractiveMoveResizeStarted() {
+                    entry.stopSettling()
                     entry.pending = false
                     entry.moved = true
                     entry.fitted = false
@@ -311,8 +372,8 @@ Item {
                 }
             }
             Component.onCompleted: {
-                if (pending) settle.start()
-                else geometryChanged()
+                if (pending) bottomLater.start()
+                geometryChanged()
             }
         }
     }

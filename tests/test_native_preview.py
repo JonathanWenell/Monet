@@ -339,10 +339,13 @@ class NativePreview(unittest.TestCase):
             (system/'monet-session').write_text(session)
             (config/'autostart/monet-session.desktop').write_text(f'[Desktop Entry]\nExec={system}/monet-session\nOnlyShowIn=KDE;\n')
             files = p.window_placement_plan(system, config)
+            snap = Path('kwin/scripts/monet-snap/contents/ui/main.qml')
+            self.assertEqual(files[p.DATA/snap][0], (ROOT/'linux/share'/snap).read_bytes())
             helpers = p.HELPERS/'window-placement'
             self.assertIsInstance(files[helpers/'monet-quick'][0], bytes)
             self.assertEqual(files[helpers/'monet-files-session'][0], system/'monet-files-session')
             self.assertEqual(files[helpers/'monet-resume'][0], (ROOT/'linux/libexec/monet-resume').read_bytes())
+            self.assertEqual(files[helpers/'monet-browser-session'][0], (ROOT/'linux/libexec/monet-browser-session').read_bytes())
             installed_session = files[helpers/'monet-session'][0].decode()
             self.assertIn(f'"{helpers}/monet-quick" trip-apps-again', installed_session)
             self.assertIn('"$LIBEXECDIR/monet-quick" other-work', installed_session)

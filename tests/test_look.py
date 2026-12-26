@@ -1991,6 +1991,10 @@ class SnapLikeWindows(unittest.TestCase):
         count = js.evaluate("layouts.length").toInt()
         self.assertEqual(count, 5)
         for layout in range(count):
+            fractional = json.loads(js.evaluate(
+                f"JSON.stringify(layouts[{layout}].map((z, i) => partRect({layout}, i, Qt.rect(0, 0, 3840/1.9, 2400/1.9))))").toString())
+            self.assertAlmostEqual(max(r["y"] + r["height"] for r in fractional), 2400/1.9)
+            self.assertAlmostEqual(sum(r["width"] * r["height"] for r in fractional), 3840*2400/1.9**2)
             parts = json.loads(js.evaluate(
                 f"JSON.stringify(layouts[{layout}].map((z, i) => partRect({layout}, i, Qt.rect(100, 40, 1920, 1040))))").toString())
             # Every pixel of the work area in exactly one part: the areas add up, and none overlap.

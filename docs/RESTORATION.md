@@ -235,7 +235,11 @@ remain pending and are reused on retry. An already-open profile is left alone; i
 prevent another captured profile from reopening. Private/unsupported profiles are skipped
 independently, and a failed profile does not replay its successfully restored siblings.
 
-For multiple normal windows, Zen 1.23.4b takes synchronized tabs from `zen-sessions.jsonlz4`.
+Monet defaults Zen to sharing only pinned tabs. Each normal window retains its own regular
+tabs when you quit the browser with the windows still open. Explicit sync choices take
+precedence. Zen takes synchronized tabs from `zen-sessions.jsonlz4`. Independent windows
+keep their own tabs and pins. Monet skips recovery if Zen would discard an independent
+window that the checkpoint expects.
 The expected digest follows that native sidebar and its all-tabs/pinned-only/off preference.
 Verification still reads the actual reopened windows from a fresh Mozilla recovery write;
 it does not treat the unchanged sidebar file as proof that windows reopened. Zen's internal
@@ -249,11 +253,16 @@ profile normally; that counts as an app launch, not verified tab restoration. Ze
 manager removes unpinned tabs when this option is disabled, even though its Firefox base has
 other resume flags. No temporary preferences or profile-file replacements are used to bypass it.
 
-Window placement uses KWin's Wayland scripting API. It stores logical coordinates, output
+Window placement uses KWin's Wayland scripting API. It stores fractional logical coordinates, output
 names and work areas, plus minimized/maximized/fullscreen state. A missing monitor falls
 back to an available output; window sizes and positions are clamped to its work area.
 Only newly opened windows are moved. Existing apps are left alone, which also prevents
 duplicate launches when Plasma or the app has already restored itself.
+
+During the first 4.5 seconds after mapping, a bottom-aligned window can follow a panel
+that gives back up to 128 logical pixels. A full-height window grows and a shorter one
+moves down. The extra check stops after one correction or an interactive move or resize.
+Placement always respects KWin's usable area, including panels that remain visible.
 
 The per-app floating-window preference survives temporary display scaling and smaller
 work areas. After output changes settle, an open single-window app fits the available
@@ -268,9 +277,10 @@ position chosen by the user. `tests.test_window_placement` exercises these trans
 fractional scaling, an interactive resize, a script reload and checkpoint replay.
 
 For a reversible account-local preview, run
-`python3 tools/install-desktop-preview.py --window-placement --apply` and sign in again.
-The KWin package loads at the next sign-in; the local work-service override and autostart
-entry use the new checkpoint reader while retaining installed session work and adapters.
+`python3 tools/install-desktop-preview.py --window-placement --zen-notch --apply` and sign in again.
+KWin loads the placement and snap scripts at the next sign-in. Zen reads the browser defaults
+on its next launch. The work service and autostart entry use the new checkpoint and Zen
+readers while retaining the other installed session adapters.
 The installer prints a restore receipt and refuses to overwrite a custom session command.
 
 The 29 November 2026 physical restart loaded this preview without placement errors;

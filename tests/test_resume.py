@@ -106,6 +106,18 @@ URL=file:///home/j/already-closed.txt
         saved["rect"]["x"] = float("nan")
         self.assertIsNone(r.placed_rect(saved, area))
 
+    def test_bottom_edge_tracks_panel_and_fractional_scaling_without_filling_user_margins(self):
+        area = {"x": 0.25, "y": 2.5, "width": 3840/1.9, "height": 2400/1.9}
+        old = dict(area, height=area["height"] - 46)
+        frame = dict(old, x=25.25, width=680.5)
+        saved = {"area": old, "rect": frame}
+        self.assertEqual(r.placed_rect(saved, area), dict(frame, height=area["height"]))
+        self.assertEqual(r.placed_rect(dict(saved, maximizeMode=3), area), area)
+        frame.update(y=old["y"] + 200, height=old["height"] - 200)
+        self.assertEqual(r.placed_rect(saved, area), dict(frame, y=frame["y"] + 46))
+        frame["height"] -= 9
+        self.assertEqual(r.placed_rect(saved, area), frame)
+
     def test_browser_frames_match_by_identity_not_creation_order(self):
         a, b = "a" * 64, "b" * 64
         old = [{"id": "old-a", "browserIdentity": a, "rect": {"x": 1}},

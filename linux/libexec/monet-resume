@@ -330,7 +330,8 @@ def with_preferred_placements(frames):
                        and abs(frame["rect"][k] - fitted["rect"][k]) <= 1 for k in ("x", "y", "width", "height")):
                 continue
             bounds = {k: preferred[k] for k in ("x", "y", "width", "height")}
-            placement = {"rect": bounds, "area": dict(bounds, x=0, y=0),
+            placement = {"rect": bounds, "area": dict(x=0, y=0, width=preferred.get("areaWidth", bounds["width"]),
+                                                       height=preferred.get("areaHeight", bounds["height"])),
                          "screen": preferred["screen"]["name"], "display": preferred["screen"]}
             if placed_rect(placement, placement["area"]) is not None:
                 frame["preferredPlacement"] = placement
@@ -1124,13 +1125,23 @@ def placed_rect(saved, area):
         width = min(max(200, rect["width"]), area["width"])
         height = min(max(120, rect["height"]), area["height"])
         mode = maximize_mode(saved)
+        # A panel can give space back after login without changing the screen.
+        # Keep a flush bottom aligned, stretching only a full-height window.
+        offset = rect["y"] - old["y"]
+        if (abs(offset + rect["height"] - old["height"]) <= 1
+                and abs(old["width"] - area["width"]) <= 1 and abs(old["height"] - area["height"]) <= 128):
+            if abs(offset) <= 1:
+                height = area["height"]
+            offset = area["height"] - height
         if mode & 1:
             height = area["height"]
         if mode & 2:
             width = area["width"]
-        return {"x": round(max(area["x"], min(area["x"] + rect["x"] - old["x"], area["x"] + area["width"] - width))),
-                "y": round(max(area["y"], min(area["y"] + rect["y"] - old["y"], area["y"] + area["height"] - height))),
-                "width": round(width), "height": round(height)}
+        # KWin accepts fractional logical pixels. Rounding size and origin
+        # separately leaves a visible strip on fractionally scaled displays.
+        return {"x": area["x"] + max(0, min(rect["x"] - old["x"], area["width"] - width)),
+                "y": area["y"] + max(0, min(offset, area["height"] - height)),
+                "width": width, "height": height}
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
@@ -1183,7 +1194,8 @@ def place_windows(saved, current, initial_ids, identities=None):
         output = matching_output(geometry, window.get("outputs", []))
         target = placed_rect(geometry, output.get("area", window.get("area", {})))
         if target:
-            placements.append({"id": window["id"], "saved": previous, "rect": target, "mode": maximize_mode(previous)})
+            placements.append({"id": window["id"], "saved": previous, "rect": target, "mode": maximize_mode(previous),
+                               "output": output.get("name", window.get("screen"))})
     if not placements:
         return []
     # Screens can disappear or change ports during a trip or a restart. Find the old
@@ -1206,9 +1218,15 @@ for (const p of places) {
     if (typeof s.below === "boolean") w.keepBelow = s.below;
     w.fullScreen = false;
     const mode = p.mode;
-    if ((mode === 1 || mode === 2) && Number(w.maximizeMode) === mode) {
-        // App placement already restored this mode and its normal size.
-        w.frameGeometry = p.rect;
+    if (mode && Number(w.maximizeMode) === mode && w.output && w.output.name === p.output) {
+        // Keep native maximization and its normal bounds. Re-read the work
+        // area if this panel finished starting since the previous snapshot.
+        const area = workspace.clientArea(KWin.MaximizeArea, w);
+        const target = Object.assign({}, p.rect);
+        if (mode & 1) Object.assign(target, {y:area.y, height:area.height});
+        if (mode & 2) Object.assign(target, {x:area.x, width:area.width});
+        if (Object.keys(target).some(k => Math.abs(w.frameGeometry[k] - target[k]) > 0.01))
+            w.frameGeometry = target;
     } else {
         const bounds = Object.assign({}, p.rect);
         if (mode === 1 || mode === 2) {

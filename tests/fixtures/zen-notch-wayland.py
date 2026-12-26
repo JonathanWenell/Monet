@@ -118,6 +118,9 @@ def run(output,scale,compact=False,hover_lifecycle=False):
                 browser=Browser.__new__(Browser);browser.sock=socket.create_connection(('127.0.0.1',port),timeout=10);browser.ident=0;browser.read()
                 browser.call('WebDriver:NewSession',{'capabilities':{}});browser.call('Marionette:SetContext',{'value':'chrome'})
                 def js(script):return browser.js("const w=[...Services.wm.getEnumerator('navigator:browser')][0],doc=w.document;"+script)
+                assert js("""return ["zen.window-sync.sync-only-pinned-tabs",
+                    "zen.workspaces.swipe-actions.edge-actions", "middlemouse.paste"].map(
+                    key => Services.prefs.getBoolPref(key))""") == [True, False, False]
                 js("const tab=w.gBrowser.addTrustedTab('data:text/html,<title>Monet notch test</title><h1>Private browser fixture</h1>');w.gBrowser.selectedTab=tab;for(const other of [...Services.wm.getEnumerator('navigator:browser')].slice(1))other.close();w.focus();return true;")
                 handles=browser.call('WebDriver:GetWindowHandles')
                 browser.call('WebDriver:SwitchToWindow',{'handle':handles[0]})
@@ -160,7 +163,19 @@ def run(output,scale,compact=False,hover_lifecycle=False):
                         reveal();h=header();frame=zen()['client'];ratio=frame['width']/h['width']
                         r=next(b['rect'] for b in buttons() if 'titlebar-'+suffix in b['cls'])
                         pointer.point(frame['x']+(r['x']+r['width']/2)*ratio,frame['y']+(r['y']+r['height']/2)*ratio)
-                        time.sleep(.1);pointer.click()
+                        time.sleep(.1)
+                        if suffix!='min':
+                            pointer.click()
+                            return
+                        pointer.button(True)
+                        try:
+                            time.sleep(.12)
+                            before=js("doc.documentElement.style.setProperty('--monet-test-press','1');return w.__monetLayoutPasses;")
+                            time.sleep(.3)
+                            assert js('return w.__monetLayoutPasses;')==before,'Notch layout moved during a press'
+                        finally:
+                            pointer.button(False)
+                        checks.append('toolbar layout waits for a real pointer release')
                     def settled():
                         time.sleep(.5);before=js('return w.__monetLayoutPasses;');time.sleep(1)
                         after=js('return w.__monetLayoutPasses;');assert after-before<=2,dict(before=before,after=after)

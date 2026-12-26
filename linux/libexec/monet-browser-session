@@ -131,7 +131,7 @@ def read_session(path):
         return None
 
 
-def summary(state):
+def summary(state, *, allow_unsynced=False):
     if not isinstance(state, dict) or not isinstance(state.get("windows"), list):
         return None
     windows = state["windows"]
@@ -145,7 +145,8 @@ def summary(state):
     sequences = []
     count = 0
     for window in windows:
-        if not isinstance(window, dict) or window.get("isPrivate") or window.get("isZenUnsynced"):
+        if (not isinstance(window, dict) or window.get("isPrivate")
+                or (window.get("isZenUnsynced") and not allow_unsynced)):
             return None  # Never ask native recovery to open a private/unsupported payload.
         tabs = window.get("tabs")
         if not isinstance(tabs, list) or len(tabs) > 1000:
@@ -185,10 +186,15 @@ def summary(state):
 
 def restored_summary(profile, state):
     """Zen restores synced windows from its sidebar file, not their stale tab copies."""
-    original = summary(state)
-    if not original or original["windows"] <= 1:
+    original = summary(state, allow_unsynced=True)
+    if not original:
+        return None
+    separate = any(w.get("isZenUnsynced") for w in state["windows"])
+    if not separate and original["windows"] <= 1:
         return original
-    preferences = {"zen.window-sync.enabled": True, "zen.window-sync.sync-only-pinned-tabs": False}
+    # Match the packaged Zen default, then honor the person's own choices.
+    preferences = {"zen.window-sync.enabled": True, "zen.window-sync.sync-only-pinned-tabs": True,
+                   "zen.session-store.restore-unsynced-windows": True}
     try:
         for name in ("prefs.js", "user.js"):
             path = profile / name
@@ -199,10 +205,14 @@ def restored_summary(profile, state):
             if len(text) > LIMIT:
                 return None
             for key in preferences:
-                values = re.findall(r'user_pref\(\s*"' + re.escape(key) + r'"\s*,\s*(true|false)\s*\)', text)
+                values = re.findall(r'^\s*user_pref\(\s*"' + re.escape(key) + r'"\s*,\s*(true|false)\s*\)', text, re.M)
                 if values:
                     preferences[key] = values[-1] == "true"
         if not preferences["zen.window-sync.enabled"]:
+            return original
+        if separate and not preferences["zen.session-store.restore-unsynced-windows"]:
+            return None
+        if original["windows"] <= 1:
             return original
         sidebar = read_session(profile / "zen-sessions.jsonlz4")
         if (not isinstance(sidebar, dict) or sidebar.get("isPrivate") or not isinstance(sidebar.get("tabs"), list)
@@ -212,11 +222,16 @@ def restored_summary(profile, state):
         tabs = sidebar["tabs"]
         if any(not isinstance(t, dict) or t.get("isPrivate") for t in tabs):
             return None
-        pinned = preferences["zen.window-sync.sync-only-pinned-tabs"]
-        windows = [dict(w, tabs=([t for t in tabs if t.get("pinned")]
-                                 + [t for t in w["tabs"] if not t.get("pinned")]) if pinned else tabs)
-                   for w in state["windows"]]
-        return summary(dict(state, windows=windows))
+        pins = [t for t in tabs if t.get("pinned")]
+        windows = []
+        for w in state["windows"]:
+            if w.get("isZenUnsynced") or w.get("isPopup") or w.get("isTaskbarTab"):
+                windows.append(w)
+            elif preferences["zen.window-sync.sync-only-pinned-tabs"]:
+                windows.append(dict(w, tabs=pins + [t for t in w["tabs"] if not t.get("pinned")]))
+            else:
+                windows.append(dict(w, tabs=tabs))
+        return summary(dict(state, windows=windows), allow_unsynced=True)
     except (OSError, ValueError):
         return None
 
@@ -228,7 +243,7 @@ def snapshot(profile, live=False, restore=False):
         for path in candidates:
             if path.exists():
                 state = read_session(path)
-                result = restored_summary(profile, state) if restore else summary(state)
+                result = restored_summary(profile, state) if restore else summary(state, allow_unsynced=True)
                 if result:
                     result["written"] = path.stat().st_mtime
                 return result  # Corruption must not silently revive an older backup.
