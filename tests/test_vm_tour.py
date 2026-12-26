@@ -23,6 +23,58 @@ def login_report(**changes):
     return 'monet-vm-desktop-observer: MONET_VM_FIRST_LOGIN ' + json.dumps(status | changes)
 
 
+class USBBoot(unittest.TestCase):
+    def setUp(self):
+        output = tempfile.TemporaryDirectory()
+        self.addCleanup(output.cleanup)
+        self.guest = Mock()
+        self.guest.serial.return_value = ""
+        self.stats = dict(rd_bytes=5448704, rd_operations=103, rd_total_time_ns=12556000000,
+                          failed_rd_operations=0)
+        self.guest.qmp.return_value = [{"return": [
+            {"device": "hd", "stats": {}}, {"device": "usb", "stats": self.stats},
+        ]}]
+        self.guest.screen.return_value = vm.Image.new("RGB", (1920, 1080), "black")
+        self.run = vm.Run(self.guest, output.name)
+
+    def test_incomplete_grub_read_fails_even_when_disk_reports_no_errors(self):
+        self.guest.serial.return_value = "!!!! X64 Exception Type - 06(#UD - Invalid Opcode) CPU Apic ID - 0 !!!!"
+        with patch.object(vm.time, "sleep") as sleep:
+            self.assertEqual(self.run.boot(), 2)
+            sleep.assert_not_called()
+        self.assertIn("5448704\t103\t12556\t0", (self.run.out / "usb-boot.tsv").read_text())
+        self.assertTrue((self.run.out / "01-usb-boot-failed.png").is_file())
+        self.assertEqual(self.guest.qmp.call_count, 1)
+
+    def test_failed_or_unobservable_usb_is_never_a_pass(self):
+        self.stats["failed_rd_operations"] = 1
+        self.assertEqual(self.run.boot(), 2)
+        self.guest.qmp.return_value = [{"return": [{"device": "hd"}]}]
+        with self.assertRaisesRegex(RuntimeError, "USB disk statistics"):
+            self.run.boot()
+
+    def test_waits_for_confirmed_hello_and_never_clicks(self):
+        hello = vm.Image.new("RGB", (1920, 1080), "#303030")
+        hello.paste("#dadada", vm.SHEET)
+        hello.paste("#ff5428", (135, 930, 169, 936))
+        splash = self.guest.screen.return_value
+        self.guest.screen.side_effect = [splash, hello, hello, hello]
+        with patch.object(vm.time, "monotonic", side_effect=[0, .1, 8, 20]), \
+                patch.object(vm.time, "sleep") as sleep:
+            self.assertEqual(self.run.boot(), 0)
+            self.assertEqual(sleep.call_args_list, [call(.25), call(.25), call(3)])
+        self.assertTrue((self.run.out / "03-hello.png").is_file())
+        self.guest.click.assert_not_called()
+        self.guest.keys.assert_not_called()
+
+    def test_plain_firmware_cannot_qualify_an_install(self):
+        for flags in ([], ["--install"], ["--boot-only", "--install"]):
+            with patch.object(vm, "VM") as guest, patch.object(vm.sys, "stderr"), self.assertRaises(SystemExit) as exc:
+                vm.main(["stick.img", str(self.run.out), "--plain-uefi", *flags])
+            self.assertEqual(exc.exception.code, 2)
+            guest.assert_not_called()
+
+
 class DesktopTour(unittest.TestCase):
     def test_account_flow_enters_the_same_password_twice_without_fixed_positions(self):
         guest = Mock()

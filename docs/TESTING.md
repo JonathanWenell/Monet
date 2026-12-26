@@ -20,6 +20,45 @@ Test with `python3 tools/test.py tests.test_build_cleanup`. Check the last run
 with `journalctl --user -u monet-build-cleanup.service` or stop future runs with
 `systemctl --user disable --now monet-build-cleanup.timer`.
 
+## Setup USB cold boots in 0.9.9-5
+
+The Windows maker writes a single FAT32 partition. Booting the hybrid ISO
+alone exercises a different partition layout and live-system selector.
+Run both tests on Linux with KVM, QEMU, OVMF, Pillow, xorriso, mtools,
+sfdisk and the repository's Rust toolchain. Use a fresh evidence directory.
+
+```bash
+evidence=$(mktemp -d)
+rustc --edition=2024 -O tests/fixtures/setup-usb.rs -o "$evidence/setup-usb"
+MONET_VM_RESERVE_GIB=64 tools/test-setup-usb.sh Monet-*-Setup.iso "$evidence/usb" "$evidence/setup-usb"
+python3 tools/vm-test.py Monet-*-Setup.iso "$evidence/screens" --install --disk-reserve-gib 64
+```
+
+The fixture calls the production writer on new sparse files. The check
+compares all seven files with the ISO, then starts each stick in a fresh
+offline VM. The 2 and 32 GB cases use plain UEFI. The 16 and 64 GB cases
+require Secure Boot. These sizes cover all four cluster sizes. Each guest
+must report the expected firmware state and `root=live:LABEL=MONETLIVE`
+and reach the Hello page. Keep the first failure, including its screenshot,
+`vm-work/serial.log`, `layout.json` and `screens/usb-boot.tsv`. A firmware
+exception can occur even when the virtual disk reports zero failed reads.
+The separate ISO installation still requires Secure Boot and a desktop tour.
+
+On the development PC, eight failed Beta 5 virtual boots stopped at
+`grubx64.efi+0x12642`. After accounting for EFI relocation, the same
+64 KiB of executable code at offsets `0x4000..0x14000` was missing in
+each guest. The disk copies matched the ISO. This happened before the
+GRUB menu ran, following long virtual USB read stalls. The VM now uses
+direct native I/O and records progress through firmware startup. The
+writer separately checks for unreliable media by rereading each EFI
+file in blocks of at most 64 KiB after the complete readback.
+
+On hardware, use the Windows maker with a backed-up test stick. Eject it,
+reconnect it directly to the target PC and cold boot it several times.
+Record the stick model, port, firmware version and first error. Stop at
+Hello unless the target disk is disposable. A VM cannot verify the
+physical controller, flash memory or firmware on that PC.
+
 ## Native image dependencies in 0.9.9-5
 
 Run `python3 tools/test.py tests.test_source_rpm tests.test_native_runtime_refresh tests.test_files_bundle tests.test_window_identity_bundle`.

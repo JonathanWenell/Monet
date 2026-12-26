@@ -78,11 +78,50 @@ pub fn write_setup(
     total: u64,
     capacity: u64,
     ids: [u8; 32],
-    progress: impl FnMut(u32, u64, u64),
+    mut progress: impl FnMut(u32, u64, u64),
 ) -> io::Result<()> {
     // Finish parsing and size checks before locking or clearing the stick.
     let layout = crate::setup::Layout::new(image, total, capacity, ids)?;
-    transfer(disk, layout.len, Some((capacity, &layout.backup)), progress, |offset, buf| layout.read_at(image, offset, buf))
+    let mut read_at = |offset, buf: &mut [u8]| layout.read_at(image, offset, buf);
+    transfer(disk, layout.len, Some((capacity, &layout.backup)), |phase, done, len| {
+        if phase != 1 || done != len {
+            progress(phase, done, len);
+        }
+    }, &mut read_at)?;
+    verify_boot_files(disk, layout.boot_files(), read_at)?;
+    progress(1, layout.len, layout.len);
+    Ok(())
+}
+
+// After the full sequential readback, seek back to each EFI file and try
+// smaller reads on the still-locked stick. Never retry a mismatch into a pass.
+fn verify_boot_files(
+    disk: &mut impl Destination,
+    files: impl Iterator<Item = std::ops::Range<u64>>,
+    mut read_at: impl FnMut(u64, &mut [u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    const BLOCK: usize = 64 * 1024;
+    let mut expected = Buffer::new(BLOCK);
+    let mut actual = Buffer::new(BLOCK);
+    for file in files {
+        disk.seek(SeekFrom::Start(file.start))?;
+        for offset in file.clone().step_by(BLOCK) {
+            let n = (file.end - offset).min(BLOCK as u64) as usize;
+            read_at(offset, &mut expected[..n])?;
+            // A device reporting success without filling a sector must fail
+            // even if the previous block held the same bytes.
+            for (dst, src) in actual[..n].iter_mut().zip(&expected[..n]) {
+                *dst = !src;
+            }
+            disk.read_exact(&mut actual[..n])?;
+            if actual[..n] != expected[..n] {
+                return Err(io::Error::other(t!(
+                    "The USB device did not keep what was written. Verification failed."
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn transfer(
@@ -227,6 +266,10 @@ mod tests {
             if self.fault == "read" {
                 return Err(io::Error::other("device removed"));
             }
+            if self.fault == "missing-block" && self.reads == 3 {
+                self.bytes.seek(SeekFrom::Current(bytes.len() as i64))?;
+                return Ok(bytes.len());
+            }
             self.bytes.read(bytes)
         }
     }
@@ -268,6 +311,23 @@ mod tests {
         assert_eq!(disk.bytes.get_ref()[crate::plan::padded(bytes.len())], 0xa5);
         assert_eq!(disk.reads, 3);
         assert!(disk.layout_reset);
+    }
+
+    #[test]
+    fn a_missing_efi_block_after_successful_bulk_verification_is_fatal() {
+        for fault in ["", "missing-block"] {
+            let mut disk = FakeDisk::new(fault);
+            let image = vec![0x33; CHUNK];
+            write(&mut Cursor::new(&image), &mut disk, CHUNK as u64, |_, _, _| {}).unwrap();
+            let files = [4096..139264, 196608..200704];
+            let result = verify_boot_files(&mut disk, files.into_iter(), |_, buf| {
+                buf.fill(0x33);
+                Ok(())
+            });
+            assert_eq!(result.is_err(), fault == "missing-block");
+            assert_eq!(disk.reads, if fault.is_empty() { 5 } else { 3 });
+            assert_eq!(disk.writes, [0]);
+        }
     }
 
     fn protective_iso() -> Vec<u8> {

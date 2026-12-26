@@ -1041,7 +1041,7 @@ class TheBlueScreenSkipped(unittest.TestCase):
             (runtime / "qmp.sock").touch()
             machine = module.VM("installer.iso", work, runtime=runtime)
             command = start.call_args.args[0]
-            self.assertIn("file=installer.iso,format=raw,readonly=on,if=none,id=usb", command)
+            self.assertIn("file=installer.iso,format=raw,readonly=on,if=none,id=usb,cache=none,aio=native", command)
             self.assertIn("usb-storage,drive=usb,removable=on,bootindex=1,id=stick", command)
             self.assertIn(f"unix:{runtime / 'qmp.sock'},server,nowait", command)
             self.assertEqual(machine.disk, runtime / "disk.qcow2")

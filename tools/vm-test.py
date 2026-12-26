@@ -2,6 +2,10 @@
 """Boots Monet Setup's USB stick in a virtual machine and walks through it.
 
     python3 tools/vm-test.py Monet-X-Setup.iso SCREENS/ [--install] [--keep-disk] [--disk-reserve-gib N]
+    python3 tools/vm-test.py STICK.img SCREENS/ --boot-only [--plain-uefi]
+
+--boot-only tests a cold removable-media start offline and stops on Setup's
+verified Hello screen. Plain UEFI is available only for this check.
 
 QEMU with KVM and UEFI firmware with Secure Boot on (Microsoft's third-party CA),
 the ISO attached as a read-only USB disk, a blank 96 GB disk and a wired network. Waits for Monet Setup,
@@ -49,7 +53,7 @@ from PIL import Image, ImageChops, ImageStat
 
 W, H = 1920, 1080
 U = min(W / 1440, H / 900)          # Monet Setup's scale on this screen
-OVMF = Path("/usr/share/OVMF")
+OVMF = Path(os.environ.get("MONET_VM_OVMF", "/usr/share/OVMF"))
 GIB = 1024 ** 3
 VM_MEMORY_MIB = 8192
 DISK_RESERVE = 8 * GIB
@@ -169,7 +173,9 @@ def host_capacity(paths, *, disk_reserve=DISK_RESERVE, starting=False):
 
 
 class VM:
-    def __init__(self, iso, work, *, runtime=None, keep_disk=False):
+    def __init__(self, iso, work, *, runtime=None, keep_disk=False, boot_only=False, plain_uefi=False):
+        if plain_uefi and not boot_only:
+            raise ValueError("Plain UEFI is only available for the USB boot check")
         self.work = Path(work)
         self.work.mkdir(parents=True, exist_ok=True)
         runtime = self.work if runtime is None else Path(runtime)
@@ -180,15 +186,19 @@ class VM:
         # Reserve this filename without overwriting an earlier test's disk.
         self.disk.touch(mode=0o600, exist_ok=False)
         try:
-            self.start(iso)
+            self.start(iso, boot_only, plain_uefi)
         except BaseException:
             self.stop()
             raise
 
-    def start(self, iso):
+    def start(self, iso, boot_only, plain_uefi):
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(self.disk), "96G"], check=True)
-        code, vars_ = OVMF / "OVMF_CODE_4M.ms.fd", self.work / "vars.fd"
-        shutil.copy(OVMF / "OVMF_VARS_4M.ms.fd", vars_)
+        suffix = ".fd" if plain_uefi else ".ms.fd"
+        code, vars_ = OVMF / f"OVMF_CODE_4M{suffix}", self.work / "vars.fd"
+        shutil.copy(OVMF / f"OVMF_VARS_4M{suffix}", vars_)
+        # Use direct native AIO for the read-only stick. With the default
+        # backend we observed multi-second stalls and a missing 64 KiB of
+        # GRUB in guest memory despite an intact FAT file.
         cmd = ["qemu-system-x86_64", "-machine", "q35,smm=on", "-accel", "kvm", "-cpu", "host", "-smp", "4",
                "-m", str(VM_MEMORY_MIB), "-global", "driver=cfi.pflash01,property=secure,value=on",
                "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={code}",
@@ -196,17 +206,23 @@ class VM:
                "-drive", f"file={self.disk},if=none,id=hd,format=qcow2", "-device", "virtio-blk-pci,drive=hd,bootindex=2,id=disk",
                "-device", f"VGA,edid=on,xres={W},yres={H},vgamem_mb=64",
                "-device", "qemu-xhci",
-               "-drive", f"file={iso},format=raw,readonly=on,if=none,id=usb",
+               "-drive", f"file={iso},format=raw,readonly=on,if=none,id=usb,cache=none,aio=native",
                "-device", "usb-storage,drive=usb,removable=on,bootindex=1,id=stick",
                "-device", "usb-tablet", "-device", "usb-kbd",
-               "-nic", "user,model=virtio-net-pci", "-display", "none",
+               "-nic", "none" if boot_only else "user,model=virtio-net-pci", "-display", "none",
                "-qmp", f"unix:{self.sock},server,nowait", "-serial", f"file:{self.work / 'serial.log'}"]
         # The journal on the serial port too, so serial.log says why when a screen never comes.
         # systemd (256+) reads these credentials from the VM's firmware; the stick stays as it is.
         observer = base64.b64encode(Path(__file__).with_name('vm-desktop-observer.py').read_bytes()).decode()
+        # Report from the live system (its initramfs doesn't include mokutil).
+        boot_report = (
+            "ExecStartPre=-/bin/sh -c 'if test -d /sys/firmware/efi && command -v mokutil >/dev/null; then "
+            "echo MONET_VM_BOOT $(cat /proc/cmdline) >/dev/ttyS0; mokutil --sb-state >/dev/ttyS0 2>&1; fi'\n"
+            if boot_only else ""
+        )
         for name, text in [
             ("systemd.extra-unit.monet-vm-journal.service",
-             "[Service]\nExecStart=/bin/sh -c 'exec journalctl -b -f -o short-monotonic >/dev/ttyS0'\n"),
+             f"[Service]\n{boot_report}ExecStart=/bin/sh -c 'exec journalctl -b -f -o short-monotonic >/dev/ttyS0'\n"),
             ("systemd.unit-dropin.sysinit.target", "[Unit]\nWants=monet-vm-journal.service\n"),
             ("systemd.extra-unit.monet-vm-desktop-observer.service",
              '[Service]\nEnvironment=MONET_VM_TEST=1\nExecStart=/usr/bin/python3 -c "import base64;exec(base64.b64decode(\''
@@ -223,6 +239,7 @@ class VM:
 
     def qmp(self, *cmds):
         s = socket.socket(socket.AF_UNIX)
+        s.settimeout(30)
         s.connect(str(self.sock))
         f = s.makefile("rw")
         json.loads(f.readline())
@@ -257,7 +274,9 @@ class VM:
 
     def screen(self):
         ppm = self.work / "now.ppm"
-        self.qmp({"execute": "screendump", "arguments": {"filename": str(ppm)}})
+        reply, = self.qmp({"execute": "screendump", "arguments": {"filename": str(ppm.resolve())}})
+        if "return" not in reply:
+            raise RuntimeError(f"Could not capture the current VM screen: {reply}")
         return Image.open(ppm).convert("RGB")
 
     def point(self, x, y):
@@ -587,17 +606,47 @@ class Run:
         return None
 
 
+    def boot(self):
+        """Record early USB progress. A firmware trap must fail this cold start."""
+        start = time.monotonic()
+        shots = iter([(8, "firmware"), (20, "starting")])
+        due, name = next(shots)
+        with (self.out / "usb-boot.tsv").open("w", buffering=1) as log:
+            print("seconds\tread_bytes\tread_ops\tread_ms\tfailed_reads", file=log)
+            while (elapsed := time.monotonic() - start) < 320:
+                reply, = self.vm.qmp({"execute": "query-blockstats"})
+                stats = next((b["stats"] for b in reply.get("return", []) if b.get("device") == "usb"), None)
+                if stats is None:
+                    raise RuntimeError("Missing USB disk statistics")
+                failed = stats["failed_rd_operations"]
+                print(f"{elapsed:.2f}", stats["rd_bytes"], stats["rd_operations"],
+                      round(stats["rd_total_time_ns"] / 1e6), failed, sep="\t", file=log)
+                trap = re.search(r"X64 Exception Type[^\r\n]*", self.vm.serial())
+                if failed or trap:
+                    print(f"USB boot stopped after {stats['rd_bytes']} bytes: "
+                          + (trap.group() if trap else "disk read failed"), flush=True)
+                    self.shot("usb-boot-failed")
+                    return 2
+                if elapsed >= due:
+                    image = self.shot(name) if name else self.vm.screen()
+                    if setup_showing(image) and setup_step(image, 0):
+                        # Let the initial animation and input setup finish before
+                        # confirming Hello and handing control to the walkthrough.
+                        time.sleep(3)
+                        self.setup_page("hello", 0)
+                        return 0
+                    due, name = next(shots, (elapsed + 3, None))
+                # Sample the small firmware transfers more often than the live system.
+                time.sleep(.25 if stats["rd_bytes"] < 10 * 1024 ** 2 else 1)
+        self.shot("setup-timeout")
+        print("Monet Setup didn't appear")
+        return 2
+
     def exercise(self, full):
         vm, run = self.vm, self
-        time.sleep(8)
-        run.shot("firmware")
-        time.sleep(12)
-        run.shot("starting")
-        if not run.wait(setup_showing, 300, name="setup"):
-            print("Monet Setup didn't appear")
-            return 2
-        time.sleep(3)
-        run.setup_page("hello", 0)
+        result = run.boot()
+        if result:
+            return result
         vm.click(*NEXT)
         time.sleep(2)
         run.setup_page("network", 1)
@@ -719,9 +768,11 @@ def exercise(args, work, paths, runtime):
 
     watcher = threading.Thread(target=watch_host)
     try:
-        vm = VM(args.iso, work, runtime=runtime, keep_disk=args.keep_disk)
+        vm = VM(args.iso, work, runtime=runtime, keep_disk=args.keep_disk,
+                boot_only=args.boot_only, plain_uefi=args.plain_uefi)
         watcher.start()
-        result = Run(vm, args.screens).exercise(args.install)
+        run = Run(vm, args.screens)
+        result = run.boot() if args.boot_only else run.exercise(args.install)
     except (OSError, ValueError):
         # The QMP connection can disappear when the capacity check stops QEMU.
         if not capacity_failure.is_set():
@@ -740,11 +791,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Exercise Monet Setup in a disposable VM.")
     parser.add_argument("iso")
     parser.add_argument("screens", type=Path)
-    parser.add_argument("--install", action="store_true", help="complete installation and boot the guest")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--install", action="store_true", help="complete installation and boot the guest")
+    mode.add_argument("--boot-only", action="store_true", help="stop at the verified Setup welcome screen")
+    parser.add_argument("--plain-uefi", action="store_true", help="use plain UEFI for a boot-only test")
     parser.add_argument("--keep-disk", action="store_true", help="retain the disposable guest disk alongside the VM logs")
     parser.add_argument("--disk-reserve-gib", type=int, default=DISK_RESERVE // GIB,
                         help="keep at least this many GiB free on the output and VM disk filesystems")
     args = parser.parse_args(argv)
+    if args.plain_uefi and not args.boot_only:
+        parser.error("--plain-uefi requires --boot-only")
     if args.disk_reserve_gib < 1:
         parser.error("--disk-reserve-gib must be positive")
 

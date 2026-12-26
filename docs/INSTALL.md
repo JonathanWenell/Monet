@@ -51,8 +51,9 @@ On Windows
 2. Select your USB stick, click **Make USB stick** and check the drive and
    capacity in the confirmation.
 3. The app downloads that release’s **Setup.iso**, checks its checksum,
-   writes the installer and verifies the files and partition tables. Wait
-   until it says the stick is ready before ejecting it.
+   writes the installer and verifies the files and partition tables. It
+   reads the boot files again in smaller blocks before reporting success.
+   Wait until it says the stick is ready before ejecting it.
 
 On Monet, Linux or macOS
 
@@ -82,6 +83,15 @@ list, check the USB model and capacity, then choose **Show details → Reset
 USB stick**. This **permanently deletes everything on the stick**. Select
 **Everyday storage** for a single exFAT volume or **Monet Setup** for an
 empty FAT32 volume named `MONETLIVE`. The latter still needs the three folders.
+
+### If the stick stops before Setup opens
+
+If verification fails, don’t boot from that stick. Try a port directly
+on the PC and check the selected drive before writing again.
+If the firmware shows **X64 Exception Type** or **Invalid Opcode**, take
+a photo of the error. Try starting from a direct USB port with other
+installer sticks disconnected. If the error returns, try another verified
+stick and keep the photo for the bug report.
 
 ## 2. Install
 

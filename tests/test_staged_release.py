@@ -89,7 +89,14 @@ class StagedRelease(unittest.TestCase):
         for name in ('setup', 'setup-vm'):
             block = text.split('\n  ' + name + ':\n')[1].split('\n  ', 1)[0]
             self.assertNotIn('continue-on-error', block)
-        tour = next(step for step in jobs['setup-vm']['steps'] if step.get('name', '').startswith('Install Monet'))
+        steps = jobs['setup-vm']['steps']
+        usb = next(step for step in steps if 'tools/test-setup-usb.sh' in step.get('run', ''))
+        self.assertIn("github.event_name != 'schedule' ||", usb['if'])
+        self.assertIn('tests/fixtures/setup-usb.rs', usb['run'])
+        self.assertNotIn('continue-on-error', usb)
+        tour = next(step for step in steps if step.get('name', '').startswith('Install Monet'))
+        self.assertLess(steps.index(usb), steps.index(tour))
+        self.assertIn('Monet-*-Setup.iso screens --install', tour['run'])
         self.assertNotIn('exit 0', tour['run'])
         self.assertEqual(jobs['rolling']['needs'], '[image, image-amd, iso, setup-vm]')
         self.assertIn('!inputs.defer_publication', jobs['rolling']['if'])

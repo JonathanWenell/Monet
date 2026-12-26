@@ -1,5 +1,5 @@
 //! Present the seven files of a checked Monet Setup ISO as a single writable
-//! FAT32 USB. Only the occupied prefix is written and verified. Both passes
+//! FAT32 USB. Only the occupied prefix is written and verified. All passes
 //! read the same locked ISO, without staging another multi-gigabyte file.
 use std::io::{self, Read, Seek, SeekFrom};
 
@@ -86,11 +86,12 @@ const DIRS: [(u32, &[u8], &[u8; 11]); 5] = [
     (5, b"PXEBOOT", b"PXEBOOT    "),
     (2, b"LIVEOS", b"LIVEOS     "),
 ];
+const EFI_BOOT: u32 = 4;
 const FILES: [(u32, &[u8], &[u8; 11]); 7] = [
-    (4, b"BOOTX64.EFI;1", b"BOOTX64 EFI"),
-    (4, b"GRUB.CFG;1", b"GRUB    CFG"),
-    (4, b"GRUBX64.EFI;1", b"GRUBX64 EFI"),
-    (4, b"MMX64.EFI;1", b"MMX64   EFI"),
+    (EFI_BOOT, b"BOOTX64.EFI;1", b"BOOTX64 EFI"),
+    (EFI_BOOT, b"GRUB.CFG;1", b"GRUB    CFG"),
+    (EFI_BOOT, b"GRUBX64.EFI;1", b"GRUBX64 EFI"),
+    (EFI_BOOT, b"MMX64.EFI;1", b"MMX64   EFI"),
     (6, b"INITRD.IMG;1", b"INITRD  IMG"),
     (6, b"VMLINUZ.;1", b"VMLINUZ    "),
     (7, b"SQUASHFS.IMG;1", b"SQUASHFSIMG"),
@@ -265,6 +266,14 @@ impl Layout {
         })
     }
 
+    /// Each boot file starts on a cluster boundary. Include the last sector's
+    /// padding so the maker can read it through its unbuffered Windows handle.
+    pub fn boot_files(&self) -> impl Iterator<Item = std::ops::Range<u64>> + '_ {
+        self.payload.iter().zip(FILES)
+            .filter(|(_, (parent, _, _))| *parent == EFI_BOOT)
+            .map(|(&(start, file), _)| start..start + u64::from(file.size).next_multiple_of(4096))
+    }
+
     pub fn read_at(
         &self,
         iso: &mut (impl Read + Seek),
@@ -336,6 +345,13 @@ mod tests {
         let mut iso = Cursor::new(fixture());
         for capacity in [crate::plan::MIN_STICK, 16 << 30, (64 << 30) + 512, 2 << 40] {
             let layout = Layout::new(&mut iso, 65536, capacity, [1; 32]).unwrap();
+            let boot_files: Vec<_> = layout.boot_files().collect();
+            assert_eq!(boot_files.len(), 4);
+            for (range, (start, _)) in boot_files.iter().zip(&layout.payload) {
+                assert_eq!(range.start, *start);
+                assert_eq!(range.start % 4096, 0);
+                assert_eq!(range.end, start + 4096);
+            }
             let mut first = vec![0; 34 * 512];
             layout.read_at(&mut iso, 0, &mut first).unwrap();
             assert_eq!(first[450], 0xee);
