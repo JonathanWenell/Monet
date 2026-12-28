@@ -47,16 +47,19 @@ class NativePreview(unittest.TestCase):
             for name, image in assets.items():
                 svg = (icons / Path(name).with_suffix('.svg')).read_bytes()
                 self.assertIn(b'data:image/png;base64,' + base64.b64encode(image) + b'"', svg)
-            for plan, directory, helper in (
-                (p.settings_plan(), p.PRIVATE / 'settings-preview/monet/paintings',
-                 p.PRIVATE / 'settings-preview/libexec/monet_quick.py'),
-                (p.plan(), p.PRIVATE / 'monet/paintings', p.HELPERS / 'monet-quick'),
+            # A clean build runner has no installed Monet data or helpers.
+            share = root / 'system/share'
+            (share / 'monet').mkdir(parents=True)
+            for plan, directory, helper, theme_root in (
+                (p.settings_plan(share, root / 'system/libexec'), p.PRIVATE / 'settings-preview/monet/paintings',
+                 p.PRIVATE / 'settings-preview/libexec/monet_quick.py', share),
+                (p.plan(), p.PRIVATE / 'monet/paintings', p.HELPERS / 'monet-quick', Path('/usr/share')),
             ):
                 with self.subTest(helper=helper):
                     self.assertEqual({path.name: data for path, (data, _) in plan.items()
                                       if path.parent == directory}, assets)
                     self.assertIn(str(directory).encode(), plan[helper][0])
-                    self.assertIn(b'/usr/share/icons/Monet/apps/scalable', plan[helper][0])
+                    self.assertIn(str(theme_root / 'icons/Monet/apps/scalable').encode(), plan[helper][0])
 
     def test_window_icons_use_the_original_paintings_in_both_installers(self):
         p = load('window_icon_preview', 'install-desktop-preview.py')
