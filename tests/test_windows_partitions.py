@@ -1,5 +1,5 @@
 """Partition retries use saved identities; all storage is fake or disposable files."""
-from contextlib import nullcontext, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import copy
 import errno
 import fcntl
@@ -930,19 +930,31 @@ class ExistingMonetDisk(unittest.TestCase):
             download.assert_not_called()
             partitions.assert_not_called()
 
+    @contextmanager
+    def reviewed_disk(self, review):
+        p = self.p
+        with (
+            patch.object(p.os, "geteuid", return_value=0),
+            patch.object(p.Path, "is_dir", return_value=True),
+            patch.object(p, "require_setup_payload"),
+            patch.object(p, "root_disk", return_value=self.disk["path"]),
+            patch.object(p, "sector_size", return_value=512),
+            patch.object(p, "partition_table", return_value=self.table),
+            patch.object(p, "space_review", return_value=review),
+            patch.object(p, "run", return_value=str(self.disk["size"])),
+            patch.object(p, "check_work_dir"),
+            patch.object(p, "filesystem", return_value={}),
+            patch.object(p, "largest_free", side_effect=AssertionError("must not fall back to another gap")),
+        ):
+            yield
+
     def test_download_retry_keeps_the_review_until_setup_is_staged(self):
         p = self.p
         p.PROGRESS = p.STATE / "progress"
         review = p.inspect_space([self.disk])
         iso = p.STATE / "fixture.iso"
         argv = ["monet-prepare-windows", "--use-space", review["token"]]
-        with patch.object(p.sys, "argv", argv), patch.object(p.os, "geteuid", return_value=0), \
-                patch.object(p.Path, "is_dir", return_value=True), patch.object(p, "require_setup_payload"), \
-                patch.object(p, "root_disk", return_value=self.disk["path"]), patch.object(p, "sector_size", return_value=512), \
-                patch.object(p, "partition_table", return_value=self.table), patch.object(p, "space_review", return_value=review), \
-                patch.object(p, "run", return_value=str(self.disk["size"])), patch.object(p, "check_work_dir"), \
-                patch.object(p, "filesystem", return_value={}), \
-                patch.object(p, "largest_free", side_effect=AssertionError("must not fall back to another gap")), \
+        with patch.object(p.sys, "argv", argv), self.reviewed_disk(review), \
                 patch.object(p, "download_windows", side_effect=p.Stop("download-failed", "offline")) as download, \
                 patch.object(p, "windows_media", return_value=nullcontext("fixture")) as media, \
                 patch.object(p, "make_partitions", return_value=("win", "setup", 4)) as partitions, \
@@ -988,12 +1000,7 @@ class ExistingMonetDisk(unittest.TestCase):
             return ("win", "setup", 4)
 
         with patch.object(p.sys, "argv", ["monet-prepare-windows", "--use-space", review["token"]]), \
-                patch.object(p.os, "geteuid", return_value=0), patch.object(p.Path, "is_dir", return_value=True), \
-                patch.object(p, "require_setup_payload"), patch.object(p, "root_disk", return_value=self.disk["path"]), \
-                patch.object(p, "partition_table", return_value=self.table), patch.object(p, "space_review", return_value=review), \
-                patch.object(p, "sector_size", return_value=512), patch.object(p, "run", return_value=str(self.disk["size"])), \
-                patch.object(p, "filesystem", return_value={}), \
-                patch.object(p, "check_work_dir"), patch.object(p, "largest_free", side_effect=AssertionError), \
+                self.reviewed_disk(review), \
                 patch.object(p, "windows_download_link", return_value=("unused", cached.stat().st_size, p.file_digest(cached))), \
                 patch.object(p, "download", side_effect=AssertionError("cached download should be reused")), \
                 patch.object(p, "windows_media", return_value=nullcontext("fixture")) as media, \
