@@ -214,6 +214,65 @@ class Arithmetic(unittest.TestCase):
         # Similar names/captions are not an app identity or evidence of CSD.
         self.assertTrue(self.run_js(f'titleless({self.window(resourceClass="BambuStudio-other", caption="Bambu Studio")})'))
 
+    def test_fusion_uses_the_design_identity_and_the_visible_corner(self):
+        cad = dict(resourceClass="steam_proton", desktopFileName="monet-autodesk-fusion.desktop")
+        for change in ({}, {"desktopFileName": "monet-autodesk-fusion"},
+                       {"desktopFileName": "", "resourceClass": "Fusion360.exe"}):
+            self.assertTrue(self.run_js(f"fusionDesign({self.window(**(cad | change))})"))
+        for change in ({"dialog": True}, {"modal": True}, {"transient": True}, {"utility": True},
+                       {"desktopFileName": "", "caption": "Autodesk Fusion"},
+                       {"desktopFileName": "monet-autodesk-fusion-other"}):
+            self.assertFalse(self.run_js(f"fusionDesign({self.window(**(cad | change))})"))
+        self.js.evaluate(f"var cad = {self.window(**cad)}")
+        self.js.evaluate("""
+            cad.output = {geometry:rect(0,0,1920,1080)}
+            cad.clientGeometry = rect(81.58,47.89,1806.32,1178.95)
+            var notch = {dock:true, frameGeometry:rect(810,0,300,42)}
+        """)
+        self.assertTrue(self.run_js("atWindowTop(cad,{x:1850,y:48},[notch])"))
+        self.assertFalse(self.run_js("atWindowTop(cad,{x:1850,y:60},[notch])"))
+        self.assertFalse(self.run_js("atWindowTop(cad,{x:700,y:48},[notch])"))
+        self.assertEqual(self.run_js("designLayout(cad,[notch]).main"), dict(x=1110,y=7,width=778,height=40))
+        self.assertEqual(self.run_js("designLayout(cad,[notch]).side"), dict(x=82,y=7,width=728,height=40))
+        self.js.evaluate("cad.clientGeometry = rect(0,0,1920,1080)")
+        self.assertEqual(self.run_js("windowLayout(cad,[notch]).main"), dict(x=1744,y=0,width=176,height=40))
+        self.assertTrue(self.run_js("atWindowTop(cad,{x:1919,y:0},[notch])"))
+        self.assertFalse(self.run_js("atWindowTop(cad,{x:1919,y:4},[notch])"))
+        self.js.evaluate("cad.clientGeometry = rect(1550,60,800,600)")
+        self.assertTrue(self.run_js("atWindowTop(cad,{x:1900,y:60},[])"))
+        self.assertEqual(self.run_js("windowLayout(cad,[]).main.x"), 1744)
+        self.assertEqual(self.run_js("designLayout(cad,[]).main"), dict(x=1550,y=20,width=370,height=40))
+
+    def test_fusion_glass_fills_only_the_notch_overlap_at_fractional_scale(self):
+        self.js.evaluate("""
+            var screen = rect(0,0,2021,1263)
+            var dock = {dock:true, frameGeometry:rect(908.5,0,204,44)}
+            function layout(x,width,y=40) {
+                return designLayout({output:{geometry:screen},clientGeometry:rect(x,y,width,700)},[dock])
+            }
+        """)
+        for x, width, left, right in [(0,2021,908,1113), (0,1000,908,1000), (1030,900,1030,1113)]:
+            row = self.run_js(f"layout({x},{width})")
+            self.assertEqual(row["glass"], dict(x=left,y=0,width=right-left,height=40))
+            for piece in (row["main"], row["side"]):
+                if piece:
+                    self.assertTrue(piece["x"] >= right or piece["x"] + piece["width"] <= left)
+        self.assertNotIn("glass", self.run_js("layout(100,700)"))
+        self.assertNotIn("glass", self.run_js("layout(0,2021,100)"))
+        self.assertNotIn("glass", self.run_js("layout(950,100)"))  # detached menu
+        self.js.evaluate("dock.hidden = true")
+        self.assertNotIn("glass", self.run_js("layout(0,2021)"))
+
+    def test_design_keeps_tiled_bottom_and_respects_the_output_work_area(self):
+        area = "rect(-1600,25,1600,900)"
+        g = "rect(-1600,25,800,450)"
+        self.assertEqual(self.run_js(f"designFrame({g},{area},false,true)"),
+                         dict(x=-1600, y=65, width=800, height=410))
+        self.assertEqual(self.run_js(f"designFrame({g},{area},false,false)"),
+                         dict(x=-1600, y=65, width=800, height=450))
+        self.assertEqual(self.run_js(f"designFrame({area},{area},true,false)"),
+                         dict(x=-1600, y=65, width=1600, height=860))
+
     def test_nothing_is_covered(self):
         bar = "rect(100, 100, 800, 40)"
         js = self.js
@@ -230,6 +289,12 @@ class Arithmetic(unittest.TestCase):
         # A panel along that edge, hidden away or not, above or below.
         self.assertTrue(covered("[other(0, 60, 1920, 40, { dock: true, hidden: true }), w]"))
         self.assertFalse(covered("[w, other(0, 1004, 1920, 76, { dock: true })]"))  # Monet's bar, at the bottom
+        # Only transparent, unmanaged one-pixel helpers pass through.
+        helper = "other(100, 100, 1, 1, { managed: false, opacity: 0 })"
+        self.assertFalse(covered(f"[w, {helper}]"))
+        for change in ("managed: true", "opacity: 1", "popupWindow: true", "dialog: true",
+                       "dock: true", "frameGeometry: rect(100, 100, 2, 1)"):
+            self.assertTrue(covered(f"[w, Object.assign({helper}, {{{change}}})]"), change)
         # The bar's own window doesn't count.
         preview = 'other(0, 0, 1920, 1080, {pid:-1,resourceClass:"",captionNormal:"Monet snap preview"})'
         self.assertFalse(covered(f"[w, {preview}]"))
@@ -237,6 +302,14 @@ class Arithmetic(unittest.TestCase):
         self.assertTrue(covered(f"[w, {preview.replace('pid:-1', 'pid:42')}]"))
         self.assertTrue(covered(f"[w, {preview.replace('Monet snap preview', '')}]"))
         self.assertFalse(self.run_js(f"covered(w, {bar}, [w, other(100, 100, 800, 40)], 'one', o => true)"))
+
+    def test_fractional_fusion_frame_fits_the_screen_and_leaves_the_toolbar_clear(self):
+        area = "rect(0,0,2021.05,1263.16)"
+        g = "rect(14.21,40,2020.53,1223.16)"
+        self.assertEqual(self.run_js(f"designFrame({g},{area},false,false).x"), 0)
+        self.assertEqual(self.run_js(f"designFrame(rect(14,40,1200,900),{area},false,false).x"), 14)
+        client = f"{{clientGeometry:rect(0,39.47,2020.53,1223),output:{{geometry:{area}}}}}"
+        self.assertEqual(self.run_js(f"designLayout({client},[]).main.height"), 39)
 
     def test_custom_controls_get_fallback_only_for_obstructed_corners(self):
         self.js.evaluate('var screen=rect(0,0,1920,1080), dock={dock:true,frameGeometry:rect(750,0,420,44)};')
@@ -311,14 +384,19 @@ QtObject {
     property point cursorPos: Qt.point(0, 0)
     property var stackingOrder: []
     property var activeWindow: null
+    property var availableArea: null
+    function clientArea(type, window) { return availableArea }
     property var currentDesktop: "one"
     property var effects: []
     property var calls: []
+    property int windowQueries: 0
+    property int effectQueries: 0
     signal windowAdded(var window)
     signal windowRemoved(var window)
     signal windowActivated(var window)
     // The topmost windows under a point, as KWin's windowAt: on this desktop, shown, hit.
     function windowAt(p, count) {
+        windowQueries++
         const found = []
         for (let i = stackingOrder.length - 1; i >= 0 && found.length < count; i--) {
             const w = stackingOrder[i]
@@ -329,7 +407,7 @@ QtObject {
         }
         return found
     }
-    function isEffectActive(name) { return effects.indexOf(name) >= 0 }
+    function isEffectActive(name) { effectQueries++; return effects.indexOf(name) >= 0 }
     function slotWindowMove() { calls = calls.concat(["move " + (activeWindow ? activeWindow.caption : "")]) }
     function slotWindowOperations() { calls = calls.concat(["menu " + (activeWindow ? activeWindow.caption : "")]) }
 }
@@ -358,6 +436,7 @@ Item {
         property var icon: ""
         property bool deleted: false
         property bool managed: true
+        property real opacity: 1
         property bool minimized: false
         property bool hidden: false
         property bool fullScreen: false
@@ -553,6 +632,28 @@ class Behaviour(unittest.TestCase):
         QTest.qWait(350)
         self.assertEqual(self.shown_for(), "Files")
 
+    def test_pointer_motion_reuses_the_hit_only_within_the_current_frame(self):
+        for name in ("app", "full"):
+            self.stack(name)
+            self.js(f"Workspace.activeWindow = scene.{name}")
+            self.point(185, 280, 50)
+            counts = self.js("""(function() {
+                Workspace.windowQueries = Workspace.effectQueries = 0
+                for (let i=0; i<500; i++) {
+                    Workspace.cursorPos = Qt.point(200+i, 200+i%350)
+                    scene.titles.evaluate()
+                }
+                return [Workspace.windowQueries, Workspace.effectQueries]
+            })()""")
+            self.assertEqual(counts, [500, 0], name)
+            self.assertIsNone(self.shown_for())
+        # A newly opened menu must still win when the reveal timer fires.
+        self.stack("app")
+        self.point(500, 102, 55)
+        self.stack("app", "popup")
+        QTest.qWait(240)
+        self.assertIsNone(self.shown_for())
+
     def test_passing_by_is_not_pointing(self):
         self.stack("app")
         self.point(500, 102, 60)
@@ -588,6 +689,223 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(self.shown_for(), "Files")
         self.point(500, 132, 2200)
         self.assertEqual(self.shown_for(), "Files")
+
+    def test_fusion_uses_a_separate_row_and_respects_other_windows(self):
+        self.stack("app")
+        self.js('Workspace.availableArea = Qt.rect(0,0,1920,1080); Workspace.activeWindow = scene.app; '
+                'scene.app.desktopFileName = "monet-autodesk-fusion.desktop"')
+        self.point(600, 208, 200)
+        self.assertEqual(self.shown_for(), "Files")
+        self.assertEqual((self.bar.x(), self.bar.y(), self.bar.width(), self.bar.height()), (100, 60, 800, 40))
+        self.point(854, 101, 450)
+        self.assertEqual(self.bar.y(), 60)
+        self.js('scene.gtk.frameGeometry = Qt.rect(750,0,420,150); '
+                'Workspace.stackingOrder = [scene.app, scene.gtk]; Workspace.windowAdded(scene.gtk)')
+        QTest.qWait(80)
+        self.assertFalse(self.bar.isVisible())
+        self.js('Workspace.stackingOrder = [scene.app]; Workspace.windowRemoved(scene.gtk)')
+        QTest.qWait(80)
+        self.assertEqual(self.shown_for(), "Files")
+        self.js('scene.app.fullScreen = true')
+        QTest.qWait(60)
+        self.assertFalse(self.bar.isVisible())
+
+    def test_separate_fusion_rows_follow_their_own_design(self):
+        self.stack("app", "gtk")
+        self.js('Workspace.availableArea = Qt.rect(0,0,1920,1080); scene.gtk.decorationHasAlpha = true; '
+                'scene.app.desktopFileName = "monet-autodesk-fusion"; '
+                'scene.gtk.resourceClass = "steam_proton"; scene.gtk.desktopFileName = ""; '
+                'Workspace.activeWindow = scene.app; Workspace.windowActivated(scene.app)')
+        QTest.qWait(100)
+        self.assertEqual(self.js("scene.titles.extraFrames.size"), 0)
+        self.js('scene.gtk.desktopFileName = "monet-autodesk-fusion"')
+        QTest.qWait(120)
+        other = "scene.titles.extraFrames.get(scene.gtk).bar"
+        self.assertEqual(self.shown_for(), "Files")
+        self.assertTrue(self.js(f"{other}.visible && {other}.window === scene.gtk"), self.errors)
+        self.assertEqual(self.js(f"{other}.x"), 1000)
+        self.js("Workspace.activeWindow = scene.gtk; Workspace.windowActivated(scene.gtk)")
+        QTest.qWait(80)
+        self.assertEqual(self.shown_for(), "Files")
+        self.assertTrue(self.js(f"{other}.visible && {other}.window === scene.gtk"))
+        controls = self.js(other)
+        self.click("titleMaximize", controls)
+        self.assertEqual(self.js("scene.gtk.frameGeometry"), self.js("Qt.rect(0,40,1920,1040)"))
+        self.assertEqual(self.js("scene.app.frameGeometry"), self.js("Qt.rect(100,100,800,600)"))
+        self.click("titleMaximize", controls)
+        self.assertEqual(self.js("scene.gtk.frameGeometry"), self.js("Qt.rect(1000,100,600,400)"))
+        self.js("scene.gtk.frameGeometry = scene.app.frameGeometry")
+        QTest.qWait(80)
+        self.assertFalse(self.bar.isVisible())
+        self.assertTrue(self.js(f"{other}.visible"))
+        self.click("titleMinimize", controls)
+        self.assertTrue(self.js("scene.gtk.minimized && !scene.app.minimized"))
+        self.js("Workspace.activeWindow = scene.app; Workspace.windowActivated(scene.app)")
+        QTest.qWait(80)
+        self.assertEqual(self.shown_for(), "Files")
+        self.assertFalse(self.js(f"{other}.visible"))
+        self.stack("gtk")
+        self.js("Workspace.windowRemoved(scene.app); scene.gtk.minimized = false; "
+                "Workspace.activeWindow = scene.gtk; Workspace.windowActivated(scene.gtk)")
+        QTest.qWait(120)
+        self.assertEqual(self.shown_for(), "GTK app")
+        self.assertEqual(self.js("scene.titles.extraFrames.size"), 0)
+
+    def test_fusion_reserves_only_one_row_on_maximize_and_releases_it_on_disable(self):
+        self.stack("filled")
+        self.js('Workspace.availableArea = Qt.rect(0,0,1920,1040); '
+                'scene.filled.desktopFileName = "monet-autodesk-fusion"; Workspace.activeWindow = scene.filled')
+        QTest.qWait(80)
+        for repeat in range(3):
+            self.js("Workspace.windowActivated(scene.filled)")
+            QTest.qWait(80)
+            self.assertEqual(self.js("[scene.filled.frameGeometry.y, scene.filled.frameGeometry.height,"
+                                     " scene.filled.maximizeMode]"), [40, 1000, 3])
+            self.assertEqual(self.shown_for(), "Filled")
+            self.assertEqual(self.bar.y(), 0)
+        self.js("KWin.config = {Hover: false}; Options.configChanged()")
+        QTest.qWait(80)
+        self.assertFalse(self.bar.isVisible())
+        self.assertEqual(self.js("scene.filled.frameGeometry.height"), 1040)
+
+    def test_wine_fusion_fills_the_work_area_once_and_restores_its_own_geometry(self):
+        self.stack("app")
+        self.js('Workspace.availableArea = Qt.rect(0,0,1920,1040); '
+                'scene.app.resourceClass = "steam_proton"; '
+                'scene.app.desktopFileName = "monet-autodesk-fusion"; Workspace.activeWindow = scene.app')
+        QTest.qWait(100)
+        original = self.js("scene.app.frameGeometry")
+        for _ in range(2):
+            self.click("titleMaximize")
+            self.assertEqual(self.js("scene.app.frameGeometry"), self.js("Qt.rect(0,40,1920,1000)"))
+            self.assertEqual(self.bar.findChild(QObject, "titleMaximize").property("kind"), "restore")
+            self.click("titleMaximize")
+            self.assertEqual(self.js("scene.app.frameGeometry"), original)
+        self.assertEqual(self.js("scene.app.log"), [])
+
+    def test_wine_late_native_maximize_does_not_cover_the_title(self):
+        self.stack("filled")
+        self.js('Workspace.availableArea = Qt.rect(0,0,1920,1040); '
+                'scene.filled.resourceClass = "steam_proton"; '
+                'scene.filled.desktopFileName = "monet-autodesk-fusion"; Workspace.activeWindow = scene.filled')
+        QTest.qWait(100)
+        self.js("scene.filled.frameGeometry = Qt.rect(0,0,1920,1040)")
+        QTest.qWait(100)
+        self.assertEqual(self.js("scene.filled.frameGeometry"), self.js("Qt.rect(0,40,1920,1000)"))
+        self.assertEqual(self.shown_for(), "Filled")
+        self.assertEqual(self.js("scene.filled.log"), ["maximize false false"])
+
+    def test_fusion_frame_stays_exposed_during_focus_changes_and_yields_to_overlap(self):
+        self.stack("app", "gtk")
+        self.js('Workspace.availableArea = Qt.rect(0,0,1920,1080); Workspace.activeWindow = scene.app; '
+                'scene.app.desktopFileName = "monet-autodesk-fusion"')
+        QTest.qWait(120)
+        self.assertEqual(self.shown_for(), "Files")
+        self.assertFalse(self.bar.findChild(QObject, "titleCaption").isVisible())
+        self.assertEqual(self.js("controlWidth", self.bar), 42)
+        self.assertEqual(self.bar.findChild(QObject, "titleSheet").opacity(), 1)
+        self.js("Workspace.activeWindow = scene.gtk; Workspace.windowActivated(scene.gtk)")
+        QTest.qWait(80)
+        self.assertEqual(self.shown_for(), "Files")
+        self.js("scene.gtk.frameGeometry = Qt.rect(730,30,400,320)")
+        QTest.qWait(80)
+        self.assertFalse(self.bar.isVisible())
+        self.js("scene.gtk.frameGeometry = Qt.rect(920,30,400,320)")
+        QTest.qWait(80)
+        self.assertEqual(self.shown_for(), "Files")
+        self.js("scene.app.minimized = true")
+        QTest.qWait(80)
+        self.assertFalse(self.bar.isVisible())
+
+    def test_fusion_gives_the_notch_its_own_space_and_waits_for_focus(self):
+        self.stack("filled", "topPanel")
+        self.js('Workspace.availableArea = Qt.rect(0,0,1920,1040); '
+                'scene.topPanel.frameGeometry = Qt.rect(810,0,300,42); scene.topPanel.hidden = false; '
+                'Workspace.windowAdded(scene.topPanel); scene.filled.desktopFileName = "monet-autodesk-fusion"; '
+                'Workspace.activeWindow = scene.filled')
+        QTest.qWait(120)
+        self.assertEqual((self.bar.x(), self.bar.y(), self.bar.width()), (1110, 0, 810))
+        self.assertEqual(self.js("[layout.side.x, layout.side.width]", self.bar), [0, 810])
+        self.assertEqual(self.js("[layout.glass.x, layout.glass.width]", self.bar), [810, 300])
+        self.js("scene.topPanel.frameGeometry = Qt.rect(750,0,420,42)")
+        QTest.qWait(60)
+        self.assertEqual(self.js("[layout.glass.x, layout.glass.width]", self.bar), [750, 420])
+        # A popup entirely inside the panel's margins must remain unobscured.
+        self.stack("filled", "topPanel", "popup")
+        self.js("scene.popup.frameGeometry = Qt.rect(780,0,100,36); Workspace.windowAdded(scene.popup)")
+        QTest.qWait(80)
+        self.assertFalse(self.bar.isVisible())
+        self.stack("filled", "topPanel")
+        self.js("Workspace.windowRemoved(scene.popup)")
+        QTest.qWait(80)
+        self.assertEqual(self.shown_for(), "Filled")
+        self.js("Workspace.activeWindow = scene.topPanel")
+        self.point(1830, 40, 440)
+        self.assertFalse(self.bar.isVisible())
+        self.js("Workspace.activeWindow = scene.filled")
+        QTest.qWait(120)
+        self.assertEqual(self.shown_for(), "Filled")
+        self.assertEqual(self.js("scene.filled.frameGeometry.y"), 40)
+
+    def test_fusion_title_survives_invisible_wine_windows_at_the_notch(self):
+        self.stack("filled", "topPanel", "gtk")
+        self.js('Workspace.availableArea = Qt.rect(0,0,1920,1040); '
+                'scene.topPanel.frameGeometry = Qt.rect(810,0,300,42); scene.topPanel.hidden = false; '
+                'Workspace.windowAdded(scene.topPanel); scene.filled.desktopFileName = "monet-autodesk-fusion"; '
+                'scene.gtk.managed = false; scene.gtk.normalWindow = false; scene.gtk.opacity = 0; '
+                'scene.gtk.frameGeometry = Qt.rect(0,0,1/1.9,1/1.9); Workspace.activeWindow = scene.filled')
+        QTest.qWait(120)
+        self.assertEqual(self.shown_for(), "Filled")
+        self.assertEqual(self.js("[layout.side.width, area.x, window.clientGeometry.y]", self.bar),
+                         [810, 1110, 40])
+        self.js('scene.popup.frameGeometry = Qt.rect(1720,0,200,140); '
+                'Workspace.stackingOrder = [scene.filled, scene.topPanel, scene.gtk, scene.popup]; '
+                'Workspace.windowAdded(scene.popup)')
+        QTest.qWait(80)
+        self.assertFalse(self.bar.isVisible())
+        self.stack("filled", "topPanel", "gtk")
+        self.js("Workspace.windowRemoved(scene.popup)")
+        QTest.qWait(80)
+        self.assertEqual(self.shown_for(), "Filled")
+
+    def test_fusion_falls_back_to_deliberate_corner_hover_without_a_work_area(self):
+        self.stack("app")
+        self.point(300, 103)
+        self.js('scene.app.desktopFileName = "monet-autodesk-fusion"; '
+                'Workspace.activeWindow = scene.app; Workspace.windowAdded(scene.app)')
+        QTest.qWait(480)
+        self.assertFalse(self.bar.isVisible())
+        self.point(850, 112, 440)
+        self.assertFalse(self.bar.isVisible())
+        self.point(850, 101, 190)
+        self.assertFalse(self.bar.isVisible())
+        self.point(850, 115, 220)
+        self.assertFalse(self.bar.isVisible())
+        self.point(850, 101, 480)
+        self.assertEqual(self.shown_for(), "Files")
+        self.assertEqual((self.bar.x(), self.bar.width()), (724, 176))
+        self.point(820, 125, 100)
+        self.click("titleMaximize")
+        self.assertEqual(self.js("scene.app.log"), ["maximize true true"])
+        self.point(621, 115, 120)
+        self.assertFalse(self.bar.isVisible())
+        self.point(830, 99, 480)
+        self.click("titleMinimize")
+        self.assertTrue(self.js("scene.app.minimized"))
+
+    def test_fusion_identity_arriving_after_map_releases_the_toolbar(self):
+        self.stack("app")
+        self.point(350, 118)
+        self.js('scene.app.resourceClass = "steam_proton"; '
+                'Workspace.activeWindow = scene.app; Workspace.windowAdded(scene.app)')
+        QTest.qWait(480)
+        self.assertTrue(self.bar.isVisible())
+        self.js('scene.app.desktopFileName = "monet-autodesk-fusion.desktop"')
+        QTest.qWait(150)
+        self.assertFalse(self.bar.isVisible())
+        self.point(890, 101, 480)
+        self.click("titleClose")
+        self.assertEqual(self.js("scene.app.log"), ["close"])
 
     def test_only_windows_kwin_frames_without_a_title_bar(self):
         self.stack("app", "gtk", "titled", "full")
@@ -813,12 +1131,39 @@ class Behaviour(unittest.TestCase):
         self.point(500, 102, 400)
         self.assertEqual(self.shown_for(), "Files")
 
-    def click(self, name):
-        item = self.bar.findChild(QObject, name)
+    def click(self, name, bar=None):
+        item = (bar or self.bar).findChild(QObject, name)
         self.assertIsNotNone(item, name)
         centre = item.mapToScene(item.boundingRect().center()).toPoint()
         QTest.mouseClick(item.window(), Qt.LeftButton, Qt.NoModifier, centre)
         QTest.qWait(50)
+
+    def test_control_permissions_follow_window_changes_and_recheck_before_a_click(self):
+        self.js("scene.app.minimizable = false")
+        self.reveal()
+        minimize = self.bar.findChild(QObject, "titleMinimize")
+        maximize = self.bar.findChild(QObject, "titleMaximize")
+        self.assertFalse(minimize.property("enabled"))
+        self.assertTrue(maximize.property("enabled"))
+        self.js("scene.app.minimizable = true; scene.app.maximizable = false")
+        self.assertTrue(minimize.property("enabled"))
+        self.assertFalse(maximize.property("enabled"))
+        # Simulate a delayed notification while an accessibility action arrives.
+        self.js("scene.app.minimizable = false")
+        self.assertTrue(self.bar.setProperty("canMinimize", True))
+        self.assertTrue(self.bar.setProperty("canMaximize", True))
+        self.js("activated()", maximize)
+        self.js("activated()", minimize)
+        self.assertFalse(self.js("scene.app.minimized"))
+        self.assertEqual(self.js("scene.app.log"), [])
+        self.assertEqual(self.shown_for(), "Files")
+        QTest.qWait(320)
+        self.assertFalse(minimize.property("enabled"))
+        self.assertFalse(maximize.property("enabled"))
+        self.stack("filled")
+        self.js("openFor(scene.filled, [scene.filled])", self.bar)
+        self.assertTrue(minimize.property("enabled"))
+        self.assertTrue(maximize.property("enabled"))
 
     def test_the_buttons_minimize_fill_and_close(self):
         self.reveal()
@@ -1059,11 +1404,12 @@ class Script(unittest.TestCase):
         self.assertIn("flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.BypassWindowManagerHint | Qt.WindowDoesNotAcceptFocus", bar)
         # The pointer is KWin's API: the cursor, the window under it, the active window's move and menu.
         for piece in ("function onCursorPosChanged()", "Workspace.windowAt(Qt.point(p.x, p.y), 2)",
-                      "Hover.aimedAt(p, root.topWindow, root.canShow, bar.panels)", "Workspace.slotWindowMove()",
+                      "Hover.aimedAt(p, root.topWindow, root.canShow, bar.panels, hit)", "Workspace.slotWindowMove()",
                       "Workspace.slotWindowOperations()", 'KWin.readConfig("Hover", true)', "target: Options",
                       "Workspace.isEffectActive(\"overview\")", "Kirigami.Units.longDuration / 200"):
             self.assertIn(piece, main)
-        # The window itself is never moved or resized for the bar.
+        # A hover must never move or resize its target. Only FusionFrame
+        # may reserve space, after identifying an active bare design.
         for text in (main, bar):
             self.assertNotIn("frameGeometry =", text)
             self.assertNotIn("noBorder", text)

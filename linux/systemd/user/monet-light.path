@@ -1,0 +1,8 @@
+[Unit]
+Description=Update the daylight schedule when the theme or weather location changes
+PartOf=monet-light.timer
+
+[Path]
+PathChanged=%E/monet/light
+PathChanged=%E/monet/weather.json
+Unit=monet-light.service

@@ -1,0 +1,18 @@
+[Unit]
+Description=Provide IBus on demand for the desktop input portal
+PartOf=graphical-session.target
+After=graphical-session.target
+StopWhenUnneeded=yes
+ConditionEnvironment=XDG_CURRENT_DESKTOP=KDE
+ConditionEnvironment=!IBUS_ADDRESS
+
+[Service]
+# Do not compete with an input method already serving this session.
+# Only prepare the stock keyboard list after verifying the bus is free.
+ExecCondition=@LIBEXECDIR@/monet-input-cache @DATADIR@
+Type=dbus
+BusName=org.freedesktop.IBus
+ExecStart=/usr/bin/ibus-daemon --single --emoji-extension=disable
+TimeoutStartSec=10s
+TimeoutStopSec=5s
+Slice=session.slice

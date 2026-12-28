@@ -136,8 +136,13 @@ Item {
     }
     readonly property int surfaceWidth: Math.min(Math.max(340, Math.min(640, (root.editLayout && root.editWidth) || root.configuration.expandedWidth || 464)), Math.max(1, (root.Screen.width || 648) - 16))
     readonly property bool railSpace: ownEdge && root.Screen.width >= surfaceWidth + 112
-    ClockFormat { id: clockFormat }
-    readonly property string clockText: clockFormat.time(new Date(root.now))
+    // The header-only clock needs its configuration watcher only while shown.
+    Loader {
+        id: clockFormat
+        active: root.clockVisible
+        sourceComponent: ClockFormat {}
+    }
+    readonly property string clockText: clockFormat.item ? clockFormat.item.time(new Date(root.now)) : ""
     FontMetrics { id: clockMetrics; font.pixelSize: 12; font.weight: Font.DemiBold }
     readonly property int clockWidth: Math.ceil(clockMetrics.advanceWidth(clockText))
     readonly property bool clockVisible: power.active && (configuration.closedClock || (configuration.headerClock && islandOpen))
@@ -695,15 +700,21 @@ Item {
     // Draw seconds only when someone can see them. A hidden timer schedules
     // its deadline and checks the wall clock at most once a minute until then.
     readonly property bool showSeconds: power.active && (timePageVisible
-        || (timerStrip && !root.noticeSummary?.noticeId))
+        || (timerStrip && !!compactRepresentationItem?.timerPresented)
+        || (!!endTime && islandOpen && !searching && (utilityPage === "together"
+            || (overview && sections.some(section => section.key === "time")))))
     Timer {
         id: clockTick
-        interval: root.showSeconds ? 1000 : Math.max(1, Math.min(60000, root.endTime - root.now))
+        // Only the owner can finish a timer. An embedded preview waits for
+        // the next settings update once its copy has counted down to zero.
+        readonly property bool pending: !!root.endTime && (!root.embedded || root.endTime > root.now)
+        interval: pending ? Math.max(1, Math.min(root.showSeconds ? 1000 : 60000, root.endTime - root.now)) : 1000
         repeat: true
-        running: !!root.endTime || (root.timePageVisible && power.active && !!root.watchStart)
+        running: pending || (root.timePageVisible && power.active && !!root.watchStart)
         onTriggered: root.refreshTime()
     }
-    onShowSecondsChanged: if (showSeconds && (endTime || watchStart)) Qt.callLater(refreshTime)
+    // Rebase the deadline when hiding too, as the last tick can be a second old.
+    onShowSecondsChanged: if (endTime || (showSeconds && watchStart)) Qt.callLater(refreshTime)
     Component.onCompleted: { selectVisibleTab(); refreshTime() }
     onIslandOpenChanged: {
         if (!islandOpen) {
@@ -795,6 +806,7 @@ Item {
         }
         readonly property bool railHovered: leftRail.hovered || rightRail.hovered
         readonly property bool revealed: conceal.shown
+        readonly property bool timerPresented: compactTimer.visible && faceOpacity > 0 && covered < 1
         property real faceOpacity: conceal.shown ? 1 : 0
         Behavior on faceOpacity { NumberAnimation { duration: root.motion && !conceal.shown ? 160 : 0 } }
         NotchAutoHide {
@@ -940,11 +952,15 @@ Item {
             spacing: 5
             Item {
                 objectName: "notchCompactArtwork"
-                visible: (root.configuration.compactArtwork ?? true) && !pill.sharedOpen && !!root.media && !root.noticeSummary?.noticeId && !shelfDrop.containsDrag
+                readonly property bool wanted: root.configuration.compactArtwork ?? true
+                visible: wanted && !pill.sharedOpen && !!root.media && !root.noticeSummary?.noticeId && !shelfDrop.containsDrag
                 Layout.preferredWidth: 20; Layout.preferredHeight: 20
                 Image {
                     id: compactCover; anchors.fill: parent
-                    source: root.media?.artUrl || ""; sourceSize: Qt.size(40, 40)
+                    // Keep the art during brief overlays and the fade, then stop
+                    // requesting covers while the pill is hidden or asleep.
+                    source: parent.wanted && power.active && pill.visible && pill.faceOpacity > 0 ? root.media?.artUrl || "" : ""
+                    sourceSize: Qt.size(40, 40)
                     asynchronous: true; fillMode: Image.PreserveAspectCrop
                     layer.enabled: status === Image.Ready && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
                     layer.effect: MultiEffect { maskEnabled: true; maskSource: compactCoverMask }

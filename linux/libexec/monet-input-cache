@@ -1,0 +1,113 @@
+#!/usr/bin/bash
+# ExecCondition for the on-demand keyboard service. Query the bus itself
+# so the check can neither activate an engine nor take over an existing one.
+set -u
+if [[ -x /usr/bin/dbus-send && -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
+    reply=$(/usr/bin/dbus-send --session --print-reply=literal --reply-timeout=2000 \
+        --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus.NameHasOwner string:org.freedesktop.IBus) || exit 1
+    [[ $reply =~ ^[[:space:]]*boolean[[:space:]]+false$ ]] || exit 1
+else
+    reply=$(/usr/bin/busctl --user --timeout=2s call org.freedesktop.DBus \
+        /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.freedesktop.IBus) || exit 1
+    [[ $reply == "b false" ]] || exit 1
+fi
+
+# Everything below is optional. Keep Python off the normal startup path.
+share=$1
+source=$share/monet/ibus/registry
+[[ -f $source && -f $source.sha256 && ${HOME:-} == /* ]] || exit 0
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+[[ $cache == /* && ! -L $cache/ibus && ! -L $cache/ibus/bus ]] || exit 0
+target=$cache/ibus/bus/registry
+custom=no
+if [[ ${IBUS_COMPONENT_PATH-$share/ibus/component} != "$share/ibus/component" || -n ${M17NDIR:-} ||
+      -e $HOME/.m17n.d || -e /usr/local/share/m17n ||
+      -e $config/ibus-anthy/engines.xml || -e $config/ibus/libpinyin/engines.xml ||
+      -e $HOME/.config/ibus-anthy/engines.xml || -e $HOME/.config/ibus/libpinyin/engines.xml ]]; then
+    custom=yes
+fi
+read -r current < "$source.sha256" || exit 0
+[[ $current =~ ^[a-f0-9]{64}$ ]] || exit 0
+previous=
+if [[ -e $target || -L $target ]]; then
+    [[ -f $target && ! -L $target && -f $target.monet && ! -L $target.monet ]] || exit 0
+    read -r previous < "$target.monet" || exit 0
+    [[ $previous =~ ^[a-f0-9]{64}$ ]] || exit 0
+    if [[ $custom == no && $previous == "$current" ]]; then
+        # A partial registry can be accepted by IBus with no engines at all.
+        # Check sizes even when both files have the same timestamp.
+        sizes=$(/usr/bin/stat -c %s -- "$target" "$source") || exit 0
+        [[ ${sizes%$'\n'*} != "${sizes#*$'\n'}" ]] || exit 0
+    fi
+elif [[ $custom == yes ]]; then
+    exit 0
+fi
+
+/usr/bin/python3 -IS - "$source" "$target" "$current" "$previous" "$custom" <<'PYTHON' || exit 0
+import hashlib
+import os
+import stat
+import sys
+import tempfile
+
+source, target, current, previous, custom = sys.argv[1:]
+folder = os.path.dirname(target)
+limit = 8 * 1024 * 1024
+
+
+def read(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        return stream.read(limit + 1)
+
+
+def prepare():
+    data = read(source)
+    if not data or hashlib.sha256(data).hexdigest() != current:
+        return
+    if previous:
+        # Never replace a personal registry or one IBus has since rebuilt.
+        old = os.lstat(target)
+        saved = read(target)
+        if old.st_nlink != 1 or saved is None:
+            return
+        if hashlib.sha256(saved).hexdigest() != previous and not (
+                previous == current and len(saved) < len(data) and data.startswith(saved)):
+            return
+
+        def unchanged():
+            now = os.lstat(target)
+            return os.path.samestat(old, now) and old.st_ctime_ns == now.st_ctime_ns
+
+        if custom == "yes":
+            # Changing IBUS_COMPONENT_PATH alone doesn't invalidate the list.
+            if unchanged():
+                os.unlink(target)
+                os.unlink(target + ".monet")
+            return
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        staged = os.path.join(temp, "registry")
+        with open(staged, "xb") as stream:
+            stream.write(data)
+        with open(staged + ".monet", "x") as stream:
+            print(current, file=stream)
+        if not previous:
+            os.link(staged, target)  # A concurrent creator wins.
+        elif unchanged():
+            os.replace(staged, target)
+        else:
+            return
+        os.replace(staged + ".monet", target + ".monet")
+
+
+try:
+    prepare()
+except OSError:
+    pass  # Missing, read-only or concurrently populated. Start IBus as usual.
+PYTHON

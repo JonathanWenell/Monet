@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
 """Build a standard x64 Windows Setup image as the signed-in user.
 
-Only regular files in private temporary directories are partitioned. The
+Only newly created regular files are partitioned. The
 desktop disk writer handles destination selection, review and authorization.
 Never call Monet's internal deployment, unattended setup or firmware paths.
 """
-import json
+from contextlib import contextmanager, suppress
+import errno
+import fcntl
+import hashlib
 import os
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+import re
 import shutil
+import stat
+import subprocess
 import sys
 import tempfile
 from types import ModuleType
 
 SIZE = 10 << 30
 OFFSET = 1 << 20
+STAGE = re.compile(r"usb-build-[a-z0-9_]{8}")
 
 
 def preparer(work):
@@ -31,51 +38,223 @@ def preparer(work):
     return p
 
 
-def pack(p, media, image):
-    """Package the entire Microsoft tree, splitting install.wim for FAT32."""
+def checked_parts(p, media):
+    """Split the private export and verify exactly the parts going on FAT32."""
     tree, single, name = media
     if not (tree / "setup.exe").is_file() or (tree / "autounattend.xml").exists():
         raise p.Stop("failed", "Unexpected setup tree")
     p.progress(76, "Preparing Windows Setup")
-    with tempfile.TemporaryDirectory(dir=p.WORK) as tmp:
-        first = Path(tmp) / "install.swm"
-        p.run("wimlib-imagex", "split", single, first, "3800", capture=True)
-        parts = sorted(Path(tmp).glob("install*.swm"))
-        files = [f for f in tree.rglob("*") if f.is_file()] + parts
-        sizes = [f.stat().st_size for f in files]
-        if not first.is_file() or max(sizes) >= 1 << 32 or sum(sizes) + (64 << 20) > SIZE:
-            raise p.Stop("too-large", "Setup does not fit the USB image")
-        p.progress(83, "Checking Windows Setup")
-        p.run("wimlib-imagex", "verify", first, f"--ref={tmp}/install*.swm", capture=True)
-        p.progress(91, "Copying Windows Setup")
-        with image.open("xb") as stream:
-            stream.truncate(SIZE)
+    first = single.with_name("install.swm")
+    p.run("wimlib-imagex", "split", single, first, "3800", capture=True)
+    parts = sorted(single.parent.glob("install*.swm"))
+    files = [f for f in tree.rglob("*") if f.is_file()] + parts
+    sizes = [f.stat().st_size for f in files]
+    if not first.is_file() or max(sizes) >= 1 << 32 or sum(sizes) + (64 << 20) > SIZE:
+        raise p.Stop("too-large", "Setup does not fit the USB image")
+    last = -1
+
+    def checking(value):
+        nonlocal last
+        percent = 79 + value * 15 // 100
+        if percent > last:
+            p.progress(percent, "Checking Windows Setup")
+            last = percent
+
+    checking(0)
+    p.wim_progress(["wimlib-imagex", "verify", first, f"--ref={single.parent}/install*.swm"],
+                   checking, prefix="Verifying file data:")
+    return tree, parts, name
+
+
+def verify_boot_files(p, tree, volume, fd):
+    """Read the actual FAT files before publishing, without a second copy of boot.wim."""
+    required = {"efi/boot/bootx64.efi", "efi/microsoft/boot/bcd", "boot/boot.sdi",
+                "sources/boot.wim", "setup.exe"}
+    for source in tree.rglob("*"):
+        name = source.relative_to(tree).as_posix().casefold()
+        if name not in required:
+            continue
+        # FAT is case-insensitive. Use the original spelling on the staging filesystem.
+        expected = p.file_digest(source)
+        with subprocess.Popen(["mtype", "-i", volume, f"::/{name}"], pass_fds=(fd,),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as reader:
+            actual = hashlib.file_digest(reader.stdout, "sha256").hexdigest()
+            if reader.wait() or actual != expected:
+                raise p.Stop("failed", f"Windows USB verification failed for {name}")
+        required.remove(name)
+    if required:
+        raise p.Stop("failed", "Windows USB is missing startup files")
+
+
+def pack(p, media, image):
+    tree, parts, _ = media
+    p.progress(95, "Copying Windows Setup")
+    with image.open("r+b") as stream:
+        stream.truncate(SIZE)
+        fd = stream.fileno()
+        path = f"/proc/self/fd/{fd}"
+
+        def run(*cmd, **kwargs):
+            return p.run(*cmd, pass_fds=(fd,), **kwargs)
+
         # One active FAT32 LBA partition. No backup GPT at the wrong
         # sector when restored onto a stick larger than this image.
         start = OFFSET // 512
-        p.run("sfdisk", "--no-reread", "--no-tell-kernel", image,
-              stdin=f"label: dos\nstart={start},size={SIZE // 512 - start},type=c,bootable\n", capture=True)
-        p.run("mkfs.fat", "-F", "32", "-n", "WIN11", "-h", start, f"--offset={start}", image, capture=True)
-        volume = f"{image}@@{OFFSET}"
-        p.run("mcopy", "-i", volume, "-s", *tree.iterdir(), "::/", capture=True)
-        p.run("mcopy", "-i", volume, *parts, "::/sources/", capture=True)
-        for file in ("efi/boot/bootx64.efi", "efi/microsoft/boot/bcd", "sources/boot.wim",
-                     "setup.exe", *(f"sources/{part.name}" for part in parts)):
-            p.run("mdir", "-i", volume, f"::/{file}", capture=True)
-        with image.open("rb") as stream:
-            os.fsync(stream.fileno())
+        run("sfdisk", "--no-reread", "--no-tell-kernel", path,
+            stdin=f"label: dos\nstart={start},size={SIZE // 512 - start},type=c,bootable\n", capture=True)
+        run("mkfs.fat", "-F", "32", "-n", "WIN11", "-h", start, f"--offset={start}", path, capture=True)
+        volume = f"{path}@@{OFFSET}"
+        run("mcopy", "-i", volume, "-s", *tree.iterdir(), "::/", capture=True)
+        run("mcopy", "-i", volume, *parts, "::/sources/", capture=True)
+        for part in parts:
+            run("mdir", "-i", volume, f"::/sources/{part.name}", capture=True)
+        os.fsync(fd)
+        p.progress(98, "Checking Windows Setup")
+        verify_boot_files(p, tree, volume, fd)
+
+
+@contextmanager
+def temporary_image(directory):
+    # O_TMPFILE (without O_EXCL) lets us link the completed image on success.
+    # The kernel drops an interrupted image even on SIGKILL or a reboot.
+    try:
+        fd = os.open(".", os.O_RDWR | os.O_TMPFILE, 0o600, dir_fd=directory)
+    except OSError as error:
+        if error.errno not in (errno.EOPNOTSUPP, errno.EINVAL, errno.EISDIR, errno.ENOSYS):
+            raise
+        with tempfile.TemporaryDirectory(prefix=".monet-usb-", dir=f"/proc/self/fd/{directory}") as tmp:
+            path = Path(tmp) / "windows.img"
+            path.touch(mode=0o600, exist_ok=False)
+            yield path, False
+    else:
+        with os.fdopen(fd, "r+b"):
+            yield Path(f"/proc/self/fd/{fd}"), True
 
 
 def publish(p, media, output):
+    prefix = Path(__file__).resolve().parents[1]
+    shared = prefix / "share/monet"
+    if not shared.is_dir():  # Account-local Settings preview.
+        shared = prefix / "monet"
+    if str(shared) not in sys.path:
+        sys.path.insert(0, str(shared))
+    from monet_runtime.control_jobs import atomic_json
+    from monet_runtime.windows_usb import identity
+
     # Stage beside the final path. Even a name collision during the
     # download must not replace an existing file or follow a symlink.
-    with tempfile.TemporaryDirectory(prefix=".monet-usb-", dir=output.parent) as tmp:
-        image = Path(tmp) / "windows.img"
-        pack(p, media, image)
-        os.link(image, output)
-    info = output.lstat()
-    receipt = {"edition": media[2], "revision": f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}:{info.st_size}"}
-    (p.WORK / "ready").write_text(json.dumps(receipt))
+    directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with temporary_image(directory) as (image, anonymous), image.open("rb") as source:
+            pack(p, media, image)
+            if not os.path.samestat(os.fstat(directory), output.parent.stat()):
+                raise OSError("Downloads changed during creation")
+            os.link(image, output.name, dst_dir_fd=directory, follow_symlinks=True)
+            if not anonymous:
+                image.unlink()  # Record the final link count and change time.
+            os.fsync(directory)
+            stamp = identity(source.fileno())
+            if not stamp or stamp != identity(output):
+                raise OSError("Windows USB image changed during creation")
+            atomic_json(p.WORK / "ready", {"edition": media[2], **stamp})
+    finally:
+        os.close(directory)
+
+
+def discard_stages(root):
+    """Reclaim only our own abandoned media trees under the locked cache."""
+    for name in os.listdir(root):
+        if not STAGE.fullmatch(name):
+            continue
+        with suppress(OSError):
+            folder = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
+            try:
+                info = os.fstat(folder)
+                if (info.st_uid != os.geteuid() or info.st_mode & 0o077
+                        or info.st_dev != os.fstat(root).st_dev):
+                    continue
+                mark = os.open(".monet-usb", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+                with os.fdopen(mark, "rb") as stream:
+                    if (not stat.S_ISREG(os.fstat(mark).st_mode)
+                            or stream.read(128) != f"{name}:{info.st_ino}".encode()):
+                        continue
+                if any(child != ".monet-usb" and not re.fullmatch(r"(?:setup|media)-[a-z0-9_]{8}", child)
+                       for child in os.listdir(folder)):
+                    continue
+                if os.path.samestat(info, os.stat(name, dir_fd=root, follow_symlinks=False)):
+                    shutil.rmtree(name, dir_fd=root)
+            finally:
+                os.close(folder)
+
+
+@contextmanager
+def staged_media(p, esd):
+    """Keep downloads, receipts and status separate from disposable files."""
+    work = p.WORK
+    with tempfile.TemporaryDirectory(prefix="usb-build-", dir=work) as temporary:
+        stage = Path(temporary)
+        (stage / ".monet-usb").write_text(f"{stage.name}:{stage.stat().st_ino}")
+        p.WORK = stage
+        try:
+            with p.windows_media(None, downloaded=esd, for_usb=True) as media:
+                single = media[1]
+                if single.parent.parent != stage or single.name != "windows.wim":
+                    raise OSError("Unexpected Windows export")
+                parts = checked_parts(p, media)
+                # Only this worker's intermediate export. Keep the verified
+                # ESD for retries until the finished image has a receipt.
+                single.unlink()
+                p.WORK = work
+                yield parts
+        finally:
+            p.WORK = work
+
+
+def check_space(p, path, required, location):
+    missing = required - shutil.disk_usage(path).free
+    if missing > 0:
+        error = p.Stop("no-space", "Insufficient working space")
+        error.shortfall = (location, (missing + 999_999) // 1_000_000)
+        raise error
+
+
+def prepare(p, output, root):
+    work = p.WORK
+    try:
+        if os.path.lexists(output):
+            raise p.Stop("exists", "The output name is in use")
+        discard_stages(root)
+        (work / "ready").unlink(missing_ok=True)
+        output.parent.mkdir(exist_ok=True, parents=True)
+        ui = p.region()[0]
+        _, size, _ = p.windows_download_link(ui)
+        saved = 0
+        for path in (work / "windows.esd", work / "windows.etag"):
+            with suppress(FileNotFoundError):
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                    raise OSError("Unexpected Windows cache file")
+                if path.suffix == ".esd":
+                    saved = min(size, info.st_size, info.st_blocks * 512)
+        # Peak usage is the export plus split files, then split files plus
+        # final image. The intermediate export and output never coexist.
+        workspace = 2 * SIZE + (1 << 30)
+        check_space(p, work, workspace + size - saved, "monet")
+        check_space(p, output.parent, SIZE, "downloads")
+        p.progress(1, "Getting Windows ready")
+        esd = p.download_windows(ui)
+        check_space(p, work, workspace, "monet")
+        with staged_media(p, esd) as media:
+            check_space(p, output.parent, SIZE, "downloads")
+            publish(p, media, output)
+        p.progress(100, "ready")
+        with suppress(OSError):
+            p.discard_download(esd)
+        return 0
+    except (OSError, p.Stop) as error:
+        p.log(f"Windows USB: {error}")
+        p.progress(0, getattr(error, "status", "failed"), *getattr(error, "shortfall", ()))
+        return 1
 
 
 def build(work, output):
@@ -84,24 +263,15 @@ def build(work, output):
     os.umask(0o077)
     p = preparer(work)
     p.check_work_dir()
+    root = os.open(work, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        if os.path.lexists(output):
-            raise p.Stop("exists", "The output name is in use")
-        output.parent.mkdir(exist_ok=True, parents=True)
-        same = output.parent.stat().st_dev == work.stat().st_dev
-        free = shutil.disk_usage(work).free
-        if free < (28 << 30) + (SIZE if same else 0) or shutil.disk_usage(output.parent).free < SIZE:
-            raise p.Stop("no-space", "Insufficient working space")
-        p.progress(1, "Getting Windows ready")
-        esd = p.download_windows(p.region()[0])
-        with p.windows_media(None, downloaded=esd, for_usb=True) as media:
-            publish(p, media, output)
-        p.discard_download(esd)
-        return 0
-    except (OSError, p.Stop) as error:
-        p.log(f"Windows USB: {error}")
-        p.progress(0, getattr(error, "status", "failed"))
-        return 1
+        try:
+            fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 1  # Do not disturb the running job or its progress.
+        return prepare(p, output, root)
+    finally:
+        os.close(root)
 
 
 if __name__ == "__main__":

@@ -37,10 +37,20 @@ PlasmoidItem {
         id: tools
         helper: root.helper
         active: root.expanded && activity.active && !root.singleControl
-        wantAwake: root.tileOrder.includes("awake")
-        wantMicrophone: root.tileOrder.includes("microphone")
+        // Detail pages cover the tiles. Restoring a wanted tool immediately
+        // samples it again, including changes made while it was hidden.
+        // Closing the popup also clears optionsPage before active may update.
+        wantAwake: root.expanded && (root.optionsPage === "awake" || (!root.optionsPage && root.tileOrder.includes("awake")))
+        wantMicrophone: root.expanded && !root.optionsPage && root.tileOrder.includes("microphone")
     }
-    ClockFormat { id: clockFormat }
+    // Only the timed Do Not Disturb tile needs a live locale watcher.
+    // The standalone battery and other individual controls share this file.
+    Loader {
+        id: clockFormat
+        active: !root.singleControl && root.expanded && activity.active && !root.optionsPage
+            && root.tileOrder.includes("quiet") && !!root.info.quiet && !root.info.quietIndefinite
+        sourceComponent: ClockFormat {}
+    }
     Loader {
         id: brightnessBackend
         active: root.expanded && activity.active && root.optionsPage === ""
@@ -54,7 +64,9 @@ PlasmoidItem {
         observePower: root.expanded || root.controlKind === "battery"
         onActiveChanged: {
             if (active) {
-                Qt.callLater(root.refresh)
+                // The grouped button shows no readings. Keep its first
+                // snapshot for layout, then refresh when the popup opens.
+                if (root.singleControl || root.expanded || !root.statusLoaded) Qt.callLater(root.refresh)
                 if (root.expanded) root.networkChanged()
             } else {
                 root.statusRequest = ""
@@ -75,6 +87,7 @@ PlasmoidItem {
     property int statusRevision: 0
     property int requestedNetworkRevision: 0
     property string statusRequest: ""
+    property bool statusLoaded: false
     property string networkRequest: ""
     property bool outputsBusy: false
     // Speakers, headphones, a screen: where the sound can play.
@@ -89,6 +102,23 @@ PlasmoidItem {
     // While a slider is held, don't let a status refresh move it.
     property bool dragging: false
     property string optionsPage: ""
+    // Power has its own profile query and native battery notifications.
+    // Keep the full snapshot fallback on hosts without the native reader.
+    // Night Light reads its own settings. The standalone button still
+    // displays the switch state alongside its popup.
+    readonly property bool needsStatus: optionsPage !== "awake" && (singleControl || optionsPage !== "night") &&
+        !(activity.nativeReady && (controlKind === "battery" || optionsPage === "power"))
+    // Both the standalone button and the detail page only need the radio.
+    // Retire any in-flight snapshot before switching scope, so Back can
+    // immediately request fresh tile values even if BlueZ is slow.
+    readonly property bool bluetoothOnly: controlKind === "bluetooth" || optionsPage === "bluetooth"
+    onBluetoothOnlyChanged: statusRequest = ""
+    // The closed brightness label needs no keyboard backlight reading.
+    // Opening the slider must never wait for an old display-only request.
+    readonly property bool compactBrightness: controlKind === "brightness" && !expanded
+    onCompactBrightnessChanged: if (!compactBrightness) statusRequest = ""
+    readonly property bool watchNetwork: controlKind === "wifi" ||
+        (!singleControl && expanded && (optionsPage === "" || optionsPage === "wifi"))
     property var optionsAnchor: null
     property var optionsItem: null
     property var optionRequests: ({})
@@ -111,6 +141,7 @@ PlasmoidItem {
         optionRequests = ({})
         optionsPage = ""
         optionsAnchor = null
+        if (expanded) refresh()
         if (expanded && anchor) Qt.callLater(() => anchor.forceActiveFocus())
     }
 
@@ -144,26 +175,55 @@ PlasmoidItem {
                 if (source !== root.networkRequest) return
                 root.networkRequest = ""
                 if (root.requestedNetworkRevision === root.networkRevision) {
+                    let next
                     try {
-                        root.info = Object.assign({}, root.info, JSON.parse(data.stdout))
-                        ++root.networkRevision
+                        if (data["exit code"] === 0) next = JSON.parse(data.stdout)
                     } catch (e) {
+                    }
+                    if (next && (typeof next.wifi === "boolean" || next.wifi === null)) {
+                        root.info = Object.assign({}, root.info, next)
+                        ++root.networkRevision
+                    } else if (root.expanded && root.optionsPage === "wifi") {
+                        // The strict network query can fail while NetworkManager restarts.
+                        root.refresh()
                     }
                 } else {
                     networkRefresh.start()
                 }
-            } else if (command === root.helper + " status" || command === root.helper + " status quick") {
+            } else if (command === root.helper + " status" || command.startsWith(root.helper + " status ")
+                       || command === root.helper + " quick-options night") {
                 if (source !== root.statusRequest) return
                 root.statusRequest = ""
                 if (root.statusOptionsRevision !== root.optionsRevision) { root.refresh(); return }
                 try {
                     const next = JSON.parse(data.stdout)
+                    if (command === root.helper + " quick-options night") {
+                        if (data["exit code"] === 0 && next.ok === true && typeof next.enabled === "boolean"
+                            && root.info.night !== next.enabled)
+                            root.info = Object.assign({}, root.info, {night: next.enabled})
+                        return
+                    }
+                    if (command === root.helper + " status display") {
+                        if (data["exit code"] === 0 && (typeof next.brightness === "number" || next.brightness === null))
+                            root.info = Object.assign({}, root.info, next)
+                        return
+                    }
+                    if (root.bluetoothOnly) {
+                        // Device rows use BlueZ events. A failed watchdog read
+                        // during a restart must leave the last good switch alone.
+                        if (data["exit code"] === 0 && !root.optionsItem?.busy
+                            && (typeof next.bluetooth === "boolean" || next.bluetooth === null)
+                            && root.info.bluetooth !== next.bluetooth)
+                            root.info = Object.assign({}, root.info, {bluetooth: next.bluetooth})
+                        return
+                    }
                     if (root.statusRevision !== root.networkRevision) {
                         next.wifi = root.info.wifi
                         next.network = root.info.network
                         next.lanConnected = root.info.lanConnected
                     }
                     root.info = root.withPower(next)
+                    root.statusLoaded = data["exit code"] === 0 && typeof next.quiet === "boolean"
                 } catch (e) {
                 }
             } else if (source === root.helper + " outputs") {
@@ -209,14 +269,18 @@ PlasmoidItem {
     }
 
     function refresh() {
-        if (!activity.active) return
+        if (!activity.active || !needsStatus) return
         if (!statusRequest) {
             statusRevision = networkRevision
             statusOptionsRevision = optionsRevision
-            statusRequest = requestSource(activity.nativeReady ? "status quick" : "status")
+            const query = bluetoothOnly ? "status bluetooth"
+                : controlKind === "nightlight" ? "quick-options night"
+                : compactBrightness ? "status display"
+                : activity.nativeReady ? "status quick" : "status"
+            statusRequest = requestSource(query)
             runner.connectSource(statusRequest)
         }
-        if (shown("showVolume") && !outputsBusy && !outputRequest) {
+        if (optionsPage === "" && shown("showVolume") && !outputsBusy && !outputRequest) {
             outputsBusy = true
             runner.connectSource(helper + " outputs")
         }
@@ -248,13 +312,13 @@ PlasmoidItem {
     // Plugged in, unplugged, joined or left: just the network again, soon, while the popup is open.
     function networkChanged() {
         if (optionsItem && optionsPage === "wifi") optionsItem.changedExternally()
-        if (!activity.active || (!expanded && controlKind !== "wifi")) return
+        if (!activity.active || !watchNetwork) return
         ++networkRevision
         networkRefresh.start()
     }
     Loader {
         id: networkEvents
-        active: (root.expanded || root.controlKind === "wifi") && activity.active
+        active: root.watchNetwork && activity.active
         source: "NetworkEvents.qml"
         onLoaded: root.networkChanged()
     }
@@ -266,7 +330,7 @@ PlasmoidItem {
         id: networkRefresh
         interval: 100
         onTriggered: {
-            if (!activity.active || (!root.expanded && root.controlKind !== "wifi") || root.networkRequest) return
+            if (!activity.active || !root.watchNetwork || root.networkRequest) return
             root.requestedNetworkRevision = root.networkRevision
             root.networkRequest = root.requestSource("status wifi")
             runner.connectSource(root.networkRequest)
@@ -358,12 +422,12 @@ PlasmoidItem {
     function quietCaption() {
         if (quietBusy) return i18n("Changing…")
         if (!info.quiet) return i18n("Off")
-        if (info.quietIndefinite) return i18n("On")
+        if (info.quietIndefinite || !clockFormat.item) return i18n("On")
         const end = new Date(info.quietUntil * 1000), now = new Date()
         const days = (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate())
                       - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000
         if (days === 1) return i18n("Until tomorrow")
-        return i18n("Until %1", days === 0 ? clockFormat.time(end)
+        return i18n("Until %1", days === 0 ? clockFormat.item.time(end)
                     : Qt.formatDate(end, Qt.locale().dateFormat(Locale.ShortFormat)))
     }
 
@@ -409,9 +473,15 @@ PlasmoidItem {
     Timer {
         interval: 3000
         repeat: true
-        running: root.expanded && activity.active
+        running: root.expanded && activity.active && root.needsStatus
         triggeredOnStart: true
-        onTriggered: if (!root.dragging) root.refresh()
+        onTriggered: {
+            if (root.dragging) return
+            // A Wi-Fi detail page still needs the radio watchdog, without
+            // querying Bluetooth, audio and display settings on every tick.
+            if (root.optionsPage === "wifi" && root.watchNetwork) networkRefresh.start()
+            else root.refresh()
+        }
     }
 
     // The light caught in a pebble's edge.
@@ -963,7 +1033,7 @@ PlasmoidItem {
                         Layout.fillWidth: true
                         Layout.preferredHeight: item ? Math.min(320, item.contentHeight) : 0
                         visible: active
-                        active: root.shown("showVolume") && root.expanded
+                        active: root.shown("showVolume") && root.expanded && activity.active && root.optionsPage === ""
                         sourceComponent: VolumeMixer {
                             showOutput: false
                             outputNames: root.outputs

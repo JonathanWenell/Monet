@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Private, durable extraction jobs. Closing the dialog does not stop work."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import gettext
 import importlib.machinery
@@ -11,18 +11,75 @@ import os
 from pathlib import Path
 import re
 import signal
-from shutil import which as shutil_which
 import stat
 import subprocess
 import sys
-import tempfile
 import time
-import uuid
 
 tr = gettext.translation('monet', localedir='@DATADIR@/locale', fallback=True).gettext
 
 ACTIVE = {'queued', 'running', 'paused', 'cancelling'}
+VOLUME_FIELDS = {'sourceFilesystem', 'parentFilesystem', 'sourceCtimeNs'}
 TOKEN = re.compile('[a-f0-9]{32}\\Z')
+
+
+class RetryUnavailable(ValueError):
+    """A previous transfer no longer identifies a safe extraction target."""
+
+
+def destination_url(path):
+    # Queue.read verifies absolute paths. Avoid loading the HTTP client
+    # on every progress refresh, and skip URL imports for an empty queue.
+    from urllib.parse import quote_from_bytes
+    return 'file://' + quote_from_bytes(os.fsencode(Path(path)))
+
+
+def file_identity(path):
+    """Read the inode and filesystem together, without opening the data."""
+    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        try:
+            fsid = os.fstatvfs(fd).f_fsid
+        except (OSError, AttributeError):
+            fsid = 0
+        return info, fsid
+    finally:
+        os.close(fd)
+
+
+def same_location(saved, current, saved_fs, current_fs):
+    # Device numbers can change across mounts and can also be reused by a
+    # different disk. Legacy records can only match the original device.
+    if saved[1:] != current[1:]:
+        return False
+    return saved_fs == current_fs if saved_fs else saved[0] == current[0]
+
+
+def reveal_folder(destination):
+    """Files must survive the end of the extraction service's control group."""
+    from shutil import which
+    dolphin = which('dolphin')
+    if not dolphin:
+        return
+    command = [dolphin, str(destination)]
+    if which('systemd-run'):
+        try:
+            result = subprocess.run(['systemd-run', '--user', '--quiet', '--collect', '--slice=app.slice',
+                                     '--property=Type=exec', '--expand-environment=no', '--', *command],
+                                    timeout=3, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+            if result.returncode == 0:
+                return
+        except subprocess.TimeoutExpired:
+            return  # The manager may have accepted the request. Avoid a second window.
+        except OSError:
+            pass
+    try:
+        subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass  # The successful extraction remains available through Transfers.
 
 
 def notify_failure():
@@ -31,6 +88,7 @@ def notify_failure():
     Keep the individual errors and destinations in Transfers. The ID is
     local to this login and never reused after a long gap.
     """
+    import tempfile
     args = ['notify-send', '--app-name=' + tr('Files'), '--icon=org.kde.dolphin',
             '--hint=string:desktop-entry:org.kde.dolphin', '--print-id']
     runtime = os.environ.get('XDG_RUNTIME_DIR')
@@ -56,6 +114,45 @@ def notify_failure():
         pass  # Notification delivery must not change the durable job result.
 
 
+@contextmanager
+def worker_wakeup(folder, child):
+    """Wait for an atomic job update or Ark's exit, even while Ark is paused."""
+    import select
+
+    with ExitStack() as descriptors:
+        try:
+            import ctypes
+            libc = ctypes.CDLL(None)
+            events = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+            if events < 0:
+                raise OSError
+            descriptors.callback(os.close, events)
+            # Queue.write always renames a complete temporary file into place.
+            if libc.inotify_add_watch(events, os.fsencode(folder), 0x80) < 0:  # IN_MOVED_TO
+                raise OSError
+            exited = os.pidfd_open(child.pid)
+            descriptors.callback(os.close, exited)
+        except (AttributeError, ImportError, OSError):
+            # Older kernels and systems at their file watch limit.
+            yield lambda: time.sleep(.1)
+            return
+
+        changes = select.poll()
+        changes.register(events, select.POLLIN)
+        changes.register(exited, select.POLLIN)
+
+        def wait():
+            # A bounded rescan also handles missed network filesystem events.
+            for fd, _ in changes.poll(2000):
+                if fd == events:
+                    try:
+                        os.read(events, 65536)
+                    except BlockingIOError:
+                        pass
+
+        yield wait
+
+
 class Queue:
     def __init__(self, folder=None):
         self.folder = Path(folder) if folder else Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'monet/files/transfers'
@@ -64,29 +161,68 @@ class Queue:
     def lock(self, token, worker=False, blocking=True):
         if not TOKEN.fullmatch(token): raise ValueError('Invalid transfer')
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with (self.folder / (token + ('.worker' if worker else '.lock'))).open('a') as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        path = self.folder / (token + ('.worker' if worker else '.lock'))
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError('Invalid transfer lock')
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
             yield
+        finally:
+            os.close(fd)
 
     def read(self, token):
         if not TOKEN.fullmatch(token): raise ValueError('Invalid transfer')
-        with (self.folder / (token + '.json')).open('rb') as stream:
+        path = self.folder / (token + '.json')
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+                raise ValueError('Invalid transfer record')
             raw = stream.read(65537)
-        job = json.loads(raw)
-        if (len(raw) > 65536 or job.get('token') != token or job.get('state') not in ACTIVE | {'done', 'failed', 'cancelled', 'interrupted'}
-                or not all(isinstance(job.get(key), str) and len(job[key]) <= 8192 for key in ('source', 'destination', 'error', 'name'))
-                or job.get('command') not in {'', 'pause', 'resume', 'cancel'}
-                or type(job.get('updated')) not in (int, float) or not math.isfinite(job['updated'])
-                or type(job.get('progress')) not in (int, float) or not -1 <= job['progress'] <= 1
-                or not Path(job['source']).is_absolute() or not Path(job['destination']).is_absolute()):
+        try:
+            job = json.loads(raw)
+            valid = (len(raw) <= 65536 and isinstance(job, dict) and job.get('token') == token
+                     and job.get('state') in ACTIVE | {'done', 'failed', 'cancelled', 'interrupted'}
+                     and all(isinstance(job.get(key), str) and len(job[key]) <= 8192 and '\0' not in job[key]
+                             for key in ('source', 'destination', 'error', 'name'))
+                     and job.get('command') in {'', 'pause', 'resume', 'cancel'}
+                     and type(job.get('updated')) in (int, float) and math.isfinite(job['updated'])
+                     and type(job.get('progress')) in (int, float) and -1 <= job['progress'] <= 1
+                     and Path(job['source']).is_absolute() and Path(job['destination']).is_absolute()
+                     and ('retryOf' not in job or TOKEN.fullmatch(job['retryOf']))
+                     and (VOLUME_FIELDS.isdisjoint(job) or ('parentIdentity' in job
+                          and all(type(job.get(key)) is int for key in VOLUME_FIELDS)))
+                     and ('parentIdentity' not in job or (isinstance(job['parentIdentity'], list)
+                          and len(job['parentIdentity']) == 2 and all(type(n) is int for n in job['parentIdentity'])))
+                     and all(isinstance(job.get(key), list) and len(job[key]) == length
+                             and all(type(value) is int for value in job[key])
+                             for key, length in (('sourceIdentity', 4), ('destinationIdentity', 2))))
+        except (TypeError, RecursionError, OverflowError) as error:
+            raise ValueError('Invalid transfer record') from error
+        if not valid:
             raise ValueError('Invalid transfer record')
         return job
 
+    def records(self):
+        for path in self.folder.glob('*.json'):
+            try:
+                yield self.read(path.stem)
+            except (ValueError, OSError):
+                # Leave damaged history untouched. It occupies no live queue slot.
+                continue
+
     def write(self, job):
+        import tempfile
+        data = json.dumps(job, ensure_ascii=True, allow_nan=False)
+        if len(data) > 65536:
+            raise ValueError('Transfer record too large')
         fd, temporary = tempfile.mkstemp(dir=self.folder, prefix='.transfer-')
         try:
             with os.fdopen(fd, 'w') as stream:
-                json.dump(job, stream, ensure_ascii=True, allow_nan=False); stream.flush(); os.fsync(stream.fileno())
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(temporary, self.folder / (job['token'] + '.json'))
             directory = os.open(self.folder, os.O_RDONLY | os.O_DIRECTORY)
             try: os.fsync(directory)
@@ -99,45 +235,121 @@ class Queue:
             job = self.read(token); job.update(values, updated=time.time()); self.write(job)
             return job
 
-    def submit(self, source, destination, token=None):
+    @staticmethod
+    def retry_folder(destination, previous):
+        # Keep retries beside the original, including when a partial folder
+        # has been moved. Only strip a suffix generated by an earlier retry.
+        base, first = destination.name, 2
+        suffix = re.search(r' \(([1-9][0-9]{0,6})\)\Z', base)
+        if previous.get('retryOf') and suffix:
+            base, first = base[:suffix.start()], int(suffix[1]) + 1
+        for number in range(first, first + 1000):
+            candidate = destination.with_name(f'{base} ({number})')
+            try:
+                candidate.mkdir(mode=0o755)
+                return candidate
+            except FileExistsError:
+                continue  # Includes dangling links. Never overwrite partial files.
+        raise RetryUnavailable(tr('Choose another folder for the extracted files.'))
+
+    def submit(self, source, destination, token=None, *, retry_of=None):
+        import uuid
         source = Path(source).resolve(strict=True)
-        if not source.is_file(): raise ValueError('Choose a regular archive.')
         destination = Path(destination)
         if not destination.is_absolute() or destination.name in {'', '.', '..'}:
             raise ValueError('Choose a full path for a new folder.')
         destination = destination.parent.resolve(strict=True) / destination.name
         token = uuid.uuid4().hex if token is None else token
         if not isinstance(token, str) or not TOKEN.fullmatch(token) or token == '0' * 32: raise ValueError('Invalid transfer')
-        with self.lock(token), self.lock('0' * 32):
+        with self.lock(token):
             if (self.folder / (token + '.json')).exists(): raise FileExistsError('This transfer already exists.')
-            existing = list(self.folder.glob('*.json'))
-            if len(existing) >= 100:
-                old = [self.read(path.stem) for path in existing]
-                finished = sorted((job for job in old if job['state'] not in ACTIVE), key=lambda job: job['updated'])
-                if not finished: raise ValueError('Too many active transfers. Wait for one to finish.')
-                (self.folder / (finished[0]['token'] + '.json')).unlink()
-            destination.mkdir(mode=0o755)
-            info = destination.stat(); original = source.stat()
+            original, source_fs = file_identity(source)
+            identity = [original.st_dev, original.st_ino, original.st_size, original.st_mtime_ns]
+            parent, parent_fs = file_identity(destination.parent)
+            if not stat.S_ISDIR(parent.st_mode):
+                raise NotADirectoryError(destination.parent)
+            parent_id = [parent.st_dev, parent.st_ino]
+            if retry_of is not None:
+                # Resolving an old pathname alone can silently pick up a different
+                # download, or a new drive mounted under the same name.
+                previous = retry_of['sourceIdentity']
+                old_parent = retry_of.get('parentIdentity', parent_id)
+                # When a remount changes the device number, require the
+                # archive's change time too. Never relax a running worker's
+                # device checks or reuse the old extraction directory.
+                if (str(source) != retry_of['source'] or str(destination) != retry_of['destination']
+                        or not same_location(previous, identity, retry_of.get('sourceFilesystem'), source_fs)
+                        or (previous[0] != original.st_dev and retry_of.get('sourceCtimeNs') != original.st_ctime_ns)
+                        or old_parent[0] != retry_of['destinationIdentity'][0]
+                        or not same_location(old_parent, parent_id, retry_of.get('parentFilesystem'), parent_fs)):
+                    raise RetryUnavailable(tr('The archive or its destination changed. Open the archive again in Files.'))
+            if not stat.S_ISREG(original.st_mode):
+                raise ValueError('Choose a regular archive.')
+            if retry_of is None:
+                destination.mkdir(mode=0o755)
+            else:
+                destination = self.retry_folder(destination, retry_of)
+            info, destination_fs = file_identity(destination)
+            if (not stat.S_ISDIR(info.st_mode) or info.st_dev != parent.st_dev
+                    or destination_fs != parent_fs):
+                raise ValueError('The archive or destination changed. Choose it again in Files.')
             job = dict(token=token, kind='extract', name=source.name, source=str(source), destination=str(destination),
-                sourceIdentity=[original.st_dev, original.st_ino, original.st_size, original.st_mtime_ns],
+                sourceIdentity=identity, parentIdentity=parent_id, sourceCtimeNs=original.st_ctime_ns,
+                sourceFilesystem=source_fs, parentFilesystem=parent_fs,
                 destinationIdentity=[info.st_dev, info.st_ino], state='queued', command='', progress=-1,
                 updated=time.time(), error='')
-            try: self.write(job)
-            except OSError:
-                destination.rmdir(); raise
+            if retry_of:
+                job['retryOf'] = retry_of['token']
+            try:
+                self.commit(job)
+            except (OSError, ValueError):
+                try:
+                    current = destination.lstat()
+                    if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
+                        destination.rmdir()
+                except OSError:
+                    pass  # Never remove a nonempty or disconnected folder.
+                raise
         return job
 
+    def commit(self, job):
+        """Keep removable-drive operations out of the queue-wide critical section."""
+        with self.lock('0' * 32):
+            oldest = None
+            if len(list(self.folder.glob('*.json'))) >= 100:
+                old = list(self.records())
+                if len(old) >= 100:
+                    # Prefer finished history. After a crash the entire list
+                    # can still look active until someone opens Transfers.
+                    for entry in sorted(old, key=lambda row: (row['state'] in ACTIVE, row['updated'])):
+                        if self.recover(entry)['state'] not in ACTIVE:
+                            oldest = entry
+                            break
+                    else:
+                        raise ValueError('Too many active transfers. Wait for one to finish.')
+            self.write(job)
+            # A collision or failed reservation must not evict a valid result.
+            if oldest is not None:
+                try:
+                    (self.folder / (oldest['token'] + '.json')).unlink(missing_ok=True)
+                except OSError:
+                    pass  # The new job is committed. Never tear down its folder.
+
     def launch(self, token):
+        from threading import Thread
         self.read(token)
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'dispatch', token], start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'dispatch', token], start_new_session=True,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        Thread(target=process.wait, daemon=True).start()
 
     def dispatch(self, token):
         # A separate process owns Ark. Never tie its lifetime to a dialog/window.
-        if shutil_which('systemd-run'):
+        from shutil import which
+        if which('systemd-run'):
             try:
                 result = subprocess.run(['systemd-run', '--user', '--quiet', '--collect', '--unit=monet-extraction-' + token,
-                    '--property=TimeoutStopSec=5', '--setenv=XDG_STATE_HOME=' + str(self.folder.parents[2]),
+                    '--property=Type=exec', '--property=TimeoutStopSec=5', '--expand-environment=no',
+                    '--setenv=XDG_STATE_HOME=' + str(self.folder.parents[2]),
                     sys.executable, str(Path(__file__).resolve()), 'run', token], capture_output=True, timeout=3)
                 if result.returncode == 0: return
             except (OSError, subprocess.TimeoutExpired): pass
@@ -145,34 +357,92 @@ class Queue:
         self.run(token)
 
     def control(self, token, action):
-        job = self.read(token)
-        if action == 'retry':
-            if job['state'] in ACTIVE or job['state'] == 'done': raise ValueError('This transfer cannot be retried.')
-            parent = Path(job['destination']).parent; name = Path(job['destination']).name
-            for number in range(2, 1002):
+        # Serialize requests for the same row. The UI can send a second click
+        # while it is still waiting for the first status refresh.
+        with self.lock(token):
+            job = self.read(token)
+            if action == 'retry':
+                if job['state'] in ACTIVE or job['state'] == 'done':
+                    raise ValueError('This transfer cannot be retried.')
+                for existing in self.records():
+                    if existing.get('retryOf') == token:
+                        return existing
+                retry = self.submit(job['source'], job['destination'], retry_of=job)
                 try:
-                    retry = self.submit(job['source'], parent / f'{name} ({number})')
-                    self.launch(retry['token']); return retry
-                except FileExistsError: continue
-            raise ValueError('Choose another extraction location.')
-        if action not in {'cancel', 'pause', 'resume'} or job['state'] not in ACTIVE:
-            raise ValueError('This transfer is no longer active.')
-        return self.change(token, command=action)
+                    self.launch(retry['token'])
+                except OSError:
+                    self.change(retry['token'], state='failed',
+                                error=tr('Extraction could not start. Retry uses a new folder.'))
+                    raise
+                return retry
+            if action not in {'cancel', 'pause', 'resume'} or job['state'] not in ACTIVE:
+                raise ValueError('This transfer is no longer active.')
+            if job['command'] == 'cancel' or job['state'] == 'cancelling':
+                return job
+            job.update(command=action, updated=time.time())
+            self.write(job)
+            return job
+
+    def recover(self, job):
+        def stale(row):
+            # A clock correction after restart can leave an abandoned job
+            # dated in the future. Both locks still protect live workers.
+            return row['state'] in ACTIVE and abs(time.time() - row['updated']) > 10
+
+        if stale(job):
+            token = job['token']
+            try:
+                with self.lock(token, worker=True, blocking=False), self.lock(token, blocking=False):
+                    # The worker may have finished, or received a command,
+                    # between the first read and acquisition of both locks.
+                    job = self.read(token)
+                    if stale(job):
+                        cancelled = job['command'] == 'cancel' or job['state'] == 'cancelling'
+                        job.update(state='cancelled' if cancelled else 'interrupted', command='', updated=time.time(),
+                                   error='' if cancelled else 'Extraction was interrupted. Retry keeps any partial files.')
+                        self.write(job)
+            except BlockingIOError:
+                pass
+        return job
 
     def status(self):
         jobs = []
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for path in sorted(self.folder.glob('*.json'))[:100]:
+        for job in self.records():
             try:
-                job = self.read(path.stem)
-                if job['state'] in ACTIVE and time.time() - job['updated'] > 10:
-                    try:
-                        with self.lock(job['token'], worker=True, blocking=False):
-                            job = self.change(job['token'], state='interrupted', error='Extraction was interrupted. Retry keeps any partial files.')
-                    except BlockingIOError: pass
-                jobs.append(dict(job, destinationUrl=Path(job['destination']).as_uri()))
-            except (ValueError, OSError): continue
-        return sorted(jobs, key=lambda job: job['updated'], reverse=True)
+                job = self.recover(job)
+                jobs.append(dict(job, destinationUrl=destination_url(job['destination'])))
+            except (ValueError, OSError):
+                continue
+        retried = {job.get('retryOf') for job in jobs}
+        for job in jobs:
+            if job['token'] in retried:
+                job['retried'] = True
+        return sorted(jobs, key=lambda job: job['updated'], reverse=True)[:100]
+
+    def monitor(self, token, child):
+        with worker_wakeup(self.folder, child) as wait:
+            while child.poll() is None:
+                # A cancel arriving during a pause must not be overwritten by
+                # the pause acknowledgement. Never hold this lock while waiting.
+                with self.lock(token):
+                    job = self.read(token)
+                    command = job['command']
+                    if command == 'cancel':
+                        os.killpg(child.pid, signal.SIGKILL)
+                        job.update(state='cancelling', command='', updated=time.time())
+                        self.write(job)
+                        break
+                    if command in {'resume', 'pause'}:
+                        paused = command == 'pause'
+                        os.killpg(child.pid, signal.SIGSTOP if paused else signal.SIGCONT)
+                        job.update(state='paused' if paused else 'running', command='', updated=time.time())
+                        self.write(job)
+                wait()
+            else:
+                return child.returncode
+        child.wait()
+        return 130  # Same cancellation result as Ark's native dialog.
 
     def run(self, token, reveal=True):
         failed = False
@@ -181,50 +451,57 @@ class Queue:
                 job = self.read(token)
                 if job['state'] != 'queued': return
                 source = Path(job['source']); destination = Path(job['destination'])
-                child = None; paused = False
+                child = None
                 try:
-                    original = source.stat(); info = destination.lstat()
+                    if job['command'] == 'cancel':
+                        self.change(token, state='cancelled', command='')
+                        return
+                    try:
+                        original, source_fs = file_identity(source)
+                        info, destination_fs = file_identity(destination)
+                    except (FileNotFoundError, NotADirectoryError):
+                        raise ValueError(tr('Check the file location or reconnect the drive, then try again.')) from None
                     if ([original.st_dev, original.st_ino, original.st_size, original.st_mtime_ns] != job['sourceIdentity']
+                            or not stat.S_ISREG(original.st_mode)
+                            or job.get('sourceCtimeNs', original.st_ctime_ns) != original.st_ctime_ns
+                            or (job.get('sourceFilesystem') and job['sourceFilesystem'] != source_fs)
+                            or (job.get('parentFilesystem') and job['parentFilesystem'] != destination_fs)
                             or not stat.S_ISDIR(info.st_mode) or [info.st_dev, info.st_ino] != job['destinationIdentity']):
                         raise ValueError('The archive or destination changed. Choose it again in Files.')
-                    if job['command'] == 'cancel':
-                        self.change(token, state='cancelled'); return
-                    self.change(token, state='running')
+                    with self.lock(token):
+                        job = self.read(token)
+                        if job['command'] == 'cancel':
+                            job.update(state='cancelled', command='', updated=time.time())
+                            self.write(job)
+                            return
+                        job.update(state='running', updated=time.time())
+                        self.write(job)
                     child = subprocess.Popen(['ark', '--batch', '--destination', str(destination), str(source)],
                         cwd=destination, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    cancelled = False
-                    while child.poll() is None:
-                        command = self.read(token)['command']
-                        if command == 'cancel':
-                            os.killpg(child.pid, signal.SIGKILL); child.wait(); cancelled = True; break
-                        if command == 'pause' and not paused:
-                            os.killpg(child.pid, signal.SIGSTOP); paused = True
-                            self.change(token, state='paused', command='')
-                        if command == 'resume' and paused:
-                            os.killpg(child.pid, signal.SIGCONT); paused = False
-                            self.change(token, state='running', command='')
-                        time.sleep(0.1)
-                    if cancelled or child.returncode == 130:
+                    outcome = self.monitor(token, child)
+                    if outcome == 130:
                         self.change(token, state='cancelled', command='')
-                    elif child.returncode == 0:
+                    elif outcome == 0:
                         # A drive can disappear or the path can be replaced while
                         # Ark is running. Its exit status alone cannot establish
                         # that the advertised destination still holds the output.
-                        result = destination.lstat()
-                        if (not stat.S_ISDIR(result.st_mode)
+                        try:
+                            result, result_fs = file_identity(destination)
+                        except (FileNotFoundError, NotADirectoryError):
+                            raise ValueError(tr('Check the file location or reconnect the drive, then try again.')) from None
+                        if (not stat.S_ISDIR(result.st_mode) or result_fs != destination_fs
                                 or [result.st_dev, result.st_ino] != job['destinationIdentity']):
                             raise ValueError('The extraction folder changed or its drive disconnected. Partial files were kept. Reconnect the drive and retry in a new folder.')
                         self.change(token, state='done', progress=1, command='')
                         if reveal:
-                            try: subprocess.Popen(['dolphin', str(destination)], start_new_session=True)
-                            except OSError: pass
+                            reveal_folder(destination)
                     else:
                         failed = True
                         self.change(token, state='failed', command='', error='Extraction did not finish. Partial files were kept; retry uses a new folder.')
                 except (OSError, ValueError) as error:
                     if child is not None and child.poll() is None:
                         os.killpg(child.pid, signal.SIGKILL); child.wait()
-                    self.change(token, state='failed', error=str(error))
+                    self.change(token, state='failed', command='', error=str(error))
                     failed = True
             if reveal and failed:
                 notify_failure()
@@ -243,16 +520,37 @@ def main(args):
     if len(args) == 2 and args[0] == 'run': queue.run(args[1]); return 0
     if len(args) == 2 and args[0] == 'dispatch': queue.dispatch(args[1]); return 0
     if not args or args == ['status']:
-        store = store_module().Queue(); store.recover()
-        print(json.dumps({'files': queue.status(), 'store': store.read()}, ensure_ascii=True)); return 0
+        # A broken Store record must not take away the controls for an
+        # unrelated extraction, or vice versa.
+        result = {'files': [], 'store': []}
+        try:
+            result['files'] = queue.status()
+        except (OSError, ValueError):
+            result['partial'] = True
+        try:
+            store = store_module().Queue()
+            result['store'] = store.recover()
+        except (OSError, ValueError):
+            result['partial'] = True
+        print(json.dumps(result, ensure_ascii=True))
+        return 0
     if len(args) == 3 and args[0] in {'cancel', 'pause', 'resume', 'retry'} and args[1] == 'files':
-        queue.control(args[2], args[0]); return 0
+        try:
+            queue.control(args[2], args[0])
+        except RetryUnavailable as error:
+            print(json.dumps({'problem': str(error)}))
+            return 1
+        except (FileNotFoundError, NotADirectoryError):
+            print(json.dumps({'problem': tr('Check the file location or reconnect the drive, then try again.')}))
+            return 1
+        return 0
     if len(args) == 3 and args[1] == 'store' and args[0] in {'cancel', 'retry'}:
         store = store_module().Queue()
-        job = next(job for job in store.read() if job['token'] == args[2])
-        changed = store.change(job['id'], args[0])
-        if changed and args[0] == 'retry':
-            store_module().start_worker(Path(__file__).with_name('monet-store'))
+        changed = store.change(None, args[0], token=args[2])
+        if not changed:
+            return 1
+        if args[0] == 'retry':
+            store.launch(changed, Path(__file__).with_name('monet-store'))
         return 0
     return 2
 

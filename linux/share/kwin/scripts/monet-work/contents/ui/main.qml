@@ -15,6 +15,7 @@ import org.kde.kwin
 Item {
     id: root
     WindowPlacement { id: placement }
+    FusionPanels { id: panels; work: root }
     property var watches: Object.create(null)
 
     // The windows Monet reopens: an app's own, in the taskbar, with a menu entry.
@@ -29,6 +30,42 @@ Item {
         if (!w || !w.normalWindow || w.deleted) return
         const id = String(w.internalId)
         if (!watches[id]) watches[id] = windowWatcher.createObject(root, {window: w})
+        identifyWindow(w, true)
+        checkFusion(w)
+    }
+    function isFusion(w) {
+        return root.tracked(w) && !w.deleted && w.pid > 0
+            && /^monet-autodesk-fusion(\.desktop)?$/.test(String(w.desktopFileName))
+    }
+    function checkFusion(w, removing = false) {
+        const watcher = watches[String(w.internalId)]
+        const fusion = !removing && root.isFusion(w)
+        // KWin may clear the desktop ID before sending windowRemoved.
+        if (!watcher || (!fusion && !watcher.wasFusion)) return
+        watcher.wasFusion = fusion
+        panels.rescan()
+        // The helper verified every window in the minimized set. Any change
+        // invalidates its check, even a second already-minimized window.
+        if (fusionRequested) {
+            fusionRequested = false
+            fusionIdle.arguments = [""]
+            fusionIdle.call()
+        }
+        // After a close or reassignment the remaining design can still be
+        // minimized. Let the stack settle, then verify it from scratch.
+        if (fusion && !w.minimized) fusionDelay.stop()
+        else fusionDelay.restart()
+    }
+    function identifyWindow(w, first) {
+        // Wine's shared class alone cannot identify an application. Pass
+        // KWin's host PID once, without any window titles or document names.
+        const cls = String(w.resourceClass || "").toLowerCase()
+        if (w.normalWindow && !w.deleted && !w.desktopFileName && !w.skipTaskbar && !w.transient && w.pid > 0
+                && (cls === "steam_proton" || cls === "fusion360.exe")) {
+            if (first) identifyLater.attempts = 0
+            identify.arguments = [String(w.pid)]
+            identify.call()
+        }
     }
     function added(w) {
         placement.add(w, true)
@@ -38,6 +75,7 @@ Item {
     // Right away, so a window closed just before a restart stays closed: monet-work stops
     // listening to closes the moment a restart, shutdown or sign-out begins.
     function removed(w) {
+        root.checkFusion(w, true)
         if (root.tracked(w)) {
             closed.arguments = [String(w.internalId)]
             closed.call()
@@ -91,6 +129,7 @@ Item {
         id: windowWatcher
         Connections {
             required property var window
+            property bool wasFusion: false
             target: window
             function changed() { if (root.tracked(window)) root.changed() }
             function onFrameGeometryChanged() { changed() }
@@ -98,10 +137,35 @@ Item {
             function onKeepAboveChanged() { changed() }
             function onKeepBelowChanged() { changed() }
             function onDesktopsChanged() { changed(); root.inFront() }
-            function onMinimizedChanged() { changed(); root.inFront() }
+            function onMinimizedChanged() { changed(); root.inFront(); root.checkFusion(window) }
+            function onDesktopFileNameChanged() { root.checkFusion(window) }
             function onFullScreenChanged() { changed(); root.inFront() }
             function onOutputChanged() { changed(); root.inFront() }
         }
+    }
+
+    // Skip brief task switches. Wine also gives games the same resource
+    // class, so only consider Fusion's identified desktop entry.
+    property bool fusionRequested: false
+    Timer {
+        id: fusionDelay
+        interval: 5000
+        onTriggered: {
+            const windows = Workspace.stackingOrder.filter(root.isFusion)
+            if (!windows.length || windows.some(w => !w.minimized)) return
+            root.fusionRequested = true
+            // Separate editor processes can share Wine but have different
+            // Bottles scopes. Do not select helpers by stacking order.
+            fusionIdle.arguments = [[...new Set(windows.map(w => w.pid))].join(" ")]
+            fusionIdle.call()
+        }
+    }
+    DBusCall {
+        id: fusionIdle
+        service: "org.monet.Work"
+        path: "/org/monet/Work"
+        dbusInterface: "org.monet.Work"
+        method: "FusionIdle"
     }
 
     Timer {
@@ -115,6 +179,25 @@ Item {
         path: "/org/monet/Work"
         dbusInterface: "org.monet.Work"
         method: "Changed"
+    }
+    DBusCall {
+        id: identify
+        service: "org.monet.Work"
+        path: "/org/monet/Work"
+        dbusInterface: "org.monet.Work"
+        method: "Identify"
+        onFailed: if (!identifyLater.running && identifyLater.attempts < 2) identifyLater.start()
+    }
+    // At sign-in KWin can receive the first window before the Work service
+    // has registered. Only revisit windows that are still open and unnamed.
+    Timer {
+        id: identifyLater
+        property int attempts: 0
+        interval: attempts === 0 ? 450 : 1600
+        onTriggered: {
+            ++attempts
+            Workspace.stackingOrder.forEach(w => root.identifyWindow(w, false))
+        }
     }
     DBusCall {
         id: closed

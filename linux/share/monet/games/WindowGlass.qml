@@ -6,17 +6,16 @@
  * ~/.config/monet, as for the desktop widgets. Paper with Glass on Solid, on a PC whose
  * processor draws the screen, or while KWin can't blur.
  */
-import QtCore
 import QtQuick
-import Qt.labs.folderlistmodel
+import "../widgets" as Shared
 
 Rectangle {
     id: glass
     property bool dark: false
     // KWin blurs behind the window (the context's blurBehind, from glaze).
     property bool blurred: false
-    readonly property string level: off.count > 0 ? "solid" : matte.count > 0 ? "matte"
-        : frosted.count > 0 ? "frosted" : "clear"
+    readonly property string level: appearance.off ? "solid" : appearance.level === 2 ? "matte"
+        : appearance.level === 1 ? "frosted" : "clear"
     readonly property bool seeThrough: blurred && level !== "solid" && GraphicsInfo.api !== GraphicsInfo.Software
     readonly property color paper: dark ? "#1E1D1B" : "#ECE9E3"
     // How much paper is washed over the blur: more than Plasma's popups have
@@ -26,22 +25,5 @@ Rectangle {
     color: Qt.rgba(paper.r, paper.g, paper.b, wash)
     Behavior on color { ColorAnimation { duration: 260 } }
 
-    FolderListModel {
-        id: off
-        folder: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/monet"
-        nameFilters: ["glass-off"]
-        showDirs: false
-    }
-    FolderListModel {
-        id: frosted
-        folder: off.folder
-        nameFilters: ["glass-frosted"]
-        showDirs: false
-    }
-    FolderListModel {
-        id: matte
-        folder: off.folder
-        nameFilters: ["glass-matte"]
-        showDirs: false
-    }
+    Shared.GlassSettings { id: appearance }
 }

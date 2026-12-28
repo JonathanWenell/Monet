@@ -105,10 +105,19 @@ ColumnLayout {
                 detail: page.feed && !page.feed.unavailable ? i18n("New downloads will appear here.") : i18n("Choose a folder to watch from the folder settings.")
             }
             Repeater {
-                model: page.feed?.recent ?? []
+                id: files
+                readonly property var rows: page.feed?.recent ?? []
+                // A growing download changes size repeatedly. Keep its neighbours'
+                // buttons and keyboard focus until the list of paths actually changes.
+                onRowsChanged: {
+                    if (!model || model.length !== rows.length || rows.some((row, i) => row.url !== model[i].url))
+                        model = rows
+                }
                 delegate: Rectangle {
                     id: file
                     required property var modelData
+                    required property int index
+                    readonly property string currentSize: files.rows[index]?.size ?? modelData.size
                     Layout.fillWidth: true; implicitHeight: 58
                     color: "#19191e"; radius: 12
                     RowLayout {
@@ -127,7 +136,7 @@ ColumnLayout {
                             }
                             Text {
                                 Layout.fillWidth: true; color: file.modelData.partial ? "#8ddbb5" : "#9696a2"
-                                text: file.modelData.partial ? i18n("Downloading · %1", file.modelData.size) : file.modelData.size
+                                text: file.modelData.partial ? i18n("Downloading · %1", file.currentSize) : file.currentSize
                                 textFormat: Text.PlainText; elide: Text.ElideRight; font.pixelSize: 11
                             }
                         }

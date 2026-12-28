@@ -1,15 +1,9 @@
 // Loaded by the Settings page loader; shares its window context.
-import QtCore
 import QtQuick
-import QtQuick.Controls as QQC2
-import QtQuick.Dialogs
-import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Templates as T
-import QtQuick.Window
 import org.kde.plasma.workspace.dbus as DBus
 import org.kde.kirigami as Kirigami
-import "../games" as Shared
 import "FocusNavigation.js" as FocusNavigation
 
 

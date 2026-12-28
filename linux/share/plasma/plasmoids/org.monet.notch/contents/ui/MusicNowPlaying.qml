@@ -36,7 +36,7 @@ Item {
             Rectangle { id: mask; anchors.fill: parent; radius: parent.radius; visible: false; layer.enabled: cover.layer.enabled }
             Image {
                 id: cover; anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
-                source: page.player?.artUrl || ""
+                source: visible && width > 0 && height > 0 ? page.player?.artUrl || "" : ""
                 sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
                 layer.enabled: status === Image.Ready && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
                 layer.effect: MultiEffect { maskEnabled: true; maskSource: mask }

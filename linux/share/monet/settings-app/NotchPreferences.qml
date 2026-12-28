@@ -1,5 +1,4 @@
 import QtQuick
-import "../panel" as EditorUI
 import QtQuick.Layouts
 import QtQuick.Controls as C
 
@@ -43,6 +42,14 @@ SettingsControls.Card {
         expanded = !expanded
         if (!expanded) return
         loading = true
+        // Load the editor alongside screen discovery on first use. Keep it
+        // while this page is open so collapsing it preserves the chosen tab.
+        if (editor.status === Loader.Null || editor.status === Loader.Error) {
+            editor.setSource(Qt.resolvedUrl("../panel/NotchEditor.qml"), {
+                notchState: Qt.binding(() => prefs.notchState),
+                busy: Qt.binding(() => prefs.loading)
+            })
+        }
         clipboardImages("")
         sheet.ask("notch-screens", (out, code) => {
             screens = sheet.json(out, []); selected = 0; loading = false
@@ -63,13 +70,18 @@ SettingsControls.Card {
             model: prefs.screens.map(host => i18n("Screen %1",host.screen+1))
             onActivated: index => { prefs.selected = index; prefs.query("") }
         }
-        EditorUI.NotchEditor {
+        Loader {
+            id: editor
             Layout.fillWidth: true
-            notchState: prefs.notchState
-            busy: prefs.loading
-            onRequested: command => prefs.query(command)
+            asynchronous: true
+            onLoaded: item.requested.connect(prefs.query)
         }
-        C.Label { Layout.fillWidth: true; visible: !!prefs.problem; text: prefs.problem; wrapMode: Text.Wrap }
+        C.Label {
+            Layout.fillWidth: true
+            visible: !!text
+            text: editor.status === Loader.Error ? i18n("Could not change notch settings.") : prefs.problem
+            wrapMode: Text.Wrap
+        }
         C.CheckBox {
             visible: prefs.notchState.mode !== "off" && !!prefs.notchState.mode
             text: i18n("Keep copied images in Recent captures")

@@ -514,6 +514,7 @@ ColumnLayout {
                 : i18n("For when something's wrong, and going back to the Monet from before didn't help.")
             Row {
                 spacing: 8
+                enabled: !sheet.changingReset
                 SettingsControls.Pill {
                     tone: look
                     visible: resetRow.asking && !resetRow.pending
@@ -528,7 +529,7 @@ ColumnLayout {
                     onClicked: {
                         if (resetRow.asking) {
                             resetRow.asking = false
-                            sheet.ask("reset on", out => sheet.resetState = sheet.json(out, sheet.resetState))
+                            sheet.requestResetState(true)
                         } else {
                             resetRow.asking = true
                         }
@@ -538,7 +539,8 @@ ColumnLayout {
                     tone: look
                     visible: resetRow.pending
                     text: i18n("Don't reset")
-                    onClicked: sheet.ask("reset off", out => sheet.resetState = sheet.json(out, sheet.resetState))
+                    objectName: "cancelResetPc"
+                    onClicked: sheet.requestResetState(false)
                 }
                 SettingsControls.Pill {
                     tone: look

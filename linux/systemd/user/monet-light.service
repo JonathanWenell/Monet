@@ -1,6 +1,10 @@
 [Unit]
 Description=Monet's light: mist by day, smoke after dark
+# Repeated preference and weather changes must not disable the path watcher.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=@LIBEXECDIR@/monet-light auto
+# Let Settings finish its delayed repaint after a choice changes.
+ExecStartPre=/usr/bin/sleep 1
+ExecStart=@LIBEXECDIR@/monet-light schedule

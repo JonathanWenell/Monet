@@ -26,11 +26,22 @@ GridView {
     readonly property bool podium: sortable && section !== "installed" && store.order === "popular"
         && store.kind === "" && apps.length >= 6
 
-    model: podium ? apps.slice(3) : apps
+    // Installed receives a local list, catalog details and rankings in turn.
+    // Keep the visible delegates when only their data changes.
+    model: section === "installed" ? apps.length : podium ? apps.slice(3) : apps
     cellWidth: Math.floor(width / columns)
     cellHeight: 104
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+
+    // The title, filters and top picks can finish sizing in the first
+    // frame. Follow the header's new start only if we were still at it.
+    property real lastOrigin: 0
+    onOriginYChanged: {
+        const atStart = Math.abs(contentY - lastOrigin) < 0.5
+        lastOrigin = originY
+        if (atStart && !moving) contentY = originY
+    }
 
     ScrollInput { id: scrollInput; view: shelf; onScrollRequested: shelf.store.cancelFocusReveal(shelf) }
     // GridView owns arrow-key item navigation. Page/Home/End include its header.
@@ -89,14 +100,21 @@ GridView {
                             objectName: "storeOrder-" + modelData[0]
                             tone: shelf.tone
                             text: modelData[1]
-                            chosen: shelf.store.order === modelData[0]
-                            onClicked: shelf.store.order = modelData[0]
+                            enabled: !shelf.store.localOnly || modelData[0] === "name"
+                            opacity: enabled ? 1 : 0.55
+                            chosen: shelf.store.shelfOrder === modelData[0]
+                            onClicked: {
+                                if (shelf.section === "installed") shelf.store.installedOrder = modelData[0]
+                                else shelf.store.order = modelData[0]
+                            }
                         }
                     }
                 }
             }
             Rectangle {
                 objectName: "storeCheckedFilter"
+                enabled: !shelf.store.localOnly || shelf.store.checkedOnly
+                opacity: enabled ? 1 : 0.55
                 implicitWidth: checkedRow.implicitWidth + 28
                 implicitHeight: 36
                 width: implicitWidth
@@ -202,10 +220,11 @@ GridView {
         id: shelfEntry
         required property var modelData
         required property int index
+        readonly property var entry: shelf.section === "installed" ? shelf.apps[index] || ({}) : modelData
         width: shelf.cellWidth
         height: shelf.cellHeight
         AppCard {
-            objectName: "storeShelfCard-" + shelfEntry.modelData.id
+            objectName: "storeShelfCard-" + shelfEntry.entry.id
             focus: true
             onActiveFocusChanged: if (activeFocus) shelf.currentIndex = shelfEntry.index
             anchors.fill: parent
@@ -213,9 +232,9 @@ GridView {
             anchors.bottomMargin: 12
             tone: shelf.tone
             kind: shelf.section === "windows" ? "windows" : "flathub"
-            app: modelData
-            note: shelf.store.order === "updated" ? shelf.updated(modelData) : ""
-            onChosen: shelf.store.choose(modelData, kind)
+            app: shelfEntry.entry
+            note: shelf.store.shelfOrder === "updated" ? shelf.updated(app) : ""
+            onChosen: if (app.id) shelf.store.choose(app, kind)
         }
     }
 

@@ -1,8 +1,10 @@
 """Partition retries use saved identities; all storage is fake or disposable files."""
 from contextlib import nullcontext, redirect_stdout
 import copy
+import errno
 import fcntl
 import hashlib
+from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
@@ -75,6 +77,72 @@ class ManualWindowsMedia(unittest.TestCase):
             self.assertFalse(q.start_windows_setup(review=token))
             self.assertTrue(q.start_windows_setup(iso))
             self.assertEqual(launch.call_args.args[-2:], ("--iso", str(iso)))
+
+    def test_partition_conflict_blocks_every_retry_until_the_drive_is_clear(self):
+        q = self.quick
+        q.WINDOWS_SETUP_STATUS = self.folder / "windows-setup"
+        q.WINDOWS_SETUP_STATUS.write_text("failed")
+        q.WINDOWS_SETUP_PROGRESS = self.folder / "progress"
+        q.WINDOWS_SETUP_PROGRESS.write_text("0\t" + q.WINDOWS_FOREIGN_FS)
+        q.WINDOWS_SETUP_LOG = self.folder / "log"
+        receipt = self.folder / "windows-partitions.json"
+        receipt.touch()
+        win = dict(type="part", partlabel="Monet Windows", fstype="ntfs", mountpoints=[None],
+                   label="MONETWIN", size=126 << 30)
+        setup = dict(type="part", partlabel="Monet Setup", fstype=None, mountpoints=[None])
+        root = dict(type="part", children=[dict(type="crypt", mountpoints=["/sysroot"])])
+        drive = dict(type="disk", children=[root, win, setup])
+        with patch.object(q, "windows_setup_running", return_value=False), \
+                patch.object(q, "run") as inventory, patch.object(q, "ok", return_value=True) as launch, \
+                patch.object(q, "downloaded_windows_iso", side_effect=AssertionError("irrelevant ISO lookup")):
+            inventory.return_value = json.dumps({"blockdevices": [drive]})
+            state = q.windows_setup_state()
+            self.assertTrue(state["partitionConflict"] and state["reviewDrive"])
+            self.assertEqual(state["reviewVolume"], {"name": "MONETWIN", "size": 126 << 30})
+            win["label"] = "<img src='unsafe'>"
+            inventory.return_value = json.dumps({"blockdevices": [drive]})
+            self.assertIsNone(q.windows_setup_state()["reviewVolume"])
+            self.assertEqual(state["iso"], "")
+            self.assertFalse(q.start_windows_setup())
+            self.assertFalse(q.start_windows_setup(retry=True))
+            self.assertFalse(q.start_windows_setup(self.folder / "Win11.iso"))
+            with patch.object(q, "emit") as emit:
+                q.main(["windows-setup-iso"])
+                emit.assert_called_once_with(None)
+            inventory.return_value = "malformed"
+            self.assertFalse(q.start_windows_setup())
+            win["fstype"] = None
+            setup["mountpoints"] = ["/run/media/test"]
+            inventory.return_value = json.dumps({"blockdevices": [drive]})
+            self.assertFalse(q.start_windows_setup())
+            launch.assert_not_called()
+            setup["mountpoints"] = [None]
+            inventory.return_value = json.dumps({"blockdevices": [drive]})
+            state = q.windows_setup_state()
+            self.assertTrue(state["reviewDrive"])
+            self.assertFalse(state["partitionConflict"])
+            self.assertTrue(q.start_windows_setup())
+            self.assertEqual(launch.call_args.args[-1], "prepare-windows")
+            receipt.unlink()  # A signature detected before any partition was created.
+            inventory.reset_mock()
+            self.assertTrue(q.windows_setup_state()["reviewDrive"])
+            inventory.assert_not_called()
+
+    def test_reboot_uses_only_the_matching_final_failure_from_the_log(self):
+        q = self.quick
+        q.WINDOWS_SETUP_STATUS = self.folder / "windows-setup"
+        q.WINDOWS_SETUP_STATUS.write_text("failed")
+        q.WINDOWS_SETUP_PROGRESS = self.folder / "progress"
+        q.WINDOWS_SETUP_LOG = self.folder / "log"
+        q.WINDOWS_SETUP_LOG.write_text("previous\n2026-12-27 04:03:48 [0%] " + q.WINDOWS_FOREIGN_FS + "\n")
+        self.assertEqual(q.windows_drive_issue("failed", ""), {"blocked": False})
+        self.assertFalse(q.windows_drive_issue("failed", "other failure"))
+        self.assertFalse(q.windows_drive_issue("download-failed", ""))
+        os.utime(q.WINDOWS_SETUP_LOG, (1, 1))
+        self.assertFalse(q.windows_drive_issue("failed", ""))
+        with q.WINDOWS_SETUP_LOG.open("a") as out:
+            out.write("2026-12-27 04:04:48 [0%] another problem\n")
+        self.assertFalse(q.windows_drive_issue("failed", ""))
 
     def test_download_filesystem_shortage_is_still_retryable(self):
         state = self.folder / "windows-setup"
@@ -222,6 +290,37 @@ class ManualWindowsMedia(unittest.TestCase):
             self.assertTrue(self.quick.start_windows_setup())
             self.assertEqual(run.call_args.args[-2:], ("helper", "prepare-windows"))
 
+    def test_setup_report_distinguishes_an_absent_file_from_a_partial_or_stale_read(self):
+        q = self.quick
+        state = self.folder / "windows-setup"
+        with patch.object(q, "WINDOWS_SETUP_STATUS", state), \
+                patch.object(q, "WINDOWS_SETUP_PROGRESS", self.folder / "progress"), \
+                patch.object(q, "windows_setup_running", return_value=False) as running, \
+                patch.object(q, "downloaded_windows_iso", return_value=None):
+            self.assertEqual(q.windows_setup_report()["status"], "")
+            state.touch()
+            self.assertIsNone(q.windows_setup_report())
+            state.write_text("waiting")
+            self.assertEqual(q.windows_setup_report()["status"], "waiting")
+            def finish_during_check(_):
+                state.write_text("pending")
+                return False
+
+            running.side_effect = finish_during_check
+            self.assertIsNone(q.windows_setup_report())
+            running.side_effect = None
+            self.assertTrue(q.windows_setup_report()["interrupted"])
+            state.write_text("preparing")
+            running.return_value = True
+            for record in ("", "15", "999\tInvalid", "x\tInvalid"):
+                q.WINDOWS_SETUP_PROGRESS.write_text(record)
+                self.assertIsNone(q.windows_setup_report())
+            q.WINDOWS_SETUP_PROGRESS.write_text("15\tPreparing\n")
+            self.assertEqual(q.windows_setup_report()["percent"], 15)
+            q.WINDOWS_SETUP_PROGRESS.write_text("")
+            running.return_value = False
+            self.assertEqual(q.windows_setup_report()["status"], "failed")
+
     def test_open_windows_routes_download_failure_to_recovery(self):
         with patch.object(self.quick, "read_text", return_value="download-failed"), \
                 patch.object(self.quick, "open_settings") as settings, \
@@ -365,6 +464,8 @@ class DownloadRecovery(unittest.TestCase):
             ("bad 206 tag", [partial, (206, full[5:], {"ETag": changed, "Content-Range": "bytes 5-9/10"}),
                              complete], [fresh, offset, fresh]),
             ("validated 416", [complete, finished], [fresh, ("bytes=10-", tag)]),
+            ("short 416", [partial, (416, b"", {"ETag": tag, "Content-Range": "bytes */5"}), complete],
+             [fresh, offset, fresh]),
             ("different link", [complete, replaced], [fresh, fresh]),
         ):
             requests = []
@@ -390,7 +491,7 @@ class DownloadRecovery(unittest.TestCase):
                     target = Path(work) / "windows.iso"
                     target.write_bytes(b"old download with no identity")
                     url = f"http://127.0.0.1:{server.server_port}/windows.iso"
-                    prepare.download(url, target)
+                    prepare.download(url, target, expected_size=10)
                     if scenario == "validated 416":
                         prepare.download(url, target)
                     if scenario == "different link":
@@ -497,13 +598,94 @@ class CatalogMedia(unittest.TestCase):
         target = self.p.WORK / "windows.esd"
         target.write_bytes(b"partial")
         target.with_suffix(".etag").write_text(hashlib.sha256(b"http://example.invalid").hexdigest() + '\n"one"')
-        with patch.object(self.p.urllib.request, "build_opener") as opener, patch.object(self.p.time, "sleep"):
+        with patch.object(self.p.urllib.request, "build_opener") as opener, patch.object(self.p.time, "sleep") as sleep, \
+                patch.object(self.p, "progress") as progress:
             opener.return_value.open.side_effect = URLError("offline")
             with self.assertRaises(self.p.Stop) as error:
                 self.p.download("http://example.invalid", target, expected_size=10)
             self.assertEqual(error.exception.status, "download-failed")
             self.assertEqual(target.read_bytes(), b"partial")
             self.assertTrue(target.with_suffix(".etag").exists())
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 4, 8, 15])
+            self.assertEqual(progress.call_args.args[2], 70)
+
+    def test_write_failures_do_not_trigger_network_retries(self):
+        target = self.p.WORK / "windows.esd"
+        target.write_bytes(b"partial")
+        target.with_suffix(".etag").write_text(hashlib.sha256(b"http://example.invalid").hexdigest() + '\n"one"')
+        original = Path.open
+        for number, status in ((errno.ENOSPC, "no-space"), (errno.EDQUOT, "no-space"), (errno.EROFS, "failed")):
+            def no_space(path, mode="r", *args, **kwargs):
+                if path == target and mode == "ab":
+                    raise OSError(number, "fixture")
+                return original(path, mode, *args, **kwargs)
+
+            with self.subTest(number=number), patch.object(self.p.urllib.request, "build_opener") as opener, \
+                    patch.object(Path, "open", no_space), patch.object(self.p.time, "sleep") as sleep:
+                reply = opener.return_value.open.return_value.__enter__.return_value
+                reply.status = 206
+                reply.headers = {"ETag": '"one"', "Content-Range": "bytes 7-9/10", "Content-Length": "3"}
+                with self.assertRaises(self.p.Stop) as error:
+                    self.p.download("http://example.invalid", target, expected_size=10)
+                self.assertEqual(error.exception.status, status)
+                sleep.assert_not_called()
+                opener.return_value.open.assert_called_once()
+                self.assertEqual(target.read_bytes(), b"partial")
+
+    def test_disconnect_after_final_byte_still_requires_the_catalog_checksum(self):
+        body = b"0123456789"
+        url = "http://example.invalid/source"
+        target = self.p.WORK / "windows.esd"
+        self.p.windows_download_link = lambda ui: (url, len(body), hashlib.sha256(body).hexdigest())
+        for offset, content, error in ((0, body, IncompleteRead(b"")), (5, body, ConnectionResetError()),
+                                       (0, b"wrongbytes", TimeoutError())):
+            target.unlink(missing_ok=True)
+            if offset:
+                target.write_bytes(body[:offset])
+                target.with_suffix(".etag").write_text(hashlib.sha256(url.encode()).hexdigest() + '\n"one"')
+            with self.subTest(offset=offset, content=content), patch.object(self.p.shutil, "disk_usage",
+                    return_value=SimpleNamespace(free=20 << 30)), patch.object(self.p.urllib.request, "build_opener") as opener, \
+                    patch.object(self.p.time, "sleep") as sleep:
+                request = opener.return_value.open
+                reply = request.return_value.__enter__.return_value
+                reply.status = 206 if offset else 200
+                reply.headers = {"ETag": '"one"', "Content-Range": "bytes 5-9/10"} if offset else {}
+                reply.read1.side_effect = [content[offset:], error]
+                if content == body:
+                    self.assertEqual(self.p.download_windows("en-US").read_bytes(), body)
+                else:
+                    with self.assertRaisesRegex(self.p.Stop, "did not match"):
+                        self.p.download_windows("en-US")
+                    self.assertFalse(target.exists())
+                request.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_bad_saved_prefix_gets_one_fresh_copy_and_a_second_verification(self):
+        body = b"0123456789"
+        url = "http://example.invalid/source"
+        target = self.p.WORK / "windows.esd"
+        self.p.windows_download_link = lambda ui: (url, len(body), hashlib.sha256(body).hexdigest())
+        from unittest.mock import MagicMock
+        for replacement in (body, b"x" * len(body)):
+            target.write_bytes(b"xxxxx")
+            target.with_suffix(".etag").write_text(hashlib.sha256(url.encode()).hexdigest() + '\n"one"')
+            partial, fresh = MagicMock(), MagicMock()
+            partial.status, fresh.status = 206, 200
+            partial.headers = {"ETag": '"one"', "Content-Range": "bytes 5-9/10", "Content-Length": "5"}
+            fresh.headers = {"ETag": '"one"', "Content-Length": "10"}
+            partial.read1.side_effect = [body[5:], b""]
+            fresh.read1.side_effect = [replacement, b""]
+            with self.subTest(valid=replacement == body), patch.object(self.p.shutil, "disk_usage",
+                    return_value=SimpleNamespace(free=20 << 30)), patch.object(self.p.urllib.request, "build_opener") as opener:
+                request = opener.return_value.open
+                request.return_value.__enter__.side_effect = [partial, fresh]
+                if replacement == body:
+                    self.assertEqual(self.p.download_windows("en-US").read_bytes(), body)
+                else:
+                    with self.assertRaises(self.p.Stop):
+                        self.p.download_windows("en-US")
+                    self.assertFalse(target.exists())
+                self.assertEqual([c.args[0].get_header("Range") for c in request.call_args_list], ["bytes=5-", None])
 
     def test_only_bytes_matching_the_packaged_size_and_hash_can_be_used(self):
         target = self.p.WORK / "windows.esd"
@@ -759,6 +941,7 @@ class ExistingMonetDisk(unittest.TestCase):
                 patch.object(p, "root_disk", return_value=self.disk["path"]), patch.object(p, "sector_size", return_value=512), \
                 patch.object(p, "partition_table", return_value=self.table), patch.object(p, "space_review", return_value=review), \
                 patch.object(p, "run", return_value=str(self.disk["size"])), patch.object(p, "check_work_dir"), \
+                patch.object(p, "filesystem", return_value={}), \
                 patch.object(p, "largest_free", side_effect=AssertionError("must not fall back to another gap")), \
                 patch.object(p, "download_windows", side_effect=p.Stop("download-failed", "offline")) as download, \
                 patch.object(p, "windows_media", return_value=nullcontext("fixture")) as media, \
@@ -809,6 +992,7 @@ class ExistingMonetDisk(unittest.TestCase):
                 patch.object(p, "require_setup_payload"), patch.object(p, "root_disk", return_value=self.disk["path"]), \
                 patch.object(p, "partition_table", return_value=self.table), patch.object(p, "space_review", return_value=review), \
                 patch.object(p, "sector_size", return_value=512), patch.object(p, "run", return_value=str(self.disk["size"])), \
+                patch.object(p, "filesystem", return_value={}), \
                 patch.object(p, "check_work_dir"), patch.object(p, "largest_free", side_effect=AssertionError), \
                 patch.object(p, "windows_download_link", return_value=("unused", cached.stat().st_size, p.file_digest(cached))), \
                 patch.object(p, "download", side_effect=AssertionError("cached download should be reused")), \
@@ -1316,6 +1500,49 @@ class Recovery(unittest.TestCase):
                 self.p.make_partitions(self.disk)
             self.assertFalse(self.formats())
 
+    def test_retry_rejects_old_monet_label_before_any_download_iso_or_partition_work(self):
+        p = self.p
+        self.pending()
+        self.calls.clear()
+        plan = json.loads(self.receipt.read_text())
+        p.STATUS, p.PROGRESS, p.LOG = (p.STATE / f for f in ("windows-setup", "progress", "test.log"))
+        p.STATUS.write_text("failed")
+        for source in ([], ["--iso", "fixture.iso"]):
+            for index in (0, 1):
+                entry = plan["owned"][index]
+                found = dict(TYPE=entry["fstype"], LABEL=entry["fslabel"], UUID="unknown")
+                with self.subTest(source=source, index=index), \
+                        patch.object(p.sys, "argv", ["monet-prepare-windows", *source]), \
+                        patch.object(p.os, "geteuid", return_value=0), patch.object(p.Path, "is_dir", return_value=True), \
+                        patch.object(p, "root_disk", return_value=self.disk), patch.object(p, "require_setup_payload"), \
+                        patch.object(p, "resume_staged_setup", return_value=None), \
+                        patch.object(p, "filesystem", side_effect=[{}] * index + [found]) as probe, \
+                        patch.object(p, "check_work_dir") as work, patch.object(p, "download_windows") as download, \
+                        patch.object(p, "windows_media") as media, patch.object(p, "make_partitions") as partitions:
+                    self.assertEqual(p.prepare_main(), 2)
+                    self.assertEqual(p.STATUS.read_text(), "failed")
+                    self.assertIn("unexpected filesystem", p.LOG.read_text().splitlines()[-1])
+                    self.assertEqual(probe.call_args.kwargs["extent"], (entry["start"] * 512, entry["size"] * 512))
+                    for command in work, download, media, partitions:
+                        command.assert_not_called()
+                    self.assertEqual(json.loads(self.receipt.read_text()), plan)
+        self.assertFalse(self.formats())
+        self.assertFalse(self.appends())
+
+    def test_preflight_validates_the_saved_plan_and_existing_filesystem_serials(self):
+        self.p.make_partitions(self.disk)
+        plan = json.loads(self.receipt.read_text())
+        probes = [self.fs[self.nodes[p["uuid"]]] for p in plan["owned"]]
+        with patch.object(self.p, "filesystem", side_effect=probes):
+            self.p.preflight_windows_space(self.disk)
+        with patch.object(self.p, "filesystem", return_value=dict(probes[0], UUID="different")), \
+                self.assertRaisesRegex(self.p.Stop, "unexpected filesystem"):
+            self.p.preflight_windows_space(self.disk)
+        with patch.dict(self.table, id="replacement"), patch.object(self.p, "filesystem") as read, \
+                self.assertRaisesRegex(self.p.Stop, "does not match"):
+            self.p.preflight_windows_space(self.disk)
+        read.assert_not_called()
+
     def test_foreign_second_filesystem_is_detected_before_first_format(self):
         self.pending()
         setup = self.table["partitions"][2]["node"]
@@ -1445,6 +1672,14 @@ class Recovery(unittest.TestCase):
 
 
 class FilesystemProbe(unittest.TestCase):
+    def test_short_extent_cannot_be_treated_as_empty(self):
+        prepare = load("linux/libexec/monet-prepare-windows", "prepare_short_extent")
+        with tempfile.NamedTemporaryFile() as file, patch.object(prepare.subprocess, "run") as read:
+            file.truncate(8192)
+            with self.assertRaisesRegex(prepare.Stop, "short partition extent"):
+                prepare.filesystem(file.name, extent=(4096, 8192))
+            read.assert_not_called()
+
     def test_unreadable_or_conflicting_probe_is_not_treated_as_empty(self):
         prepare = load("linux/libexec/monet-prepare-windows", "prepare_probe_fixture")
         with tempfile.NamedTemporaryFile() as file:
@@ -1462,6 +1697,36 @@ class FilesystemProbe(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("sfdisk") and shutil.which("blkid"), "native GPT/blkid tools")
 class NativeImages(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("mkfs.ntfs"), "native NTFS formatter")
+    def test_old_ntfs_at_a_real_gpt_offset_is_detected_before_the_first_append(self):
+        with tempfile.TemporaryDirectory(prefix="monet-ntfs-offset-") as tmp:
+            root = Path(tmp)
+            p = load("linux/libexec/monet-prepare-windows", "prepare_native_offset")
+            p.STATE, p.LOG = root / "state", root / "log"
+            disk, volume = root / "disk.img", root / "old.img"
+            # Use scaled-down test partitions in ordinary files. Never create
+            # kernel devices or run a formatter on the simulated system disk.
+            with disk.open("wb") as file:
+                file.truncate(160 << 20)
+            layout = "label: gpt\nstart=2048, size=2048, name=Keep\n"
+            subprocess.run(["sfdisk", str(disk)], input=layout, text=True, capture_output=True, check=True, timeout=10)
+            with volume.open("wb") as file:
+                file.truncate(126 << 20)
+            subprocess.run(["mkfs.ntfs", "-Q", "-F", "-L", "MONETWIN", str(volume)],
+                           check=True, capture_output=True, timeout=30)
+            before = p.partition_table(disk)
+            p.MIN_WINDOWS_MIB, p.SETUP_MIB = 100, 10
+            with patch.object(p, "sector_size", return_value=512), \
+                    patch.object(p, "largest_free", return_value=(4096, 137 * 2048)):
+                p.preflight_windows_space(str(disk))
+                with disk.open("r+b") as out, volume.open("rb") as src:
+                    out.seek(2 << 20)
+                    shutil.copyfileobj(src, out, length=1 << 20)
+                with self.assertRaisesRegex(p.Stop, "unexpected filesystem"):
+                    p.preflight_windows_space(str(disk))
+            self.assertEqual(p.partition_table(disk), before)
+            self.assertFalse((p.STATE / "windows-partitions.json").exists())
+
     def test_reviewed_tail_appends_to_a_real_gpt_without_changing_existing_data(self):
         with tempfile.TemporaryDirectory(prefix="monet-gpt-review-") as tmp:
             root = Path(tmp)
@@ -1497,6 +1762,8 @@ class NativeImages(unittest.TestCase):
             with patch.object(p, "sector_size", return_value=512), patch.object(p, "space_review", return_value=review), \
                     patch.object(p, "run", side_effect=on_file), patch.object(p, "progress"), \
                     patch.object(p, "discover_partitions", side_effect=StopIteration):
+                p.preflight_windows_space(str(disk))
+                self.assertEqual(p.partition_table(str(disk)), before)
                 with self.assertRaises(StopIteration):
                     p.make_partitions(str(disk))
             after = p.partition_table(disk)

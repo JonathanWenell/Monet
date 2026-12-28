@@ -12,12 +12,13 @@ function unresolved(name, menuId, icon) {
 
 // The ids worth asking monet-quick about: app ids, each once.
 function toAsk(ids, asked) {
-    const wanted = []
+    const wanted = new Set()
     for (const id of ids) {
         const text = String(id || "")
-        if (/^[\w.+@-]{1,255}$/.test(text) && !(text in asked) && !wanted.includes(text)) wanted.push(text)
+        if (/^[\w.+@-]{1,255}$/.test(text) && !(text in asked)) wanted.add(text)
+        if (wanted.size === 64) break
     }
-    return wanted.slice(0, 64)
+    return Array.from(wanted)
 }
 
 // UTF-8, as hex: the helper's arguments are never words a shell reads.

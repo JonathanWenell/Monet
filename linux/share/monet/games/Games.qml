@@ -68,7 +68,8 @@ MonetWindow {
     readonly property var robRun: ({id: "steam:4262460", name: "ROB RUN", store: "steam", launcher: "steam",
         plays: "windows", state: "store", here: "", windows: "", install: "", art: "", tall: "", hero: "",
         why: "", favorite: false, last: 0, minutes: 0, size: 0, progress: null})
-    readonly property var current: games.find(g => g.id === pageId) || (pageId === robRun.id ? robRun : null)
+    readonly property var current: !pageId ? null
+        : games.find(g => g.id === pageId) || (pageId === robRun.id ? robRun : null)
     // The game the sheet asks about; null for "just open Windows".
     property var asking: null
     // What the sheet's restart is for besides: "faceit-setup" (FACEIT set up in Windows),
@@ -78,6 +79,9 @@ MonetWindow {
     property string problem: ""
     // Whether this PC has a Windows to restart in (`monet` says Not found on a Monet-only PC).
     property bool windowsHere: false
+    property bool windowsKnown: false
+    property bool windowsChecking: false
+    readonly property bool waitingForWindows: windowsChecking && !windowsKnown
     // Someone finding their way with the keys: the game they're on gets a ring.
     property bool keys: false
     property string keyed: ""
@@ -123,22 +127,29 @@ MonetWindow {
     }
 
     // The library as it last came: the same again (a download's look while nothing moved) changes nothing.
-    property string libraryText: ""
+    readonly property var libraryCache: ({})
+    Timer {
+        id: retryRead
+        objectName: "libraryRetryTimer"
+        interval: 1500
+        onTriggered: if (root.watching) root.readLibrary(false, false)
+    }
     function refresh() {
+        readLibrary(true, true)
+    }
+    function readLibrary(includeDetails, canRetry) {
         if (libraryBusy) {
-            libraryQueued = true
+            if (includeDetails)
+                libraryQueued = true
             return
         }
+        retryRead.stop()
         libraryBusy = true
         run(["helper", "library"], (out, code) => {
-            const found = Library.read(out, code, ["id", "name", "store", "plays", "state"])
+            const found = Library.read(out, code, ["id", "name", "store", "plays", "state"], libraryCache, games)
             libraryProblem = found === null
             if (found !== null) {
-                const text = JSON.stringify(found)
-                if (text !== libraryText) {
-                    games = found
-                    libraryText = text
-                }
+                if (found !== games) replaceGames(found)
                 if (!loaded)
                     Qt.callLater(grid.positionViewAtBeginning)
                 loaded = true
@@ -148,8 +159,11 @@ MonetWindow {
             if (libraryQueued) {
                 libraryQueued = false
                 refresh()
-            }
+            } else if (canRetry && code !== 0)
+                retryRead.restart()
         })
+        if (!includeDetails)
+            return
         run(["helper", "shared"], (out, code) => {
             try {
                 const found = JSON.parse(out)
@@ -183,18 +197,74 @@ MonetWindow {
             }
         })
     }
-    Component.onCompleted: {
-        refresh()
-        checkOwned()
-        run(["monet"], out => root.windowsHere = /^\s*Windows\s+Ready\s*$/m.test(out))
+    // Firmware reads can take seconds. Share a pending check and reuse a
+    // recent answer on focus changes. A real switch always checks again.
+    Timer { id: windowsFresh; interval: 30000 }
+    Timer {
+        id: windowsRetry
+        interval: 1500
+        onTriggered: root.readWindows(false)
     }
-    onActiveChanged: if (active && loaded) {
+    function checkWindows(force) {
+        if (windowsChecking || (!force && windowsFresh.running))
+            return
+        windowsChecking = true
+        readWindows(true)
+    }
+    function readWindows(mayRetry) {
+        run(["monet"], (out, code) => {
+            const result = code === 0 && /^\s*Windows\s+(Ready|Not found)\s*$/m.exec(out)
+            if (result) {
+                windowsHere = result[1] === "Ready"
+                windowsKnown = true
+                windowsFresh.restart()
+            } else if (mayRetry) {
+                windowsRetry.restart()
+                return
+            }
+            windowsChecking = false
+        })
+    }
+    // Avoid a second library and ownership scan when the first read beats focus.
+    Timer { id: opening; objectName: "libraryOpening"; interval: 1500 }
+    Component.onCompleted: {
+        if (!active) opening.start()
         refresh()
         checkOwned()
-        run(["monet"], out => root.windowsHere = /^\s*Windows\s+Ready\s*$/m.test(out))
+        checkWindows(false)
+    }
+    // Restoring Games can signal focus and exposure in either order. Start
+    // the first scan immediately and let only its matching event share it.
+    Timer {
+        id: returnRead
+        property bool fromFocus
+        interval: 150
+    }
+    function refreshOnReturn(fromFocus) {
+        if (returnRead.running && returnRead.fromFocus !== fromFocus) {
+            returnRead.stop()
+            return
+        }
+        returnRead.fromFocus = fromFocus
+        returnRead.restart()
+        if (loaded && !opening.running) refresh()
+    }
+    onActiveChanged: {
+        if (!active) returnRead.stop()
+        else {
+            refreshOnReturn(true)
+            if (opening.running) opening.stop()
+            else if (loaded) {
+                checkOwned()
+                checkWindows(false)
+            }
+        }
     }
     // Back on screen (unminimized, say) while a download runs: how far it got.
-    onWatchingChanged: if (watching && loaded && games.some(g => busy(g))) refresh()
+    onWatchingChanged: {
+        if (!watching) returnRead.stop()
+        else if (loaded && pendingDownloads) refreshOnReturn(false)
+    }
     // On its way: downloading, paused or waiting in a launcher's downloads.
     function busy(game) {
         return game.state === "downloading" || game.state === "paused" || game.state === "waiting"
@@ -202,20 +272,26 @@ MonetWindow {
     function notInstalled(game) {
         return game.state === "owned"
     }
-    // While a launcher is downloading a game: how far it is, every few seconds, only while Games
-    // is on screen.
+    // Only a new library can change the queue. Reuse these answers across
+    // exposure changes and both edges of an unchanged library read.
+    readonly property bool pendingDownloads: games.some(g => busy(g))
+    readonly property bool trackDownloads: pendingDownloads || games.some(g => typeof g.progress === "number")
+    // Measure the interval from completion, even on a slow disk. An idle queue needs
+    // fewer checks. Focus and explicit refresh still update everything immediately.
     Timer {
-        interval: 5000
+        objectName: "downloadPoll"
+        interval: root.pendingDownloads && root.games.some(g => g.state === "downloading") ? 5000 : 30000
         repeat: true
-        running: root.watching && root.games.some(g => typeof g.progress === "number" || root.busy(g))
-        onTriggered: root.refresh()
+        running: root.watching && root.trackDownloads && !root.libraryBusy && !root.libraryProblem
+        onTriggered: root.readLibrary(false, true)
     }
 
     // Playing ---------------------------------------------------------------
 
     // Play, or what stands in for it: a game not installed goes to its launcher's installer, one
     // on its way to the launcher's downloads.
-    readonly property string windowsSetupHint: i18n("Open Play on Windows in Settings to check the drive and install Windows. Checking won’t restart your PC.")
+    readonly property string windowsSetupHint: waitingForWindows ? i18n("Checking…")
+        : i18n("Open Play on Windows in Settings to check the drive and install Windows. Checking won’t restart your PC.")
     readonly property bool sharedSteam: shared.state === "open" && shared.mine === true && shared.steam === true
     function steamForWindows(game) {
         return !!game && game.plays === "windows" && game.store === "steam" && /^steam:[1-9][0-9]{0,9}$/.test(game.id)
@@ -323,6 +399,8 @@ MonetWindow {
     }
     // Bridge can also ask Windows Steam to install a missing game by its ID.
     function go() {
+        if (waitingForWindows)
+            return
         if (!windowsHere) {
             sheetOpen = false
             run(["helper", "open", "windows"])
@@ -365,7 +443,7 @@ MonetWindow {
         let out = ""
         for (const c of "steam.desktop")
             out += c.charCodeAt(0).toString(16).padStart(2, "0")
-        run(["helper", "launch", out])
+        run(["helper", "menu-app-open", out], (reply, code) => launchNotice.report("steam.desktop", "Steam", code))
     }
     // Windows games into Steam here (Steam closes for a moment): from then on a game
     // installed there plays on both sides.
@@ -416,8 +494,15 @@ MonetWindow {
                 keyOpen = false
         })
     }
+    function replaceGames(next) {
+        const previousSection = section
+        const saved = loaded ? Library.place(grid, shown) : null
+        games = next
+        if (saved && section === previousSection) Library.restore(grid, shown, saved)
+    }
     function setFavorite(game, on) {
-        games = games.map(g => g.id === game.id ? Object.assign({}, g, { favorite: on }) : g)
+        libraryCache.text = ""  // The optimistic edit now differs from the last helper reply.
+        replaceGames(games.map(g => g.id === game.id ? Object.assign({}, g, { favorite: on }) : g))
         run(["helper", "favorite", game.id, on ? "on" : "off"])
     }
     function openPage(game) {
@@ -491,19 +576,20 @@ MonetWindow {
 
     // The library ------------------------------------------------------------
 
-    // Without accents or capitals on either side: "etretat" finds "Étretat".
-    function fold(text) {
-        return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    // A game can belong to both OS sections. Store references, not copies.
+    readonly property var groups: {
+        const lists = { all: games, favorites: [], recent: [], monet: [], windows: [] }
+        for (const g of games) {
+            if (g.favorite === true) lists.favorites.push(g)
+            if (g.last > 0) lists.recent.push(g)
+            const isFortnite = fortnite(g)
+            if (g.plays === "monet" || isFortnite) lists.monet.push(g)
+            if ((!isFortnite && g.plays === "windows") || g.windows !== "") lists.windows.push(g)
+            Library.add(lists, "store:" + g.store, g)
+        }
+        return lists
     }
-    function inSection(g, which) {
-        return which === "all" ? true
-            : which === "favorites" ? g.favorite === true
-            : which === "recent" ? g.last > 0
-            : which === "monet" ? g.plays === "monet" || fortnite(g)
-            : which === "windows" ? (!fortnite(g) && g.plays === "windows") || g.windows !== ""
-            : g.store === which.slice(6)
-    }
-    readonly property bool bothSides: games.some(g => inSection(g, "monet")) && games.some(g => inSection(g, "windows"))
+    readonly property bool bothSides: groups.monet.length > 0 && groups.windows.length > 0
     readonly property var sections: [
         { id: "all", name: i18n("All games"), swatch: "games",
           glyph: "M7.5 8h9a4.5 4.5 0 0 1 4.5 4.5v1a3.5 3.5 0 0 1-6.4 2L14 14.5h-4l-.6 1A3.5 3.5 0 0 1 3 13.5v-1A4.5 4.5 0 0 1 7.5 8zM8 10.5v3M6.5 12h3M15.5 11.5h.01M17.5 13h.01" },
@@ -515,7 +601,7 @@ MonetWindow {
           glyph: "M4 5.5l7-1v7H4zM13 4.2l7-1v8.3h-7zM4 13.5h7v7l-7-1zM13 13.5h7v8.3l-7-1z" }
     ]
     // Each store with games, by name; launchers here have their own pictures.
-    readonly property var stores: [...new Set(games.map(g => g.store))]
+    readonly property var stores: Object.keys(groups).filter(key => key.startsWith("store:")).map(key => key.slice(6))
         .sort((a, b) => storeName(a).localeCompare(storeName(b)))
         .map(s => ({ id: "store:" + s, name: storeName(s),
                      icon: { steam: "steam", lutris: "net.lutris.Lutris", heroic: "com.heroicgameslauncher.hgl",
@@ -530,24 +616,39 @@ MonetWindow {
     }
     // Games you own but haven't installed: then all, installed or not installed can be chosen.
     readonly property bool someNotInstalled: games.some(g => notInstalled(g))
+    readonly property var matches: {
+        const by = section === "recent" ? "recent" : sort
+        const named = (a, b) => a.name.localeCompare(b.name)
+        const recent = (a, b) => (b.last || 0) - (a.last || 0) || named(a, b)
+        const filter = someNotInstalled ? show : "all"
+        const group = groups[section] || []
+        let items = filter === "all" ? group : group.filter(g => inShow(g, filter))
+        const compare = by === "name" ? named
+                : by === "playtime" ? (a, b) => (b.minutes || 0) - (a.minutes || 0) || named(a, b)
+                : by === "size" ? (a, b) => (b.size || 0) - (a.size || 0) || named(a, b)
+                : section === "recent" ? recent : null
+        if (compare) {
+            if (items === group) items = items.slice()
+            items.sort(compare)
+        } else {
+            // Classify once per title instead of twice per comparison. Each
+            // group still sorts by last play, breaking ties by localized name.
+            const rank = g => busy(g) ? 0 : notInstalled(g) ? 2 : 1
+            const buckets = [[], [], []]
+            for (const game of items) buckets[rank(game)].push(game)
+            items = buckets[0].sort(recent).concat(buckets[1].sort(recent), buckets[2].sort(recent))
+        }
+        return Library.search(items, false)
+    }
     readonly property var shown: {
-        const words = fold(query.trim())
+        const words = Library.fold(query.trim())
         if (words.replace(/\s/g, "") === "robrun" && ["all", "windows", "store:steam"].includes(section)) {
             const found = games.find(g => g.id === robRun.id)
             if (!found && show !== "installed") return [robRun]
-            if (found && inSection(found, section) && inShow(found, someNotInstalled ? show : "all")) return [found]
+            if (found && (groups[section] || []).some(g => g.id === robRun.id)
+                    && inShow(found, someNotInstalled ? show : "all")) return [found]
         }
-        const by = section === "recent" ? "recent" : sort
-        const named = (a, b) => a.name.localeCompare(b.name)
-        // Recent: what's downloading, then what's installed, then the rest, each by when it was played.
-        const rank = g => busy(g) ? 0 : notInstalled(g) ? 2 : 1
-        return games.filter(g => inSection(g, section) && inShow(g, someNotInstalled ? show : "all")
-                            && (words === "" || fold(g.name).indexOf(words) !== -1))
-            .sort(by === "name" ? named
-                : by === "playtime" ? (a, b) => (b.minutes || 0) - (a.minutes || 0) || named(a, b)
-                : by === "size" ? (a, b) => (b.size || 0) - (a.size || 0) || named(a, b)
-                : section === "recent" ? (a, b) => (b.last || 0) - (a.last || 0) || named(a, b)
-                : (a, b) => rank(a) - rank(b) || (b.last || 0) - (a.last || 0) || named(a, b))
+        return matches(words)
     }
     // Played lately, on top of every game: where you left off (installed, to play straight away).
     readonly property var lately: section === "all" && query === "" && show !== "notinstalled"
@@ -590,7 +691,10 @@ MonetWindow {
     }
     Shortcut {
         sequences: [StandardKey.Refresh]
-        onActivated: root.refresh()
+        onActivated: {
+            root.refresh()
+            root.checkWindows(true)
+        }
     }
     Shortcut {
         sequences: [StandardKey.Back]
@@ -674,10 +778,13 @@ MonetWindow {
             })
     }
 
+    LaunchNotice { id: launchNotice; tone: look }
+
     // Everything drawn, mirrored for a right-to-left language (a Window itself can't be).
     Item {
         id: body
         anchors.fill: parent
+        anchors.bottomMargin: launchNotice.visible ? launchNotice.height + 8 : 0
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -825,7 +932,7 @@ MonetWindow {
                                 required property var modelData
                                 required property int index
                                 readonly property bool current: root.section === modelData.id
-                                readonly property int count: root.games.filter(g => root.inSection(g, modelData.id)).length
+                                readonly property int count: (root.groups[modelData.id] || []).length
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 34
                                 // The stores, a little apart under their caption.
@@ -936,8 +1043,12 @@ MonetWindow {
                     objectName: "gamesWindows"
                     tone: look
                     iconName: "monet-windows"
-                    text: root.windowsHere ? i18n("Open Windows") : i18n("Install Windows…")
-                    onClicked: root.windowsHere ? root.ask(null) : root.run(["helper", "open", "windows"])
+                    enabled: !root.waitingForWindows
+                    text: root.waitingForWindows ? i18n("Checking…")
+                        : !root.windowsKnown ? i18n("Check again")
+                        : root.windowsHere ? i18n("Open Windows") : i18n("Install Windows…")
+                    onClicked: !root.windowsKnown ? root.checkWindows(true)
+                        : root.windowsHere ? root.ask(null) : root.run(["helper", "open", "windows"])
                 }
             }
         }
@@ -1262,24 +1373,18 @@ MonetWindow {
                     }
                 }
 
-                GridView {
+                LibraryGrid {
                     id: grid
                     objectName: "gamesGrid"
                     MouseScroll { view: grid }
-                    anchors.left: parent.left
-                    anchors.right: parent.right
+                    tileWidth: 185
+                    minimumColumns: 2
                     anchors.top: hint.bottom
-                    anchors.bottom: parent.bottom
                     anchors.topMargin: 10
-                    anchors.leftMargin: 24
-                    anchors.rightMargin: 16
-                    clip: true
-                    model: root.shown
-                    // Covers of about 180 pixels, as many as fit; they grow or shrink a little to fill the row.
-                    readonly property int columns: Math.max(2, Math.round(width / 185))
-                    cellWidth: Math.floor(width / columns)
+                    // Sorting or a progress refresh can change every row's data
+                    // without changing the number of tiles. Keep the covers alive.
+                    model: root.shown.length
                     cellHeight: Math.round((cellWidth - 16) * 1.5) + 62
-                    boundsBehavior: Flickable.StopAtBounds
                     // A wheel's turn glides (the arrows stay the covers' own).
                     Kirigami.WheelHandler {
                         target: grid
@@ -1287,10 +1392,6 @@ MonetWindow {
                         keyNavigationEnabled: false
                         verticalStepSize: 96
                     }
-                    cacheBuffer: cellHeight * 2
-                    currentIndex: -1
-                    activeFocusOnTab: true
-                    keyNavigationEnabled: true
                     Accessible.name: i18n("Games")
 
                     // From the search (Enter or ↓): the keys go to the covers.
@@ -1342,10 +1443,15 @@ MonetWindow {
                     Connections {
                         target: root
                         function onShownChanged() {
+                            // A same-size refresh no longer resets the model.
+                            grid.pressedId = ""
+                            grid.resizePlace = null
                             Qt.callLater(() => {
                                 const at = root.shown.findIndex(g => g.id === root.keyed)
                                 if (at >= 0)
                                     grid.currentIndex = at
+                                else if (root.keyed)
+                                    grid.currentIndex = -1
                             })
                         }
                     }
@@ -1390,6 +1496,7 @@ MonetWindow {
                                         height: Math.round(width * 215 / 460)
                                         name: card.modelData.name
                                         source: card.modelData.art
+                                        localBanner: card.modelData.localArt || ""
                                         glaze: root.glaze(card.modelData.name)
                                         texture: root.texture
                                         radius: 12
@@ -1405,8 +1512,12 @@ MonetWindow {
                                         hoverEnabled: true
                                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: mouse => mouse.button === Qt.RightButton
-                                            ? root.showMenu(card.modelData, card, false) : root.openPage(card.modelData)
+                                        onPressed: grid.pressedId = card.modelData.id
+                                        onClicked: mouse => {
+                                            if (grid.pressedId !== card.modelData.id) return
+                                            if (mouse.button === Qt.RightButton) root.showMenu(card.modelData, card, false)
+                                            else root.openPage(card.modelData)
+                                        }
                                     }
                                     // Straight back into it.
                                     Rectangle {
@@ -1432,7 +1543,8 @@ MonetWindow {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: root.play(card.modelData)
+                                            onPressed: grid.pressedId = card.modelData.id
+                                            onClicked: if (grid.pressedId === card.modelData.id) root.play(card.modelData)
                                         }
                                     }
                                     Text {
@@ -1465,10 +1577,17 @@ MonetWindow {
 
                     delegate: Item {
                         id: tile
-                        required property var modelData
                         required property int index
+                        // A shrinking filter can retire a delegate one binding
+                        // update after its row disappears.
+                        readonly property var modelData: root.shown[index]
+                            || ({id: "", name: "", store: "", art: "", tall: ""})
+                        visible: modelData.id !== ""
                         width: grid.cellWidth
                         height: grid.cellHeight
+                        // Cancel a held press before reassigning the cover, star or Play button.
+                        GridView.onPooled: enabled = false
+                        GridView.onReused: enabled = true
                         readonly property bool lit: tileMouse.containsMouse || starMouse.containsMouse || playMouse.containsMouse
                         readonly property bool both: modelData.plays === "monet" && modelData.windows !== ""
                         // Owned, not installed: Install instead of Play, its cover a little faded.
@@ -1484,14 +1603,16 @@ MonetWindow {
                             name: tile.modelData.name
                             source: tile.modelData.tall
                             banner: tile.modelData.art
+                            localBanner: tile.modelData.localArt || ""
                             glaze: root.glaze(tile.modelData.name)
                             texture: root.texture
                             radius: 12
                             progress: typeof tile.modelData.progress === "number" ? tile.modelData.progress : -1
                             opacity: root.notInstalled(tile.modelData) && !tile.lit ? 0.62 : 1
-                            Behavior on opacity { NumberAnimation { duration: Math.round(140 * root.speed) } }
+                            Behavior on opacity { enabled: tile.enabled; NumberAnimation { duration: Math.round(140 * root.speed) } }
                             scale: tileMouse.pressed ? 0.98 : tile.lit ? 1.03 : 1
                             Behavior on scale {
+                                enabled: tile.enabled
                                 NumberAnimation { duration: Math.round(180 * root.speed); easing.type: Easing.Bezier; easing.bezierCurve: [0.2, 0.9, 0.25, 1.2, 1, 1] }
                             }
                         }
@@ -1513,8 +1634,12 @@ MonetWindow {
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: mouse => mouse.button === Qt.RightButton
-                                ? root.showMenu(tile.modelData, tile, false) : root.openPage(tile.modelData)
+                            onPressed: grid.pressedId = tile.modelData.id
+                            onClicked: mouse => {
+                                if (grid.pressedId !== tile.modelData.id) return
+                                if (mouse.button === Qt.RightButton) root.showMenu(tile.modelData, tile, false)
+                                else root.openPage(tile.modelData)
+                            }
                         }
                         // Windows' games say so on their cover, and so do the ones not installed.
                         Rectangle {
@@ -1548,7 +1673,7 @@ MonetWindow {
                             radius: 15
                             color: starMouse.containsMouse ? Qt.rgba(0, 0, 0, 0.6) : Qt.rgba(0, 0, 0, 0.42)
                             opacity: tile.modelData.favorite || tile.lit ? 1 : 0
-                            Behavior on opacity { NumberAnimation { duration: Math.round(140 * root.speed) } }
+                            Behavior on opacity { enabled: tile.enabled; NumberAnimation { duration: Math.round(140 * root.speed) } }
                             Glyph {
                                 anchors.centerIn: parent
                                 width: 16
@@ -1563,7 +1688,9 @@ MonetWindow {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.setFavorite(tile.modelData, !tile.modelData.favorite)
+                                onPressed: grid.pressedId = tile.modelData.id
+                                onClicked: if (grid.pressedId === tile.modelData.id)
+                                    root.setFavorite(tile.modelData, !tile.modelData.favorite)
                             }
                             Accessible.role: Accessible.CheckBox
                             Accessible.name: i18n("Favorite")
@@ -1580,7 +1707,7 @@ MonetWindow {
                             color: playMouse.containsMouse ? "#FF6A42" : "#F2552C"
                             opacity: tile.lit ? 1 : 0
                             scale: playMouse.pressed ? 0.94 : 1
-                            Behavior on opacity { NumberAnimation { duration: Math.round(140 * root.speed) } }
+                            Behavior on opacity { enabled: tile.enabled; NumberAnimation { duration: Math.round(140 * root.speed) } }
                             Glyph {
                                 anchors.centerIn: parent
                                 anchors.horizontalCenterOffset: tile.toInstall ? 0 : 1
@@ -1595,7 +1722,8 @@ MonetWindow {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.play(tile.modelData)
+                                onPressed: grid.pressedId = tile.modelData.id
+                                onClicked: if (grid.pressedId === tile.modelData.id) root.play(tile.modelData)
                             }
                             Accessible.role: Accessible.Button
                             Accessible.name: tile.toInstall ? i18n("Install") : i18n("Play")
@@ -1673,14 +1801,18 @@ MonetWindow {
                 }
             }
 
-            GamePage {
+            // The grid needs neither a full-size hero nor the Play and FACEIT controls.
+            Loader {
                 id: gamePage
                 anchors.fill: parent
-                visible: root.current !== null
-                app: root
-                tone: look
-                game: root.current || ({})
-                onBack: root.goBack()
+                active: root.current !== null
+                function focusPlay() { if (item) item.focusPlay() }
+                sourceComponent: GamePage {
+                    app: root
+                    tone: look
+                    game: root.current || ({})
+                    onBack: root.goBack()
+                }
             }
         }
 
@@ -1830,6 +1962,7 @@ MonetWindow {
                     visible: root.asking !== null && root.height >= 500
                     name: root.asking ? root.asking.name : ""
                     source: root.asking ? root.asking.art : ""
+                    localBanner: root.asking && root.asking.localArt || ""
                     glaze: root.glaze(name)
                     texture: root.texture
                     radius: 14
@@ -1845,6 +1978,7 @@ MonetWindow {
                     font.family: "Fraunces 72pt SuperSoft"
                     font.pixelSize: 24
                     text: root.problem !== "" ? i18n("Couldn't open Windows")
+                        : !root.windowsKnown ? i18n("Windows")
                         : !root.windowsHere && root.task !== "" ? i18n("FACEIT needs Windows")
                         : !root.windowsHere && root.asking ? i18n("%1 needs Windows", root.asking.name)
                         : root.task === "faceit-setup" ? i18n("Set up FACEIT in Windows?")
@@ -1862,6 +1996,7 @@ MonetWindow {
                     opacity: root.problem !== "" ? 1 : 0.75
                     font.pixelSize: 14
                     text: root.problem !== "" ? root.problem
+                        : !root.windowsKnown ? root.windowsSetupHint
                         : !root.windowsHere ? root.windowsSetupHint + (root.task === "" && root.steamForWindows(root.asking) ? " " + root.steamHint(root.asking) : "")
                         : root.task === "faceit-setup"
                             ? i18n("Your PC restarts in Windows and downloads FACEIT's own installers from FACEIT: its anti-cheat, then the FACEIT app. Each one opens for you, so you read its terms and accept them only if you agree. Then sign in to FACEIT and Steam, and choose Back to Monet.")
@@ -1916,11 +2051,13 @@ MonetWindow {
                     SunButton {
                         id: sheetGo
                         objectName: "windowsGameAction"
+                        enabled: !root.waitingForWindows
                         speed: root.speed
                         size: 14
                         visible: root.problem === ""
                         readonly property bool moving: root.windowsHere && root.task === "" && root.asking !== null && root.asking.move === true
-                        text: !root.windowsHere ? i18n("Review setup")
+                        text: root.waitingForWindows ? i18n("Checking…")
+                            : !root.windowsHere ? i18n("Review setup")
                             : moving ? i18n("Show in Steam")
                             : root.task === "" && root.steamForWindows(root.asking) ? i18n("Restart & Install")
                             : root.task === "faceit-setup" ? i18n("Restart & Set up")

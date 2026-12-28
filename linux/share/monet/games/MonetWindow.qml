@@ -155,6 +155,9 @@ Window {
                 }
                 Text {
                     objectName: "windowTitleLabel"
+                    // Apps can request an unlabeled frame without clearing their
+                    // task-switcher title or requiring a new frame on older previews.
+                    visible: !("plainTitleBar" in window && window.plainTitleBar)
                     readonly property rect room: {
                         const n = window.notchObstruction
                         const end = controls.x - 16

@@ -11,6 +11,27 @@ ROOT=Path(__file__).resolve().parents[1]
 def load(path,name):
     spec=importlib.util.spec_from_file_location(name,path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
 
+def bootstrap(data, p, native):
+    # Apply native library checks to these apps only, never the whole session.
+    return native.bootstrap(data, helpers=p.HELPERS)
+
+def app_launchers(p, native):
+    """Refresh the existing window hosts without replacing native libraries or user settings."""
+    root = p.PRIVATE / 'own-windows'
+    files = p.window_launcher(root / 'libexec')
+    queue = (ROOT/'linux/libexec/monet-store-jobs').read_bytes()
+    files[root/'libexec/monet-store-jobs'] = (queue.replace(b'@DATADIR@', str(root/'share').encode()), 0o755)
+    for name in ('monet-games', 'monet-store'):
+        # Games and Settings must use the same preview of the launch policy.
+        helpers = p.PRIVATE/'settings-preview/libexec' if name == 'monet-games' else root/'libexec'
+        data = (ROOT/'linux/libexec'/name).read_bytes().replace(b'@DATADIR@', str(root/'share').encode())
+        data = data.replace(b'@LIBEXECDIR@', str(helpers).encode()).replace(b'@BINDIR@', b'/usr/bin')
+        if name == 'monet-games':
+            data = p.status_preview(data)
+        data = bootstrap(data, p, native)
+        files.update(p.cached_command(root/'libexec', name, data))
+    return files
+
 def plan(bundles,p=None,*,files_only=False):
     p=p or load(ROOT/'tools/install-desktop-preview.py','window_preview')
     native=load(ROOT/'tools/desktop-preview-native.py','window_native')
@@ -27,7 +48,7 @@ def plan(bundles,p=None,*,files_only=False):
     for t in fm['targets']:dolphin.compatible(t['path'],bundles/'files'/Path(t['path']).name)
     files={}
     if not files_only:
-        files=p.settings_plan();files.update(p.notch_plan());files.update(p.zen_notch_plan())
+        files=p.settings_plan(native_windows=True);files.update(p.notch_plan());files.update(p.zen_notch_plan())
     def put(path,data,mode=0o644):files[path]=(data,mode)
     manifest=p.HELPERS/'native-preview.json'
     state=json.loads(manifest.read_text()) if manifest.exists() else dict(schema=1,components={})
@@ -47,7 +68,12 @@ def plan(bundles,p=None,*,files_only=False):
         base=p.PRIVATE/'native/activity';qml=base/'qml'
         record('activity',base,[(bundles/'activity'/name,qml/'org/monet/activity'/name) for name in (activity.PLUGIN,'qmldir')],am['originals'],qml=str(qml))
         base=p.PRIVATE/'native/file-dialogs';name=Path(pm['path']).name
-        record('file-dialogs',base,[(bundles/'file-dialogs'/name,base/name)],[pm['path']],libraries=str(base),executable='/usr/libexec/xdg-desktop-portal-kde')
+        # verified() checked both the installed library and the staged payload.
+        # Keep the rollback copy, but avoid re-executing every app for an
+        # identical library that's already in the system loader's search path.
+        record('file-dialogs',base,[(bundles/'file-dialogs'/name,base/name)],[pm['path']],
+               libraries=str(base),executable='/usr/libexec/xdg-desktop-portal-kde',
+               system_default=pm['files'][name] == pm['original_sha256'])
         put(base/'libKF6KIOWidgets.so.6',base/name)
         state['components']['file-dialogs']['files'][str(base/'libKF6KIOWidgets.so.6')]=native.digest(bundles/'file-dialogs'/name)
     base=p.PRIVATE/'native/dolphin'
@@ -85,45 +111,44 @@ def plan(bundles,p=None,*,files_only=False):
     # Use one shared frame directory for the standalone app windows.
     root=p.PRIVATE/'own-windows';share=root/'share';games=share/'monet/games'
     for resource in Path('/usr/share/monet').iterdir():
-        if resource.name!='games':put(share/'monet'/resource.name,resource)
+        if resource.name not in ('games','widgets'):put(share/'monet'/resource.name,resource)
+    # Older systems only provide ScrollInput here. Stage both components
+    # outside the previous link to /usr before switching either QML path.
+    widgets=share/'monet/widgets-ui'
+    # settings_plan added these links earlier. Reinsert them after their
+    # targets so that an interrupted preview always has its dependencies.
+    for folder in ('widgets','games'):
+        files.pop(p.PRIVATE/'settings-preview/monet'/folder, None)
+    files.update(p.window_widgets(widgets))
+    put(share/'monet/widgets',widgets)
+    put(p.PRIVATE/'settings-preview/monet/widgets',widgets)
     # Earlier previews linked store-app directly into /usr/share. Stage
     # the updated QML beside Games and swap just the link on this account.
     store = share/'monet/store-ui'
     for source in (ROOT/'linux/share/locale').glob('*/LC_MESSAGES/monet.mo'):
         put(share/source.relative_to(ROOT/'linux/share'),source.read_bytes())
-    for source in (ROOT/'linux/share/monet/store-app').rglob('*'):
-        if source.is_file() and source.suffix not in ('.qmlc', '.jsc', '.pyc'):
-            put(store/source.relative_to(ROOT/'linux/share/monet/store-app'), source.read_bytes())
+    files.update(p.store_ui_plan(store))
     put(share/'monet/store-app', store)
     for source in (ROOT/'linux/share/monet/games').rglob('*'):
         if source.is_file() and source.suffix not in ('.qmlc','.jsc','.pyc'):
             put(games/source.relative_to(ROOT/'linux/share/monet/games'),source.read_bytes())
     put(p.PRIVATE/'settings-preview/monet/games',games)
-    # Do not place a global library override in the login environment. Only
-    # guarded app/portal launchers load these account-local native libraries.
-    def bootstrap(data):
-        return native.bootstrap(data).replace(b'import monet_native_preview\n',
-            ('import sys\nsys.path.insert(0, '+repr(str(p.HELPERS))+')\nimport monet_native_preview\n').encode(),1
-            ).replace(b'monet_native_preview.prepare()\n',b'monet_native_preview.prepare_process()\n',1)
     settings=p.PRIVATE/'settings-preview/libexec/monet-settings'
     files.update(p.steam_plan(settings.with_name('monet-quick')))
-    put(settings,bootstrap(files[settings][0]),0o755)
     utilities=p.HELPERS/'monet-notch-utilities'
-    put(utilities,bootstrap(files[utilities][0]),0o755)
+    put(utilities,bootstrap(files[utilities][0],p,native),0o755)
     # Store and Games import some adjacent installed helpers by __file__.
     for source in Path('/usr/libexec').glob('monet*'):
-        if source.is_file() and source.name not in ('monet-games','monet-store'):
+        if source.is_file() and source.name not in ('monet-games','monet_games.py','monet-store','monet_store.py','monet_settings.py'):
             put(root/'libexec'/source.name,source)
     # Both sides of the installer handoff must use the same review protocol.
     put(root/'libexec/monet-quick', settings.with_name('monet-quick'))
     put(root/'libexec/monet-settings', settings)
     put(settings.with_name('monet-store'), root/'libexec/monet-store')
+    files.update(app_launchers(p, native))
+    files.update(p.window_icon_plan())
     for name in ('monet-games','monet-store'):
         launcher=root/'libexec'/name
-        # Games and Settings must use the same preview of the launch policy.
-        helpers = settings.parent if name == 'monet-games' else root/'libexec'
-        data=(ROOT/'linux/libexec'/name).read_bytes().replace(b'@DATADIR@',str(share).encode()).replace(b'@LIBEXECDIR@',str(helpers).encode()).replace(b'@BINDIR@',b'/usr/bin')
-        put(launcher,bootstrap(data),0o755)
         put(p.HELPERS/name,launcher)
         for desktop in (ROOT/'linux/share/applications').glob('*.desktop'):
             text=desktop.read_text()
@@ -153,5 +178,8 @@ if __name__=='__main__':
     parser.add_argument('--files-only',action='store_true',help='Update just Files and its This PC shortcuts')
     args=parser.parse_args()
     p=load(ROOT/'tools/install-desktop-preview.py','window_preview');files=plan(args.bundles.resolve(),p,files_only=args.files_only)
-    if args.apply:p.apply(files)
+    if args.apply:
+        previous = p.user_unit_state()
+        p.apply(files)
+        p.reload_user_units(previous)
     else:print(json.dumps(dict(files=len(files),targets=[str(path) for path in files]),indent=2))

@@ -24,11 +24,37 @@ MIST_THEME=org.monet.desktop
 SMOKE_THEME=org.monet.smoke.desktop
 
 choice() {
-    case "$(cat "$CHOICE" 2>/dev/null)" in
+    local setting=""
+    if [[ -f $CHOICE && -r $CHOICE ]]; then setting=$(<"$CHOICE"); fi
+    case "$setting" in
         mist) echo mist ;;
         smoke) echo smoke ;;
         *) echo hours ;;
     esac
+}
+
+# The regular timer and the preference watcher share a single oneshot
+# service. Replace obsolete alarms before rechecking the current colour.
+schedule() {
+    local changes instant
+    local -a alarms=()
+    # A missing transient unit can cause systemd to reject a batch stop.
+    systemctl --user stop monet-light-sun.timer >/dev/null 2>&1 || :
+    systemctl --user stop monet-light-retry.timer >/dev/null 2>&1 || :
+    [ "$(choice)" = hours ] || return 0
+    if changes=$("$LIBEXECDIR/monet-daylight" --transitions); then
+        [ -n "$changes" ] || return 0
+        while IFS= read -r instant; do
+            alarms+=("--on-calendar=$instant")
+        done <<< "$changes"
+        # A calendar alarm also runs after sleeping through sunrise. The
+        # normal auto guard rechecks the user's choice and the actual time.
+        systemd-run --user --quiet --collect --unit=monet-light-sun \
+            --timer-property=AccuracySec=1s --timer-property=PartOf=monet-light.timer \
+            "${alarms[@]}" -- "$LIBEXECDIR/monet-light" auto && return 0
+    fi
+    # Retry each minute on a session without transient timer support.
+    systemctl --user --no-block start monet-light-retry.timer
 }
 
 now() {
@@ -76,6 +102,18 @@ ini() {
         /^\[/ { inside = ($0 == h); next }
         inside { i = index($0, "="); if (i > 1 && substr($0, 1, i - 1) == k) v = substr($0, i + 1) }
         END { printf "%s", v }' "$file" 2>/dev/null
+}
+
+# Plasma can omit ColorScheme from the account file when it inherits the
+# active global theme's colour scheme. The account's own choice wins.
+color_scheme() {
+    local scheme
+    scheme="$(ini kdeglobals General ColorScheme)"
+    if [ -n "$scheme" ]; then
+        printf '%s' "$scheme"
+    else
+        ini kdedefaults/kdeglobals General ColorScheme
+    fi
 }
 
 # Monet's glass app style (Kvantum), if KDE took it away: applying a global theme (KDE's Light
@@ -282,7 +320,7 @@ apply() {
     esac
 
     # Only change what's Monet's: someone who picked their own colors keeps them.
-    current="$(ini kdeglobals General ColorScheme)"
+    current="$(color_scheme)"
     case "$current" in
         ""|MonetLight|MonetDark)
             # (Each tool below takes a moment to start, so the colors, the app style, the
@@ -431,16 +469,34 @@ focus() {
         })" >/dev/null 2>&1
 }
 
+# A settings change may have completed while we waited for the paint lock.
+auto() (
+    [ "$(choice)" = hours ] || exit 0
+    lock
+    [ "$(choice)" = hours ] || exit 0
+    case "$(now)/$(color_scheme)" in
+        mist/MonetDark|smoke/MonetLight) apply ;;
+    esac
+)
+
+inputs() {
+    stat -c '%n %i %y %z' -- "$CHOICE" "$CONFIG/monet/weather.json" 2>/dev/null || :
+}
+
 case "${1:-apply}" in
+    schedule)
+        # A .path unit can coalesce a second write while the service runs.
+        # Recheck both inputs before leaving a timer based on an older choice.
+        for attempt in 1 2 3; do
+            before=$(inputs)
+            schedule
+            auto
+            [ "$before" = "$(inputs)" ] && exit 0
+        done
+        systemctl --user --no-block start monet-light-retry.timer
+        ;;
     auto)
-        # The timer does almost no work between transitions. Manual choices and
-        # custom color schemes stay untouched; full theme application runs only
-        # when the sun crosses the horizon.
-        [ "$(choice)" = hours ] || exit 0
-        lock
-        case "$(now)/$(ini kdeglobals General ColorScheme)" in
-            mist/MonetDark|smoke/MonetLight) apply ;;
-        esac
+        auto
         ;;
     focus)
         focus "${2:-}"

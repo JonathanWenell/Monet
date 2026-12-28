@@ -302,6 +302,37 @@ Window { width:440; height:700; visible:true; color:"#292824"; property int clos
             self.assertEqual(window.property('saved').toVariant(),['weekly'])
             self.assertFalse(errors,'\n'.join(errors));window.close();engine.deleteLater();QTest.qWait(1)
 
+    def test_app_window_follows_glass_renames_and_solid_override(self):
+        errors=[]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, XDG_CONFIG_HOME=tmp):
+            folder=Path(tmp)/'monet'
+            folder.mkdir()
+            (folder/'glass-frosted').touch()
+            engine=QQmlApplicationEngine()
+            engine.warnings.connect(lambda values: errors.extend(v.toString() for v in values))
+            engine.load(QUrl.fromLocalFile(str(WIDGETS.parent/'games/WindowGlass.qml')))
+            self.assertTrue(engine.rootObjects(),errors)
+            glass=engine.rootObjects()[0]
+            def expect(level):
+                for _ in range(100):
+                    if glass.property('level')==level: break
+                    QTest.qWait(20)
+                self.assertEqual(glass.property('level'),level,errors)
+            try:
+                expect('frosted')
+                (folder/'glass-frosted').rename(folder/'glass-matte')
+                expect('matte')
+                (folder/'glass-off').touch()
+                expect('solid')
+                (folder/'glass-off').unlink()
+                expect('matte')
+                (folder/'glass-matte').unlink()
+                expect('clear')
+                self.assertFalse(errors,errors)
+            finally:
+                engine.deleteLater()
+                QTest.qWait(1)
+
     def test_glass_flags_follow_same_count_renames_and_disable(self):
         errors=[]
         with tempfile.TemporaryDirectory() as tmp:

@@ -23,8 +23,8 @@ def identity(path):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def bootstrap(source):
-    """Keep docstrings and future imports before the native environment hook."""
+def bootstrap(source, *, helpers=None):
+    """Keep docstrings, future imports and repeat-window handoffs ahead of Qt setup."""
     text = source.decode(); tree = ast.parse(text); after = 1 if text.startswith('#!') else 0
     for index, node in enumerate(tree.body):
         if ((index == 0 and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
@@ -33,8 +33,22 @@ def bootstrap(source):
             after = node.end_lineno
         else:
             break
+    # These entry points can exit before loading any UI libraries. The
+    # native checks (and possible re-exec) are only for a new process.
+    for node in tree.body:
+        if (isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'"
+                and any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                        and n.func.id in ('claim', 'open_store') for n in ast.walk(node))):
+            after = node.end_lineno
+            break
     lines = text.splitlines(keepends=True)
-    lines[after:after] = ['import monet_native_preview\nmonet_native_preview.prepare()\n']
+    if helpers is None:
+        setup = 'import monet_native_preview\nmonet_native_preview.prepare()\n'
+    else:
+        # Standalone windows live outside the native preview's helper directory.
+        setup = (f'import sys\nsys.path.insert(0, {str(helpers)!r})\n'
+                 'import monet_native_preview\nmonet_native_preview.prepare_process()\n')
+    lines[after:after] = [setup]
     return ''.join(lines).encode()
 
 

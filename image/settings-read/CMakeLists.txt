@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(MonetPowerRead LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Core)
+find_package(KF6Config REQUIRED)
+add_executable(monet-power-read main.cpp)
+target_compile_features(monet-power-read PRIVATE cxx_std_17)
+target_link_libraries(monet-power-read PRIVATE Qt6::Core KF6::ConfigCore)

@@ -82,6 +82,7 @@ class SettingsNavigation(unittest.TestCase):
         self.engine.load(QUrl.fromLocalFile(str(ROOT / "linux/share/monet/settings-app/MonetSettings.qml")))
         self.assertTrue(self.engine.rootObjects(), self.errors)
         self.window = self.engine.rootObjects()[0]; self.area.watch(self.window)
+        self.page_fades = QSignalSpy(self.window.findChild(QObject, "settingsPageLoader").opacityChanged)
         if getattr(self, "keep_window_size", False):
             # A native display must expose the restored window before Qt can
             # incubate its first page on the render loop.
@@ -129,6 +130,56 @@ class SettingsNavigation(unittest.TestCase):
         if os.environ.get("MONET_NAV_CAPTURE"):
             path = Path(os.environ["MONET_NAV_CAPTURE"]); path.mkdir(parents=True, exist_ok=True)
             self.assertTrue(self.window.grabWindow().save(str(path / (name + ".png"))))
+
+    def notch_editor_ready(self):
+        # An asynchronous Loader can expose a visible child before onLoaded
+        # connects its requested signal. Wait for the Loader to publish it.
+        editor = self.window.findChild(QObject, "notchVisualEditor")
+        loader = editor.parentItem() if editor is not None else None
+        return loader is not None and loader.property("item") == editor
+
+    def test_notch_editor_loads_on_first_request_and_keeps_its_tab(self):
+        card = self.item("search-notch")
+        self.assertIsNone(self.window.findChild(QObject, "notchVisualEditor"))
+        self.assertNotIn(["helper", "notch-screens"], self.helper.commands)
+        self.helper.replies.update({"notch-screens": '[{"id":93,"screen":0}]',
+                                    "notch-copied-images": '{"ok":true,"enabled":false}'})
+        self.helper.held_commands.add("panel-notch")
+        self.window.open("light#notch")
+        self.wait_for(lambda: self.notch_editor_ready() and self.helper.pending_commands)
+        editor = self.item("notchVisualEditor")
+        self.assertTrue(editor.property("busy"))
+        self.assertTrue(editor.isVisible())
+        self.assertGreater(editor.width(), 0)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":true,"mode":"wide","tabs":["tools"]}')
+        self.wait_for(lambda: not editor.property("busy") and editor.property("enabledNotch"))
+        editor.setProperty("page", 1)
+        self.assertTrue(QMetaObject.invokeMethod(card, "discover"))
+        self.assertFalse(editor.isVisible())
+        self.assertTrue(QMetaObject.invokeMethod(card, "discover"))
+        self.wait_for(lambda: self.helper.pending_commands)
+        self.assertEqual(self.item("notchVisualEditor"), editor)
+        self.assertEqual(editor.property("page"), 1)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":true,"mode":"wide"}')
+        self.wait_for(lambda: not editor.property("busy") and editor.property("enabledNotch"))
+        editor.requested.emit("off")
+        self.assertEqual(self.helper.commands.count(["helper", "panel-notch", "93", "off"]), 1)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":true,"mode":"off"}')
+        self.wait_for(lambda: not editor.property("enabledNotch"))
+
+    def test_notch_link_opens_a_fresh_page_with_fast_screen_results(self):
+        self.window.open("power")
+        self.wait_for(lambda: self.window.property("page") == "power" and self.window.property("pageReady"))
+        self.helper.replies.update({"notch-screens": '[{"id":42,"screen":0}]',
+                                    "panel-notch": '{"ok":true,"mode":"wide","layout":{"expandedWidth":512}}',
+                                    "notch-copied-images": '{"ok":true,"enabled":true}'})
+        self.window.open("light#notch")
+        self.wait_for(self.notch_editor_ready)
+        editor = self.item("notchVisualEditor")
+        self.wait_for(lambda: not editor.property("busy") and editor.property("draftWidth") == 512)
+        self.assertTrue(editor.isVisible())
+        self.assertEqual(self.helper.commands.count(["helper", "notch-screens"]), 1)
+        self.assertEqual(self.helper.commands.count(["helper", "panel-notch", "42"]), 1)
 
     def test_every_page_loads_on_demand_with_its_window_context(self):
         pages = self.window.property("pages").toVariant()
@@ -774,6 +825,20 @@ class SettingsNavigation(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Return)
         self.assertIn(["helper", "utilities", "media-keys"], self.helper.commands)
 
+    def test_first_page_is_visible_immediately_and_only_navigation_fades(self):
+        self.assertTrue(self.window.title())
+        self.assertFalse(self.item("windowTitleLabel").isVisible())
+        self.assertTrue(self.item("windowClose").isVisible())
+        loader = self.window.findChild(QObject, "settingsPageLoader")
+        self.assertEqual(self.page_fades.count(), 0)
+        self.assertEqual((loader.opacity(), loader.property("shift")), (1, 0))
+        select_settings_page(self.window, "power")
+        if self.window.property("speed") > 0:
+            self.wait_for(lambda: self.page_fades.count() > 0)
+        else:
+            self.assertEqual(self.page_fades.count(), 0)
+        self.wait_for(lambda: loader.opacity() == 1 and loader.property("shift") == 0)
+
     def test_rapid_page_changes_finish_on_the_last_selection(self):
         for page in ("security", "apps", "wifi", "storage", "light"):
             self.window.setProperty("page", page)
@@ -837,6 +902,89 @@ class SettingsNavigation(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Return)
         self.wait_for(lambda: ["helper", "kde", "wifi"] in self.helper.commands)
 
+    def test_windows_only_reads_games_after_a_current_ready_result(self):
+        helper = self.helper
+        helper.held_commands.add("about")
+        helper.replies["windows-setup-status"] = '{"status":"not-found","active":false}'
+        self.open("windows")
+        self.window.load()
+        self.assertEqual(helper.commands.count(["helper", "about", "windows"]), 1)
+        first = helper.pending_commands.pop()
+        self.open("light")
+        self.open("windows")
+        helper.complete(first, '{"windows":"Ready"}', 0, "")
+        self.wait_for(lambda: len(helper.pending_commands) == 1)
+        helper.complete(helper.pending_commands.pop(), '{"windows":"Not found"}', 0, "")
+        self.wait_for(lambda: self.item("checkWindowsSpace").isVisible())
+        self.assertFalse(any(c[1] in ("library", "windows-library", "game-marks", "games", "ready")
+                             for c in helper.commands))
+        helper.held_commands.clear()
+        self.open("updates")
+        self.assertIn(["helper", "about", "updates"], helper.commands)
+
+    def test_windows_probe_retries_once_and_can_recover_without_a_restart(self):
+        helper = self.helper
+        helper.replies["about"] = '{"windows":"Unavailable"}'
+        self.open("windows")
+        retry = self.item("retryWindowsCheck")
+        self.wait_for(retry.isVisible)
+        self.assertEqual(helper.commands.count(["helper", "about", "windows"]), 2)
+        self.assertFalse(self.item("checkWindowsSpace").isVisible())
+        self.assertFalse(self.item("windowsSwitch").isVisible())
+        helper.replies["about"] = '{"windows":"Ready"}'
+        helper.replies["windows-library"] = '{"games":[],"updated":50}'
+        retry.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.item("windowsGamesEmpty").isVisible())
+        self.assertFalse(retry.isVisible())
+        self.assertTrue(self.item("windowsSwitch").isVisible())
+        self.assertEqual(self.window.property("gamesUpdated"), 50)
+        self.assertEqual(helper.commands.count(["helper", "windows-library"]), 1)
+        self.assertFalse(any(c[1] in ("windows-setup-start", "restart", "library", "game-marks") for c in helper.commands))
+
+    def test_windows_tiles_keep_the_last_valid_list_and_retry_just_the_failed_read(self):
+        # Layout binding loops go to Qt's message handler, outside engine.warnings.
+        from PySide6.QtCore import qInstallMessageHandler
+        loops = []
+        def watch(kind, context, message):
+            if "LibraryStatus" in message and "Binding loop" in message:
+                loops.append(message)
+            if previous:
+                previous(kind, context, message)
+        previous = qInstallMessageHandler(watch)
+        self.addCleanup(qInstallMessageHandler, previous)
+        helper = self.helper
+        helper.replies["about"] = '{"windows":"Ready"}'
+        helper.held_commands.add("windows-library")
+        self.open("windows")
+        status = self.item("windowsLibraryStatus")
+        empty = self.item("windowsGamesEmpty")
+        self.assertTrue(status.isVisible() and status.property("busy"))
+        self.assertFalse(empty.isVisible())
+        game = dict(id="steam:730", name="Counter-Strike 2", here=True, art="")
+        helper.complete(helper.pending_commands.pop(), json.dumps(dict(games=[game], updated=100)), 0, "")
+        self.wait_for(lambda: not status.isVisible())
+        self.window.loadWindowsGames()
+        self.window.loadWindowsGames()
+        self.assertEqual(len(helper.pending_commands), 1)
+        helper.complete(helper.pending_commands.pop(), '{"games":[null]}', 0, "")
+        self.assertEqual(self.window.property("games").toVariant(), [game])
+        self.assertEqual(self.window.property("gamesUpdated"), 100)
+        retry = self.item("libraryRetry")
+        self.wait_for(retry.isVisible)
+        self.wait_for(lambda: status.height() >= retry.height() > 0)
+        retry.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: len(helper.pending_commands) == 1)
+        helper.complete(helper.pending_commands.pop(), '{"games":[],"updated":0}', 0, "")
+        self.wait_for(empty.isVisible)
+        self.assertEqual(helper.commands.count(["helper", "about", "windows"]), 1)
+        self.assertEqual(self.window.property("gamesUpdated"), 0)
+        self.assertFalse(status.isVisible())
+        self.wait_for(self.item("windowsSwitch").hasActiveFocus)
+        self.assertIsNone(self.window.property("asking"))
+        self.assertEqual(loops, [])
+
     def test_monet_only_checks_the_drive_before_offering_windows_setup(self):
         self.helper.replies.update({"about": '{"windows":"Not found","setup":"not-found"}', "library": "[]",
                                     "windows-setup-status": '{"status":"not-found"}'})
@@ -896,6 +1044,53 @@ class SettingsNavigation(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Return)
         self.wait_for(lambda: ["helper", "windows-usb-open"] in self.helper.commands)
         self.assertFalse(any("windows-setup-start" in c for c in self.helper.commands))
+
+    def test_windows_usb_retries_only_the_check_and_keeps_progress(self):
+        self.helper.replies.update({"library": "[]", "windows-setup-status": '{"status":"waiting"}'})
+        self.helper.held_commands.update(("windows-usb-status", "windows-usb-progress"))
+        self.open("windows#windows-usb")
+        button = self.item("windowsUsb")
+        row = self.item("search-windows-usb")
+
+        def finish(method, body, code=0):
+            self.wait_for(lambda: self.helper.pending_commands)
+            self.assertEqual(len(self.helper.pending_commands), 1)
+            ticket = self.helper.pending_commands.pop()
+            self.assertEqual(self.helper.methods[ticket], method)
+            self.helper.complete(ticket, body, code)
+
+        finish("windows-usb-status", "", 1)
+        finish("windows-usb-status", '{"state":"working","percent":63}')
+        self.assertIn("63", row.property("detail"))
+        self.assertFalse(button.property("enabledPill"))
+        QTest.qWait(3150)
+        finish("windows-usb-progress", "broken")
+        self.assertIn("63", row.property("detail"))
+        finish("windows-usb-progress", '{"state":"idle"}')
+        self.assertFalse(button.property("enabledPill"))
+        finish("windows-usb-status", '{"state":"ready","edition":"Windows 11 Home"}')
+        self.assertTrue(button.property("enabledPill"))
+        self.assertEqual(button.property("text"), self.words.i18n("Open USB writer…"))
+        self.assertFalse(any(c[1] in ("windows-usb-start", "windows-usb-open", "windows-setup-start")
+                             for c in self.helper.commands))
+
+    def test_windows_usb_failed_checks_stop_until_explicit_retry(self):
+        self.helper.replies.update({"library": "[]", "windows-setup-status": '{"status":"waiting"}',
+                                    "windows-usb-status": '{"state":"unknown"}'})
+        self.open("windows#windows-usb")
+        button = self.item("windowsUsb")
+        self.wait_for(lambda: button.property("enabledPill"))
+        self.assertEqual(button.property("text"), self.words.i18n("Check again"))
+        QTest.qWait(1200)
+        self.assertEqual(self.helper.commands.count(["helper", "windows-usb-status"]), 2)
+        self.helper.replies["windows-usb-status"] = '{"state":"interrupted"}'
+        button.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: button.property("text") == self.words.i18n("Try again"))
+        self.assertNotIn(["helper", "windows-usb-start"], self.helper.commands)
+        self.assertNotIn(["helper", "windows-usb-open"], self.helper.commands)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: ["helper", "windows-usb-start"] in self.helper.commands)
 
     def test_windows_oversized_download_needs_a_fresh_space_review(self):
         state = {"status": "no-space", "mediaLimit": {"required": 8290, "available": 8192},
@@ -1086,6 +1281,162 @@ class SettingsNavigation(unittest.TestCase):
         self.open("windows")
         self.wait_for(lambda: self.item("windowsSetupDetail").property("text") == message)
 
+    def test_windows_setup_waits_for_status_after_a_start_even_on_slow_drives(self):
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"waiting"}',
+                                    "windows-usb-status": '{"state":"new"}',
+                                    "windows-setup-status": '{"status":"waiting"}'})
+        self.open("windows")
+        start = self.item("startWindowsSetup")
+        self.wait_for(start.isVisible)
+        self.helper.held_commands.update(("windows-setup-status", "windows-setup-start"))
+        # A poll that began before the click cannot authorize a second start.
+        self.window.refreshWindowsSetup()
+        first = self.helper.pending_commands.pop()
+        start.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: len(self.helper.pending_commands) == 1)
+        self.helper.complete(self.helper.pending_commands.pop(), "")
+        self.helper.complete(first, '{"status":"waiting"}')
+        self.wait_for(lambda: len(self.helper.pending_commands) == 1)
+        self.assertFalse(start.isVisible())
+        self.assertFalse(self.item("chooseWindowsIso").isVisible())
+        self.window.startWindowsSetup("", False, "")
+        self.assertEqual(self.helper.commands.count(["helper", "windows-setup-start"]), 1)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"status":"preparing","active":true,"percent":12}')
+        self.wait_for(lambda: self.item("windowsPreparation").property("value") == 12)
+
+    def test_windows_setup_read_failure_retries_only_the_check_then_offers_recovery(self):
+        h = self.helper
+        h.replies.update({"about": '{"windows":"Not found","setup":"waiting"}',
+                          "windows-usb-status": '{"state":"new"}'})
+        h.held_commands.add("windows-setup-status")
+        self.open("windows")
+        self.assertFalse(self.item("startWindowsSetup").isVisible())
+        h.complete(h.pending_commands.pop(), "", 137)
+        self.wait_for(lambda: len(h.pending_commands) == 1)
+        h.complete(h.pending_commands.pop(), "null")
+        retry = self.item("retryWindowsCheck")
+        self.wait_for(retry.isVisible)
+        self.assertFalse(self.item("chooseWindowsIso").isVisible())
+        QTest.qWait(1200)
+        self.assertEqual(h.commands.count(["helper", "windows-setup-status"]), 2)
+        retry.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: len(h.pending_commands) == 1)
+        h.complete(h.pending_commands.pop(), '{"status":"failed","partitionConflict":true}')
+        self.wait_for(lambda: self.item("reviewWindowsDrive").isVisible())
+        self.assertFalse(retry.isVisible())
+        self.assertFalse(self.item("startWindowsSetup").isVisible())
+        self.assertFalse(any(c[1] in ("windows-setup-start", "restart", "windows-usb-start") for c in h.commands))
+
+    def test_windows_setup_progress_survives_bad_reads_and_an_old_page_result(self):
+        h = self.helper
+        h.replies.update({"about": '{"windows":"Not found","setup":"preparing"}',
+                          "windows-setup-status": '{"status":"preparing","active":true,"percent":66}'})
+        self.open("windows")
+        meter = self.item("windowsPreparation")
+        self.wait_for(lambda: meter.property("value") == 66)
+        h.held_commands.add("windows-setup-status")
+        self.window.refreshWindowsSetup()
+        h.complete(h.pending_commands.pop(), '{"status":"preparing","active":"false"}')
+        self.assertEqual(meter.property("value"), 66)
+        self.wait_for(lambda: len(h.pending_commands) == 1)
+        self.open("display")
+        self.open("windows")
+        h.complete(h.pending_commands.pop(), '{"status":"pending"}')
+        self.wait_for(lambda: len(h.pending_commands) == 1)
+        self.assertFalse(self.item("windowsSwitch").isVisible())
+        h.complete(h.pending_commands.pop(), '{"status":"preparing","active":true,"percent":82}')
+        self.wait_for(lambda: self.item("windowsPreparation").property("value") == 82)
+
+    def test_windows_setup_poll_confirms_a_stopped_worker_before_enabling_restart(self):
+        h = self.helper
+        h.replies.update({"about": '{"windows":"Not found","setup":"preparing"}',
+                          "windows-setup-status": '{"status":"preparing","active":true,"percent":50}'})
+        self.open("windows")
+        meter = self.item("windowsPreparation")
+        self.wait_for(lambda: meter.property("value") == 50)
+        h.held_commands.add("windows-setup-status")
+        self.wait_for(lambda: len(h.pending_commands) == 1)
+        self.assertIn(["helper", "windows-setup-status", "--progress"], h.commands)
+        h.complete(h.pending_commands.pop(), "null")
+        self.wait_for(lambda: len(h.pending_commands) == 1)
+        self.assertEqual(h.commands.count(["helper", "windows-setup-status"]), 2)
+        self.assertFalse(self.item("windowsSwitch").isVisible())
+        self.assertEqual(meter.property("value"), 50)
+        h.complete(h.pending_commands.pop(), '{"status":"pending","active":false,"percent":100}')
+        self.wait_for(lambda: self.item("windowsSwitch").isVisible())
+        self.assertFalse(any(c[1] in ("windows-setup-start", "restart") for c in h.commands))
+
+    def test_windows_idle_checks_back_off_and_a_slow_read_cannot_replace_progress(self):
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"failed"}',
+                                    "library": "[]", "windows-usb-status": '{"state":"new"}',
+                                    "return-status": '{"items":[],"busy":false,"available":false}',
+                                    "windows-setup-status": '{"status":"failed","partitionConflict":true}'})
+        self.open("windows")
+        self.wait_for(self.item("reviewWindowsDrive").isVisible)
+        self.helper.commands.clear()
+        QTest.qWait(2100)
+        self.assertFalse(any(c[1] in ("windows-setup-status", "return-status") for c in self.helper.commands))
+        self.helper.held_commands.add("windows-setup-status")
+        for _ in range(3):
+            self.window.refreshWindowsSetup()
+        self.assertEqual(len(self.helper.pending_commands), 1)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"status":"waiting"}')
+        self.wait_for(lambda: len(self.helper.pending_commands) == 1)
+        self.assertTrue(self.item("reviewWindowsDrive").isVisible())
+        self.helper.held_commands.clear()
+        self.helper.replies["windows-setup-status"] = '{"status":"preparing","active":true,"percent":73}'
+        self.helper.complete(self.helper.pending_commands.pop(), '{"status":"preparing","active":true,"percent":28}')
+        self.wait_for(lambda: self.item("windowsPreparation").property("value") == 73)
+        self.assertNotIn(["helper", "return-status"], self.helper.commands)
+
+    def test_windows_early_conflict_can_recheck_only_on_request(self):
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"failed"}',
+                                    "library": "[]", "windows-usb-status": '{"state":"new"}',
+                                    "windows-setup-status": json.dumps({
+                                        "status": "failed", "active": False, "reviewDrive": True,
+                                        "partitionConflict": False, "iso": ""})})
+        self.open("windows")
+        review = self.item("reviewWindowsDrive")
+        self.wait_for(review.isVisible)
+        check = self.item("startWindowsSetup")
+        self.assertTrue(check.isVisible())
+        self.assertEqual(check.property("text"), self.words.i18n("Check and continue"))
+        self.assertFalse(any(c[1] == "windows-setup-start" for c in self.helper.commands))
+        self.capture("windows-drive-recheck")
+        check.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: any(c[1] == "windows-setup-start" for c in self.helper.commands))
+        self.assertEqual([c[1:] for c in self.helper.commands if c[1] == "windows-setup-start"],
+                         [["windows-setup-start"]])
+
+    def test_windows_partition_conflict_opens_system_drive_without_starting_setup(self):
+        disk = dict(name="Test SSD", path="/dev/test", table="gpt", size=512 << 30,
+                    system=True, locked=True, usb=False, partitions=[], gaps=[])
+        self.helper.replies.update({"about": '{"windows":"Not found","setup":"failed"}',
+                                    "library": "[]", "windows-usb-status": '{"state":"new"}',
+                                    "storage-disks": json.dumps({"ok": True, "disks": [disk]}),
+                                    "windows-setup-status": json.dumps({
+                                        "status": "failed", "active": False, "partitionConflict": True,
+                                        "reviewVolume": {"name": "MONETWIN", "size": 126 << 30},
+                                        "iso": "file:///home/fixture/Downloads/Win11.iso"})})
+        self.open("windows")
+        review = self.item("reviewWindowsDrive")
+        self.wait_for(review.isVisible)
+        for name in ("startWindowsSetup", "prepareWindowsIso", "chooseWindowsIso", "windowsIsoPage"):
+            self.assertFalse(self.item(name).isVisible(), name)
+        self.assertTrue(self.item("windowsUsb").isVisible())
+        self.assertIn("MONETWIN", self.item("windowsSetupDetail").property("text"))
+        self.capture("windows-drive-conflict")
+        review.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.window.property("page") == "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        self.assertEqual(self.item("diskDetails-/dev/test").property("text"), self.words.i18n("Hide details"))
+        self.assertFalse(any(c[1] in ("windows-setup-start", "windows-usb-start", "restart")
+                             or (c[1] == "storage-disks" and len(c) != 2) for c in self.helper.commands))
+
     def assert_visible_in(self, item, view):
         point = item.mapToItem(view, QPointF())
         if point.x() < -1 or point.x() + item.width() > view.width() + 1:
@@ -1101,6 +1452,53 @@ class SettingsNavigation(unittest.TestCase):
         self.assertLessEqual(point.y() + min(item.height(), view.height()), view.height() + 1, item.objectName())
         self.assertGreaterEqual(point.x(), -1, item.objectName())
         self.assertLessEqual(point.x() + item.width(), view.width() + 1, item.objectName())
+
+    def test_sidebar_draws_nearby_art_once_and_keeps_each_pages_own_mark(self):
+        nav = self.item("settingsNavigation")
+        pages = self.window.property("pages").toVariant()
+        rows = [self.item("settingsPage-" + page["id"]) for page in pages]
+
+        def contents(parent):
+            for child in parent.childItems():
+                yield child
+                yield from contents(child)
+
+        def swatch(row):
+            return next((child for child in contents(row)
+                         if child.objectName().startswith("settingsSwatch-")), None)
+
+        def check_visible():
+            for row, page in zip(rows, pages):
+                top = row.mapToItem(nav, QPointF()).y()
+                if not row.isVisible() or top >= nav.height() or top + row.height() <= 0:
+                    continue
+                image = swatch(row)
+                self.assertIsNotNone(image, page["id"])
+                self.assertEqual(image.property("source").fileName(),
+                                 "swatch-" + page.get("swatch", page["id"]) + ".png")
+                marks = [item.property("path") for item in contents(row)
+                         if item.metaObject().indexOfProperty("filled") >= 0]
+                self.assertEqual(marks[:2], [page["glyph"]] * 2)
+
+        check_visible()
+        first = swatch(rows[0])
+        self.assertIsNotNone(first)
+        self.assertIsNone(swatch(rows[-1]))
+        search = self.item("settingsSearch")
+        search.setProperty("text", pages[-1]["name"])
+        self.wait_for(lambda: swatch(rows[-1]) is not None)
+        last = swatch(rows[-1])
+        check_visible()
+        search.setProperty("text", "")
+        self.window.resize(840, 640)
+        QTest.qWait(60)
+        end = nav.property("contentHeight") - nav.height()
+        self.assertGreater(end, 0)
+        for y in (end, end / 2, 0):
+            nav.setProperty("contentY", y)
+            check_visible()
+        self.assertIs(swatch(rows[0]), first)
+        self.assertIs(swatch(rows[-1]), last)
 
     def test_tab_reaches_every_sidebar_page_and_more_settings_with_visible_focus(self):
         search = self.item("settingsSearch")
@@ -1299,10 +1697,13 @@ class SettingsNavigation(unittest.TestCase):
 
     def test_escape_cancels_windows_restart_and_trash_questions(self):
         self.helper.replies["about"] = '{"windows":"Ready"}'
+        # A missing inventory reply schedules a disk retry during the key presses.
+        self.helper.replies["storage-disks"] = '{"ok":true,"disks":[]}'
         for route, name in (("windows", "windowsSwitch"), ("storage", "emptyTrash")):
             with self.subTest(route=route):
                 self.open(route)
                 if route == "storage":
+                    self.wait_for(lambda: self.window.property("disksLoaded") and self.window.property("storageLoaded"))
                     self.window.setProperty("storageInfo", dict(total=4096, used=2048, trash=1024, measured=True))
                 button = self.item(name)
                 self.assertTrue(button.isVisible())
@@ -1483,6 +1884,24 @@ class SettingsNavigation(unittest.TestCase):
         QGuiApplication.sendEvent(self.window, event); QTest.qWait(50)
         self.assertAlmostEqual(view.property("contentY"), min(view.height(), last))
 
+    def test_light_previews_share_the_hours_strip_and_keep_photo_reads_asynchronous(self):
+        def image(name):
+            pending = [self.item(name)]
+            while pending:
+                obj = pending.pop()
+                if obj.metaObject().indexOfProperty("mipmap") >= 0:
+                    return obj
+                pending.extend(obj.childItems())
+            self.fail("Missing thumbnail for " + name)
+
+        lights = [image("lightChoice-" + key) for key in ("hours", "mist", "smoke")]
+        series = [image("seriesChoice-" + key) for key in ("hours", "lilies", "haystacks", "magpie", "seasons")]
+        self.assertEqual(lights[0].property("source"), series[0].property("source"))
+        self.assertTrue(image("seriesChoice-photo").property("asynchronous"))
+        self.wait_for(lambda: all(item.property("progress") == 1 and item.implicitWidth() > 0
+                                  for item in lights + series))
+        self.assertEqual(len({item.property("source").toString() for item in lights + series}), 7)
+
     def test_scroll_background_still_drags_the_window_and_controls_still_click(self):
         method = self.window.metaObject().indexOfSignal("backgroundMoveRequested()")
         spy = QSignalSpy(self.window, self.window.metaObject().method(method))
@@ -1548,6 +1967,49 @@ class SettingsNavigation(unittest.TestCase):
             self.open("power"); check(modes)
             self.item("powerMode-performance").forceActiveFocus(Qt.TabFocusReason); QTest.qWait(40)
             self.capture("readable-power-" + str(width))
+
+    def test_lost_window_observers_stop_polling_and_keep_a_usable_screen_size(self):
+        self.engine.rootContext().setContextProperty("windowActivity", None)
+        self.engine.rootContext().setContextProperty("windowArea", None)
+        QTest.qWait(40)
+        self.assertFalse(self.window.property("pollingActive"))
+        self.assertGreater(self.window.property("availableWidth"), 0)
+        self.assertGreater(self.window.property("availableHeight"), 0)
+
+    def test_first_battery_sample_reads_policy_once_and_real_changes_refresh_it(self):
+        helper = self.helper
+        helper.commands.clear()
+        helper.replies["status"] = json.dumps(dict(battery=42, plugged=True))
+        self.open("power")
+        reads = lambda: helper.commands.count(["helper", "power"])
+        self.assertEqual(reads(), 1)
+        helper.replies["status"] = json.dumps(dict(battery=42, plugged=False))
+        self.window.refreshConnections()
+        self.wait_for(lambda: reads() == 2)
+        helper.replies["status"] = json.dumps(dict(battery=41, plugged=False))
+        self.window.refreshConnections()
+        QTest.qWait(260)
+        self.assertEqual(reads(), 2)
+        helper.replies["status"] = json.dumps(dict(battery=18, plugged=False))
+        self.window.refreshConnections()
+        self.wait_for(lambda: reads() == 3)
+        helper.replies["status"] = json.dumps(dict(battery=18, plugged=True))
+        self.window.refreshConnections()
+        self.wait_for(lambda: reads() == 4)
+
+    def test_charger_event_during_power_status_read_gets_one_fresh_sample(self):
+        helper = self.helper
+        helper.hold_status = True
+        self.open("power")
+        self.assertEqual(len(helper.pending_status), 1)
+        for _ in range(5):
+            self.window.refreshConnections()
+        self.assertEqual(len(helper.pending_status), 1)
+        helper.complete(helper.pending_status.pop(), '{"battery":42,"plugged":true}')
+        self.wait_for(lambda: len(helper.pending_status) == 1)
+        helper.complete(helper.pending_status.pop(), '{"battery":42,"plugged":false}')
+        self.wait_for(lambda: helper.commands.count(["helper", "power"]) == 2)
+        self.assertEqual(helper.pending_status, [])
 
     def test_late_power_snapshot_cannot_undo_a_confirmed_mode(self):
         helper = self.helper
@@ -1840,8 +2302,208 @@ class SettingsNavigation(unittest.TestCase):
         self.wait_for(lambda: any(c[1] == 'storage-details' for c in self.helper.commands))
         view = self.item('storageDetailsView')
         self.assertTrue(view.isVisible())
+        self.assertFalse(self.item('storageIndexCleanup').isVisible())
+        self.assertFalse(button.isEnabled())
+        QTest.keyClick(self.window, Qt.Key_F, Qt.ControlModifier)
+        self.assertFalse(self.item("settingsSearch").hasActiveFocus())
         QTest.keyClick(self.window, Qt.Key_Escape); QTest.qWait(200)
         self.assertFalse(view.isVisible())
+        self.assertTrue(button.isEnabled())
+        self.assertTrue(button.hasActiveFocus())
+
+    def test_storage_actions_work_before_slow_checks_and_retry_only_missing_sections(self):
+        self.helper.held_commands.add("storage-details")
+        self.open("storage")
+        def press(name):
+            self.item(name).forceActiveFocus(Qt.TabFocusReason)
+            QTest.keyClick(self.window, Qt.Key_Space)
+        press("moreStorageSettings")
+        self.wait_for(lambda: len(self.helper.pending_commands) == 4)
+        view = self.item("storageDetailsView")
+        tickets = {self.helper.commands[t - 1][2]: t for t in self.helper.pending_commands}
+        self.assertEqual(set(tickets), {"apps", "downloads", "cache", "index"})
+        self.assertTrue(view.property("checking"))
+        self.assertFalse(self.item("storageDetailsRefresh").isEnabled())
+        index = dict(pending=False, token="f"*64, estimated=2**31)
+        self.helper.complete(tickets["index"], json.dumps(dict(ok=True, searchIndex=index)))
+        self.wait_for(lambda: self.item("storageIndexCleanup").isEnabled() and self.item("storageIndexCleanup").isVisible())
+        self.helper.replies["storage-index"] = json.dumps(dict(ok=True, searchIndex=dict(pending=True)))
+        press("storageIndexCleanup")
+        self.wait_for(lambda: self.item("storageIndexCleanup").property("text") == self.words.i18n("Cancel cleanup"))
+        self.helper.complete(tickets["apps"], json.dumps(dict(ok=True, unusedKnown=True, unused=[], searchIndex=index)))
+        self.helper.complete(tickets["downloads"], '{"ok":true,"downloadsKnown":true,"oldDownloads":[]}')
+        self.assertTrue(view.property("checking"))
+        self.helper.complete(tickets["cache"], "", 1)
+        self.wait_for(lambda: self.item("storageDetailsRetry").isVisible())
+        press("storageDetailsRetry")
+        self.wait_for(lambda: len(self.helper.pending_commands) == 5)
+        retry = self.helper.pending_commands[-1]
+        self.assertEqual(self.helper.commands[retry - 1], ["helper", "storage-details", "cache"])
+        self.helper.complete(retry, '{"ok":true,"cacheSize":42}')
+        self.wait_for(lambda: not view.property("checking"))
+        result = view.property("info").toVariant()
+        self.assertTrue(result["searchIndex"]["pending"])
+        self.assertEqual(result["cacheSize"], 42)
+        self.assertFalse(self.item("storageDetailsRetry").isVisible())
+        self.assertEqual(len([c for c in self.helper.commands if c[1] == "storage-index"]), 1)
+
+    def test_storage_reopening_or_refreshing_cannot_reuse_a_cleanup_confirmation(self):
+        self.helper.replies["storage-details"] = json.dumps(dict(ok=True, unusedKnown=True, token="reviewed",
+            unused=[dict(name="Old", size=1024)], searchIndex=dict(pending=False), cacheSize=0))
+        self.open("storage")
+        def press(name):
+            self.item(name).forceActiveFocus(Qt.TabFocusReason)
+            QTest.keyClick(self.window, Qt.Key_Space)
+        press("moreStorageSettings")
+        self.wait_for(lambda: self.item("storageUnusedReview").isVisible())
+        press("storageUnusedReview")
+        self.wait_for(lambda: self.item("storageUnusedConfirm").isVisible())
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(lambda: not self.item("storageDetailsView").isVisible())
+        self.helper.held_commands.add("storage-details")
+        press("moreStorageSettings")
+        self.wait_for(lambda: len(self.helper.pending_commands) == 4)
+        view = self.item("storageDetailsView")
+        self.assertFalse(view.property("confirming"))
+        self.assertFalse(self.item("storageUnusedConfirm").isVisible())
+        for ticket in self.helper.pending_commands:
+            self.helper.complete(ticket, "", 1)
+        self.wait_for(lambda: not view.property("checking"))
+        self.assertFalse(view.property("info").toVariant().get("token"))
+        self.assertFalse(self.item("storageUnusedReview").isVisible())
+        self.assertFalse(any(c[1] == "storage-unused-clean" for c in self.helper.commands))
+
+    def test_storage_index_review_can_be_scheduled_and_cancelled(self):
+        index = dict(pending=False, token='f'*64, estimated=2**31, skipped=True)
+        self.helper.replies['storage-details'] = json.dumps(dict(ok=True, searchIndex=index))
+        self.open('storage')
+        self.item('moreStorageSettings').forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Return); QTest.qWait(200)
+        action = self.item('storageIndexCleanup')
+        self.assertTrue(action.isVisible())
+        self.assertFalse(any(c[1] == 'storage-index' for c in self.helper.commands))
+        self.helper.replies['storage-index'] = json.dumps(dict(ok=True, searchIndex=dict(pending=True)))
+        action.forceActiveFocus(Qt.TabFocusReason); QTest.keyClick(self.window, Qt.Key_Space)
+        self.wait_for(lambda: action.property('text') == self.words.i18n('Cancel cleanup'))
+        self.helper.replies['storage-index'] = json.dumps(dict(ok=True, searchIndex=index))
+        action.forceActiveFocus(Qt.TabFocusReason); QTest.keyClick(self.window, Qt.Key_Space)
+        self.wait_for(lambda: action.property('text') == self.words.i18n('Reduce size at next sign-in'))
+        self.assertEqual([c[2:] for c in self.helper.commands if c[1] == 'storage-index'],
+                         [['schedule', index['token']], ['cancel']])
+
+    def test_storage_trash_requires_a_separate_confirmation_and_waits_for_success(self):
+        helper = self.helper
+        helper.held_commands.add("empty-trash")
+        capacity = dict(total=4096, free=1024, occupied=3072, measured=False)
+        helper.replies["storage-capacity"] = json.dumps(capacity)
+        self.open("storage")
+        self.window.resize(960, 820)
+        row, button = self.item("storageTrash"), self.item("emptyTrash")
+        self.assertTrue(self.item("openTrash").isVisible())
+        self.assertFalse(button.isVisible())
+        info = dict(capacity, measured=True, trash=0, trashHasItems=True)
+        self.window.setProperty("storageInfo", info)
+        self.assertTrue(button.isVisible())
+        self.assertNotEqual(row.property("detail"), self.words.i18n("Empty"))
+        button.forceActiveFocus(Qt.TabFocusReason)
+        QTest.qWait(350)
+        pos = button.mapToScene(QPointF(button.width() - 12, button.height() / 2)).toPoint()
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, pos)
+        self.assertIn(self.words.i18n("Items in Trash on connected drives will also be deleted."),
+                      row.property("detail"))
+        QTest.qWait(40)
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, pos)
+        self.assertNotIn(["helper", "empty-trash"], helper.commands)
+        self.assertEqual(button.property("text"), self.words.i18n("Empty for good"))
+        viewport = self.item("settingsScroller")
+        self.wait_for(lambda: row.mapToItem(viewport, QPointF()).y() >= 0
+                      and row.mapToItem(viewport, QPointF(0, row.height())).y() <= viewport.height() + 1)
+        self.capture("trash-review")
+        button.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertEqual(row.property("detail"), self.words.i18n("Working…"))
+        self.assertFalse(self.item("measureStorageButton").isEnabled())
+        self.assertTrue(self.window.property("storageInfo")["trashHasItems"])
+        self.window.emptyTrash()
+        self.window.measureStorage()
+        self.assertEqual(helper.commands.count(["helper", "empty-trash"]), 1)
+        self.assertNotIn(["helper", "storage"], helper.commands)
+        helper.complete(helper.pending_commands.pop(), '{"ok":true}')
+        self.wait_for(lambda: self.window.property("storageLoaded"))
+        self.assertEqual(row.property("detail"), self.words.i18n("Trash emptied."))
+        self.assertFalse(button.isVisible())
+        self.assertTrue(self.item("measureStorageButton").isEnabled())
+
+    def test_storage_trash_failure_does_not_claim_success_or_retry(self):
+        helper = self.helper
+        helper.held_commands.add("empty-trash")
+        capacity = dict(total=4096, free=1024, occupied=3072, measured=False)
+        helper.replies["storage-capacity"] = json.dumps(capacity)
+        self.open("storage")
+        row, button = self.item("storageTrash"), self.item("emptyTrash")
+        for count, (reply, code) in enumerate([('{"ok":false}', 0), ('{"ok":true}', 1),
+                                               ('{"ok":"true"}', 0), ('invalid', 0)], 1):
+            self.window.setProperty("storageInfo", dict(capacity, measured=True, trash=1024))
+            button.forceActiveFocus(Qt.TabFocusReason)
+            QTest.keyClick(self.window, Qt.Key_Return)
+            QTest.keyClick(self.window, Qt.Key_Return)
+            helper.complete(helper.pending_commands.pop(), reply, code)
+            self.wait_for(lambda: self.window.property("storageLoaded"))
+            self.assertEqual(row.property("detail"), self.words.i18n("Some items may still be in Trash."))
+            self.assertTrue(self.item("openTrash").isVisible())
+            self.assertFalse(button.isVisible())
+            self.assertEqual(helper.commands.count(["helper", "empty-trash"]), count)
+        self.assertNotIn(["helper", "storage"], helper.commands)
+
+    def test_storage_capacity_retry_never_overrides_new_measurement_or_reuses_review(self):
+        h = self.helper
+        h.held_commands.update(["storage-capacity", "storage"])
+        self.open("storage")
+        h.complete(h.pending_commands.pop(), '{"total":10,"free":11,"measured":false}')
+        h.complete(h.pending_commands.pop(), '{}', 1)
+        self.assertEqual(h.commands.count(["helper", "storage-capacity"]), 2)
+        retry = self.item("retryStorageCapacity")
+        self.assertTrue(retry.isVisible())
+        QMetaObject.invokeMethod(retry, "clicked")
+        late = h.pending_commands.pop()
+        self.assertNotIn(["helper", "storage"], h.commands)
+        self.window.measureStorage()
+        info = dict(total=4096, free=1024, occupied=3072, measured=True, trash=128)
+        h.complete(h.pending_commands.pop(), json.dumps(info))
+        h.complete(late, json.dumps(dict(info, measured=False, free=0)))
+        self.assertEqual(self.window.property("storageInfo").toVariant(), info)
+        button = self.item("emptyTrash")
+        QMetaObject.invokeMethod(button, "clicked")
+        self.assertEqual(button.property("text"), self.words.i18n("Empty for good"))
+        self.window.measureStorage()
+        self.assertFalse(button.isVisible())
+        h.complete(h.pending_commands.pop(), json.dumps(info))
+        self.assertEqual(button.property("text"), self.words.i18n("Empty Trash"))
+        self.assertNotIn(["helper", "empty-trash"], h.commands)
+
+    def test_storage_double_click_on_review_cannot_confirm_cleanup(self):
+        self.helper.replies["storage-details"] = json.dumps(dict(ok=True, unusedKnown=True, token="reviewed",
+            unused=[dict(name="Old", size=1024)], searchIndex=dict(pending=False), cacheSize=0))
+        self.open("storage")
+        self.window.resize(960, 820)
+        self.item("moreStorageSettings").forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Space)
+        review = self.item("storageUnusedReview")
+        self.wait_for(review.isVisible)
+        QTest.qWait(70)
+        pos = review.mapToScene(QPointF(review.width() - 10, review.height() / 2)).toPoint()
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, pos)
+        self.assertEqual(self.window.property("page"), "storage")
+        confirm = self.item("storageUnusedConfirm")
+        self.wait_for(confirm.isVisible)
+        QTest.qWait(40)
+        self.assertTrue(confirm.contains(confirm.mapFromScene(QPointF(pos))))
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, pos)
+        self.assertFalse(any(c[1] == "storage-unused-clean" for c in self.helper.commands))
+        self.assertTrue(confirm.isVisible())
+        confirm.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Space)
+        self.assertEqual(self.helper.commands.count(["helper", "storage-unused-clean", "reviewed"]), 1)
 
     def test_storage_cleanup_needs_review_and_failure_keeps_candidates(self):
         self.helper.replies['storage-details'] = json.dumps(dict(ok=True, unusedKnown=True, token='reviewed',

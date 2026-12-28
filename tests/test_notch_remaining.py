@@ -9,6 +9,7 @@ from tests.test_notch_timer import settings_properties
 try:
     from PySide6.QtCore import QObject, QPointF, Qt, QUrl
     from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQml import QQmlComponent
     from PySide6.QtQuick import QQuickView
     from PySide6.QtQuickControls2 import QQuickStyle
     from PySide6.QtTest import QTest
@@ -81,6 +82,51 @@ class RemainingPages(unittest.TestCase):
         self.assertEqual(len(samples), 60)
         self.assertEqual(samples[-2], 69)
         self.assertIsNone(samples[-1])
+
+    def test_metric_samples_preserve_buttons_and_keyboard_focus(self):
+        view, root = self.scene('''Monet.IslandSystem { id: system; objectName: "system"; anchors.fill: parent }
+            function label(button) { return button.Accessible.name }
+            property var latest: system.history[0][system.history[0].length - 1]
+        ''')
+        system = self.item(root, 'system')
+        # Replace just the CPU source so the real loader, formatted values,
+        # history, and card layout respond to a deterministic reading.
+        source = QQmlComponent(view.engine(), view)
+        source.setData(b'''import QtQuick
+            import org.kde.ksysguard.sensors as Sensors
+            QtObject {
+                property int status: Sensors.Sensor.Ready
+                property int value: 17
+                readonly property string formattedValue: value + "%"
+            }''', QUrl())
+        self.assertTrue(source.isReady(), source.errorString())
+        cpu = next(c for c in system.childItems() if c.property('sensorId') == 'cpu/all/usage')
+        self.assertTrue(cpu.setProperty('sourceComponent', source))
+        QTest.qWait(20)
+        cards = [self.item(root, f'notchMetric-{i}') for i in range(4)]
+        self.assertIn('17%', root.label(cards[0]))
+        cards[1].forceActiveFocus(Qt.TabFocusReason)
+        self.assertTrue(cards[1].hasFocus())
+        cpu.property('item').setProperty('value', 91)
+        QTest.qWait(30)
+        for i, card in enumerate(cards):
+            self.assertIs(card, self.item(root, f'notchMetric-{i}'))
+        self.assertTrue(cards[1].hasFocus())
+        self.assertIn('91%', root.label(cards[0]))
+        self.click(view, cards[0])
+        self.assertEqual(system.property('selected'), 0)
+        cpu.property('item').setProperty('value', 32)
+        for _ in range(120):
+            if root.property('latest') == 32:
+                break
+            QTest.qWait(20)
+        self.assertEqual(root.property('latest'), 32)
+        self.click(view, self.item(root, 'notchMetricBack'))
+        self.assertIs(cards[0], self.item(root, 'notchMetric-0'))
+        self.assertIn('32%', root.label(cards[0]))
+        system.setEnabled(False)
+        self.assertIsNone(cpu.property('item'))
+        self.assertIsNone(root.property('latest'))
 
     def test_timer_presets_set_duration_and_do_not_start_the_timer(self):
         view, root = self.scene('''QtObject { id: config; objectName: "settings"; ''' + settings_properties() + ''' }

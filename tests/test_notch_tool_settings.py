@@ -51,6 +51,18 @@ class InlineSettings(unittest.TestCase):
             response = self.tools.handle(json.dumps(dict(action='run',key=key)))
             self.assertFalse(json.loads(response)['ok'],key)
 
+    def test_bluetooth_uses_the_combined_snapshot_and_accepts_older_helpers(self):
+        state = dict(bluetooth=True, devices=SNAPSHOTS[('bt-list',)])
+        with patch('window.Window.worker', side_effect=worker) as commands:
+            with patch.dict(SNAPSHOTS, {('status','bluetooth'): state}):
+                page = self.show('bluetooth')
+                self.assertEqual(page.devices.count(), 1)
+                self.assertEqual([c.args[0][1:] for c in commands.call_args_list], [['status','bluetooth']])
+            commands.reset_mock()
+            page.refresh()
+            self.assertEqual(page.devices.count(), 1)
+            self.assertEqual([c.args[0][1:] for c in commands.call_args_list], [['status','bluetooth'], ['bt-list']])
+
     def test_system_pages_are_passive_and_fit_both_widths(self):
         with patch('window.Window.worker', side_effect=worker) as commands, patch('window.Window.run_tool') as launch:
             for width in (288,414):

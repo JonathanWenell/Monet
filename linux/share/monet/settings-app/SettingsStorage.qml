@@ -14,6 +14,7 @@ import "FocusNavigation.js" as FocusNavigation
 
 ColumnLayout {
     id: storageColumn
+    readonly property bool modalVisible: storageDetailsDialog.visible || diskChange.visible
     function cancelConfirmation() {
         if (sheet.retainedReview !== null) {
             if (!sheet.retainedBusy) {
@@ -37,7 +38,15 @@ ColumnLayout {
     readonly property real total: sheet.storageInfo.total || 0
     // Emptying the Trash asks once more.
     property bool askingTrash: false
-    property string expandedDisk: ""
+    Connections {
+        target: sheet
+        function onStorageRequestChanged() { storageColumn.askingTrash = false }
+    }
+    function fileUrl(path) {
+        return "file://" + path.split("/").map(part => encodeURIComponent(part)).join("/")
+    }
+    property string expandedDisk: sheet.currentAnchor === "disks"
+        ? (sheet.disks.find(drive => drive.system)?.path || "") : ""
     spacing: 20
     SettingsControls.PageTitle {
         tone: look
@@ -53,7 +62,7 @@ ColumnLayout {
         text: i18n("More storage settings…")
         onClicked: storageDetailsDialog.open()
     }
-    SettingsControls.Modal {
+    SettingsModal {
         tone: look
         id: storageDetailsDialog
         objectName: "storageDetailsDialog"
@@ -61,27 +70,38 @@ ColumnLayout {
         width: Math.min(700, parent ? parent.width - 32 : 700)
         height: Math.min(650, parent ? parent.height - 48 : 650)
         standardButtons: QQC2.Dialog.Close
-        contentItem: StorageDetails { id: storageDetails; host: sheet }
-        onOpened: storageDetails.refresh()
+        contentItem: StorageDetails { id: storageDetails; host: sheet; tone: look }
+        onOpened: {
+            standardButton(QQC2.Dialog.Close).text = i18n("Close")
+            storageDetails.refresh()
+        }
+        onClosed: storageDetails.confirming = false
     }
     SettingsControls.Card {
         id: disksCard
         objectName: "search-disks"
         tone: look
         SettingsControls.SettingRow {
+            objectName: "diskStatus"
             tone: look
             divider: false
             title: i18n("Disks and partitions")
-            detail: sheet.diskBusy ? i18n("Working on the disk…")
-                : sheet.disksLoading ? i18n("Checking connected drives…")
-                : sheet.diskProblem || (sheet.disks.length === 0 && sheet.disksLoaded
-                    ? i18n("No drives found.") : "")
+            detail: sheet.setupUsbBusy ? sheet.setupUsbMessage + " " + i18n("Keep the stick connected.")
+                : sheet.diskBusy ? i18n("Working on the disk…")
+                : sheet.checkingDisks ? i18n("Checking connected drives…")
+                : sheet.diskReadFailed ? i18n("Couldn't read the drives. Try refreshing.")
+                : diskChange.replaced ? i18n("The drive changed. Choose it again to continue.")
+                : sheet.diskProblem || (!sheet.setupUsbResultSequence && sheet.setupUsbMessage) || (sheet.disksLoaded && !sheet.disks.some(d => d.usb)
+                    ? i18n("Connect a USB stick of at least 2 GB to make or repair a Monet installer.") : "")
             SettingsControls.Pill {
+                objectName: "refreshDisks"
                 tone: look
                 text: i18n("Refresh")
-                enabledPill: !sheet.disksLoading && !sheet.diskBusy
+                enabledPill: !sheet.checkingDisks && !sheet.diskBusy
                 onClicked: {
+                    diskChange.replaced = false
                     sheet.diskProblem = ""
+                    sheet.setupUsbMessage = ""
                     sheet.loadDisks()
                 }
             }
@@ -93,6 +113,9 @@ ColumnLayout {
                 required property var modelData
                 readonly property var drive: modelData
                 readonly property bool opened: storageColumn.expandedDisk === drive.path
+                readonly property bool canSetup: drive.usb === true && !drive.locked && drive.size >= 2000000000
+                readonly property bool hasResult: drive.usb === true && sheet.setupUsbResultSequence !== ""
+                    && sheet.setupUsbResultSequence === drive.sequence && sheet.setupUsbMessage !== ""
                 Layout.fillWidth: true
                 spacing: 0
 
@@ -101,7 +124,9 @@ ColumnLayout {
                     title: diskRow.drive.name
                     detail: sheet.bytes(diskRow.drive.size) + " · " + diskRow.drive.path
                         + (diskRow.drive.system ? " · " + i18n("System drive")
+                        : diskRow.drive.backup ? " · " + i18n("Your backup drive")
                         : diskRow.drive.locked ? " · " + i18n("Read-only or in use")
+                        : diskRow.drive.setupUsb ? " · " + i18n("Monet Setup USB")
                         : diskRow.drive.installer ? " · " + i18n("USB installer")
                         : diskRow.drive.removable ? " · " + i18n("Removable drive") : "")
                     SettingsControls.Pill {
@@ -109,6 +134,36 @@ ColumnLayout {
                         tone: look
                         text: diskRow.opened ? i18n("Hide details") : i18n("Show details")
                         onClicked: storageColumn.expandedDisk = diskRow.opened ? "" : diskRow.drive.path
+                    }
+                }
+                SettingsControls.SettingRow {
+                    tone: look
+                    visible: diskRow.drive.backup === true
+                    strong: false
+                    title: i18n("To reuse this drive, stop copying to it in Backups first.")
+                    SettingsControls.Pill {
+                        objectName: "manageBackup-" + diskRow.drive.path
+                        tone: look
+                        text: i18n("Open Backups")
+                        onClicked: sheet.open("backups")
+                    }
+                }
+                SettingsControls.SettingRow {
+                    objectName: "setupInfo-" + diskRow.drive.path
+                    tone: look
+                    visible: diskRow.canSetup || diskRow.hasResult
+                    strong: false
+                    title: i18n("Monet Setup")
+                    detail: diskRow.hasResult ? sheet.setupUsbMessage : diskRow.drive.setupUsb
+                        ? i18n("Check all seven installer files and replace only missing or different ones. Your other files stay in place.")
+                        : i18n("Create one writable partition. Monet checks the download before erasing the stick and verifies it again after copying.")
+                    SettingsControls.Pill {
+                        objectName: "setupUsb-" + diskRow.drive.path
+                        tone: look
+                        visible: diskRow.canSetup
+                        enabledPill: diskRow.canSetup && sheet.disksReady
+                        text: diskRow.drive.setupUsb ? i18n("Check & repair…") : i18n("Make Setup USB…")
+                        onClicked: diskChange.review(diskRow.drive.setupUsb ? "repair-usb" : "reset-usb", diskRow.drive, null)
                     }
                 }
                 ColumnLayout {
@@ -120,14 +175,14 @@ ColumnLayout {
                     SettingsControls.SettingRow {
                         tone: look
                         visible: diskRow.drive.usb === true && !diskRow.drive.locked
-                        title: i18n("Use as a storage drive")
+                        title: i18n("Reset the entire drive")
                         detail: diskRow.drive.installer
                             ? i18n("Setup can leave a read-only volume and a boot partition. Erase the entire stick to use its full capacity again.")
                             : i18n("Replace all partitions with a single volume for files or Monet Setup.")
                         SettingsControls.Pill {
                             objectName: "resetUsb-" + diskRow.drive.path
                             tone: look
-                            enabledPill: !sheet.diskBusy && !sheet.disksLoading
+                            enabledPill: sheet.disksReady
                             text: i18n("Reset USB stick…")
                             onClicked: diskChange.review("reset-usb", diskRow.drive, null)
                         }
@@ -149,7 +204,7 @@ ColumnLayout {
                                 tone: look
                                 visible: !diskRow.drive.locked && !volumeRow.modelData.busy
                                     && !volumeRow.modelData.readonly && !volumeRow.modelData.container
-                                enabledPill: !sheet.diskBusy && !sheet.disksLoading
+                                enabledPill: sheet.disksReady
                                 text: volumeRow.modelData.mounts.length ? i18n("Unmount…") : i18n("Volume actions…")
                                 onClicked: {
                                     const volume = volumeRow.modelData
@@ -174,7 +229,7 @@ ColumnLayout {
                                 objectName: "diskCreate-" + diskRow.drive.path + "-" + freeRow.modelData.offset
                                 tone: look
                                 visible: !diskRow.drive.locked
-                                enabledPill: !sheet.diskBusy && !sheet.disksLoading
+                                enabledPill: sheet.disksReady
                                 text: i18n("Create partition…")
                                 onClicked: diskChange.review("create", diskRow.drive, freeRow.modelData)
                             }
@@ -188,7 +243,7 @@ ColumnLayout {
                         SettingsControls.Pill {
                             objectName: "diskErase-" + diskRow.drive.path
                             tone: look
-                            enabledPill: !sheet.diskBusy && !sheet.disksLoading
+                            enabledPill: sheet.disksReady
                             text: diskRow.drive.table || diskRow.drive.format ? i18n("Erase disk…") : i18n("Initialize disk…")
                             onClicked: diskChange.review("erase", diskRow.drive, null)
                         }
@@ -197,7 +252,7 @@ ColumnLayout {
             }
         }
     }
-    SettingsControls.Modal {
+    SettingsModal {
         tone: look
         id: diskChange
         objectName: "diskChangeDialog"
@@ -206,13 +261,34 @@ ColumnLayout {
         property string action: ""
         property var drive: ({})
         property var target: ({})
-        onOpened: {
-            standardButton(QQC2.Dialog.Ok).text = Qt.binding(() => action === "reset-usb" ? i18n("Erase USB stick")
+        property bool replaced: false
+        Connections {
+            target: sheet
+            function onDisksChanged() {
+                if (!diskChange.visible || sheet.currentDisk(diskChange.drive)) return
+                diskChange.replaced = sheet.disksLoaded
+                diskChange.reject()
+            }
+        }
+        onAboutToShow: {
+            const confirm = standardButton(QQC2.Dialog.Ok)
+            const cancel = standardButton(QQC2.Dialog.Cancel)
+            cancel.objectName = "cancelDiskChange"
+            cancel.text = i18n("Cancel")
+            confirm.objectName = "confirmDiskChange"
+            confirm.enabled = Qt.binding(() => sheet.disksReady && sheet.currentDisk(drive))
+            // The standard dialog button treats a single ampersand as a mnemonic.
+            confirm.text = Qt.binding(() => action === "repair-usb" ? i18n("Check & repair").replace(/&/g, "&&")
+                : action === "reset-usb" ? usbPurpose.currentIndex === 1 ? i18n("Erase and create") : i18n("Erase USB stick")
                 : action === "erase" ? i18n("Create GPT") : action === "create" ? i18n("Create")
                 : action === "unmount" ? i18n("Unmount") : action === "delete" ? i18n("Delete") : i18n("Format"))
-            if (action === "reset-usb") standardButton(QQC2.Dialog.Cancel).forceActiveFocus()
+        }
+        onOpened: {
+            if (action === "reset-usb" || action === "repair-usb") standardButton(QQC2.Dialog.Cancel).forceActiveFocus()
         }
         function review(operation, drive, target) {
+            if (!sheet.disksReady || !sheet.currentDisk(drive)) return
+            replaced = false
             action = operation
             this.drive = drive
             this.target = target || ({})
@@ -223,27 +299,38 @@ ColumnLayout {
             sizeMiB.value = operation === "create" ? sizeMiB.to : 1
             open()
         }
-        title: action === "reset-usb" ? i18n("Erase the entire USB stick?")
+        title: sheet.checkingDisks ? i18n("Checking connected drives…")
+            : action === "repair-usb" ? i18n("Check and repair Monet Setup?")
+            : action === "reset-usb" ? i18n("Erase the entire USB stick?")
             : action === "erase" ? i18n("Create a new GPT partition table")
             : action === "create" ? i18n("Create partition")
             : action === "unmount" ? i18n("Unmount volume")
             : action === "delete" ? i18n("Delete partition") : i18n("Format volume")
-        onAccepted: sheet.changeDisk(action, drive,
-            action === "create" ? target.offset : target.path ? sheet.hex(target.path) : "-",
-            action === "reset-usb" ? (usbPurpose.currentIndex === 1 ? "vfat" : "exfat") : fileSystem.currentValue || "-",
-            sizeMiB.value, volumeName.text)
+        onAccepted: {
+            if (!sheet.disksReady || !sheet.currentDisk(drive)) return
+            if (action === "repair-usb" || (action === "reset-usb" && usbPurpose.currentIndex === 1)) {
+                sheet.startSetupUsb(action === "repair-usb" ? "repair" : "make", drive)
+                return
+            }
+            sheet.changeDisk(action, drive,
+                action === "create" ? target.offset : target.path ? sheet.hex(target.path) : "-",
+                action === "reset-usb" ? (usbPurpose.currentIndex === 2 ? "vfat" : "exfat") : fileSystem.currentValue || "-",
+                sizeMiB.value, volumeName.text)
+        }
         contentItem: ColumnLayout {
             spacing: 12
             QQC2.Label {
                 Layout.fillWidth: true
                 text: (diskChange.drive.name || "") + " · " + (diskChange.target.path || diskChange.drive.path || "")
-                    + (diskChange.action === "reset-usb" ? " · " + sheet.bytes(diskChange.drive.size) : "")
+                    + (diskChange.action.endsWith("-usb") ? " · " + sheet.bytes(diskChange.drive.size) : "")
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
             QQC2.Label {
                 Layout.fillWidth: true
-                text: diskChange.action === "reset-usb"
+                text: diskChange.action === "repair-usb"
+                    ? i18n("Monet checks the latest Setup for your release, downloading it if needed. Only the seven Setup files in EFI, LiveOS and images can be replaced. The stick will be unmounted for verification. Close open files first.")
+                    : diskChange.action === "reset-usb"
                     ? i18n("Monet will unmount this stick and permanently erase all its files and partitions. Back up anything you need first.")
                     : diskChange.action === "erase" ? i18n("This removes every partition and its files from the selected drive.")
                     : diskChange.action === "delete" || diskChange.action === "format"
@@ -258,13 +345,13 @@ ColumnLayout {
                 visible: diskChange.action === "reset-usb"
                 Layout.fillWidth: true
                 Accessible.name: i18n("Use USB stick for")
-                model: [i18n("Everyday storage · exFAT"), i18n("Monet Setup · FAT32")]
+                model: [i18n("Everyday storage · exFAT"), i18n("Monet Setup · FAT32"), i18n("Blank MONETLIVE · FAT32")]
             }
             QQC2.Label {
                 visible: diskChange.action === "reset-usb" && usbPurpose.currentIndex === 1
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: i18n("Creates an empty drive named MONETLIVE. Then copy the EFI, LiveOS and images folders directly onto it.")
+                text: i18n("Monet checks the latest Setup for your release, downloading it if needed. It then creates one writable drive named MONETLIVE, copies the installer and reopens the stick to verify it.")
             }
             QQC2.ComboBox {
                 visible: diskChange.action === "format" && !!diskChange.drive.table || diskChange.action === "delete"
@@ -342,7 +429,7 @@ ColumnLayout {
                 text: sheet.windowsFiles.available ? i18n("Open folder") : i18n("Windows settings")
                 onClicked: {
                     if (sheet.windowsFiles.available)
-                        Qt.openUrlExternally("file://" + encodeURI(sheet.windowsFiles.path))
+                        Qt.openUrlExternally(storageColumn.fileUrl(sheet.windowsFiles.path))
                     else sheet.open(sheet.windowsFiles.state === "bitlocker" ? "games#shared" : "windows")
                 }
             }
@@ -358,7 +445,11 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 10
                 Text {
+                    objectName: "storageFreeSpace"
+                    Layout.fillWidth: storageColumn.total <= 0
+                    Layout.minimumWidth: 0
                     horizontalAlignment: Text.AlignLeft
+                    wrapMode: Text.Wrap
                     text: storageColumn.total > 0 ? i18n("%1 free", sheet.bytes(sheet.storageInfo.free))
                         : sheet.storageLoaded ? i18n("Free space couldn't be read.") : i18n("Measuring…")
                     color: look.ink
@@ -374,6 +465,13 @@ ColumnLayout {
                     text: i18n("of %1", sheet.bytes(storageColumn.total))
                     color: look.dim
                     font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)
+                }
+                SettingsControls.Pill {
+                    objectName: "retryStorageCapacity"
+                    tone: look
+                    visible: sheet.storageLoaded && storageColumn.total <= 0 && !sheet.storageBusy
+                    text: i18n("Try again")
+                    onClicked: sheet.loadStorage()
                 }
             }
             // The disk as one bar: each part its share, free space left plain.
@@ -440,7 +538,7 @@ ColumnLayout {
                     objectName: "measureStorageButton"
                     tone: look
                     text: sheet.storageBusy ? i18n("Measuring…") : i18n("Measure folder sizes")
-                    enabled: !sheet.storageBusy
+                    enabledPill: !sheet.storageBusy && !sheet.emptyingTrash
                     onClicked: sheet.measureStorage()
                 }
             }
@@ -464,7 +562,7 @@ ColumnLayout {
             }
             SettingsControls.Pill {
                 tone: look; visible: sheet.retainedArchive !== ""; text: i18n("Open recovered archive")
-                onClicked: Qt.openUrlExternally("file://" + encodeURI(sheet.retainedArchive))
+                onClicked: Qt.openUrlExternally(storageColumn.fileUrl(sheet.retainedArchive))
             }
         }
     }
@@ -546,23 +644,43 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            id: trashRow
             tone: look
             divider: false
+            objectName: "storageTrash"
+            minimumTextWidth: storageColumn.askingTrash ? 340 : 180
+            function revealReview() {
+                if (visible && storageColumn.askingTrash) sheet.revealRow(trashRow)
+            }
+            onHeightChanged: if (storageColumn.askingTrash) Qt.callLater(revealReview)
             title: i18n("Trash")
-            detail: storageColumn.askingTrash ? i18n("Everything in it is gone for good. Sure?")
-                : !sheet.storageInfo.measured || sheet.storageInfo.trash === null ? i18n("Not measured")
-                : (sheet.storageInfo.trash || 0) > 0 ? sheet.bytes(sheet.storageInfo.trash) : i18n("Empty")
+            detail: storageColumn.askingTrash ? i18n("Permanently delete all items in Trash?")
+                    + " " + i18n("Items in Trash on connected drives will also be deleted.")
+                : sheet.emptyingTrash ? i18n("Working…")
+                : sheet.trashStatus === "failed" ? i18n("Some items may still be in Trash.")
+                : sheet.trashStatus === "done" ? i18n("Trash emptied.")
+                : !sheet.trashMeasured ? i18n("Not measured")
+                : sheet.hasTrashItems ? sheet.bytes(sheet.storageInfo.trash) : i18n("Empty")
             Row {
                 spacing: 8
                 SettingsControls.Pill {
                     tone: look
-                    visible: storageColumn.askingTrash
-                    text: i18n("Keep it")
-                    onClicked: storageColumn.askingTrash = false
+                    objectName: "openTrash"
+                    visible: !storageColumn.askingTrash
+                    text: i18n("Open Trash")
+                    onClicked: Qt.openUrlExternally("trash:/")
                 }
                 SettingsControls.Pill {
                     tone: look
-                    visible: (sheet.storageInfo.trash || 0) > 0
+                    visible: storageColumn.askingTrash
+                    text: i18n("Keep it")
+                    onClicked: storageColumn.cancelConfirmation()
+                }
+                SettingsControls.Pill {
+                    id: emptyTrashButton
+                    tone: look
+                    visible: sheet.canEmptyTrash
+                    confirmationButton: storageColumn.askingTrash ? null : emptyTrashButton
                     text: storageColumn.askingTrash ? i18n("Empty for good") : i18n("Empty Trash")
                     objectName: "emptyTrash"
                     onClicked: {
@@ -571,6 +689,7 @@ ColumnLayout {
                             sheet.emptyTrash()
                         } else {
                             storageColumn.askingTrash = true
+                            Qt.callLater(trashRow.revealReview)
                         }
                     }
                 }
@@ -585,7 +704,7 @@ ColumnLayout {
                 tone: look
                 visible: (sheet.storageInfo.downloadsPath || "") !== ""
                 text: i18n("Show")
-                onClicked: Qt.openUrlExternally("file://" + encodeURI(sheet.storageInfo.downloadsPath))
+                onClicked: Qt.openUrlExternally(storageColumn.fileUrl(sheet.storageInfo.downloadsPath))
             }
         }
     }
@@ -625,7 +744,7 @@ ColumnLayout {
                     tone: look
                     visible: oneDriveCard.o.connected === true
                     text: i18n("Show")
-                    onClicked: Qt.openUrlExternally("file://" + encodeURI(oneDriveCard.o.path))
+                    onClicked: Qt.openUrlExternally(storageColumn.fileUrl(oneDriveCard.o.path))
                 }
                 SettingsControls.Pill {
                     tone: look
@@ -636,6 +755,7 @@ ColumnLayout {
                         : oneDriveCard.o.connected ? i18n("Disconnect") : i18n("Connect")
                     onClicked: {
                         const what = oneDriveCard.o.connected ? "disconnect" : "connect"
+                        ++sheet.oneDriveRequest
                         sheet.oneDriveBusy = what
                         sheet.oneDriveProblem = false
                         sheet.ask("onedrive-" + what, out => {

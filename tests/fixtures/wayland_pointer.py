@@ -6,6 +6,7 @@ import time
 
 class Pointer:
     def __init__(self, display, version=3):
+        self.version = version
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(3)
         self.sock.connect(str(display))
@@ -44,4 +45,8 @@ class Pointer:
         self.send(4, 2, struct.pack('=II', button, int(down)))
 
     def key(self, code, down):
+        # A keyboard request on the older pointer-only binding disconnects
+        # the test client, potentially while KWin still holds a menu grab.
+        if self.version < 4:
+            raise ValueError("Keyboard input requires Pointer(..., version=4)")
         self.send(4, 10, struct.pack('=II', code, int(down)))

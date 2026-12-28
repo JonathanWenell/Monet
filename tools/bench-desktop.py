@@ -53,6 +53,8 @@ def sample(app, env, helpers, timeout, verify_store_start=False):
                         first_frame_ms = round((time.monotonic()-started)*1000, 3)
                         if app != 'settings' and (app != 'store' or not verify_store_start):
                             return dict(external_first_frame_ms=first_frame_ms, events=events)
+                    if app == 'settings' and event.get('phase') == 'power-overview-queued' and first_frame_ms is None:
+                        return dict(error='power checks queued before the first frame', events=events)
                     if app == 'settings' and event.get('phase') == 'initial-page-ready':
                         initial_page_ms = round((time.monotonic()-started)*1000, 3)
                     if app == 'settings' and event.get('phase') == 'initial-data-start':

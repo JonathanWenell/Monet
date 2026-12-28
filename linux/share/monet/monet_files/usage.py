@@ -1,7 +1,8 @@
 """Allocated space in a folder. No persistent index, symlink traversal or automatic cleanup."""
-from dataclasses import dataclass, replace
-from functools import cached_property
+from dataclasses import dataclass
+import errno
 import heapq
+from itertools import islice
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import time
 
 MIB = 1024 ** 2
 TOP = 100
+PREVIEW = 512
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,10 +33,7 @@ class Report:
     visited: int
     skipped: int
     complete: bool
-
-    @cached_property
-    def size(self):
-        return sum(item.size for item in self.items)
+    size: int
 
 
 def identity(info):
@@ -59,13 +58,14 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
     if root == Path('/') and Path('/run/ostree-booted').exists():
         ignore.discard('/var')  # Monet's writable data
     cutoff = (time.time() if now is None else now) - 90 * 86400
-    if downloads == str(Path.home().resolve()):
+    home = str(Path.home().resolve())
+    if downloads == home:
         downloads = ''  # Some desktops set Downloads to the entire home folder.
-    if cache in ('/', str(Path.home().resolve())):
+    if cache in ('/', home):
         cache = ''  # A misconfigured XDG cache mustn't turn personal files into cleanup ideas.
     seen = set()
-    children, largest, review = [], [], []
-    visited = skipped = 0
+    children, preview, largest, review = [], [], [], []
+    visited = skipped = total = 0
     last = time.monotonic()
     current = None
     size = 0
@@ -79,19 +79,32 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
                 heapq.heapreplace(heap, value)
 
     def report(done):
-        items = children.copy()
+        # A progress tick shouldn't sort and send the entire folder again.
+        # Keep the byte total exact even while only the largest rows are shown.
+        items = children if done else [row[2] for row in preview]
         if current:
-            items.append(replace(current, size=size, partial=True))
+            items.append(Item(current[0], size, True, current[1], partial=True))
         items.sort(key=lambda i: (-i.size, i.path.name.casefold()))
         return Report(root, items, [e[2] for e in sorted(largest, reverse=True)],
-                      [e[2] for e in sorted(review, reverse=True)], visited, skipped, done)
+                      [e[2] for e in sorted(review, reverse=True)], visited, skipped, done,
+                      total + (size if current else 0))
 
-    def measure(entry, path):
+    def cleanup_scope(prefix):
+        # All files in the same directory share these boundaries. Check
+        # nested directories separately, including Trash within Downloads.
+        if prefix.startswith(trash + os.sep):
+            return None
+        if downloads and prefix.startswith(downloads + os.sep):
+            return 'downloads'
+        if cache and prefix.startswith(cache + os.sep):
+            return 'cache'
+
+    def measure(entry, path, scope):
         nonlocal visited, last
         visited += 1
         if progress and visited % 512 == 0 and time.monotonic() - last >= .35:
-            last = time.monotonic()
             progress(report(False))
+            last = time.monotonic()
         if path in ignore or entry.is_symlink():
             return None
         info = entry.stat(follow_symlinks=False)
@@ -109,9 +122,9 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
             # Never recommend clearing arbitrary dot folders, app profiles,
             # game shaders, a synced drive or the contents of Trash.
             # Another hard link keeps the blocks allocated even after emptying Trash.
-            if info.st_nlink != 1 or path.startswith(trash + os.sep):
+            if info.st_nlink != 1 or scope is None:
                 return info, directory, allocated
-            if downloads and path.startswith(downloads + os.sep):
+            if scope == 'downloads':
                 if entry.name.lower().endswith(('.part', '.crdownload', '.download', '.!qb')):
                     return info, directory, allocated
                 if info.st_mtime <= cutoff:
@@ -120,71 +133,100 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
                     keep(review, path, allocated, info, 'installer')
                 elif allocated >= 500 * MIB:
                     keep(review, path, allocated, info, 'large')
-            elif cache and path.startswith(cache + os.sep) and info.st_mtime <= cutoff and allocated >= 100 * MIB:
+            elif scope == 'cache' and info.st_mtime <= cutoff and allocated >= 100 * MIB:
                 name = path[len(cache):].casefold()
                 if not any(term in name for term in ('shader', 'nvidia', 'vulkan', 'glcache', 'dxvk', 'steam')):
                     keep(review, path, allocated, info, 'cache')
         return info, directory, allocated
 
-    def safe_measure(entry, path):
+    def safe_measure(entry, path, scope):
         nonlocal skipped
         try:
-            return measure(entry, path)
-        except OSError:
+            return measure(entry, path, scope)
+        except OSError as error:
+            if error.errno in (errno.ENODEV, errno.ENXIO):
+                raise
             skipped += 1
             return None
 
-    with os.scandir(root) as entries:
+    def ordered(entries):
         # Visit personal folders before large hidden app trees. Downloads
         # can offer useful suggestions while a development cache is scanning.
         def priority(entry):
             return (entry.path != downloads, entry.name in {'.local', '.var'}, entry.name.startswith('.'))
-        order = []
-        for entry in entries:
-            if cancelled():
-                return None
-            order.append(entry)
-        order.sort(key=priority)
-        for entry in order:
+        # Start measuring even if listing the whole directory takes minutes.
+        # Release DirEntry (and its cached stat) as each batch finishes.
+        while not cancelled() and (batch := list(islice(entries, 512))):
+            yield from sorted(batch, key=priority)
+
+    original = root.lstat()
+    root_scope = cleanup_scope(os.path.join(root, ''))
+    with os.scandir(root) as entries:
+        for entry in ordered(entries):
             if cancelled():
                 return None
             before = skipped
-            result = safe_measure(entry, entry.path)
+            result = safe_measure(entry, entry.path, root_scope)
             if result is None:
                 continue
             info, directory, size = result
-            current = Item(Path(entry.path), size, directory, identity(info))
-            stack = [entry.path] if directory else []
+            child_path = Path(entry.path)
+            key = identity(info)
+            current = (child_path, key) if directory else None
+            stack = [(entry.path, info)] if directory else []
             while stack:
                 if cancelled():
                     return None
-                path = stack.pop()
+                path, expected = stack.pop()
                 try:
                     # Recheck directories queued before a rename, without following a replacement symlink.
                     fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
                     try:
+                        if not os.path.samestat(expected, os.fstat(fd)):
+                            skipped += 1
+                            continue
                         with os.scandir(fd) as sub:
+                            prefix = path + os.sep
+                            scope = cleanup_scope(prefix)
                             for child in sub:
                                 if cancelled():
                                     return None
-                                value = safe_measure(child, os.path.join(path, child.name))
+                                name = prefix + child.name
+                                value = safe_measure(child, name, scope)
                                 if value:
                                     size += value[2]
                                     if value[1]:
-                                        stack.append(os.path.join(path, child.name))
+                                        stack.append((name, value[0]))
                     finally:
                         os.close(fd)
-                except OSError:
+                except OSError as error:
+                    if error.errno in (errno.ENODEV, errno.ENXIO):
+                        raise
                     skipped += 1
-            children.append(replace(current, size=size, partial=skipped > before))
+            item = Item(child_path, size, directory, key, partial=skipped > before)
+            children.append(item)
+            total += size
+            if progress:
+                if len(preview) < PREVIEW:
+                    heapq.heappush(preview, (size, -len(children), item))
+                elif size > preview[0][0]:
+                    heapq.heapreplace(preview, (size, -len(children), item))
             current = None
-    return None if cancelled() else report(True)
+    if cancelled():
+        return None
+    if not os.path.samestat(original, root.lstat()):
+        raise OSError(errno.ESTALE, 'Folder changed during scan')
+    return report(True)
 
 
 def can_trash(item, home, trash, protected=()):
     """Review only local personal items. Do not follow a replaced path on confirmation."""
     path = item.path
-    home, trash = Path(home).resolve(), Path(trash).resolve()
+    try:
+        home, trash = Path(home).resolve(), Path(trash).resolve()
+        protected = {Path(folder).resolve() for folder in protected}
+    except (OSError, RuntimeError):
+        return False
     if (item.partial or not path.is_relative_to(home) or path == home or path in protected
             or path.is_relative_to(trash) or trash.is_relative_to(path)
             or (item.folder and any(Path(folder).is_relative_to(path) for folder in protected))):

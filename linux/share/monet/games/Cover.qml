@@ -11,6 +11,7 @@ Item {
     property string name
     property string source
     property string banner
+    property string localBanner
     property var glaze: ["#5C88D0", "#1B2546"]
     property string texture
     property real radius: 12
@@ -53,13 +54,13 @@ Item {
                 height: Math.round(width * 215 / 460) + 6
                 radius: 6
                 color: Qt.rgba(1, 1, 1, 0.85)
-                Image {
+                GameImage {
                     id: hung
                     anchors.fill: parent
                     anchors.margins: 3
-                    source: cover.painted && cover.tall ? cover.banner : ""
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
+                    primary: picture
+                    address: cover.tall ? cover.banner : ""
+                    localCopy: cover.tall ? cover.localBanner : ""
                     sourceSize.width: 460
                 }
             }
@@ -79,15 +80,13 @@ Item {
             }
         }
 
-        Image {
+        GameImage {
             id: picture
             anchors.fill: parent
-            source: cover.source
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
+            address: cover.source
+            localCopy: cover.tall ? "" : cover.localBanner
             // Sharp on a big window and a sharp screen, without holding every cover full size.
             sourceSize.width: cover.tall ? 400 : 920
-            visible: status === Image.Ready
         }
 
         // A download on its way: a lily line along the bottom, over a faint track.

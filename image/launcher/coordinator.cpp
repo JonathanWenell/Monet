@@ -39,15 +39,16 @@ QString LaunchCoordinator::key(const QString &value)
 {
     if (value.size() > 4096) return {};
     QString id = value;
-    const QUrl url(value);
-    if (url.isLocalFile() && !url.hasQuery() && !url.hasFragment()) {
+    if (id.startsWith(QStringLiteral("applications:"))) id.remove(0, 13);
+    else if (value.contains(QLatin1Char(':'))) {
+        const QUrl url(value);
+        if (!url.isLocalFile() || url.hasQuery() || url.hasFragment()) return {};
         // Resolve only applications already indexed by KService; this does not
         // execute arbitrary .desktop files supplied as filesystem paths.
         const auto service = KService::serviceByDesktopPath(url.toLocalFile());
         if (!service) return {};
         id = service->storageId();
     }
-    if (id.startsWith(QStringLiteral("applications:"))) id.remove(0, 13);
     static const QRegularExpression allowed(QStringLiteral("\\A[\\p{L}\\p{N}_][\\p{L}\\p{N}_.+-]{0,255}\\.desktop\\z"));
     return allowed.match(id).hasMatch() ? id : QString{};
 }
@@ -96,17 +97,24 @@ QString LaunchCoordinator::windowId(const QModelIndex &index) const
     std::sort(ids.begin(), ids.end());
     return ids.join(QChar(0x1f));
 }
-QList<QModelIndex> LaunchCoordinator::windows(const QString &id, bool mappedOnly) const
+static bool usableWindow(const QModelIndex &index)
 {
-    QList<QModelIndex> result;
+    const auto mapped = index.data(Roles::IsMapped);
+    return !mapped.isValid() || mapped.toBool() || index.data(Roles::IsMinimized).toBool();
+}
+LaunchCoordinator::TaskMatches LaunchCoordinator::taskMatches(const QString &id) const
+{
+    TaskMatches result;
     if (!m_tasks) return result;
     for (int row = 0; row < m_tasks->rowCount(); ++row) {
         const auto index = m_tasks->index(row, 0);
-        const auto mapped = index.data(Roles::IsMapped);
-        if (mappedOnly && mapped.isValid() && !mapped.toBool() && !index.data(Roles::IsMinimized).toBool()) continue;
-        if (index.data(Roles::IsWindow).toBool() && taskId(index) == id) result.append(index);
+        const bool window = index.data(Roles::IsWindow).toBool();
+        const bool starting = index.data(Roles::IsStartup).toBool();
+        if ((!window && !starting) || taskId(index) != id) continue;
+        if (window) result.windows.append(index);
+        if (starting) result.startup = true;
     }
-    std::stable_sort(result.begin(), result.end(), [](const QModelIndex &a, const QModelIndex &b) {
+    std::stable_sort(result.windows.begin(), result.windows.end(), [](const QModelIndex &a, const QModelIndex &b) {
         return a.data(Roles::LastActivated).toDateTime() > b.data(Roles::LastActivated).toDateTime();
     });
     return result;
@@ -142,12 +150,22 @@ QVariantMap LaunchCoordinator::open(const QString &value, QWindow *window, bool 
 {
     const auto id = key(value);
     if (id.isEmpty() || token.size() > 4096 || token.contains(QChar::Null)) return {{"accepted", false}};
-    const auto running = windows(id);
+    // Apply single-window policy before matching pending launches. Two
+    // explicit requests can arrive before Plasma has any rows for the app.
+    KService::Ptr service;
+    if (newWindow) {
+        service = KService::serviceByStorageId(id);
+        if (service && service->property<bool>(QStringLiteral("SingleMainWindow"))) newWindow = false;
+    }
+    const auto matches = taskMatches(id);
+    const auto &running = matches.windows;
     if (!newWindow && !running.isEmpty()) {
         if (m_activate) m_activate(running.first());
         reconcile();
         dismiss(id);
-        return {{"accepted", true}, {"state", windows(id, true).isEmpty() ? "activating" : "running"}};
+        const auto current = taskMatches(id);
+        const bool ready = std::any_of(current.windows.cbegin(), current.windows.cend(), usableWindow);
+        return {{"accepted", true}, {"state", ready ? "running" : "activating"}};
     }
     if (!newWindow) {
         const auto attempts = m_attempts.values();
@@ -162,12 +180,12 @@ QVariantMap LaunchCoordinator::open(const QString &value, QWindow *window, bool 
                 return {{"accepted", true}, {"state", attempt->state}};
             }
         }
-        if (startup(id)) return {{"accepted", true}, {"state", "starting"}};
+        if (matches.startup) return {{"accepted", true}, {"state", "starting"}};
     }
     // Keep failed history bounded without forgetting in-flight launches.
     for (auto it = m_attempts.begin(); it != m_attempts.end();) {
         if ((*it)->id == id && ((*it)->state == QStringLiteral("failed") || (*it)->state == QStringLiteral("running")
-                || ((*it)->state == QStringLiteral("unconfirmed") && (*it)->jobFinished && !processAlive(*it) && !startup(id)))) {
+                || ((*it)->state == QStringLiteral("unconfirmed") && (*it)->jobFinished && !processAlive(*it) && !matches.startup))) {
             clearWatch(*it); it = m_attempts.erase(it);
         } else ++it;
     }
@@ -192,18 +210,13 @@ QVariantMap LaunchCoordinator::open(const QString &value, QWindow *window, bool 
     }
     m_attempts.insert(attempt->serial, attempt);
     Q_EMIT changed(); // Visible feedback precedes token acquisition/process work.
-    attempt->service = KService::serviceByStorageId(id);
+    attempt->service = service ? service : KService::serviceByStorageId(id);
     if (!attempt->service || !attempt->service->isValid() || !attempt->service->isApplication()
             || attempt->service->isDeleted() || attempt->service->property<bool>(QStringLiteral("Hidden"))) {
         finish(attempt, QStringLiteral("failed"), i18nd("monet", "This app is no longer available. Install it again, then retry."));
         return {{"accepted", false}, {"state", "failed"}};
     }
     attempt->name = attempt->service->name(); attempt->icon = attempt->service->icon();
-    if (newWindow && !running.isEmpty() && attempt->service->property<bool>(QStringLiteral("SingleMainWindow"))) {
-        if (m_activate) m_activate(running.first());
-        finish(attempt, QStringLiteral("running"));
-        return {{"accepted", true}, {"state", "running"}};
-    }
     Q_EMIT changed();
     auto deadline = new QTimer(this); attempt->deadline = deadline; deadline->setSingleShot(true);
     connect(deadline, &QTimer::timeout, this, [this, attempt] {
@@ -229,14 +242,15 @@ QVariantMap LaunchCoordinator::retry(const QString &value, QWindow *window, cons
     for (const auto &attempt : std::as_const(m_attempts))
         if (attempt->id == id && (attempt->state == QStringLiteral("failed") || attempt->state == QStringLiteral("unconfirmed"))) problem = attempt;
     if (!problem) return open(value, window, false, token);
-    const auto ready = windows(id, true);
-    for (const auto &index : ready) {
+    const auto matches = taskMatches(id);
+    for (const auto &index : matches.windows) {
+        if (!usableWindow(index)) continue;
         if (problem->newWindow && (problem->originalWindows.contains(index) || problem->originalWindowIds.contains(windowId(index)))) continue;
         if (m_activate) m_activate(index);
         finish(problem, QStringLiteral("running"));
         return {{"accepted", true}, {"state", "running"}};
     }
-    if (problem->state == QStringLiteral("unconfirmed") && (!problem->jobFinished || processAlive(problem) || startup(id)))
+    if (problem->state == QStringLiteral("unconfirmed") && (!problem->jobFinished || processAlive(problem) || matches.startup))
         return {{"accepted", true}, {"state", "unconfirmed"}};
     const bool newWindow = problem->newWindow;
     const auto activityAgent = problem->activityAgent;
@@ -247,11 +261,21 @@ bool LaunchCoordinator::retained(const AttemptPtr &attempt) const { return m_att
 void LaunchCoordinator::start(const AttemptPtr &attempt, const QString &token)
 {
     if (!retained(attempt) || attempt->jobStarted || attempt->state != QStringLiteral("starting")) return;
-    const auto existing = windows(attempt->id);
+    // A window or external startup can appear while Wayland supplies a token.
+    const auto matches = taskMatches(attempt->id);
+    const auto &existing = matches.windows;
     if (!attempt->newWindow && !existing.isEmpty()) {
         attempt->jobStarted = true; attempt->jobFinished = true;
         if (m_activate) m_activate(existing.first());
         reconcile(); return;
+    }
+    if (!attempt->newWindow && matches.startup) {
+        // Consume this dispatch, including the token timeout fallback. Keep
+        // watching for a mapped window without claiming a PID we didn't start.
+        attempt->jobStarted = true;
+        attempt->jobFinished = true;
+        attempt->observedStartup = true;
+        return;
     }
     if (attempt->newWindow) for (const auto &index : existing) {
         attempt->originalWindows.insert(index);
@@ -304,22 +328,45 @@ void LaunchCoordinator::processExited(const AttemptPtr &attempt)
             finish(attempt, QStringLiteral("unconfirmed"), i18nd("monet", "No window was confirmed yet. The app may still be opening. Retry checks for an existing window first."));
     });
 }
-void LaunchCoordinator::scheduleReconcile() { if (!m_attempts.isEmpty()) m_reconcile.start(); }
+void LaunchCoordinator::scheduleReconcile()
+{
+    if (!m_reconcile.isActive() && std::any_of(m_attempts.cbegin(), m_attempts.cend(),
+            [](const AttemptPtr &a) { return a->watchingWindows(); }))
+        m_reconcile.start();
+}
 void LaunchCoordinator::reconcile()
 {
+    m_reconcile.stop();
+    // One pass over Plasma's live model for the entire batch. Resolve window
+    // identities before emitting changes, since callbacks can reset the model.
     const auto attempts = m_attempts.values();
+    QHash<QString, QList<AttemptPtr>> waiting;
+    for (const auto &attempt : attempts)
+        if (attempt->watchingWindows()) waiting[attempt->id].append(attempt);
+    if (!m_tasks || waiting.isEmpty()) return;
+
+    QSet<quint64> confirmed;
+    QSet<QString> opening;
+    for (int row = 0; row < m_tasks->rowCount(); ++row) {
+        const auto index = m_tasks->index(row, 0);
+        const bool window = index.data(Roles::IsWindow).toBool();
+        const bool starting = index.data(Roles::IsStartup).toBool();
+        if (!window && !starting) continue;
+        const auto id = taskId(index);
+        const auto matches = waiting.constFind(id);
+        if (matches == waiting.cend()) continue;
+        if (starting) opening.insert(id);
+        if (!window || !usableWindow(index)) continue;
+        for (const auto &attempt : *matches) {
+            if (attempt->newWindow && (attempt->originalWindows.contains(index)
+                    || attempt->originalWindowIds.contains(windowId(index)))) continue;
+            confirmed.insert(attempt->serial);
+        }
+    }
     for (const auto &attempt : attempts) {
-        if (!retained(attempt)) continue;
-        if (attempt->state != QStringLiteral("starting") && attempt->state != QStringLiteral("unconfirmed")) continue;
-        if (attempt->newWindow && !attempt->jobStarted) continue;
-        auto ready = windows(attempt->id, true);
-        ready.erase(std::remove_if(ready.begin(), ready.end(), [this, attempt](const QModelIndex &index) {
-            return attempt->newWindow && (attempt->originalWindows.contains(index)
-                || attempt->originalWindowIds.contains(windowId(index)));
-        }), ready.end());
-        if (!ready.isEmpty()) { finish(attempt, QStringLiteral("running")); continue; }
-        const bool opening = startup(attempt->id);
-        if (opening) attempt->observedStartup = true;
+        if (!retained(attempt) || !attempt->watchingWindows()) continue;
+        if (confirmed.contains(attempt->serial)) { finish(attempt, QStringLiteral("running")); continue; }
+        if (opening.contains(attempt->id)) attempt->observedStartup = true;
         else if (attempt->observedStartup && attempt->processExited && attempt->state == QStringLiteral("starting"))
             finish(attempt, QStringLiteral("unconfirmed"), i18nd("monet", "No window was confirmed yet. The app may still be opening. Retry checks for an existing window first."));
     }

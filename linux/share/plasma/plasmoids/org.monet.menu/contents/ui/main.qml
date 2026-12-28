@@ -69,15 +69,55 @@ PlasmoidItem {
     readonly property string recentDownloadsSource: "'@LIBEXECDIR@/monet-quick' recent-downloads"
     property string everydaySource: ""
     property string everydayQuery: ""
-    property string everydayRunningQuery: ""
+    property bool searchSubmitted: false
+    readonly property string searchCommand: "'@LIBEXECDIR@/monet-quick' menu-search "
+    property string deepSource: ""
+    property string deepRequest: ""
     property bool everydayPending: false
     property string everydayError: ""
     property string openingResult: ""
     signal everydayReady()
     Timer { id: everydayDelay; interval: 140; onTriggered: root.runEveryday() }
+    // At most one recursive scan. Only run it once typing has paused.
+    Timer { id: deepDelay; onTriggered: root.runDeepSearch() }
+    // A slow drive must not leave the menu waiting forever. A quick
+    // result stays usable even if the optional recursive pass times out.
+    Timer {
+        id: searchTimeout
+        objectName: "menuSearchTimeout"
+        onTriggered: {
+            root.cancelSearch()
+            if (!root.everydayResults.length)
+                root.everydayError = i18n("Suggestions couldn't load. Other search results are still available.")
+            root.everydayPending = false
+            root.everydayReady()
+        }
+    }
 
-    function findEveryday(query) {
+    function runDeepSearch() {
+        if (deepSource !== "" || deepRequest === "" || !expanded) return
+        deepSource = deepRequest
+        deepRequest = ""
+        searchTimeout.interval = 25000
+        searchTimeout.restart()
+        helper.connectSource(deepSource)
+    }
+
+    function cancelSearch() {
         everydayDelay.stop()
+        deepDelay.stop()
+        searchTimeout.stop()
+        searchSubmitted = false
+        deepRequest = ""
+        // Invalidate before disconnecting in case the engine reports an exit.
+        // The two passes never overlap.
+        const stale = everydaySource || deepSource
+        everydaySource = ""
+        deepSource = ""
+        if (stale) helper.disconnectSource(stale)
+    }
+    function findEveryday(query) {
+        cancelSearch()
         everydayQuery = query
         everydayResults = []
         everydayError = ""
@@ -85,17 +125,76 @@ PlasmoidItem {
         if (!everydayPending) { everydayReady(); return }
         everydayDelay.restart()
     }
+    function expediteEveryday() {
+        if (!everydayPending) return
+        searchSubmitted = true
+        if (everydayDelay.running) {
+            everydayDelay.stop()
+            runEveryday()
+        } else if (deepDelay.running) {
+            deepDelay.stop()
+            runDeepSearch()
+        }
+    }
+    function retrySuggestions() {
+        findEveryday(everydayQuery)
+        expediteEveryday()
+    }
     function runEveryday() {
         if (everydaySource !== "" || !everydayPending) return
-        everydayRunningQuery = everydayQuery
-        const bytes = unescape(encodeURIComponent(everydayQuery.trim().slice(0, 256)))
+        // Truncate at a code point boundary so a pasted emoji cannot break encoding.
+        const term = everydayQuery.trim().slice(0, 256).replace(/[\uD800-\uDBFF]$/, "")
+        const bytes = unescape(encodeURIComponent(term))
         let encoded = ""
         for (let i = 0; i < bytes.length; i++) encoded += bytes.charCodeAt(i).toString(16).padStart(2, "0")
-        everydaySource = "'@LIBEXECDIR@/monet-quick' menu-search " + encoded
+        everydaySource = searchCommand + "quick " + encoded
+        searchTimeout.interval = 8000
+        searchTimeout.restart()
         helper.connectSource(everydaySource)
     }
+    function launchInstalled(id) {
+        // A running desktop can still have the older controller cached.
+        if (typeof appLauncher === "undefined" || !appLauncher || typeof appLauncher.openInstalled !== "function") return false
+        const handled = appLauncher.openInstalled(id, root)
+        if (handled === 0) return false
+        // A failed native request has already reached the coordinator.
+        // Leave the menu open for Retry and never send a second request.
+        if (handled === 1) root.expanded = false
+        else root.everydayError = i18n("Couldn't open this result. Try again.")
+        return true
+    }
     function launchEveryday(entry) {
-        if (openingResult !== "" || !entry || !/^(?:[a-z-]+|(?:download|app)-(?:[0-9a-f]{2})+)$/.test(entry.id)) return
+        if (openingResult !== "" || !entry || typeof entry.id !== "string") return
+        if (entry.id.startsWith("app-")) {
+            const token = entry.id.slice(4)
+            let id = ""
+            if (/^(?:[0-9a-f]{2}){1,255}$/.test(token)) {
+                try { id = decodeURIComponent(token.replace(/../g, "%$&")) }
+                catch (error) { /* Report malformed UTF-8 below. */ }
+            }
+            if (!id.endsWith(".desktop") || /[:/\\\x00-\x20]/.test(id)) {
+                root.everydayError = i18n("Couldn't open this result. Try again.")
+                return
+            }
+            if (launchInstalled(id)) return
+        } else if (!/^(?:[a-z-]+|download-(?:[0-9a-f]{2})+)$/.test(entry.id)) {
+            return
+        } else if (typeof entry.target === "string" && entry.target.endsWith(".desktop")) {
+            // Only shortcut pairs from the built-in search catalog can skip
+            // search-open. Never take a launch target from a download or a
+            // Settings result. Older catalogs still resolve by ID below.
+            const shortcuts = {
+                "saved-passwords": "monet-passwords.desktop",
+                "files": "org.kde.dolphin.desktop",
+                "text-editor": "org.kde.kate.desktop",
+                "system-monitor": "org.kde.plasma-systemmonitor.desktop",
+                "screenshot": "org.kde.spectacle.desktop",
+                "archives": "org.kde.ark.desktop",
+                "documents": "org.kde.okular.desktop",
+                "store": "monet-store.desktop"
+            }
+            if (shortcuts[entry.id] === entry.target && launchInstalled(entry.target)) return
+        }
         const command = entry.id.startsWith("download-") ? "download-open " + entry.id.slice(9)
             : entry.id.startsWith("app-") ? "menu-app-open " + entry.id.slice(4) : "search-open " + entry.id
         openingResult = "'@LIBEXECDIR@/monet-quick' " + command
@@ -206,19 +305,41 @@ PlasmoidItem {
                 let result = {}
                 try { result = JSON.parse(data.stdout || "{}") } catch (error) {}
                 root.recentDownloads = Array.isArray(result.results) ? result.results : []
-            } else if (source === root.everydaySource) {
-                root.everydaySource = ""
-                if (root.everydayRunningQuery !== root.everydayQuery) {
-                    if (!everydayDelay.running) root.runEveryday()
-                    return
+            } else if (source === root.deepSource) {
+                searchTimeout.stop()
+                root.deepSource = ""
+                let result = {}
+                try { result = JSON.parse(data.stdout || "{}") } catch (error) {}
+                const ok = data["exit code"] === 0 && Array.isArray(result.results)
+                if (ok) {
+                    // Late downloads must never displace a highlighted row.
+                    const seen = new Set(root.everydayResults.map(row => row.id))
+                    const extra = result.results.filter(row => row.id.startsWith("download-") && !seen.has(row.id))
+                    if (extra.length) root.everydayResults = root.everydayResults.concat(extra)
+                } else if (!root.everydayResults.length) {
+                    root.everydayError = i18n("Suggestions couldn't load. Other search results are still available.")
                 }
+                root.everydayPending = false
+                root.everydayReady()
+            } else if (source === root.everydaySource) {
+                searchTimeout.stop()
+                root.everydaySource = ""
                 let result = {}
                 try { result = JSON.parse(data.stdout || "{}") } catch (error) {}
                 const ok = data["exit code"] === 0 && Array.isArray(result.results)
                 root.everydayResults = ok ? result.results : []
                 root.everydayError = ok ? "" : i18n("Suggestions couldn't load. Other search results are still available.")
-                root.everydayPending = false
-                root.everydayReady()
+                root.everydayPending = !!(ok && result.more && !result.results.length)
+                if (ok && result.more) {
+                    root.deepRequest = "nice -n 15 " + root.searchCommand + source.slice(source.lastIndexOf(" ") + 1)
+                    if (root.everydayPending && root.searchSubmitted) {
+                        root.runDeepSearch()
+                        return
+                    }
+                    deepDelay.interval = result.results.length ? 850 : 180
+                    deepDelay.restart()
+                }
+                if (!root.everydayPending) root.everydayReady()
             } else if (source === root.launcherGamesSource) {
                 let result = {}
                 try { result = JSON.parse(data.stdout || "{}") } catch (error) {}
@@ -289,6 +410,8 @@ PlasmoidItem {
         // so the results below never hide or repeat an app from a past search.
         property int applicationRevision: 0
         readonly property var supplementalResults: {
+            if (nativePending || !root.everydayResults.some(entry => entry.id.startsWith("app-")))
+                return root.everydayResults
             void applicationRevision
             const names = new Set()
             for (let row = 0; row < applicationMatches.count; ++row)
@@ -302,11 +425,17 @@ PlasmoidItem {
         readonly property bool compact: height < Kirigami.Units.gridUnit * 33
         Timer {
             id: nativeSearchDelay
-            interval: 90
-            onTriggered: {
-                root.finder.query = search.text.trim()
-                page.refreshApplicationPriority()
-            }
+            // Short prefixes can return hundreds of native rows. Let typing
+            // settle before building that list, even on a slower keyboard.
+            interval: search.text.trim().length <= 3 ? 250 : 90
+            onTriggered: page.startNativeSearch()
+        }
+        readonly property bool nativePending: nativeSearchDelay.running || root.finder.querying
+            || root.finder.query !== search.text.trim()
+        function startNativeSearch() {
+            nativeSearchDelay.stop()
+            root.finder.query = search.text.trim()
+            refreshApplicationPriority()
         }
 
         function fitPopup() {
@@ -339,19 +468,39 @@ PlasmoidItem {
             groupMode: TaskManager.TasksModel.GroupDisabled
         }
         readonly property string windowActivation: i18nd("kwin", "Activate running window on %1", "\u0001")
+        readonly property var activationParts: windowActivation.split("\u0001")
         function runningApplication(label) {
             const query = search.text.trim().toLocaleLowerCase()
             if (!query) return false
-            for (let row = 0; row < runningTasks.count; ++row) {
+            // Both filters also run while the runner inserts rows, before
+            // the coalesced refresh. Share titles within that burst only.
+            if (!priorityDelay.titles) {
+                const titles = new Map()
+                for (let row = 0; row < runningTasks.count; ++row) {
+                    const title = String(runningTasks.data(runningTasks.index(row, 0), Qt.DisplayRole))
+                    if (!titles.has(title)) titles.set(title, [])
+                    titles.get(title).push(row)
+                }
+                priorityDelay.titles = titles
+                if (!priorityDelay.rows) Qt.callLater(priorityDelay.clearTitles)
+            }
+            // Multiple apps may display the same title. Read app metadata
+            // only for those windows, without retaining any model indexes.
+            return (priorityDelay.titles.get(label) || []).some(row => {
                 const index = runningTasks.index(row, 0)
-                if (String(runningTasks.data(index, Qt.DisplayRole)) !== label) continue
                 for (const role of [TaskManager.AbstractTasksModel.AppName, TaskManager.AbstractTasksModel.AppId]) {
                     if (String(runningTasks.data(index, role) || "").toLocaleLowerCase().includes(query)) return true
                 }
-            }
-            return false
+                return false
+            })
         }
         function applicationResult(row, parent) {
+            const rows = priorityDelay.rows
+            if (!rows || (parent && parent.valid)) return classifyResult(row, parent)
+            if (!rows.has(row)) rows.set(row, classifyResult(row, parent))
+            return rows.get(row)
+        }
+        function classifyResult(row, parent) {
             if (!found) return false
             const index = found.index(row, 0, parent)
             const value = name => {
@@ -367,7 +516,7 @@ PlasmoidItem {
                     || icon === "application-x-executable" || icon === "application-x-ms-dos-executable")) return true
             // Kicker does not expose the runner ID. Recognize KWin's localized
             // activation subtext, not a translated category or a file's name.
-            const parts = windowActivation.split("\u0001")
+            const parts = activationParts
             const detail = value("description")
             return parts.length === 2 && detail.startsWith(parts[0]) && detail.endsWith(parts[1])
                 && detail.length > parts[0].length + parts[1].length
@@ -398,15 +547,36 @@ PlasmoidItem {
         }
         Timer {
             id: priorityDelay
+            property var rows: null
+            property var titles: null
+            property bool watchWindows: true
+            function clearTitles() { titles = null }
+            function tasksChanged() {
+                if (watchWindows || titles) {
+                    clearTitles()
+                    page.refreshApplicationPriority()
+                }
+            }
             interval: 0
             onTriggered: {
                 // Never reset proxies inside a source model's update signal.
-                // Coalesce the runner's row/metadata bursts into one pass.
-                applicationMatches.invalidateFilter()
-                otherMatches.invalidateFilter()
-                if (page.launchWhenFound && !root.finder.querying) {
+                // Both filters classify the same flat rows. Share results only
+                // for this synchronous pair, never across model updates.
+                clearTitles()
+                rows = new Map()
+                try {
+                    applicationMatches.invalidateFilter()
+                    otherMatches.invalidateFilter()
+                    // A KWin candidate can arrive before its window. If either
+                    // proxy deferred work, keep listening until a complete pass.
+                    watchWindows = titles !== null || rows.size !== applicationMatches.count + otherMatches.count
+                } finally {
+                    rows = null
+                    clearTitles()
+                }
+                if (page.launchWhenFound && !page.nativePending) {
                     page.launchWhenFound = false
-                    page.launchFirst()
+                    page.launchFirst(false)
                 }
             }
         }
@@ -414,22 +584,27 @@ PlasmoidItem {
         // separate updates. Refresh from those changes, independently of any
         // running-window change or first app launch.
         Connections {
-            target: page.found
+            target: root.expanded && page.searching ? page.found : null
             ignoreUnknownSignals: true
             function onDataChanged() { page.refreshApplicationPriority() }
             function onRowsInserted() { page.refreshApplicationPriority() }
+            function onRowsRemoved() { page.refreshApplicationPriority() }
             function onModelReset() { page.refreshApplicationPriority() }
             function onLayoutChanged() { page.refreshApplicationPriority() }
         }
         Connections {
-            target: page.runningTasks
+            // Mark the refresh pending now so Enter in this event turn waits
+            // for the new top result. The timer still defers the filter work.
+            target: root.expanded && page.searching ? page.runningTasks : null
             ignoreUnknownSignals: true
-            function onCountChanged() { Qt.callLater(page.refreshApplicationPriority) }
-            function onDataChanged() { Qt.callLater(page.refreshApplicationPriority) }
-            function onModelReset() { Qt.callLater(page.refreshApplicationPriority) }
+            function onCountChanged() { priorityDelay.tasksChanged() }
+            function onDataChanged() { priorityDelay.tasksChanged() }
+            function onModelReset() { priorityDelay.tasksChanged() }
+            function onLayoutChanged() { priorityDelay.tasksChanged() }
+            function onRowsMoved() { priorityDelay.tasksChanged() }
         }
         function launchMatch(proxy, index) {
-            if (!root.finder.querying && index >= 0 && index < proxy.count)
+            if (!nativePending && index >= 0 && index < proxy.count)
                 root.launch(found, proxy.mapToSource(proxy.index(index, 0)).row)
         }
         function focusOtherResults() {
@@ -454,19 +629,23 @@ PlasmoidItem {
         }
 
         // Enter in the search opens the first result, as soon as there is one.
-        function launchFirst() {
+        function launchFirst(submitted = true) {
             // Kicker retains old rows during a query. Never open a stale match
             // or a folder while the matching application is still arriving.
             if (!searching) return
-            if (root.finder.querying || nativeSearchDelay.running || priorityDelay.running) {
-                launchWhenFound = true
-            } else if (applicationMatches.count > 0) {
+            if (submitted && nativeSearchDelay.running) startNativeSearch()
+            const waitingForApps = nativePending || priorityDelay.running
+            if (!waitingForApps && applicationMatches.count > 0) {
+                // A ready app doesn't need a new search through Downloads.
                 launchMatch(applicationMatches, 0)
-            } else if (root.everydayPending) {
+            } else if (waitingForApps || root.everydayPending) {
                 launchWhenFound = true
+                if (submitted) root.expediteEveryday()
             } else if (root.everydayError !== "" && supplementalResults.length === 0 && everydayIndex >= 0) {
+                // Only a new key press retries a failed or timed-out search.
+                if (!submitted) return
                 launchWhenFound = true
-                root.findEveryday(search.text)
+                root.retrySuggestions()
             } else if (supplementalResults.length > 0 && everydayIndex >= 0) {
                 root.launchEveryday(supplementalResults[Math.min(everydayIndex, supplementalResults.length - 1)])
             } else if (otherMatches.count > 0) {
@@ -518,7 +697,7 @@ PlasmoidItem {
             function onEverydayReady() {
                 if (page.launchWhenFound) {
                     page.launchWhenFound = false
-                    if (root.everydayError === "") page.launchFirst()
+                    page.launchFirst(false)
                 }
             }
             function onExpandedChanged() {
@@ -573,15 +752,15 @@ PlasmoidItem {
                     if (text.trim() === "") {
                         nativeSearchDelay.stop()
                         root.finder.query = ""
+                        page.refreshApplicationPriority()
                     } else nativeSearchDelay.restart()
-                    page.refreshApplicationPriority()
                     root.findEveryday(text)
                     results.currentIndex = 0
                 }
                 Keys.onReturnPressed: page.launchFirst()
                 Keys.onEnterPressed: page.launchFirst()
                 Keys.onDownPressed: {
-                    if (page.searching && applicationMatches.count > 0) {
+                    if (page.searching && !page.nativePending && applicationMatches.count > 0) {
                         results.headerItem.focusApp(0)
                         return
                     }
@@ -589,6 +768,7 @@ PlasmoidItem {
                         results.headerItem.focusAt(0)
                         return
                     }
+                    if (page.nativePending) return
                     page.everydayIndex = -1
                     page.shownView.forceActiveFocus()
                     if (page.shownView.currentIndex < 0) {
@@ -655,6 +835,7 @@ PlasmoidItem {
                     objectName: "menuAppLibrary"
                     visible: page.everything
                     function go() {
+                        if (root.launchInstalled("monet-apps.desktop")) return
                         helper.connectSource("'@LIBEXECDIR@/monet-quick' launch 6d6f6e65742d617070732e6465736b746f70")
                         root.expanded = false
                     }
@@ -1027,8 +1208,8 @@ PlasmoidItem {
                                 icon: model.decoration; name: model.display
                                 launching: root.isStarting(model.favoriteId || "")
                                 detail: model.description || i18n("Application")
-                                enabled: !root.finder.querying
-                                current: search.activeFocus ? index === 0 : page.applicationIndex === index
+                                enabled: !page.nativePending
+                                current: enabled && (search.activeFocus ? index === 0 : page.applicationIndex === index)
                                 speed: root.speed
                                 activeFocusOnTab: true
                                 onActiveFocusChanged: if (activeFocus) {
@@ -1067,7 +1248,7 @@ PlasmoidItem {
                                 objectName: "menuSearchResult-" + modelData.id
                                 width: results.width
                                 icon: modelData.icon; name: modelData.name; detail: modelData.detail
-                                current: page.everydayIndex === index && !(search.activeFocus && applicationMatches.count > 0)
+                                current: page.everydayIndex === index && !(search.activeFocus && !page.nativePending && applicationMatches.count > 0)
                                 speed: root.speed
                                 activeFocusOnTab: true
                                 onActiveFocusChanged: if (activeFocus) {
@@ -1096,14 +1277,30 @@ PlasmoidItem {
                             color: page.ink; opacity: 0.65; font.pixelSize: 12
                             topPadding: 6; bottomPadding: 6
                         }
-                        Text {
+                        RowLayout {
                             width: parent.width
-                            topPadding: 6
-                            bottomPadding: 6
                             visible: root.everydayError !== ""
-                            text: root.everydayError
-                            color: page.ink; opacity: 0.7; font.pixelSize: 12
-                            wrapMode: Text.Wrap
+                            spacing: Kirigami.Units.smallSpacing
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                topPadding: 6
+                                bottomPadding: 6
+                                text: root.everydayError
+                                color: page.ink; opacity: 0.8; font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                            ActionButton {
+                                objectName: "menuRetrySuggestions"
+                                visible: !root.everydayResults.length
+                                text: i18n("Retry")
+                                onClicked: {
+                                    // Refresh only. The user can choose what to open.
+                                    page.launchWhenFound = false
+                                    search.forceActiveFocus()
+                                    root.retrySuggestions()
+                                }
+                            }
                         }
                     }
 
@@ -1117,8 +1314,8 @@ PlasmoidItem {
                         name: model.display
                         detail: model.description || ""
                         // Lily on the result Enter opens.
-                        enabled: !root.finder.querying
-                        current: page.applicationIndex < 0 && (page.supplementalResults.length === 0 || page.everydayIndex < 0)
+                        enabled: !page.nativePending
+                        current: enabled && page.applicationIndex < 0 && (page.supplementalResults.length === 0 || page.everydayIndex < 0)
                             && !(search.activeFocus && applicationMatches.count > 0) && results.currentIndex === index
                         speed: root.speed
                         onActivated: page.launchMatch(otherMatches, index)
@@ -1131,7 +1328,7 @@ PlasmoidItem {
                         anchors.topMargin: Kirigami.Units.gridUnit * 2
                         width: parent.width - Kirigami.Units.gridUnit * 4
                         visible: results.count === 0 && applicationMatches.count === 0 && page.supplementalResults.length === 0
-                            && !root.finder.querying && !root.everydayPending && root.everydayError === ""
+                            && !page.nativePending && !root.everydayPending && root.everydayError === ""
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         text: i18n("Nothing here by that name.")

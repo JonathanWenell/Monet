@@ -1,20 +1,25 @@
 """Bounded, read-only previews. Decoding happens in a disposable worker."""
 import base64
+import errno
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import struct
 import subprocess
 import sys
-import tarfile
-import zipfile
-from xml.etree import ElementTree
+from threading import Thread
+import time
 
-from .computer import tr
+from .strings import tr
 
 TEXT_LIMIT = 256 * 1024
 ENTRY_LIMIT = 250
+REPLY_LIMIT = 5 * 1024 * 1024
+CACHE_LIMIT = 8 * 1024 * 1024
+IDLE_MS = 20000
+TIMEOUT_MS = 6000
 
 
 class PreviewError(ValueError):
@@ -35,6 +40,8 @@ def check_zip_directory(path):
 
 
 def archive_entries(path):
+    import tarfile
+    import zipfile
     entries = []
     if zipfile.is_zipfile(path):
         check_zip_directory(path)
@@ -43,17 +50,18 @@ def archive_entries(path):
                 entries.append(dict(name=item.filename, size=item.file_size, folder=item.is_dir()))
             more = len(archive.infolist()) > ENTRY_LIMIT
     else:
+        more = False
         with tarfile.open(path, 'r|*') as archive:
             for item in archive:
                 if len(entries) == ENTRY_LIMIT:
+                    more = True
                     break
                 entries.append(dict(name=item.name, size=item.size, folder=item.isdir()))
-            more = len(entries) == ENTRY_LIMIT
     return {'kind': 'archive', 'entries': entries, 'truncated': more}
 
 
 def image_result(image):
-    from PySide6.QtCore import QByteArray, QBuffer, QIODevice
+    from PySide6.QtCore import QBuffer, QIODevice
     if image.isNull():
         raise PreviewError(tr('No preview is available.'))
     buffer = QBuffer(); buffer.open(QIODevice.WriteOnly)
@@ -62,6 +70,8 @@ def image_result(image):
 
 
 def office_text(path):
+    import zipfile
+    from xml.etree import ElementTree
     # Validate the central directory before opening a document ZIP.
     check_zip_directory(path)
     names = {'.dotx': 'word/document.xml', '.docx': 'word/document.xml', '.odt': 'content.xml', '.odp': 'content.xml', '.ods': 'content.xml'}
@@ -101,39 +111,91 @@ def seven_zip_entries(path):
         child.wait(timeout=1); child.stdout.close()
 
 
-def data(name, page=0):
-    from PySide6.QtCore import QSize, Qt
-    from PySide6.QtGui import QGuiApplication, QImageReader
+def gui():
+    from PySide6.QtGui import QGuiApplication
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    app = QGuiApplication.instance() or QGuiApplication([])
+    return QGuiApplication.instance() or QGuiApplication([])
+
+
+def read_bounded(path, limit):
+    # A regular file can be replaced by a FIFO or symlink after the initial stat.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise PreviewError(tr('This item cannot be previewed.'))
+        return stream.read(limit + 1)
+
+
+def plain_text(path):
+    raw = read_bounded(path, TEXT_LIMIT)
+    if b'\0' in raw:
+        raise PreviewError(tr('No preview for this file type. Open it in its application.'))
+    return dict(kind='text', text=raw[:TEXT_LIMIT].decode('utf-8', 'replace'), truncated=len(raw) > TEXT_LIMIT)
+
+
+class Pdf:
+    """Let Qt reuse a small PDF in memory without holding the drive open."""
+    def __init__(self, path, *, snapshot=False):
+        from PySide6.QtPdf import QPdfDocument
+        self.app = gui()
+        self.document = QPdfDocument(None)
+        if snapshot:
+            from PySide6.QtCore import QBuffer, QIODevice
+            raw = read_bounded(path, CACHE_LIMIT)
+            if len(raw) > CACHE_LIMIT:
+                raise OSError(errno.ESTALE, 'Document changed during preview')
+            self.buffer = QBuffer(self.document)
+            self.buffer.setData(raw)
+            self.buffer.open(QIODevice.ReadOnly)
+            self.document.load(self.buffer)
+        else:
+            self.document.load(str(path))
+        if self.document.status() != QPdfDocument.Status.Ready:
+            raise PreviewError(tr('This PDF is locked or cannot be previewed.'))
+
+    def render(self, result, page):
+        from PySide6.QtCore import QSize, Qt
+        result['pages'] = self.document.pageCount()
+        if not 0 <= page < result['pages']:
+            raise PreviewError(tr('This page is unavailable.'))
+        size = self.document.pagePointSize(page).toSize().scaled(QSize(1100, 800), Qt.KeepAspectRatio)
+        result.update(image_result(self.document.render(page, size)))
+
+
+def data(name, page=0, *, session=None):
+    import tarfile
+    import zipfile
+    from xml.etree import ElementTree
     path = Path(name).resolve(strict=True)
     info = path.stat()
     result = dict(name=path.name, path=str(path), size=info.st_size, modified=info.st_mtime)
     try:
         if stat.S_ISDIR(info.st_mode):
             entries = []
+            more = False
             with os.scandir(path) as iterator:
                 for item in iterator:
-                    if not item.name.startswith('.'):
-                        entries.append(dict(name=item.name, folder=item.is_dir(follow_symlinks=False)))
-                    if len(entries) >= ENTRY_LIMIT:
+                    if item.name.startswith('.'):
+                        continue
+                    if len(entries) == ENTRY_LIMIT:
+                        more = True
                         break
-            result.update(kind='archive', entries=entries, truncated=len(entries) == ENTRY_LIMIT)
+                    entries.append(dict(name=item.name, folder=item.is_dir(follow_symlinks=False)))
+            result.update(kind='archive', directory=True, entries=entries, truncated=more)
         elif not stat.S_ISREG(info.st_mode):
             result.update(kind='message', text=tr('This item cannot be previewed.'))
         elif path.suffix.lower() == '.pdf':
-            from PySide6.QtPdf import QPdfDocument
-            document = QPdfDocument(None)
-            if document.load(str(path)) != QPdfDocument.Error.None_:
-                raise PreviewError(tr('This PDF is locked or cannot be previewed.'))
-            result['pages'] = document.pageCount()
-            if not 0 <= page < document.pageCount():
-                raise PreviewError(tr('This page is unavailable.'))
-            size = document.pagePointSize(page).toSize().scaled(QSize(1100, 800), Qt.KeepAspectRatio)
-            result.update(image_result(document.render(page, size)))
+            if session is not None and info.st_size <= CACHE_LIMIT:
+                if session.pdf is None:
+                    session.pdf = Pdf(path, snapshot=True)
+                session.pdf.render(result, page)
+            else:
+                Pdf(path).render(result, page)
         elif path.suffix.lower() in {'.xlsx', '.xltx', '.pptx', '.ppsx', '.potx'}:
             from . import office_preview
             check_zip_directory(path)
+            if path.suffix.lower() not in {'.xlsx', '.xltx'}:
+                app = gui()
             result.update(office_preview.read(path, page))
             if result['kind'] == 'message':
                 result['text'] = tr('Open this document in its application for a full preview.')
@@ -143,7 +205,12 @@ def data(name, page=0):
             result.update(seven_zip_entries(path))
         elif zipfile.is_zipfile(path) or path.name.lower().endswith(('.tar', '.tgz', '.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst', '.tbz2', '.txz')):
             result.update(archive_entries(path))
+        elif path.suffix.lower() in {'.txt', '.md', '.log', '.csv', '.json'}:
+            result.update(plain_text(path))
         else:
+            from PySide6.QtCore import QSize, Qt
+            from PySide6.QtGui import QImageReader
+            app = gui()
             reader = QImageReader(str(path)); reader.setAutoTransform(True)
             if reader.canRead():
                 size = reader.size()
@@ -152,32 +219,192 @@ def data(name, page=0):
                 reader.setScaledSize(size.scaled(QSize(1100, 800), Qt.KeepAspectRatio))
                 result.update(image_result(reader.read()))
             else:
-                # Never read a device, FIFO or an entire large file.
-                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-                with os.fdopen(fd, 'rb') as stream:
-                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                        raise PreviewError(tr('This item cannot be previewed.'))
-                    raw = stream.read(TEXT_LIMIT + 1)
-                if b'\0' in raw:
-                    result.update(kind='message', text=tr('No preview for this file type. Open it in its application.'))
-                else:
-                    result.update(kind='text', text=raw[:TEXT_LIMIT].decode('utf-8', 'replace'), truncated=len(raw) > TEXT_LIMIT)
+                result.update(plain_text(path))
     except PreviewError as error:
         result.update(kind='message', text=str(error))
-    except (OSError, ValueError, RuntimeError, KeyError, zipfile.BadZipFile, tarfile.TarError,
+    except OSError:
+        if session is not None:
+            raise
+        result.update(kind='message', text=tr('No preview available. Open this file in its application.'))
+    except (ValueError, RuntimeError, KeyError, zipfile.BadZipFile, tarfile.TarError,
             ElementTree.ParseError, subprocess.TimeoutExpired):
         result.update(kind='message', text=tr('No preview available. Open this file in its application.'))
     return result
 
 
+def version(path):
+    resolved = path.resolve(strict=True)
+    info = resolved.stat()
+    return resolved, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def page_count(result):
+    return result.get('slides') or result.get('pages') or result.get('sheets') or 1
+
+
+def encode(result):
+    return json.dumps(result, ensure_ascii=True, separators=(',', ':')).encode('ascii') + b'\n'
+
+
+class Pages:
+    """One file per worker. Keep only a few finished replies, never open file handles."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.version = None
+        self.cache = {}
+        self.pdf = None
+
+    def read(self, index):
+        stamp = version(self.path)
+        if stamp != self.version:
+            self.cache.clear()
+            self.pdf = None
+            self.version = stamp
+        if index in self.cache:
+            self.cache[index] = self.cache.pop(index)
+            return self.cache[index]
+
+        result = data(stamp[0], index, session=self)
+        if index >= page_count(result):
+            # A replacement document may have fewer pages than the original.
+            index = 0
+            result = data(stamp[0], index, session=self)
+        if version(self.path) != stamp:
+            raise OSError(errno.ESTALE, 'Document changed during preview')
+
+        result['index'] = index
+        reply = encode(result)
+        if len(reply) > REPLY_LIMIT:
+            return encode(dict(kind='error', text=tr('Preview is too large. Open this file in its application.')))
+        if page_count(result) > 1 and result['kind'] in {'sheet', 'image'} and len(reply) <= CACHE_LIMIT:
+            while len(self.cache) >= 4 or sum(map(len, self.cache.values())) + len(reply) > CACHE_LIMIT:
+                del self.cache[next(iter(self.cache))]
+            self.cache[index] = reply
+        return reply
+
+
+def serve(name, requests, replies):
+    pages = Pages(name)
+    while line := requests.readline(9):
+        if not line.endswith(b'\n') or len(line) > 8 or not line[:-1].isdigit():
+            return 2
+        for attempt in range(2):
+            try:
+                reply = pages.read(int(line))
+                break
+            except OSError as error:
+                pages = Pages(name)
+                if not attempt and error.errno in {errno.ESTALE, errno.EIO, errno.EAGAIN, errno.ENOENT}:
+                    time.sleep(.15)
+                    continue
+                if error.errno in {errno.ENODEV, errno.ESTALE, errno.EIO, errno.ENOTCONN}:
+                    reason = tr('The drive is unavailable. Reconnect it and try again.')
+                elif error.errno in {errno.ENOENT, errno.ENOTDIR}:
+                    reason = tr('Check the file location or reconnect the drive, then try again.')
+                else:
+                    reason = tr('No preview available. Open this file in its application.')
+                reply = encode(dict(kind='error', text=reason))
+        replies.write(reply)
+        replies.flush()
+    return 0
+
+
+class Reader:
+    """One outstanding page. Retire a stalled reader without waiting in the GUI."""
+    def __init__(self, executable, path):
+        self.notifier = None
+        self.output = bytearray()
+        self.process = subprocess.Popen(
+            [sys.executable, '-I', '-B', str(executable), '--preview-pages', str(path)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            # Only the dialog needs the desktop theme and its session plugins.
+            env=dict(os.environ, QT_QPA_PLATFORM='offscreen', QT_QPA_PLATFORMTHEME=''),
+            start_new_session=True, bufsize=0)
+
+    def watch(self, dialog, ready, failed):
+        from PySide6.QtCore import QSocketNotifier
+        self.ready = ready
+        self.failed = failed
+        os.set_blocking(self.process.stdout.fileno(), False)
+        self.notifier = QSocketNotifier(self.process.stdout.fileno(), QSocketNotifier.Read, dialog)
+        self.notifier.activated.connect(self.receive)
+
+    def request(self, index):
+        # At most eight bytes in an otherwise empty pipe.
+        self.process.stdin.write(f'{index}\n'.encode())
+
+    def receive(self):
+        if self.process is None:
+            return
+        try:
+            chunk = self.process.stdout.read(128 * 1024)
+        except OSError:
+            chunk = b''
+        if chunk is None:
+            return
+        if not chunk:
+            self.failed(tr('No preview available. Open this file in its application.'))
+            return
+        self.output.extend(chunk)
+        if len(self.output) > REPLY_LIMIT:
+            self.failed(tr('Preview is too large. Open this file in its application.'))
+        elif b'\n' in chunk:
+            reply, self.output = self.output, bytearray()
+            self.ready(reply)
+
+    def close(self):
+        if self.process is None:
+            return
+        if self.notifier is not None:
+            self.notifier.setEnabled(False)
+            self.notifier.activated.disconnect(self.receive)
+            self.notifier.deleteLater()
+            self.notifier = self.ready = self.failed = None
+        self.output.clear()
+        child, self.process = self.process, None
+        child.stdin.close()
+        child.stdout.close()
+        if child.poll() is None:
+            # Also stop an archive listing started by this isolated worker.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            Thread(target=child.wait, daemon=True).start()
+
+
 def show(path, *, parent=None):
-    from PySide6.QtCore import QLocale, QProcess, QProcessEnvironment, QRect, QTimer, Qt, QUrl
+    # Start decoding while Qt loads. A large reply waits in the bounded pipe
+    # until the dialog attaches its notifier. Never decode in the UI process.
+    path = Path(path).absolute()
+    prefix = Path(__file__).resolve().parents[2]
+    if prefix.name == 'share':
+        prefix = prefix.parent
+    executable = prefix / 'bin/monet-files'
+    if not executable.exists():
+        executable = prefix / 'libexec/monet-files'
+    first = None
+    try:
+        try:
+            first = Reader(executable, path)
+            first.request(0)
+        except OSError:
+            if first is not None:
+                first.close()
+            first = None
+        return _dialog(path, parent, executable, first)
+    finally:
+        if first is not None:
+            first.close()
+
+
+def _dialog(path, parent, executable, worker):
+    from PySide6.QtCore import QLocale, QRect, QTimer, Qt, QUrl
     from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
     from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDialogButtonBox,
                                   QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSizePolicy,
                                   QStackedWidget, QStyle, QTableWidget, QTableWidgetItem, QToolButton,
                                   QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-    from .office_preview import COLUMNS, ROWS
 
     class Picture(QWidget):
         pixmap = None
@@ -198,7 +425,6 @@ def show(path, *, parent=None):
     if parent is None:
         app.setApplicationName('monet-files-preview')
         app.setDesktopFileName('org.kde.dolphin')
-    path = Path(path).absolute()
     dialog = QDialog(parent)
     dialog.setWindowTitle(path.name)
     dialog.setWindowIcon(QIcon.fromTheme('document-preview'))
@@ -243,21 +469,11 @@ def show(path, *, parent=None):
     following = arrow('previewNext', 'go-next', QStyle.SP_ArrowForward, tr('Next'))
     content = QStackedWidget()
     layout.addWidget(content, 1)
-    picture = Picture()
-    text = QPlainTextEdit()
-    text.setReadOnly(True)
-    tree = QTreeWidget()
-    tree.setHeaderLabels([tr('Name'), tr('Size')])
-    tree.setRootIsDecorated(False)
-    grid = QTableWidget(ROWS, COLUMNS)
-    grid.setHorizontalHeaderLabels([chr(65 + i) for i in range(COLUMNS)])
-    grid.setEditTriggers(QAbstractItemView.NoEditTriggers)
-    grid.setAlternatingRowColors(True)
+    picture = text = tree = grid = None
     message = label(tr('Loading preview…'))
     message.setAlignment(Qt.AlignCenter)
     message.setWordWrap(True)
-    for widget in (message, picture, text, tree, grid):
-        content.addWidget(widget)
+    content.addWidget(message)
 
     footer = QHBoxLayout()
     layout.addLayout(footer)
@@ -279,76 +495,70 @@ def show(path, *, parent=None):
             status.setText(tr('Could not open this file.'))
 
     opening.clicked.connect(open_file)
-    # The Settings preview has its own libexec beside monet/, while
-    # installed tools live one level above share/ in bin or libexec.
-    prefix = Path(__file__).resolve().parents[2]
-    if prefix.name == 'share':
-        prefix = prefix.parent
-    executable = prefix / 'bin/monet-files'
-    if not executable.exists():
-        executable = prefix / 'libexec/monet-files'
-    worker = QProcess(dialog)
-    environment = QProcessEnvironment.systemEnvironment()
-    environment.insert('QT_QPA_PLATFORM', 'offscreen')
-    worker.setProcessEnvironment(environment)
-    output = bytearray()
+    idle = QTimer(dialog)
+    idle.setSingleShot(True)
     timeout = QTimer(dialog)
     timeout.setSingleShot(True)
-    timeout.setInterval(6000)
-    page = 0
+    target = 0
+    pending = None
     count = 1
-    busy = False
-    failure = ''
+    shortcuts = []
+
+    def retire():
+        nonlocal worker
+        idle.stop()
+        timeout.stop()
+        if worker is not None:
+            worker.close()
+            worker = None
 
     def navigation():
         for widget in (previous, counter, following):
             widget.setVisible(count > 1)
-        previous.setEnabled(not busy and page > 0)
-        following.setEnabled(not busy and page + 1 < count)
+        previous.setEnabled(target > 0)
+        following.setEnabled(target + 1 < count)
+        # Keep sheet cells and plain text on their native keyboard navigation.
+        for shortcut in shortcuts:
+            shortcut.setEnabled(count > 1 and content.currentWidget() in (message, picture))
 
-    def load(index):
-        nonlocal busy, failure, page
-        if busy or not 0 <= index < count:
+    def load(index, *, initial=False):
+        nonlocal pending, target, worker
+        if not 0 <= index < count:
             return
-        busy, failure, page = True, '', index
+        target = index
         navigation()
-        output.clear()
+        if pending is not None:
+            return  # Keep the latest destination, skip intermediate paints.
+        if not initial and worker is not None and worker.process.poll() is not None:
+            retire()
+        idle.stop()
+        pending = index
         retry.hide()
         status.setText(tr('Loading preview…'))
-        timeout.start()
-        worker.start(sys.executable, [str(executable), '--preview-data', str(path), str(page)])
+        timeout.start(TIMEOUT_MS)
+        try:
+            if initial and worker is None:
+                failed(tr('Could not start the preview.'))
+                return
+            if worker is None:
+                worker = Reader(executable, path)
+            if worker.notifier is None:
+                worker.watch(dialog, finished, failed)
+            if not initial:
+                worker.request(index)
+        except OSError:
+            failed(tr('Could not start the preview.'))
 
-    def step(amount):
-        if count > 1:
-            load(page + amount)
-
-    previous.clicked.connect(lambda: step(-1))
-    following.clicked.connect(lambda: step(1))
-    retry.clicked.connect(lambda: load(page))
+    previous.clicked.connect(lambda: load(target - 1))
+    following.clicked.connect(lambda: load(target + 1))
+    retry.clicked.connect(lambda: load(target))
     for key in ('Space', 'Escape'):
         shortcut = QShortcut(QKeySequence(key), dialog, dialog.reject)
         shortcut.setAutoRepeat(False)
     for key, amount in (('PgUp', -1), ('PgDown', 1), ('Left', -1), ('Right', 1)):
-        # Sheet cells and plain text keep native scrolling and navigation.
         shortcut = QShortcut(QKeySequence(key), dialog)
-        shortcut.setEnabled(False)
-        shortcut.activated.connect(lambda delta=amount: step(delta))
-        content.currentChanged.connect(lambda _, sc=shortcut: sc.setEnabled(content.currentWidget() is picture))
-
-    def stop(reason):
-        nonlocal failure
-        if not failure:
-            failure = reason
-            worker.kill()
-
-    def read():
-        chunk = worker.readAllStandardOutput()
-        if failure:
-            return
-        if len(output) + chunk.size() > 5 * 1024 * 1024:
-            stop(tr('Preview is too large. Open this file in its application.'))
-        else:
-            output.extend(bytes(chunk))
+        shortcut.activated.connect(lambda delta=amount: load(target + delta))
+        shortcuts.append(shortcut)
 
     def unavailable(reason):
         message.setText(reason)
@@ -356,33 +566,54 @@ def show(path, *, parent=None):
         status.clear()
         retry.show()
 
-    def finished(code, _state):
-        nonlocal count, busy, page
-        timeout.stop()
-        read()
-        busy = False
+    def failed(reason):
+        nonlocal pending
+        retire()
+        if pending is None:
+            return  # Reader exited while idle. Start a new one on the next turn.
+        pending = None
+        counter.clear()
+        unavailable(reason)
         navigation()
-        if failure or code:
-            unavailable(failure or tr('No preview available. Open this file in its application.'))
-            return
+
+    def finished(output):
+        nonlocal count, pending, target, grid, picture, tree, text
+        timeout.stop()
         try:
             result = json.loads(output)
-            count = 1
+            if result['kind'] == 'error':
+                failed(result['text'])
+                return
+            total = page_count(result)
+            index = result['index']
+            if not (isinstance(index, int) and isinstance(total, int) and 0 <= index < total):
+                raise ValueError
+            count = total
+            if target != pending and target < count and target != index:
+                pending = None
+                load(target)
+                return
+            target = index
             for key, pattern in (('slides', tr('Slide %1 of %2')), ('pages', tr('Page %1 of %2')),
                                  ('sheets', tr('Sheet %1 of %2'))):
                 if result.get(key):
-                    count = result[key]
-                    page = min(page, count - 1)
-                    counter.setText(pattern.replace('%1', str(page + 1)).replace('%2', str(count)))
+                    counter.setText(pattern.replace('%1', str(index + 1)).replace('%2', str(count)))
                     break
-            navigation()
-            info = [QLocale().formattedDataSize(result['size'])]
+            locale = QLocale()
+            info = [tr('Folder') if result.get('directory') else locale.formattedDataSize(result['size'])]
             if result.get('sheet'):
                 info.append(result['sheet'])
             if result.get('truncated'):
                 info.append(tr('Preview shortened'))
             status.setText('  ·  '.join(info))
             if result['kind'] == 'sheet':
+                if grid is None:
+                    from .office_preview import COLUMNS, ROWS
+                    grid = QTableWidget(ROWS, COLUMNS)
+                    grid.setHorizontalHeaderLabels([chr(65 + i) for i in range(COLUMNS)])
+                    grid.setEditTriggers(QAbstractItemView.NoEditTriggers)
+                    grid.setAlternatingRowColors(True)
+                    content.addWidget(grid)
                 grid.clearContents()
                 for row, column, value in result['cells']:
                     grid.setItem(row, column, QTableWidgetItem(value))
@@ -390,6 +621,9 @@ def show(path, *, parent=None):
                 grid.scrollToTop()
                 content.setCurrentWidget(grid)
             elif result['kind'] == 'image':
+                if picture is None:
+                    picture = Picture()
+                    content.addWidget(picture)
                 image = QPixmap()
                 if not image.loadFromData(base64.b64decode(result['image'])):
                     raise ValueError
@@ -397,40 +631,58 @@ def show(path, *, parent=None):
                 picture.update()
                 content.setCurrentWidget(picture)
             elif result['kind'] == 'archive':
+                if tree is None:
+                    tree = QTreeWidget()
+                    tree.setHeaderLabels([tr('Name'), tr('Size')])
+                    tree.setRootIsDecorated(False)
+                    content.addWidget(tree)
                 tree.clear()
+                # Directories and some archive listings provide names only.
+                # Avoid one extra filesystem lookup per child on slow drives.
+                icons = (QIcon.fromTheme('text-x-generic'), QIcon.fromTheme('folder'))
+                rows = []
+                has_sizes = False
                 for item in result['entries']:
-                    size = '' if item.get('folder') else QLocale().formattedDataSize(item['size'])
+                    folder = bool(item.get('folder'))
+                    length = item.get('size')
+                    size = ''
+                    if not folder and isinstance(length, int) and 0 <= length < 2**63:
+                        size = locale.formattedDataSize(length)
+                        has_sizes = True
                     entry = QTreeWidgetItem([item['name'], size])
-                    entry.setIcon(0, QIcon.fromTheme('folder' if item.get('folder') else 'text-x-generic'))
-                    tree.addTopLevelItem(entry)
-                tree.setColumnWidth(0, max(100, content.width() - 150))
+                    entry.setIcon(0, icons[folder])
+                    rows.append(entry)
+                tree.addTopLevelItems(rows)
+                tree.setColumnHidden(1, not has_sizes)
+                if has_sizes:
+                    tree.setColumnWidth(0, max(100, content.width() - 150))
                 content.setCurrentWidget(tree)
             elif result['kind'] == 'text':
+                if text is None:
+                    text = QPlainTextEdit()
+                    text.setReadOnly(True)
+                    content.addWidget(text)
                 text.setPlainText(result.get('text', ''))
                 content.setCurrentWidget(text)
             else:
                 unavailable(result.get('text') or tr('No preview available.'))
-        except (ValueError, KeyError, TypeError, OverflowError):
-            unavailable(tr('No preview available.'))
+        except (ValueError, KeyError, TypeError, OverflowError, AttributeError):
+            failed(tr('No preview available.'))
+            return
+        pending = None
+        navigation()
+        if count > 1:
+            idle.start(IDLE_MS)
+        else:
+            retire()
 
-    def errored(error):
-        nonlocal busy
-        if error == QProcess.FailedToStart:
-            timeout.stop()
-            busy = False
-            navigation()
-            unavailable(tr('Could not start the preview.'))
-
-    timeout.timeout.connect(lambda: stop(tr('Preview took too long. Open this file in its application.')))
-    worker.readyReadStandardOutput.connect(read)
-    worker.readyReadStandardError.connect(worker.readAllStandardError)
-    worker.finished.connect(finished)
-    worker.errorOccurred.connect(errored)
-    load(0)
-    dialog.exec()
-    timeout.stop()
-    worker.kill()
-    worker.waitForFinished(1000)
-    if parent is not None:
-        dialog.deleteLater()
+    timeout.timeout.connect(lambda: failed(tr('Preview took too long. Open this file in its application.')))
+    idle.timeout.connect(retire)
+    try:
+        load(0, initial=True)
+        dialog.exec()
+    finally:
+        retire()
+        if parent is not None:
+            dialog.deleteLater()
     return 0

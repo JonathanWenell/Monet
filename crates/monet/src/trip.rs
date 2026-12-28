@@ -147,6 +147,29 @@ pub fn reach(entry: &BootEntry, bad: &[u16], partuuids: &Path) -> Reach {
 
 pub const PARTUUIDS: &str = "/dev/disk/by-partuuid";
 
+/// A read-only presence check for Games and Settings. efivarfs lists even
+/// entries outside BootOrder. Only an actual switch needs to rank them.
+pub fn windows_available(efi: &dyn EfiVars, paths: &Paths) -> Result<bool, EfiError> {
+    let bad = bad_entries(paths);
+    let mut failure = None;
+    for number in efi.boot_entry_numbers()? {
+        if bad.contains(&number) {
+            continue;
+        }
+        match boot::read_entry(efi, number) {
+            Ok(Some(entry)) if entry.is_windows() && reach(&entry, &bad, Path::new(PARTUUIDS)) != Reach::No => {
+                return Ok(true);
+            }
+            Ok(_) => {}
+            Err(e) => failure = Some(e),
+        }
+    }
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(false),
+    }
+}
+
 /// The Windows entry to start, if one can.
 pub fn choose(efi: &dyn EfiVars, paths: &Paths) -> Option<BootEntry> {
     let entries = boot::list_entries(efi).ok()?;
@@ -468,6 +491,19 @@ mod tests {
             efi.set(MONET_GUID, LAUNCH_VAR, b"{}", ATTR_DEFAULT).unwrap();
         }
         efi
+    }
+
+    #[test]
+    fn status_matches_switching_for_a_failed_boot_entry() {
+        let dir = temp();
+        let paths = Paths::new(dir.clone());
+        let efi = pc(None, false);
+        assert!(windows_available(&efi, &paths).unwrap());
+        assert!(choose(&efi, &paths).is_some());
+        save_bad_entries(&paths, &[4]);
+        assert!(!windows_available(&efi, &paths).unwrap());
+        assert!(choose(&efi, &paths).is_none());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

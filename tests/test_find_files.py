@@ -1,9 +1,10 @@
 """Find by name in the source tree or the account-local Files preview."""
-import json
+import errno
 import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,10 +13,10 @@ sys.path.insert(0, os.environ.get('MONET_FIND_TEST_SOURCE', str(ROOT / 'linux/sh
 from monet_files.find import search, snapshot
 
 try:
-    from PySide6.QtCore import QPoint, QProcess, QRect, QTimer, Qt
+    from PySide6.QtCore import QPoint, QRect, QTimer, Qt
     from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit
     from PySide6.QtTest import QTest
-    from monet_files.find_window import Find
+    from monet_files.find_window import Find, Search
 except ImportError:
     Find = None
 
@@ -57,6 +58,56 @@ class Names(unittest.TestCase):
         self.assertEqual(pages, [rows[:200]])
         self.assertEqual(snapshot(self.root, rows)[12][:2], ['Print 12.pdf', ''])
 
+    def test_one_nearby_match_appears_before_reading_subfolders(self):
+        target = self.root / 'Print first.pdf'
+        target.touch()
+        (self.sub / 'Print later.pdf').touch()
+        pages = []
+        original = os.scandir
+        child = self.sub.stat()
+
+        def watch(fd):
+            if os.path.samestat(child, os.fstat(fd)):
+                self.assertEqual(pages, [[(str(target), False)]])
+            return original(fd)
+
+        with patch('monet_files.find.os.scandir', watch):
+            rows, state = search(self.root, 'Print', True, 'all', preview=pages.append)
+        self.assertEqual((len(rows), state, len(pages)), (2, 'done', 1))
+
+    def test_queued_folders_replaced_by_links_or_other_folders_are_skipped(self):
+        (self.root / 'Print.pdf').touch()
+        for link in (False, True):
+            with self.subTest(link=link):
+                def swap(page):
+                    saved = self.sub.rename(self.root / '.old')
+                    if link:
+                        self.sub.symlink_to(saved)
+                    else:
+                        self.sub.mkdir()
+                        (self.sub / 'Print from new folder.pdf').touch()
+
+                rows, state = search(self.root, 'pdf', True, 'all', preview=swap)
+                self.assertEqual(state, 'partial')
+                self.assertEqual(rows, [(str(self.root / 'Print.pdf'), False)])
+                if not link:
+                    (self.sub / 'Print from new folder.pdf').unlink()
+                    self.sub.rmdir()
+                    (self.root / '.old').rename(self.sub)
+
+    def test_root_changed_during_scan_cannot_commit_a_stale_snapshot(self):
+        root = self.root / 'removable'
+        (root / 'nested').mkdir(parents=True)
+        (root / 'Print.pdf').touch()
+
+        def reconnect(page):
+            root.rename(self.root / 'old-drive')
+            root.mkdir()
+
+        with self.assertRaises(OSError) as caught:
+            search(root, 'Print', True, 'all', preview=reconnect)
+        self.assertEqual(caught.exception.errno, errno.ESTALE)
+
     def test_types_filter_before_limit_and_metadata_is_read_without_opening_files(self):
         for i in range(210):
             (self.root / f'Notes {i}.jpg').touch()
@@ -87,6 +138,58 @@ class Names(unittest.TestCase):
             self.assertEqual(window.results.model().rowCount(), count, window.status.text())
 
         return window, wait
+
+    @unittest.skipUnless(Find, 'Qt Widgets')
+    def test_places_only_reads_bookmarks_on_demand_and_preserves_history(self):
+        from monet_files import computer
+        bookmarks = self.root / 'user-places.xbel'
+        bookmarks.write_text(f'<xbel><bookmark href="{self.sub.as_uri()}"><title>My pin</title></bookmark>'
+                             f'<bookmark href="{self.root.as_uri()}"><title>Main</title></bookmark></xbel>')
+        with patch.dict(os.environ, XDG_DATA_HOME=str(self.root)), \
+                patch.object(computer.ET, 'fromstring', wraps=computer.ET.fromstring) as parse:
+            window, _ = self.window()
+            combo = window.places
+            window.go(self.sub)
+            window.previous()
+            self.assertEqual(combo.currentData(), str(self.root))
+            self.assertEqual(parse.call_count, 0)
+            combo.showPopup()
+            combo.hidePopup()
+            self.assertEqual(parse.call_count, 1)
+            self.assertEqual(combo.itemText(combo.findData(str(self.sub))), 'My pin')
+            self.assertEqual(combo.findText('Main'), -1)
+            window.next_folder()
+            self.assertEqual(combo.currentData(), str(self.sub))
+            combo.showPopup()
+            combo.hidePopup()
+            self.assertEqual(combo.findText('My pin'), -1)
+            self.assertEqual(combo.itemText(combo.findData(str(self.root))), 'Main')
+            self.assertEqual(parse.call_count, 1)
+            # A change in Dolphin must also reach a stationary Find window.
+            bookmarks.write_text(bookmarks.read_text().replace('Main', 'Home pin'))
+            combo.showPopup()
+            combo.hidePopup()
+            self.assertEqual(combo.itemText(combo.findData(str(self.root))), 'Home pin')
+            self.assertEqual(parse.call_count, 2)
+            bookmarks.unlink()
+            combo.showPopup()
+            combo.hidePopup()
+            self.assertEqual(combo.findData(str(self.root)), -1)
+            self.assertEqual(combo.currentData(), str(self.sub))
+
+    @unittest.skipUnless(Find, 'Qt Widgets')
+    def test_places_keyboard_can_reach_a_pin_before_opening_the_popup(self):
+        bookmarks = self.root / 'user-places.xbel'
+        bookmarks.write_text(f'<xbel><bookmark href="{self.sub.as_uri()}"><title>Café</title></bookmark></xbel>')
+        with patch.dict(os.environ, XDG_DATA_HOME=str(self.root)):
+            window, _ = self.window()
+            window.places.setFocus()
+            QTest.keyClick(window.places, Qt.Key_End)
+            self.assertEqual(window.path, self.sub)
+            self.assertEqual(window.places.currentData(), str(self.sub))
+            self.assertEqual(window.places.currentIndex(), 0)
+            window.previous()
+            self.assertEqual(window.path, self.root)
 
     @unittest.skipUnless(Find, 'Qt Widgets')
     def test_copy_result_offers_one_local_file_without_stealing_copy_from_search(self):
@@ -315,6 +418,138 @@ class Names(unittest.TestCase):
         wait(0)
         self.assertFalse(window.reveal.isEnabled())
         self.assertIsNone(window.recent)
+        self.assertTrue(window.retry.isVisible())
+        (self.root / 'moved').rename(self.sub)
+        window.retry.click()
+        wait(1)
+        self.assertEqual(window.query.text(), 'cafe pdf')
+        self.assertFalse(window.retry.isVisible())
+        self.assertTrue(window.reveal.isEnabled())
+
+    @unittest.skipUnless(Find, 'Qt Widgets')
+    def test_stalled_subprocess_times_out_then_retry_uses_the_same_search(self):
+        script = self.root / 'stalled.py'
+        script.write_text("""import time
+input()
+print('["preview", [["Old.pdf", "", false, 1, 0, 0, 0]]]', flush=True)
+time.sleep(30)
+""")
+        window, wait = self.window()
+        window.resize(540, 410)
+        window.kind.setCurrentIndex(window.kind.findData('Documents'))
+        with patch.object(Search, 'script', script):
+            window.query.setText('pdf')
+            window.enter()
+            worker = window.worker
+            for _ in range(100):
+                QTest.qWait(20)
+                if window.rows:
+                    break
+            self.assertEqual(window.selected_path(), str(self.root / 'Old.pdf'))
+            worker.active -= worker.timeout + 1
+            window.check_timeout()
+            wait(0)
+            self.assertFalse(window.watchdog.isActive())
+            self.assertIsNone(window.ready)
+            self.assertTrue(window.retry.isVisible())
+            self.assertTrue(window.rect().contains(window.retry.geometry()))
+            self.assertFalse(window.reveal.isEnabled())
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertIsNotNone(worker.child.returncode)
+        window.retry.click()
+        wait(1)
+        self.assertEqual(window.kind.currentData(), 'Documents')
+        self.assertEqual(window.selected_path(), str(self.sub / 'Café 100%.pdf'))
+        self.assertTrue(window.reveal.isVisible())
+        self.assertFalse(window.retry.isVisible())
+
+    @unittest.skipUnless(Find, 'Qt Widgets')
+    def test_interrupted_read_retries_only_once_and_never_commits_incomplete_rows(self):
+        window, wait = self.window()
+        original = Search.read
+        attempts = []
+
+        def transient(reader):
+            attempts.append(reader.request)
+            if len(attempts) != 2:
+                reader.error = errno.EIO
+            else:
+                original(reader)
+
+        with patch.object(Search, 'read', transient):
+            window.query.setText('cafe')
+            wait(2)
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual(attempts[0], attempts[1])
+            window.reload()
+            wait(0)
+            self.assertEqual(len(attempts), 4)
+            self.assertTrue(window.retry.isVisible())
+        script = self.root / 'interrupted.py'
+        script.write_text("""input()
+print('["rows", [["Incomplete", "", false, 0, 0, 0, 0]]]')
+""")
+        with patch.object(Search, 'script', script):
+            window.retry.click()
+            wait(0)
+        self.assertIsNone(window.recent)
+        self.assertTrue(window.retry.isVisible())
+        window.query.clear()
+        self.assertFalse(window.retry.isVisible())
+
+    @unittest.skipUnless(Find, 'Qt Widgets')
+    def test_partial_search_keeps_good_results_and_offers_retry(self):
+        window, wait = self.window()
+        folder = self.root / 'Café notes'
+        with patch.object(Search, 'read', autospec=True) as read:
+            def partial(worker):
+                worker.rows = snapshot(self.root, [(str(folder), True, None, 0)])
+                worker.state = 'partial'
+
+            read.side_effect = partial
+            window.query.setText('cafe')
+            wait(1)
+            self.assertTrue(window.reveal.isEnabled())
+            self.assertTrue(window.retry.isVisible())
+        window.retry.click()
+        wait(2)
+        self.assertFalse(window.retry.isVisible())
+        self.assertEqual(window.selected_path(), str(folder))
+
+    @unittest.skipUnless(Find, 'Qt Widgets')
+    def test_new_search_and_close_do_not_wait_for_a_reader_or_accept_its_late_reply(self):
+        window, wait = self.window()
+        for close in (False, True):
+            entered, release = threading.Event(), threading.Event()
+
+            def blocked(reader):
+                entered.set()
+                release.wait(5)
+                reader.rows = [['Late', '', False, 1, 0, 0, 0]]
+                reader.state = 'done'
+
+            try:
+                with patch.object(Search, 'read', blocked):
+                    window.query.setText('late')
+                    window.enter()
+                    worker = window.worker
+                    self.assertTrue(entered.wait(1))
+                if close:
+                    window.close()
+                else:
+                    window.query.setText('cafe')
+                    window.enter()
+                    wait(2)
+                self.assertTrue(worker.stop.is_set())
+                self.assertTrue(worker.is_alive())
+                self.assertFalse(window.watchdog.isActive())
+                self.assertIsNone(window.ready)
+            finally:
+                release.set()
+                worker.join(1)
+            QTest.qWait(50)
+            self.assertEqual(window.matches.rowCount(), 0 if close else 2)
 
     @unittest.skipUnless(Find, 'Qt Widgets')
     def test_context_preview_uses_the_right_clicked_path(self):
@@ -378,7 +613,7 @@ class Names(unittest.TestCase):
             QTimer.singleShot(5000, dialog, dialog.reject)
             return original(dialog)
 
-        with patch.object(QDialog, 'exec', capture), patch('monet_files.find_window.subprocess.Popen') as start:
+        with patch.object(QDialog, 'exec', capture), patch('monet_files.find_window.subprocess') as commands:
             QTest.keyClick(window.results, Qt.Key_Space)
             QTest.qWait(60)
             self.assertEqual(seen, [(target.name, target.read_text())])
@@ -390,7 +625,7 @@ class Names(unittest.TestCase):
             self.assertTrue(QTest.qWaitForWindowActive(window, 1000))
             self.assertTrue(window.results.hasFocus())
             self.assertEqual(window.selected_path(), str(target))
-            start.assert_not_called()
+            commands.Popen.assert_not_called()
 
     @unittest.skipUnless(Find, 'Qt Widgets')
     def test_back_forward_restore_search_and_new_navigation_branches(self):
@@ -473,19 +708,16 @@ class Names(unittest.TestCase):
         for picked in (False, True):
             window.refresh()
             worker = window.worker = Mock()
-            lines = []
-            worker.canReadLine.side_effect = lambda: bool(lines)
-            worker.readLine.side_effect = lambda: json.dumps(lines.pop(0)).encode()
-            worker.state.return_value = QProcess.Running
-            lines.append(['preview', rows[-200:]])
+            worker.is_alive.return_value = True
+            worker.events.recv.side_effect = [b'p', b'']
+            worker.preview = rows[-200:]
             window.receive()
             self.assertEqual(window.results.model().rowCount(), 200)
             self.assertEqual(window.results.currentIndex().data(), 'Copy 400')
             if picked:
                 window.results.setCurrentIndex(window.matches.index(5, 0))
-            lines.extend([['rows', rows[:512]], ['rows', rows[512:]], ['done', 'done']])
-            worker.state.return_value = QProcess.NotRunning
-            worker.exitCode.return_value = 0
+            worker.is_alive.return_value = False
+            worker.rows, worker.state = rows, 'done'
             window.receive()
             wait(600)
             self.assertEqual(window.results.currentIndex().data(), 'Copy 405' if picked else 'Copy 0')

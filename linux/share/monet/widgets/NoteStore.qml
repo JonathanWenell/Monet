@@ -24,12 +24,20 @@ QtObject {
     property bool active: true
     property bool reading: false
     property bool readPending: false
+    property double lastReadAt: 0
     onActiveChanged: if (active) Qt.callLater(refresh)
     // Writes the helper hasn't kept yet: a look meanwhile could bring back an older note.
     property var queue: []
     property string inFlight: ""
     property string problem: ""
     readonly property int writing: queue.length + (inFlight ? 1 : 0)
+
+    // Plasma briefly keeps the last result after disconnectSource(). Reconnecting
+    // in the same event turn can replay it and lose an edit made during a read.
+    readonly property Timer retryRead: Timer {
+        interval: 24
+        onTriggered: store.refresh(false, true)
+    }
 
     readonly property P5Support.DataSource runner: P5Support.DataSource {
         engine: "executable"
@@ -40,12 +48,16 @@ QtObject {
                 store.reading = false;
                 if (store.writing === 0) {
                     try {
-                        store.notes = JSON.parse(data["stdout"]) || {};
+                        const result = JSON.parse(data["stdout"]);
+                        if (data["exit code"] === 0 && result && typeof result === "object" && !Array.isArray(result)) {
+                            store.notes = result;
+                            store.lastReadAt = Date.now();
+                        }
                     } catch (e) {
                     }
                 }
                 store.loaded = true;
-                if (store.readPending && store.active && store.writing === 0) Qt.callLater(store.refresh);
+                if (store.readPending && store.active && store.writing === 0) store.retryRead.restart();
             } else if (source.startsWith(store.helper + " note ")) {
                 store.inFlight = "";
                 if (data["exit code"] !== 0) {
@@ -61,10 +73,17 @@ QtObject {
     }
 
     // notes.json changing anywhere (the other widget, a second screen): a fresh look.
-    readonly property FolderListModel watch: FolderListModel {
-        folder: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/monet"
-        nameFilters: ["notes.json"]
-        showDirs: false
+    // The closed panel clock has no visible notes. Let its directory watcher
+    // and worker thread go, keeping the notes and any outstanding writes.
+    readonly property var watch: watcher.item
+    readonly property Loader watcher: Loader {
+        active: store.active
+        sourceComponent: FolderListModel {
+            folder: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/monet"
+            nameFilters: ["notes.json"]
+            showDirs: false
+            onCountChanged: if (!count && store.loaded) Qt.callLater(store.refresh)
+        }
     }
     readonly property Instantiator changes: Instantiator {
         model: store.watch
@@ -96,9 +115,25 @@ QtObject {
         return out;
     }
 
-    function refresh() {
+    function refresh(periodic, deferred) {
+        // A healthy directory watch reports edits immediately. Keep a bounded
+        // fallback for missed events, and always read on hover, resume or retry.
+        if (periodic === true && !readPending && lastReadAt > 0
+                && watch && watch.status === FolderListModel.Ready && watch.count === 1) {
+            const age = Date.now() - lastReadAt;
+            if (age >= 0 && age < 5 * 60 * 1000) return;
+        }
         if (!active || reading || writing > 0) { readPending = true; return; }
+        // An opening clock discovers an existing notes file asynchronously.
+        // Let that first notification share this read. A missing directory or
+        // unavailable watch must never prevent an explicit read.
+        if (!deferred && (!watch || watch.status !== FolderListModel.Ready)) {
+            if (!retryRead.running) retryRead.start();
+            return;
+        }
+        retryRead.stop();
         readPending = false;
+        lastReadAt = 0;
         reading = true;
         runner.connectSource(helper + " notes");
     }

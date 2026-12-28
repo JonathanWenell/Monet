@@ -158,6 +158,29 @@ class MusicPreview(unittest.TestCase):
             }
         }''')
 
+    def test_only_the_visible_cover_requests_each_track(self):
+        view, root = self.music()
+        page = self.item(root, 'music')
+        player = page.property('player')
+        with tempfile.TemporaryDirectory() as folder:
+            for i, tab in enumerate((0, 1, 2, 0)):
+                page.setProperty('view', tab)
+                path = Path(folder) / f'{i}.ppm'
+                path.write_bytes(b'P6\n1 1\n255\nabc')
+                page.setVisible(False)
+                player.setProperty('artUrl', path.as_uri())
+                QTest.qWait(20)
+
+                def requested():
+                    return [child for child in page.findChildren(QQuickItem) if child.inherits('QQuickImage')
+                            and child.property('source').toLocalFile() == str(path)]
+
+                self.assertFalse(requested())
+                page.setVisible(True)
+                QTest.qWait(40)
+                self.assertEqual(len(requested()), 1)
+                self.assertTrue(requested()[0].isVisible())
+
     def test_responsive_layout_contains_every_control_and_uses_remaining_time(self):
         view, root = self.music()
         names = ['Artwork','Title','Previous','Play','Next','Lyrics','Queue','Mixer','Remaining']

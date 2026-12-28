@@ -17,7 +17,14 @@ FocusScope {
     required property var describe
     signal closed()
     signal placesRequested()
-    readonly property var weather: store.weather
+    // Keep an opened forecast warm, but leave its delegates alone while
+    // hidden. On return bind to the latest shared reading before drawing.
+    property var weather: null
+    Binding on weather {
+        when: detailsActivity.active
+        value: details.store.weather
+        restoreMode: Binding.RestoreNone
+    }
     readonly property var now: weather ? weather.current : null
     readonly property var days: Forecast.days(weather)
     property string selectedDay: ""

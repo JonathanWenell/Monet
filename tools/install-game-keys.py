@@ -85,6 +85,7 @@ def apply():
         put(editor / 'SettingsGames.qml', (ROOT / 'linux/share/monet/settings-app/SettingsGames.qml').read_bytes())
         quick = (ROOT / 'linux/libexec/monet-quick').read_text()
         quick = quick.replace('@DATADIR@', '/usr/share').replace('@LIBEXECDIR@', '/usr/libexec').replace('@BINDIR@', '/usr/bin')
+        put(preview / 'monet_settings_reads.py', (ROOT / 'linux/share/monet/monet_runtime/settings_reads.py').read_bytes())
         put(preview / 'monet-quick', quick.encode(), 0o755)
         put(preview / 'monet-game-keys', HELPER.read_bytes(), 0o755)
     (backup / 'receipt.json').write_text(json.dumps(files, indent=2) + '\n')

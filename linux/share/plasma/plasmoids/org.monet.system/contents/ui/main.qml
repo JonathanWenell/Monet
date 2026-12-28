@@ -112,7 +112,9 @@ PlasmoidItem {
         readonly property bool animate: root.dashboardSampling && visible && Kirigami.Units.longDuration > 1
         property real shown: Math.round(Math.max(0, Math.min(100, value)))
         Behavior on shown {
-            enabled: dial.animate
+            // One or two points move this arc less than three pixels. Draw
+            // those readings immediately, keeping larger swings animated.
+            enabled: dial.animate && Math.abs(targetValue - dial.shown) >= 3
             NumberAnimation { duration: Math.min(180, Kirigami.Units.shortDuration); easing.type: Easing.OutCubic }
         }
         spacing: 0

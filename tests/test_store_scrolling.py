@@ -3,12 +3,13 @@ import time
 import unittest
 
 from tests import test_store_navigation as navigation
+from tests.settings_support import visual_item
 
 QT = navigation.QT
 if QT:
     from PySide6.QtCore import QPoint, QPointF, QRect, QMetaObject, QUrl, Qt, Q_ARG
     from PySide6.QtGui import QGuiApplication, QInputDevice, QPointingDevice, QWheelEvent
-    from PySide6.QtQuick import QQuickItem
+    from PySide6.QtQuick import QQuickItem, QSGRendererInterface
     from PySide6.QtTest import QSignalSpy, QTest
 
 
@@ -39,6 +40,13 @@ class StoreScrolling(unittest.TestCase):
         jobs = [dict(id="org.example.Job"+str(i), name="Controlled download "+str(i), action="install",
                      state="failed", progress=0.2, error="offline") for i in range(12)]
         self.shop.jobsChanged.emit(jobs); self.choose("downloads")
+        # Downloads creates the history in batches. Measure the viewport
+        # against all twelve rows, even on a slow renderer. The separate
+        # history tests exercise End while rows are still arriving.
+        def laid_out():
+            last = visual_item(self.window, "download-" + jobs[-1]["id"])
+            return last is not None and last.y() > 0 and last.height() > 0
+        self.wait_for(laid_out)
         yield self.item("storeDownloads")
 
     @staticmethod
@@ -120,6 +128,23 @@ class StoreScrolling(unittest.TestCase):
             yield child
             yield from StoreScrolling.descendants(child)
 
+    def test_late_header_layout_keeps_the_start_without_undoing_a_scroll(self):
+        shelf = self.item("storeShelf")
+        banner = self.item("storeShelfBanner")
+        first, _ = self.bounds(shelf)
+        shelf.setProperty("contentY", first)
+        height = banner.property("paintingHeight")
+        banner.setProperty("paintingHeight", height + 80)
+        self.wait_for(lambda: self.bounds(shelf)[0] < first - 50)
+        start, end = self.bounds(shelf)
+        self.assertAlmostEqual(shelf.property("contentY"), start, delta=1)
+        position = min(start + 160, end)
+        self.assertGreater(position, start)
+        shelf.setProperty("contentY", position)
+        banner.setProperty("paintingHeight", height + 160)
+        self.wait_for(lambda: self.bounds(shelf)[0] < start - 50)
+        self.assertAlmostEqual(shelf.property("contentY"), position, delta=1)
+
     def test_podium_names_and_sort_choices_fit_a_small_output_without_recreating_focus(self):
         screens = QGuiApplication.screens()
         if len(screens) > 1:
@@ -197,6 +222,40 @@ class StoreScrolling(unittest.TestCase):
         self.window.setProperty("query", "another match")
         QTest.qWait(100)
         self.assert_visible_in(self.item("storeResultCard-" + self.shop.apps[0]["id"]), results)
+
+    def test_windows_matches_share_the_grid_and_late_results_cannot_redirect_a_click(self):
+        self.window.resize(self.window.minimumWidth(), 520)
+        self.window.setProperty("query", "design")
+        QTest.qWait(120)
+        results = self.item("storeResults")
+        first = self.item("storeResultCard-" + self.shop.apps[0]["id"])
+        first.forceActiveFocus(Qt.TabFocusReason)
+        point = first.mapToScene(QPointF(first.width() / 2, first.height() / 2)).toPoint()
+        QTest.mousePress(self.window, Qt.LeftButton, Qt.NoModifier, point)
+        self.shop.windowsApps = [dict(id="app:design" + str(i), name="Design " + str(i),
+                                      icon="monet-windows") for i in range(500)]
+        self.shop.localChanged.emit()
+        QTest.qWait(100)
+        QTest.mouseRelease(self.window, Qt.LeftButton, Qt.NoModifier, point)
+        self.assertEqual(self.shop.actions, [])
+        self.assertFalse(self.window.property("pageId"))
+        self.assertTrue(self.item("storeSearch").hasActiveFocus())
+        self.assertEqual(results.property("count"), 500 + len(self.shop.apps))
+        cards = [item for item in self.descendants(results) if item.objectName().startswith("storeResultCard-")]
+        self.assertLess(len(cards), 60)
+        windows = self.item("storeResultCard-app:design0")
+        windows.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Enter)
+        self.assertEqual(self.shop.actions, [("app:design0", "windows")])
+        self.item("storeSearch").forceActiveFocus()
+        QMetaObject.invokeMethod(results, "positionViewAtEnd")
+        QTest.qWait(100)
+        last = self.item("storeResultCard-" + self.shop.apps[-1]["id"])
+        self.assert_visible_in(last, results)
+        last.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Enter)
+        self.assertEqual(self.window.property("pageId"), self.shop.apps[-1]["id"])
+        self.assertEqual(len(self.shop.actions), 1)
 
     def test_grid_arrow_navigation_opens_the_selected_app_with_enter(self):
         self.window.resize(self.window.minimumWidth(), 520); self.choose("tools")
@@ -379,6 +438,22 @@ Window {
             self.assertEqual(not scene.grabWindow().allGray(), expected, "Unexpected colored pixels from the clipped glyph")
             self.assertTrue(mark.isVisible(), "Culling the paint must keep the glyph's layout slot")
         try:
+            check(True)
+            # Play and Favorite keep their hit areas while invisible. Software
+            # rendering must stop following the path until the fade starts.
+            moving.setOpacity(0)
+            check(False)
+            if scene.rendererInterface().graphicsApi() == QSGRendererInterface.GraphicsApi.Software:
+                self.assertFalse(mark.childItems()[0].isVisible())
+            moving.setX(120)
+            moving.setOpacity(0.5)
+            check(False)
+            moving.setX(10)
+            check(True)
+            moving.setOpacity(1)
+            mark.setOpacity(0)
+            check(False)
+            mark.setOpacity(1)
             check(True)
             moving.setX(120); check(False)
             moving.setX(10); check(True)

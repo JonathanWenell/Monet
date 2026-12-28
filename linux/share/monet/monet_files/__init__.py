@@ -1,5 +1,4 @@
 """Short-lived Files tools; importing this package does not load Qt."""
-import json
 import sys
 
 
@@ -47,7 +46,11 @@ def main(args):
     if args[0] == 'preview-hex' and len(args) == 2 and len(args[1]) < 32768:
         from .preview import show
         return show(bytes.fromhex(args[1]).decode())
+    if args[0] == '--preview-pages' and len(args) == 2:
+        from .preview import serve
+        return serve(args[1], sys.stdin.buffer, sys.stdout.buffer)
     if args[0] == '--preview-data' and len(args) in (2, 3):
+        import json
         from .preview import data
         page = args[2] if len(args) == 3 else '0'
         if len(page) > 7 or not page.isascii() or not page.isdigit():
@@ -63,6 +66,7 @@ def main(args):
         activate(args[0], int(args[1]))
         return 0
     if args[0] == 'stacks-list' and len(args) == 2 and args[1] in {'type', 'date'}:
+        import json
         from .desktop import stacks
         print(json.dumps(stacks(args[1]), ensure_ascii=True))
         return 0

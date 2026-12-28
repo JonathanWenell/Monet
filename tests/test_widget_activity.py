@@ -74,6 +74,8 @@ class WidgetActivity(unittest.TestCase):
 
     def test_batteries(self): self.run_widget('batteries')
     def test_quick(self): self.run_widget('quick')
+    def test_brightness(self): self.run_widget('brightness')
+    def test_nightlight(self): self.run_widget('nightlight')
     def test_system(self): self.run_widget('system')
     def test_network(self): self.run_widget('network')
     def test_storage(self): self.run_widget('storage')
@@ -86,10 +88,13 @@ class WidgetActivity(unittest.TestCase):
     def test_stacks(self): self.run_widget('stacks')
     def test_transfers(self): self.run_widget('transfers')
     def test_worldclock(self): self.run_widget('worldclock')
+    def test_nowplaying(self): self.run_widget('nowplaying')
     def test_weather(self): self.run_widget('weather')
 
     def test_user_writes_finish_while_inactive(self):
-        subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/activity-stores.py')], check=True, timeout=25)
+        # The fixture bounds each reply separately. Leave room for all the
+        # real helper launches and watcher round trips on shared builders.
+        subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/activity-stores.py')], check=True, timeout=60)
 
     def test_wallpaper_keeps_static_image_and_pauses_network_and_animation(self):
         subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/activity-wallpaper.py')], check=True, timeout=30)

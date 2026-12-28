@@ -7,6 +7,7 @@ is enabled by this helper. Other browsers require their own tested adapters.
 """
 import ctypes
 import hashlib
+from itertools import islice
 import json
 import math
 import os
@@ -40,13 +41,35 @@ def profile_path(name):
         return None
 
 
-def process_start(pid):
+def process_start(pid, *, for_save=False):
     try:
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        ticks = int(fields[19])
+        rate = os.sysconf("SC_CLK_TCK")
+        if for_save:
+            # /proc/stat rounds boot time down to whole seconds. A previous
+            # owner's write could then appear fresh. Map the end of the
+            # process's first tick to wall time, including time spent asleep.
+            uptime = time.clock_gettime(time.CLOCK_BOOTTIME)
+            return time.time() - uptime + (ticks + 1) / rate
+        # Keep the stable value used for exact launch receipt comparisons.
         boot = next(int(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines() if line.startswith("btime "))
-        return boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError, StopIteration):
+        return boot + ticks / rate
+    except (OSError, ValueError, IndexError, StopIteration, AttributeError):
         return 0
+
+
+def profile_locks(process):
+    # Busy browsers can have hundreds of open files before the profile
+    # lock. Stop at a verified match without materializing the whole table.
+    with os.scandir(process / "fd") as entries:
+        for descriptor in islice(entries, 4096):
+            try:
+                target = os.readlink(descriptor)
+            except OSError:
+                continue  # The file closed while we were scanning.
+            if os.path.basename(target) == ".parentlock":
+                yield descriptor, Path(target)
 
 
 def profile_for_pid(pid):
@@ -60,11 +83,8 @@ def profile_for_pid(pid):
         args = (process / "cmdline").read_bytes().split(b"\0")
         if Path(os.fsdecode(args[0])).name not in ("zen", "zen-bin") or b"-contentproc" in args:
             return None
-        for descriptor in list((process / "fd").iterdir())[:512]:
+        for descriptor, target in profile_locks(process):
             try:
-                target = Path(os.readlink(descriptor))
-                if target.name != ".parentlock":
-                    continue
                 opened = descriptor.stat()
                 if not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.getuid():
                     continue
@@ -99,21 +119,38 @@ def profile_for_pid(pid):
     return None
 
 
-def owner(name):
+def owner(name, hint=None):
     if not profile_path(name):
         return None
+    # A previous match only changes the search order. Check the live lock
+    # again and fall back to discovery if Zen moved or the PID was reused.
+    if hint is not None and profile_for_pid(hint) == name:
+        return hint
     for process in Path("/proc").iterdir():
         if process.name.isdecimal() and profile_for_pid(int(process.name)) == name:
             return int(process.name)
     return None
 
 
+def profile_data(path, *, binary=False):
+    """A stale pipe in a profile must not stall sign-in for every app."""
+    def open_record(name, flags):
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+
+    with open(path, "rb" if binary else "r", encoding=None if binary else "utf-8", opener=open_record) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("Expected a regular browser file")
+        data = stream.read(LIMIT + 1)
+    if len(data) > LIMIT:
+        raise OSError("Browser file exceeds the read limit")
+    return data
+
+
 def read_session(path):
     """Mozilla JSONLZ4, with a hard bound before allocating/decompressing."""
     try:
-        with path.open("rb") as stream:
-            data = stream.read(LIMIT + 1)
-        if not 12 <= len(data) <= LIMIT or data[:8] != b"mozLz40\0":
+        data = profile_data(path, binary=True)
+        if len(data) < 12 or data[:8] != b"mozLz40\0":
             return None
         size = struct.unpack("<I", data[8:12])[0]
         if not 1 <= size <= LIMIT:
@@ -200,10 +237,7 @@ def restored_summary(profile, state):
             path = profile / name
             if not path.exists():
                 continue
-            with path.open(encoding="utf-8") as stream:
-                text = stream.read(LIMIT + 1)
-            if len(text) > LIMIT:
-                return None
+            text = profile_data(path)
             for key in preferences:
                 values = re.findall(r'^\s*user_pref\(\s*"' + re.escape(key) + r'"\s*,\s*(true|false)\s*\)', text, re.M)
                 if values:
@@ -236,17 +270,38 @@ def restored_summary(profile, state):
         return None
 
 
-def snapshot(profile, live=False, restore=False):
+def revision(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
+
+
+def snapshot(profile, live=False, restore=False, *, since=None, live_cache=None):
     candidates = ([profile / "sessionstore-backups/recovery.jsonlz4"] if live else
                   [profile / "sessionstore.jsonlz4", profile / "sessionstore-backups/recovery.jsonlz4"])
     try:
         for path in candidates:
-            if path.exists():
+            try:
+                before = path.stat()
+            except FileNotFoundError:
+                continue
+            if since is not None and before.st_mtime < since:
+                return None
+            # Only a live summary depends on this file alone. Preparation can
+            # also read Zen's sidebar and preferences, so always rebuild it.
+            cache = live_cache if live and not restore else None
+            stamp = revision(before)
+            key = path, stamp
+            result = cache.get(key) if cache else None
+            if result is None:
                 state = read_session(path)
                 result = restored_summary(profile, state) if restore else summary(state, allow_unsynced=True)
-                if result:
-                    result["written"] = path.stat().st_mtime
-                return result  # Corruption must not silently revive an older backup.
+            # A replacement during the read cannot lend a new timestamp to old tabs.
+            if not result or revision(path.stat()) != stamp:
+                return None
+            result["written"] = before.st_mtime
+            if cache is not None and key not in cache:
+                cache.clear()
+                cache[key] = result
+            return result  # Corruption must not silently revive an older backup.
     except OSError:
         pass
     return None
@@ -268,9 +323,8 @@ def private_profile(profile):
             path = profile / name
             if not path.exists():
                 continue
-            with path.open(encoding="utf-8") as stream:
-                text = stream.read(LIMIT + 1)
-            if len(text) > LIMIT or re.search(r'user_pref\(\s*"browser.privatebrowsing.autostart"\s*,\s*true\s*\)', text):
+            text = profile_data(path)
+            if re.search(r'user_pref\(\s*"browser.privatebrowsing.autostart"\s*,\s*true\s*\)', text):
                 return True
             # A longer custom save interval is outside our bounded capture wait.
             intervals = re.findall(r'user_pref\(\s*"browser.sessionstore.interval"\s*,\s*(\d+)\s*\)', text)
@@ -281,25 +335,23 @@ def private_profile(profile):
         return True
 
 
-def native_enabled(profile):
+def native_enabled(profile, *, unreadable=False):
     # Zen's shipped default is 3. user.js, when present, overrides prefs.js at
     # startup. Keep this preference intact: Zen's own manager ignores the Firefox
     # resume-once flag and removes unpinned tabs when this setting is disabled.
     value = 3
     try:
         for name in ("prefs.js", "user.js"):
-            path = profile / name
-            if path.exists():
-                with path.open(encoding="utf-8") as stream:
-                    text = stream.read(LIMIT + 1)
-                if len(text) > LIMIT:
-                    return False
-                values = re.findall(r'user_pref\(\s*"browser.startup.page"\s*,\s*(\d+)\s*\)', text)
-                if values:
-                    value = int(values[-1])
+            try:
+                text = profile_data(profile / name)
+            except FileNotFoundError:
+                continue
+            values = re.findall(r'user_pref\(\s*"browser.startup.page"\s*,\s*(\d+)\s*\)', text)
+            if values:
+                value = int(values[-1])
         return value == 3
     except (OSError, ValueError):
-        return False
+        return unreadable
 
 
 def capture(windows):
@@ -315,7 +367,7 @@ def capture(windows):
         state = snapshot(profile, live=True)
         # A private-only launch can leave a normal session from an earlier run on
         # disk. Only accept a recovery write made by this running browser process.
-        started = process_start(pid)
+        started = process_start(pid, for_save=True)
         if (not state or not started or state["written"] < started or not state["tabs"]
                 or profile_for_pid(pid) != name):
             return {"mode": "skip"}
@@ -341,7 +393,10 @@ def prepare(saved):
     profile = profile_path(saved["profile"])
     if private_profile(profile):
         return None
-    if not native_enabled(profile):
+    enabled = native_enabled(profile, unreadable=None)
+    if enabled is None:
+        return None
+    if not enabled:
         return {"restore": False}
     state = snapshot(profile, restore=True)
     if (not state or not state["tabs"] or state["windows"] < saved["windows"] or state["session"] != saved["session"]
@@ -362,26 +417,102 @@ def launch(saved, *, prefix=()):
     return process.pid
 
 
-def ready(saved, receipt):
+def readiness(saved, receipt):
+    """Poll for a new save without decoding the same session every frame.
+
+    Only misses may skip a poll. Reuse one unchanged file's counts and
+    digests while windows settle. Always verify the current profile owner.
+    """
+    profile = profile_path(saved.get("profile"))
+
+    def stamp(name):
+        try:
+            return revision((profile / name).stat())
+        except OSError:
+            return None
+
+    previous, retry = None, 0
+    live_cache = {}
+    owner_hint = None
+    while True:
+        current = (stamp("sessionstore-backups/recovery.jsonlz4"), stamp("prefs.js"), stamp("user.js")) if profile else ()
+        now = time.monotonic()
+        if current == previous and now < retry:
+            yield None
+            continue
+        result = ready(saved, receipt, live_cache, owner_hint)
+        owner_hint = result[0] if result else None
+        previous = None if result else current
+        retry = now + 2
+        yield result
+
+
+def ready(saved, receipt, live_cache=None, owner_hint=None):
+    """Return (owner PID, tabs verified) from the same check, or None."""
     profile = profile_path(saved.get("profile"))
     expected = receipt.get("expected", {})
     if not profile or not isinstance(expected, dict) or type(receipt.get("started")) not in (int, float):
         return None
-    pid = owner(saved["profile"])
-    if not pid:
+    normal_start = expected.get("restore") is False
+    if not normal_start and (not isinstance(expected.get("digest"), str) or not expected["digest"]):
         return None
-    if expected.get("restore") is False or not native_enabled(profile):
-        return pid  # Reopen normally when the person disabled browser tab restore.
-    if not isinstance(expected.get("digest"), str):
+    # A failed preference read must not turn a pending tab check into a
+    # successful ordinary launch. Retry when Zen has finished writing.
+    enabled = False if normal_start else native_enabled(profile, unreadable=None)
+    if enabled is None:
         return None
-    state = snapshot(profile, live=True)
+    if not enabled:
+        pid = owner(saved["profile"], owner_hint)
+        return (pid, False) if pid else None
+    state = snapshot(profile, live=True, since=receipt["started"], live_cache=live_cache)
     if state and state["written"] >= receipt["started"]:
         same_contents = (isinstance(expected.get("content_digest"), str)
                          and state["content_digest"] == expected["content_digest"]
                          and state["windows"] == expected.get("windows") and state["tabs"] == expected.get("tabs"))
         if state["digest"] == expected["digest"] or same_contents:
-            return pid
+            # Scan the live processes for the profile lock only once there's
+            # a matching save to verify. Stale data can't confirm any process.
+            pid = owner(saved["profile"], owner_hint)
+            # A replacement process may have acquired the same profile
+            # while we waited for the other windows to appear.
+            if pid and 0 < process_start(pid, for_save=True) <= state["written"]:
+                return pid, True
     return None
+
+
+def late_save(saved, receipt):
+    """Wait only for the original, still-open Zen process. Never launch or edit a profile."""
+    if not valid(saved):
+        return
+    expected, started = receipt.get("expected"), receipt.get("started")
+    if (not isinstance(expected, dict) or expected.get("restore") is False
+            or not isinstance(expected.get("digest"), str)
+            or type(expected.get("windows")) is not int or not saved["windows"] <= expected["windows"] <= 32
+            or type(started) not in (int, float) or not math.isfinite(started) or started <= 0):
+        return
+    name = saved["profile"]
+    profile, pid = profile_path(name), owner(name)
+    if not profile or not pid or private_start(pid, profile) or not native_enabled(profile):
+        return
+    # Flatpak's launcher PID can differ from Zen's. Boot time is rounded down
+    # to the second, so allow that rounding when checking the profile owner.
+    born = process_start(pid)
+    if not born or not started - 1 <= born <= started + 25:
+        return
+    path = profile / "sessionstore-backups/recovery.jsonlz4"
+    previous = None
+    while process_start(pid) == born:
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            previous = None
+        else:
+            if info.st_mtime >= started and revision(info) != previous:
+                previous = revision(info)
+                if ready(saved, receipt) == (pid, True) and process_start(pid) == born:
+                    yield pid, expected["windows"]
+                    return
+        yield None
 
 
 def launching(saved, receipt):

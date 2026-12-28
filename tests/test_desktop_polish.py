@@ -193,6 +193,26 @@ class TaskManagerBundle(Profile):
 class StorageDetails(Profile):
     def setUp(self): super().setUp(); self.m = runtime('storage_details')
 
+    def test_only_the_largest_thirty_downloads_get_links_and_ties_keep_their_order(self):
+        downloads = self.home / 'Hämtat #1%?'
+        downloads.mkdir()
+        for i in range(84):
+            file = downloads / f'Å {i} #%?.zip'
+            file.write_bytes(b'x' * (i % 7))
+            os.utime(file, (10, 10))
+        with os.scandir(downloads) as scan:
+            order = list(scan)
+        expected = sorted(order, key=lambda e: -e.stat().st_size)[:30]
+        with patch.object(self.m.os, 'scandir') as scan, \
+                patch.object(self.m, 'local_url', wraps=self.m.local_url) as encode, \
+                patch.dict('sys.modules', {'urllib.request': None}):
+            scan.return_value.__enter__.return_value = order
+            result = self.m.older_downloads(downloads, now=100000000)
+            self.assertEqual(encode.call_count, 31)
+        self.assertEqual(result['downloads'], downloads.as_uri())
+        self.assertEqual(result['oldDownloads'], [
+            dict(name=e.name, size=e.stat().st_size, url=Path(e.path).as_uri()) for e in expected])
+
     def test_scan_reports_large_old_downloads_without_deleting_files(self):
         downloads = self.home/'Downloads'; downloads.mkdir(); cache = self.home/'cache'; cache.mkdir()
         old = downloads/'old.iso'; old.write_bytes(b'x'*12); os.utime(old, (100,100))
@@ -202,6 +222,58 @@ class StorageDetails(Profile):
             result = self.m.scan(self.home, downloads, cache, now=100000000)
         self.assertEqual([item['name'] for item in result['oldDownloads']], ['old.iso'])
         self.assertTrue(result['unusedKnown']); self.assertEqual(old.stat().st_size, 12)
+
+    def test_downloads_keep_later_candidates_when_one_file_disappears_or_is_unreadable(self):
+        downloads = self.home/'Downloads'; downloads.mkdir()
+        old = downloads/'keep.iso'; old.write_bytes(b'old'); os.utime(old, (10, 10))
+        with os.scandir(downloads) as entries:
+            item = next(entries)
+            for error in (FileNotFoundError(), PermissionError()):
+                gone = Mock()
+                gone.stat.side_effect = error
+                with patch.object(self.m.os, 'scandir') as scan:
+                    scan.return_value.__enter__.return_value = [gone, item]
+                    result = self.m.older_downloads(downloads)
+                self.assertEqual(result['downloadsKnown'], isinstance(error, FileNotFoundError))
+                self.assertEqual([row['name'] for row in result['oldDownloads']], ['keep.iso'])
+        self.assertTrue(old.exists())
+
+    def test_downloads_distinguish_the_scan_limit_from_a_failed_read(self):
+        item = Mock()
+        item.is_file.return_value = False
+        with patch.object(self.m.os, 'scandir') as scan:
+            scan.return_value.__enter__.return_value = [item] * 5001
+            result = self.m.older_downloads(self.home)
+        self.assertTrue(result['downloadsKnown'] and result['downloadsLimited'])
+        self.assertEqual(item.is_file.call_count, 5000)
+
+    def test_new_account_with_no_downloads_or_cache_does_not_need_a_retry(self):
+        downloads = self.m.older_downloads(self.home/'Downloads')
+        self.assertTrue(downloads['downloadsKnown'])
+        self.assertFalse(downloads['downloads'])
+        self.assertEqual(self.m.app_cache(self.home/'.cache'), dict(cache='', cacheSize=0))
+
+    def test_only_requested_sections_run_and_a_bad_folder_does_not_hide_the_index(self):
+        folder = Mock(side_effect=OSError('offline'))
+        with patch.object(self.m, 'unused_refs') as apps, patch.object(self.m, 'app_cache') as cache:
+            result = dict(self.m.sections(['downloads', 'index'], folder, self.home, lambda: {'pending': True}))
+        self.assertEqual(result['downloads'], dict(ok=False))
+        self.assertTrue(result['index']['searchIndex']['pending'])
+        apps.assert_not_called(); cache.assert_not_called()
+        folder.assert_called_once_with()
+
+    def test_stream_reads_configured_downloads_and_rejects_non_read_commands(self):
+        import contextlib, io
+        downloads = self.home/'My Downloads'; downloads.mkdir()
+        (self.config/'user-dirs.dirs').write_text('XDG_DOWNLOAD_DIR="$HOME/My Downloads"\n')
+        with patch.object(self.q, 'DATADIR', str(ROOT/'linux/share')), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.q.main(['storage-details', 'downloads']), 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result['section'], 'downloads')
+        self.assertEqual(result['downloads'], downloads.as_uri())
+        with patch.object(self.q, 'storage_details') as run, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.q.main(['storage-details', 'downloads', 'cleanup']), 1)
+            run.assert_not_called()
 
     def test_cleanup_refuses_stale_review_and_flatpak_rechecks_usage(self):
         rows = [dict(installation='user',ref='runtime/org.example.Platform/x86_64/1',name='Platform',size=12)]

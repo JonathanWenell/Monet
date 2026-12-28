@@ -26,6 +26,35 @@ class HardwareSnapshot(unittest.TestCase):
         path.write_text(value)
         return path
 
+    def test_about_names_sleeping_graphics_from_cached_records(self):
+        from tests.test_look import quick_helper
+        from unittest.mock import patch
+        q = quick_helper()
+        for slot, kind, vendor, model in (
+                ("00:02.0", "030000", "8086", "Raptor Lake-P [Iris Xe Graphics]"),
+                ("03:00.0", "030200", "10de", "GA107GLM [RTX A500 Laptop GPU]"),
+                ("03:00.1", "040300", "10de", "Audio"),
+                ("04:00.0", "038000", "1002", "AMD Radeon Graphics")):
+            base = f"pci/0000:{slot}/"
+            self.put(base + "class", f"0x{kind}\n")
+            self.put(base + "vendor", f"0x{vendor}\n")
+            self.put(base + "device", "0x1234\n")
+            self.put(base + "power/runtime_status", "suspended\n")
+            self.put(f"udev/+pci:0000:{slot}", f"E:ID_MODEL_FROM_DATABASE={model}\n")
+        with patch.object(q, "run", side_effect=AssertionError("unexpected hardware probe")):
+            names = q.about_graphics(self.root / "pci", self.root / "udev")
+            self.assertEqual(names, "Intel Iris Xe Graphics, NVIDIA RTX A500 Laptop GPU, AMD Radeon Graphics")
+
+    def test_about_handles_missing_device_records_and_hot_unplug(self):
+        from tests.test_look import quick_helper
+        q = quick_helper()
+        self.put("pci/0000:01:00.0/class", "0x030000")
+        self.put("pci/0000:02:00.0/class", "0x030200")
+        self.put("pci/0000:02:00.0/vendor", "0x10de")
+        self.put("pci/0000:02:00.0/device", "0x25bb")
+        self.assertEqual(q.about_graphics(self.root / "pci", self.root / "missing"), "NVIDIA 25bb")
+        self.assertEqual(q.about_graphics(self.root / "gone", self.root / "missing"), "")
+
     def test_hybrid_topology_and_shared_caches_are_not_double_counted(self):
         self.put('proc/cpuinfo', 'processor : 0\nmodel name : Test Hybrid\nflags : vmx avx\n')
         base = 'sys/devices/system/cpu/'
@@ -136,9 +165,13 @@ class HardwareSnapshot(unittest.TestCase):
         self.assertEqual(plan[store][0].decode(), store.read_text().replace('/usr/libexec/monet-store', str(preview.HELPERS / 'monet-store')))
         self.assertEqual(plan[custom][0], custom.read_bytes())
         self.assertIn(preview.HELPERS / 'monet-store-jobs', plan)
-        launcher = plan[preview.HELPERS / 'monet-store'][0].decode()
-        self.assertIn('DATADIR = "' + str(preview.PRIVATE) + '"', launcher)
-        self.assertIn('LIBEXECDIR = "' + str(preview.HELPERS) + '"', launcher)
+        launcher, mode = plan[preview.HELPERS / 'monet-store']
+        self.assertEqual(launcher, (ROOT / 'linux/launchers/monet-store').read_bytes())
+        self.assertEqual(mode, 0o755)
+        self.assertIn(b'"monet_store.py"', launcher)
+        implementation = plan[preview.HELPERS / 'monet_store.py'][0].decode()
+        self.assertIn('DATADIR = "' + str(preview.PRIVATE) + '"', implementation)
+        self.assertIn('LIBEXECDIR = "' + str(preview.HELPERS) + '"', implementation)
         self.assertIn(preview.PRIVATE / 'monet/store-app/Store.qml', plan)
         # Every desktop widget must receive the same guard, not only panel apps.
         for widget in (ROOT / 'linux/share/plasma/plasmoids').glob('org.monet.*'):

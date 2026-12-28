@@ -235,6 +235,17 @@ remain pending and are reused on retry. An already-open profile is left alone; i
 prevent another captured profile from reopening. Private/unsupported profiles are skipped
 independently, and a failed profile does not replay its successfully restored siblings.
 
+Zen can show all its windows well before its first recovery write. For the
+first 25 seconds, Monet checks for a new file without repeatedly decoding
+the same data. The normal placement and focus rules apply during this time.
+If Zen alone remains unconfirmed, the separate notification worker allows
+up to 150 additional seconds for the original profile owners to finish
+saving. Other apps and the next work checkpoint can proceed meanwhile.
+The worker checks for new recovery writes every three seconds, verifies
+the expected tabs and live windows, and leaves window positions and focus
+alone. Retry, dismissal and turning off recovery take precedence. An
+unverified result stays available for manual recovery.
+
 Monet defaults Zen to sharing only pinned tabs. Each normal window retains its own regular
 tabs when you quit the browser with the windows still open. Explicit sync choices take
 precedence. Zen takes synchronized tabs from `zen-sessions.jsonlz4`. Independent windows

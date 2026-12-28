@@ -125,13 +125,33 @@ function atTop(client, screen, p, panels) {
     return false
 }
 
+// The top row of Fusion designs is a toolbar. Wine shares its steam_proton
+// class with other apps, so use Monet Work's desktop ID, never a document title.
+function fusionDesign(w) {
+    if (!w || !w.normalWindow || w.dialog || w.utility || w.modal || w.transient || w.skipTaskbar) return false
+    const id = String(w.desktopFileName || "")
+    return id ? /^monet-autodesk-fusion(\.desktop)?$/.test(id)
+              : String(w.resourceClass || "").toLowerCase() === "fusion360.exe"
+}
+
+function atWindowTop(w, p, panels) {
+    const client = w.clientGeometry, screen = w.output.geometry
+    if (!atTop(client, screen, p, panels)) return false
+    if (!fusionDesign(w)) return true
+    const layout = windowLayout(w, panels || [])
+    // Keep the existing paths around the notch on very small windows.
+    if (layout.sideButtons || layout.menu) return true
+    const top = visibleTop(client, screen)
+    return p.y < top + (top === screen.y ? 2 : 5)
+        && p.x >= layout.main.x && p.x < layout.main.x + layout.main.width
+}
+
 // Most pointer movement is inside app content. Reject that cheap geometry case
 // before eligibility walks KWin's window stack to check occlusion.
-function aimedAt(p, pick, eligible, panels) {
-    var w = pick(p)
+function aimedAt(p, pick, eligible, panels, w = pick(p)) {
     if (!w || w.desktopWindow) w = pick({ x: p.x, y: p.y + ABOVE })
     if (!w || w.move || w.resize || !w.output
-            || !atTop(w.clientGeometry, w.output.geometry, p, panels)) return null
+            || !atWindowTop(w, p, panels)) return null
     return eligible(w) ? w : null
 }
 
@@ -198,13 +218,82 @@ function customHeader(w) {
     return ownControls(w) || (!w.decorationHasAlpha && w.clientGeometry.y - w.frameGeometry.y <= BARE)
 }
 
+// Fusion's first row contains design tools. Keep the whole title outside
+// the client, rounding toward the screen edge at fractional scales.
+function designLayout(w, panels) {
+    const c = w.clientGeometry, screen = w.output.geometry
+    const x = Math.max(c.x, screen.x)
+    const right = Math.min(c.x + c.width, screen.x + screen.width)
+    // At fractional scale a requested 40 can come back as 39.47. Fit
+    // the row in the available whole pixels instead of hiding both halves.
+    const bottom = Math.floor(c.y)
+    const top = Math.max(screen.y, bottom - BAR)
+    const client = rect(x, top, right - x, bottom - top)
+    const layout = barLayout(client, screen, panels)
+    // Keep the clickable pieces clear of the panel. Paint through the
+    // space between them, clipped to Fusion even if only one side fits.
+    if (!layout.detached) {
+        const row = barRect(client, screen)
+        const panel = panels.find(p => topNotch(p, screen) && overlaps(p.frameGeometry, row))
+        if (panel) {
+            const d = panel.frameGeometry
+            const start = Math.max(row.x, Math.floor(d.x))
+            const end = Math.min(row.x + row.width, Math.ceil(d.x + d.width))
+            layout.panel = panel
+            layout.glass = rect(start, row.y, end - start, row.height)
+        }
+    }
+    return layout
+}
+
+// Always work from the output's usable area. A second configure, including
+// the one KWin sends for our own request, must never take another row.
+function designFrame(g, area, maximized, tiled) {
+    const top = area.y + BAR
+    // A Wine window can lose horizontal maximization while remaining
+    // screen-sized. Don't leave its rightmost buttons beyond the output.
+    if (!tiled && Math.abs(g.width - area.width) <= 1
+            && Math.abs(g.height + BAR - area.height) <= 1)
+        return rect(area.x, top, g.width, g.height)
+    if (maximized)
+        return rect(g.x, top, g.width, area.height - BAR)
+    if (g.y >= top - 1) return g
+    const height = tiled ? Math.max(1, g.y + g.height - top) : g.height
+    return rect(g.x, top, g.width, Math.min(height, area.height - BAR))
+}
+
+// KWin script windows cannot blur the window below them. Only let the
+// desktop show through. Over another app use WindowGlass's paper fallback.
+function overDesktop(w, layout, stack, desktop, ignore) {
+    for (const o of stack) {
+        if (!o || o === w || o.deleted || o.desktopWindow || o.dock || o.minimized
+                || o.hidden || o.opacity === 0 || ignore(o)) continue
+        if (desktop && !o.onAllDesktops && o.desktops && o.desktops.indexOf(desktop) < 0) continue
+        if (overlaps(o.frameGeometry, layout.main) || (layout.side && overlaps(o.frameGeometry, layout.side))
+                || (layout.glass && overlaps(o.frameGeometry, layout.glass)))
+            return false
+    }
+    return true
+}
+
+function sameFrame(a, b) {
+    return Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1
+        && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1
+}
+
 function windowLayout(w, stack, compact) {
-    const layout = barLayout(w.clientGeometry, w.output.geometry, stack)
-    if ((compact === undefined ? customHeader(w) : compact) && !layout.sideButtons) {
+    const screen = w.output.geometry
+    const layout = barLayout(w.clientGeometry, screen, stack)
+    const fusion = fusionDesign(w)
+    if ((fusion || (compact === undefined ? customHeader(w) : compact)) && !layout.sideButtons) {
         // A small group of actions, not a second full-width title bar. Preserve
         // the existing split/menu layouts when exposed room is unusually tight.
         const area = layout.main, width = Math.min(area.width, 4 * BUTTON_WIDTH)
-        const x = area.x > Math.round(w.clientGeometry.x) ? area.x : area.x + area.width - width
+        // Keep the grip and buttons together at the visible end of a design,
+        // even if its right edge is off-screen or a notch divides the title.
+        const right = Math.min(area.x + area.width, Math.round(screen.x + screen.width))
+        const x = fusion ? Math.max(area.x, right - width)
+                : area.x > Math.round(w.clientGeometry.x) ? area.x : area.x + area.width - width
         layout.main = rect(x, area.y, width, area.height)
         layout.side = null
     }
@@ -221,7 +310,7 @@ function isSnapPreview(w) {
 // at the exposed edge under the pointer. Its title can overlay that other app
 // without raising or focusing either window just because the pointer arrived.
 // Hidden edge panels still take priority. ignore: the bar's own window.
-function covered(w, bar, stacking, desktop, ignore) {
+function covered(w, bar, stacking, desktop, ignore, persistent = false) {
     var at = stacking.indexOf(w)
     for (var i = 0; i < stacking.length; i++) {
         var o = stacking[i]
@@ -234,9 +323,21 @@ function covered(w, bar, stacking, desktop, ignore) {
         }
         if (i < at || o.minimized || o.hidden)
             continue
+        // Wine maps transparent, unmanaged 1x1 helper windows at the
+        // screen origin. Even a fraction of a logical pixel would hide
+        // both halves of Fusion's title. Keep real menus and panels above it.
+        if (o.managed === false && o.opacity === 0 && !o.popupWindow && !o.dialog
+                && o.frameGeometry.width <= 1 && o.frameGeometry.height <= 1)
+            continue
         if (desktop && !o.onAllDesktops && o.desktops && o.desktops.indexOf(desktop) < 0)
             continue
-        if (o.managed && o.normalWindow && !o.specialWindow && !o.popupWindow
+        // Two maximized Fusion client frames both begin below the
+        // controls. Reserve the higher design's title in the stack too.
+        if (persistent && fusionDesign(o) && titleless(o)) {
+            const g = o.clientGeometry
+            if (overlaps(rect(g.x, g.y - BAR, g.width, BAR), bar)) return true
+        }
+        if (!persistent && o.managed && o.normalWindow && !o.specialWindow && !o.popupWindow
                 && !o.transient && !o.modal && !o.fullScreen)
             continue
         if (overlaps(o.frameGeometry, bar))

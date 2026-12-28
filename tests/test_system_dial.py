@@ -69,6 +69,19 @@ Window {
         self.assertEqual(changes.count(), 0)
         self.assertEqual(self.dial.property("shown"), 70)
 
+    def test_idle_fluctuations_draw_once_and_larger_swings_still_animate(self):
+        changes = QSignalSpy(self.dial.shownChanged)
+        for count, (value, rounded) in enumerate(((71.3, 71), (68.8, 69), (70.6, 71)), 1):
+            self.dial.setProperty("value", value)
+            self.assertEqual(self.dial.property("shown"), rounded)
+            QTest.qWait(220)
+            self.assertEqual(changes.count(), count)
+        self.dial.setProperty("value", 74.2)
+        if self.dial.property("animate"):
+            self.assertEqual(self.dial.property("shown"), 71)
+        QTest.qWait(250)
+        self.assertEqual(self.dial.property("shown"), 74)
+
     def test_a_new_reading_settles_promptly_and_stays_still(self):
         changes = QSignalSpy(self.dial.shownChanged)
         self.dial.setProperty("value", 91.2)

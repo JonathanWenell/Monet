@@ -5,12 +5,13 @@ Solar position follows NOAA's solar calculator equations. Checking the current
 altitude, rather than comparing wall-clock hours, also handles polar day/night,
 the date line and daylight-saving changes. No resident process or network call.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import math
 import os
 from pathlib import Path
 import re
+import sys
 
 
 def location(config, zone=None, zone_tab=Path('/usr/share/zoneinfo/zone1970.tab')):
@@ -68,6 +69,26 @@ def light_at(instant, where):
     return 'mist' if sine_altitude > math.sin(math.radians(-0.833)) else 'smoke'
 
 
+def transitions(now, where):
+    """First minute of each new light until the next six-hour check, plus overlap."""
+    # Sample the same minutes as the old timer, even on very short polar
+    # days. Walk in UTC so local clock changes never skip or repeat a step.
+    minute = now.astimezone(timezone.utc).replace(second=0, microsecond=0)
+    previous = light_at(now, where)
+    for _ in range(6 * 60 + 5):
+        minute += timedelta(minutes=1)
+        current = light_at(minute if where is not None else minute.astimezone(), where)
+        if previous != current:
+            yield minute
+        previous = current
+
+
 if __name__ == '__main__':
     config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
-    print(light_at(datetime.now().astimezone(), location(config)))
+    where = location(config)
+    now = datetime.now().astimezone()
+    if sys.argv[1:] == ['--transitions']:
+        for instant in transitions(now, where):
+            print(instant.strftime('%Y-%m-%d %H:%M:00 UTC'))
+    else:
+        print(light_at(now, where))

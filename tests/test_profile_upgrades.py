@@ -274,6 +274,29 @@ class ProfileUpgrades(unittest.TestCase):
         self.assertIn(custom, target.read_text())
         self.assertNotIn("[Desktop Action overview]", target.read_text())
 
+    @unittest.skipUnless(os.access("/usr/bin/plasma-systemmonitor", os.X_OK), "installed Task Manager")
+    def test_upgrade_recovers_a_missing_monitor_preview_and_respects_edits(self):
+        target = self.data / "applications/org.kde.plasma-systemmonitor.desktop"
+        target.parent.mkdir()
+        source = self.root / "installed.desktop"
+        entry = "[Desktop Entry]\nX-Monet=true\nName=Task Manager\nExec=/usr/bin/plasma-systemmonitor\n"
+        source.write_text(entry)
+        env = dict(self.env, HOME=str(self.root))
+        self.call("file", str(target), str(source), env=env)
+        preview = self.root / ".local/libexec/monet-desktop-preview/plasma-systemmonitor"
+        original = (f"[Desktop Entry]\nX-Monet=true\nName=My monitor\nExec={preview} --page-id custom.page\n"
+                    "X-KDE-Shortcuts=Meta+M\n[Desktop Action personal]\nExec=custom-command\n")
+        target.write_text(original)
+        script = self.script(f'"{self.helper}" file "{target}" "{source}"\n')
+        self.call("run", str(script), env=env)
+        self.assertEqual(target.read_text(), original.replace(str(preview), "/usr/bin/plasma-systemmonitor"))
+        self.call("rollback", next(iter(self.record()["runs"])), env=env)
+        self.assertEqual(target.read_text(), original)
+        custom = original.replace(str(preview), "/my/personal/wrapper")
+        target.write_text(custom)
+        self.call("file", str(target), str(source), env=env)
+        self.assertEqual(target.read_text(), custom)
+
     def test_launcher_three_way_merge_preserves_custom_fields_and_removed_shortcuts(self):
         target = self.data / "applications/org.example.App.desktop"
         source = self.root / "app.desktop"
@@ -669,9 +692,21 @@ class ProfileUpgrades(unittest.TestCase):
         for _ in range(2): subprocess.run([str(path)], env=env, check=True, capture_output=True, timeout=15)
         self.assertFalse(log.exists())
         self.assertEqual(rc.read_text(), chosen)
-        # A common account has only the right-click binding locally. Do not
-        # start a profile process for it merely because middle-click is inherited.
+        # A common account has only the right-click binding locally.
+        # KConfig reads the other one from the image. No journal read or
+        # redundant account override is needed.
+        defaults = self.root/'defaults'
+        defaults.mkdir()
+        env['XDG_CONFIG_DIRS'] = str(defaults)
+        inherited = defaults/rc.name
+        inherited.write_text((ROOT/'linux/share/monet/desktop-menu.conf').read_text())
         rc.write_text('[ActionPlugins][0]\nRightButton;NoModifier=custom-menu\n')
+        before = rc.read_bytes()
+        subprocess.run([str(path)], env=env, check=True, capture_output=True, timeout=15)
+        self.assertFalse(log.exists())
+        self.assertEqual(rc.read_bytes(), before)
+        # When the default actually goes away the missing key still gets repaired.
+        inherited.unlink()
         subprocess.run([str(path)], env=env, check=True, capture_output=True, timeout=15)
         self.assertEqual(len(log.read_text().splitlines()), 1)
         self.assertIn('--key MiddleButton;NoModifier', log.read_text())

@@ -31,11 +31,12 @@ MonetWindow {
 
     // [{id, name, detail, icon, source, store, group, last, removable}] (monet-quick app-library).
     property var apps: []
+    readonly property bool monetIcons: typeof windowActivity !== "undefined" && windowActivity?.monetIcons === true
     property bool loaded: false
     property bool libraryBusy: false
     property bool libraryProblem: false
     property bool libraryQueued: false
-    property string libraryText: ""
+    readonly property var libraryCache: ({})
     // What's shown: "all", "recent", a source ("store", "system", "mine", "windows") or "kind:KIND".
     property string section: "all"
     // How they're sorted: "name" or "recent" (kept for next time).
@@ -43,7 +44,7 @@ MonetWindow {
     property string query: ""
     // The app whose page is open (its menu id), or "".
     property string pageId: ""
-    readonly property var current: apps.find(a => a.id === pageId) || null
+    readonly property var current: !pageId ? null : apps.find(a => a.id === pageId) || null
     property bool confirmRemove: false
     property var removalPlan: null
     property bool removalBusy: false
@@ -86,13 +87,24 @@ MonetWindow {
         }
         libraryBusy = true
         run(["helper", "app-library"], (out, code) => {
-            const found = Library.read(out, code, ["id", "name", "detail", "icon", "source", "store", "group"])
+            const found = Library.read(out, code, ["id", "name", "detail", "icon", "source", "store", "group"], libraryCache, apps)
             libraryProblem = found === null
             if (found !== null) {
-                const text = JSON.stringify(found)
-                if (text !== libraryText) {
+                if (found !== apps) {
+                    const previousSection = section
+                    const saved = loaded ? Library.place(grid, shown) : null
+                    // A locked activity database sends null for every date.
+                    // Keep the known order by ID while updating installed apps.
+                    // Zero on a successful read still clears a removed date.
+                    if (found.some(app => app.last === null)) {
+                        const previous = Object.create(null)
+                        for (const app of apps) previous[app.id] = app.last
+                        for (const app of found) {
+                            if (app.last === null) app.last = previous[app.id] || 0
+                        }
+                    }
                     apps = found
-                    libraryText = text
+                    if (saved && section === previousSection) Library.restore(grid, shown, saved)
                 }
                 loaded = true
             }
@@ -104,9 +116,17 @@ MonetWindow {
             }
         })
     }
-    Component.onCompleted: refresh()
-    // An app installed or removed meanwhile (in the Store, say): there when you come back.
-    onActiveChanged: if (active && loaded) refresh()
+    // The first result can arrive before the compositor gives us focus.
+    // A window left in the background still needs fresh data when shown later.
+    Timer { id: opening; objectName: "libraryOpening"; interval: 1500 }
+    Component.onCompleted: {
+        if (!active) opening.start()
+        refresh()
+    }
+    onActiveChanged: if (active) {
+        if (opening.running) opening.stop()
+        else if (loaded) refresh()
+    }
 
     // What can be done --------------------------------------------------------
 
@@ -118,10 +138,9 @@ MonetWindow {
         return encoded
     }
     function open(app) {
-        problem = ""
+        const id = app.id, name = app.name
         run(["helper", "menu-app-open", hex(app.id)], (out, code) => {
-            if (code !== 0)
-                root.problem = i18n("%1 didn't open. Try again, or open it from the menu.", app.name)
+            launchNotice.report(id, name, code)
         })
     }
     function storePage(app) {
@@ -143,6 +162,7 @@ MonetWindow {
         removalBusy = true; problem = ""; removalPlan = null; eraseAppData = true
         run(["helper", "app-removal-review", hex(app.id)], (out, code) => {
             root.removalBusy = false
+            if (!root.current || root.current.id !== app.id) return
             let result = {}; try { result = JSON.parse(out) } catch(e) {}
             if (code === 0 && result.ok === true) { root.removalPlan = result; root.confirmRemove = true }
             else root.problem = i18n("The app couldn't be checked. Refresh the list and try again.")
@@ -161,11 +181,20 @@ MonetWindow {
                 : i18n("The app couldn't be uninstalled completely. Check permissions and try again.")
         })
     }
+    // Keep callbacks on the window. The user can leave the details page
+    // while the helper is opening the program's uninstaller.
+    function openUninstaller(app) {
+        run(["helper", "app-wine-uninstaller", hex(app.id)], (out, code) => {
+            if (!root.current || root.current.id !== app.id) return
+            let result = {}; try { result = JSON.parse(out) } catch(e) {}
+            if (code !== 0 || result.ok !== true) root.problem = i18n("The program's uninstaller couldn't open. Check that Windows app support is installed and try again.")
+        })
+    }
     function openPage(app) {
         pageId = app.id
         confirmRemove = false
         problem = ""
-        Qt.callLater(() => openButton.forceActiveFocus())
+        Qt.callLater(() => { if (details.item) details.item.focusOpen() })
     }
     function closePage() {
         pageId = ""
@@ -176,7 +205,7 @@ MonetWindow {
         if (confirmRemove) {
             if (removalBusy) return
             confirmRemove = false
-            Qt.callLater(() => removeButton.forceActiveFocus())
+            Qt.callLater(() => { if (details.item) details.item.focusRemove() })
         } else if (current !== null) {
             closePage()
         }
@@ -208,15 +237,18 @@ MonetWindow {
 
     // The library ------------------------------------------------------------
 
-    // Without accents or capitals on either side: "etretat" finds "Étretat".
-    function fold(text) {
-        return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
-    }
-    function inSection(app, which) {
-        return which === "all" ? true
-            : which === "recent" ? app.last > 0
-            : which.startsWith("kind:") ? app.group === which.slice(5)
-            : app.source === which
+    // Count the sidebar and collect its tiles in a single pass per library.
+    readonly property var groups: {
+        const lists = Object.create(null)
+        lists.all = apps
+        lists.recent = []
+        for (const app of apps) {
+            if (app.last > 0) lists.recent.push(app)
+            Library.add(lists, "kind:" + app.group, app)
+            if (app.source !== "all" && app.source !== "recent" && !app.source.startsWith("kind:"))
+                Library.add(lists, app.source, app)
+        }
+        return lists
     }
     readonly property var sections: [
         { id: "all", name: i18n("All apps"), swatch: "apps", glyph: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" },
@@ -238,16 +270,19 @@ MonetWindow {
         { id: "kind:other", swatch: "notifications", glyph: "M12 7.5h.01M12 11v6" }
     ].map(kind => Object.assign({ name: kindName(kind.id.slice(5)), kind: true }, kind))
     // Only the sections with an app in them (no "Windows programs" without any).
-    readonly property var entries: sections.filter(s => !s.source || apps.some(a => a.source === s.id))
-        .concat(kinds.filter(k => apps.some(a => inSection(a, k.id))))
+    readonly property var entries: sections.filter(s => !s.source || groups[s.id])
+        .concat(kinds.filter(k => groups[k.id]))
     readonly property var sectionEntry: entries.find(e => e.id === section) || sections[0]
-    readonly property var shown: {
-        const words = fold(query.trim())
+    readonly property var matches: {
         const by = section === "recent" ? "recent" : sort
         const named = (a, b) => a.name.localeCompare(b.name)
-        return apps.filter(a => inSection(a, section) && (words === "" || fold(a.name).indexOf(words) !== -1
-                                                          || fold(a.detail).indexOf(words) !== -1))
+        const items = (groups[section] || []).slice()
             .sort(by === "name" ? named : (a, b) => (b.last || 0) - (a.last || 0) || named(a, b))
+        return Library.search(items, true)
+    }
+    readonly property var shown: {
+        const words = Library.fold(query.trim())
+        return matches(words)
     }
     onEntriesChanged: if (loaded && !entries.some(e => e.id === section)) section = "all"
     onSectionChanged: {
@@ -300,10 +335,13 @@ MonetWindow {
         opacity: look.dark ? 0.05 : 0.07
     }
 
+    LaunchNotice { id: launchNotice; tone: look }
+
     // Everything drawn, mirrored for a right-to-left language (a Window itself can't be).
     Item {
         id: body
         anchors.fill: parent
+        anchors.bottomMargin: launchNotice.visible ? launchNotice.height + 8 : 0
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -448,7 +486,7 @@ MonetWindow {
                                 required property var modelData
                                 required property int index
                                 readonly property bool current: root.section === modelData.id
-                                readonly property int count: root.apps.filter(a => root.inSection(a, modelData.id)).length
+                                readonly property int count: (root.groups[modelData.id] || []).length
                                 // The kinds, a little apart under their caption.
                                 readonly property bool firstKind: modelData.kind === true && index > 0
                                     && root.entries[index - 1].kind !== true
@@ -657,29 +695,27 @@ MonetWindow {
                     onRecovered: if (root.current === null) Qt.callLater(grid.enter)
                 }
 
-                GridView {
+                LibraryGrid {
                     id: grid
                     objectName: "appsGrid"
                     MouseScroll { view: grid }
                     ScrollInput { view: grid }
-                    anchors.left: parent.left
-                    anchors.right: parent.right
+                    tileWidth: 150
+                    minimumColumns: 3
                     anchors.top: libraryStatus.bottom
-                    anchors.bottom: parent.bottom
                     anchors.topMargin: 16
-                    anchors.leftMargin: 24
-                    anchors.rightMargin: 16
-                    clip: true
-                    model: root.shown
-                    // Tiles of about 150 pixels, as many as fit; they grow or shrink a little to fill the row.
-                    readonly property int columns: Math.max(3, Math.round(width / 150))
-                    cellWidth: Math.floor(width / columns)
+                    // Rebind existing tiles on a same-size refresh. A held press
+                    // must not follow the tile to its new app.
+                    model: root.shown.length
+                    Connections {
+                        target: root
+                        function onShownChanged() {
+                            grid.pressedId = ""
+                            grid.resizePlace = null
+                            grid.currentIndex = -1
+                        }
+                    }
                     cellHeight: 156
-                    boundsBehavior: Flickable.StopAtBounds
-                    cacheBuffer: cellHeight * 2
-                    currentIndex: -1
-                    activeFocusOnTab: true
-                    keyNavigationEnabled: true
                     Accessible.name: i18n("Apps")
                     // From the search (Enter or ↓): the keys go to the icons.
                     function enter() {
@@ -699,10 +735,15 @@ MonetWindow {
 
                     delegate: Item {
                         id: tile
-                        required property var modelData
                         required property int index
+                        readonly property var modelData: root.shown[index]
+                            || ({id: "", name: "", detail: "", icon: ""})
+                        visible: modelData.id !== ""
                         width: grid.cellWidth
                         height: grid.cellHeight
+                        // Cancel a held press before the tile can represent a different app.
+                        GridView.onPooled: enabled = false
+                        GridView.onReused: enabled = true
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 6
@@ -712,18 +753,50 @@ MonetWindow {
                                 : "transparent"
                             border.width: grid.activeFocus && grid.currentIndex === tile.index ? 2 : 0
                             border.color: look.lily
-                            Behavior on color { ColorAnimation { duration: Math.round(120 * root.speed) } }
+                            Behavior on color { enabled: tile.enabled; ColorAnimation { duration: Math.round(120 * root.speed) } }
                             ColumnLayout {
                                 anchors.fill: parent
                                 anchors.margins: 10
                                 anchors.topMargin: 16
                                 spacing: 8
-                                Kirigami.Icon {
+                                Item {
                                     Layout.alignment: Qt.AlignHCenter
                                     Layout.preferredWidth: 56
                                     Layout.preferredHeight: 56
-                                    source: tile.modelData.icon
-                                    fallback: "application-x-executable"
+                                    // Match Kirigami's rounded icon size. Only bundled
+                                    // paintings have a direct local path from the reader.
+                                    Image {
+                                        id: painting
+                                        objectName: "appTilePainting"
+                                        anchors.centerIn: parent
+                                        width: 48
+                                        height: 48
+                                        // Qt scales SVG requests for the screen automatically.
+                                        // Raster requests use physical pixels.
+                                        readonly property int pixels: source.toString().endsWith(".png")
+                                            ? Math.round(width * Screen.devicePixelRatio) : width
+                                        sourceSize: Qt.size(pixels, pixels)
+                                        // Already rasterized at display scale. Don't blend
+                                        // adjacent pixels when the tile sits between them.
+                                        smooth: false
+                                        asynchronous: true
+                                        source: {
+                                            const path = tile.modelData.monetIcon
+                                            return root.monetIcons && typeof path === "string"
+                                                && path.startsWith("file:///")
+                                                && (path.endsWith(".png") || path.endsWith(".svg")) ? path : ""
+                                        }
+                                        visible: status === Image.Ready
+                                    }
+                                    Loader {
+                                        objectName: "appTileFallback"
+                                        anchors.fill: parent
+                                        active: painting.status === Image.Null || painting.status === Image.Error
+                                        sourceComponent: Kirigami.Icon {
+                                            source: tile.modelData.icon
+                                            fallback: "application-x-executable"
+                                        }
+                                    }
                                 }
                                 Text {
                                     Layout.fillWidth: true
@@ -743,11 +816,13 @@ MonetWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton
+                            onPressed: grid.pressedId = tile.modelData.id
                             onClicked: {
+                                if (grid.pressedId !== tile.modelData.id) return
                                 grid.currentIndex = tile.index
                                 root.openPage(tile.modelData)
                             }
-                            onDoubleClicked: root.open(tile.modelData)
+                            onDoubleClicked: if (grid.pressedId === tile.modelData.id) root.open(tile.modelData)
                         }
                         Accessible.role: Accessible.Button
                         Accessible.name: tile.modelData.name
@@ -770,13 +845,23 @@ MonetWindow {
                 }
             }
 
-            // An app's page ---------------------------------------------------------------
+            // Build the scroll view and removal controls only for an open app.
+            Loader {
+                id: details
+                anchors.fill: parent
+                active: root.current !== null
+                sourceComponent: appDetails
+            }
+        }
+
+        Component {
+            id: appDetails
             Item {
                 id: appPage
                 objectName: "appPage"
-                anchors.fill: parent
-                visible: root.current !== null
                 readonly property var app: root.current || ({})
+                function focusOpen() { openButton.forceActiveFocus() }
+                function focusRemove() { removeButton.forceActiveFocus() }
 
                 Pill {
                     id: back
@@ -942,10 +1027,7 @@ MonetWindow {
                                 Pill {
                                     tone: look; text: i18n("Open Windows app uninstaller")
                                     visible: root.removalPlan && root.removalPlan.kind === "wine"
-                                    onClicked: root.run(["helper", "app-wine-uninstaller", root.hex(appPage.app.id)], (out, code) => {
-                                        let result = {}; try { result = JSON.parse(out) } catch(e) {}
-                                        if (code !== 0 || result.ok !== true) root.problem = i18n("The program's uninstaller couldn't open. Check that Windows app support is installed and try again.")
-                                    })
+                                    onClicked: root.openUninstaller(appPage.app)
                                 }
                             }
                         }

@@ -362,6 +362,50 @@ class Diagnostics(unittest.TestCase):
 
 
 class StorageScan(unittest.TestCase):
+    def test_overview_checks_local_space_first_and_isolates_failed_checks(self):
+        q = quick_helper()
+        with patch.object(q, "storage_capacity", return_value={"total": 42}), \
+                patch.object(q, "shared_files_status", side_effect=OSError()), \
+                patch.object(q, "onedrive_state", return_value={"here": False}), \
+                patch.object(q, "storage_scan") as walk, patch.object(q, "empty_trash") as remove, \
+                patch("builtins.print") as output:
+            self.assertEqual(q.main(["storage-overview", "storage-capacity", "empty-trash"]), 1)
+            output.assert_not_called()
+            self.assertEqual(q.main(["storage-overview", "onedrive", "storage-capacity", "shared-files"]), 1)
+            self.assertEqual([json.loads(call.args[0]) for call in output.call_args_list], [
+                {"section": "storage-capacity", "total": 42},
+                {"section": "shared-files", "failed": True}, {"section": "onedrive", "here": False}])
+            self.assertTrue(all(call.kwargs["flush"] for call in output.call_args_list))
+            walk.assert_not_called()
+            remove.assert_not_called()
+
+    def test_trash_measures_items_and_checks_the_command_result(self):
+        q = quick_helper()
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder) / "home"
+            data = home / ".local/share"
+            files = data / "Trash/files"
+            files.mkdir(parents=True)
+            (files.parent / "directorysizes").write_bytes(b"old metadata" * 2048)
+            with patch.object(q, "HOME", home), patch.object(q, "DATA_HOME", data), \
+                    patch.object(q, "downloads_dir", return_value=home / "Downloads"), \
+                    patch.object(q, "run", return_value="") as run:
+                result = q.storage_scan(system_apps=home / "missing")
+                self.assertFalse(result["trashHasItems"])
+                self.assertEqual(result["trash"], 0)
+                item = files / "empty"
+                item.touch()
+                self.assertTrue(q.storage_scan(system_apps=home / "missing")["trashHasItems"])
+                with patch.object(q.shutil, "which", return_value="gio"):
+                    self.assertFalse(q.empty_trash())  # success exit, item remains
+                    run.assert_called_once_with("gio", "trash", "--empty", timeout=600)
+                    item.unlink()
+                    self.assertTrue(q.empty_trash())
+                    with patch.object(q.os, "scandir", side_effect=PermissionError()):
+                        self.assertFalse(q.empty_trash())
+                    run.return_value = None
+                    self.assertFalse(q.empty_trash())
+
     def test_single_walk_counts_categories_and_hardlinks_without_following_links(self):
         q = quick_helper()
         with tempfile.TemporaryDirectory() as folder:
@@ -425,7 +469,8 @@ class StorageScan(unittest.TestCase):
         self.assertIn('readonly property var parts: sheet.storageInfo.breakdown ? [', qml)
         self.assertIn('] : [["occupied", i18n("Used"), "#357F72"]]', qml)
         self.assertIn(': sheet.storageInfo.overcounted ? i18n("Some files are shared between folders', qml)
-        self.assertIn('!sheet.storageInfo.measured || sheet.storageInfo.trash === null ? i18n("Not measured")', qml)
+        self.assertIn('Number.isFinite(storageInfo.trash) && storageInfo.trash >= 0', qml)
+        self.assertIn('!sheet.trashMeasured ? i18n("Not measured")', qml)
         # A late answer from an earlier request can't replace a newer one.
         self.assertIn('if (request !== sheet.storageRequest) return', qml)
         self.assertNotIn('ask("storage-capacity", out => sheet.storageInfo', qml)

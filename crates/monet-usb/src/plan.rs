@@ -174,14 +174,67 @@ pub fn padded(len: usize) -> usize {
     len.div_ceil(4096) * 4096
 }
 
-/// The last `content-length` in `curl -sIL` output (after redirects).
+/// Only the final response describes the installer. A redirect can have
+/// its own short body even if the asset server sends no length.
 pub fn content_length(headers: &str) -> Option<u64> {
-    headers.lines().rev().find_map(|line| {
+    headers.lines().rev().take_while(|line| !line.starts_with("HTTP/")).find_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.trim()
             .eq_ignore_ascii_case("content-length")
             .then(|| value.trim().parse().ok())?
     })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DownloadStep {
+    Verify,
+    ResumeAfter(u64),
+    Restart,
+    Stop,
+}
+
+/// One budget per reviewed download, including any clean restart. None
+/// of these decisions can repeat a disk operation.
+#[derive(Default)]
+pub struct Download {
+    retries: u32,
+    restarted: bool,
+}
+
+impl Download {
+    pub fn restart(&mut self) -> DownloadStep {
+        if self.restarted {
+            return DownloadStep::Stop;
+        }
+        self.restarted = true;
+        DownloadStep::Restart
+    }
+
+    pub fn response(&mut self, offset: u64, size: u64, total: u64, curl: i32, http: u16) -> DownloadStep {
+        // Some curl versions treat 416 as a completed transfer even when
+        // the cached prefix is shorter than the published size.
+        if curl == 33 || (matches!(curl, 0 | 22) && http == 416) {
+            return if offset > 0 { self.restart() } else { DownloadStep::Stop };
+        }
+        if curl == 0 && size > 0 && (total == 0 || size == total) {
+            return DownloadStep::Verify;
+        }
+        // A dropped connection can follow the final byte, even on the last
+        // attempt. Still require the bootable ISO check and release hash.
+        let interrupted = matches!(curl, 16 | 18 | 28 | 56 | 92);
+        let expected_http = if offset == 0 { 200 } else { 206 };
+        if interrupted && http == expected_http && total > 0 && size == total {
+            return DownloadStep::Verify;
+        }
+        let transient = interrupted || matches!(curl, 0 | 5 | 6 | 7 | 52 | 55)
+            || (curl == 22 && matches!(http, 408 | 425 | 429 | 500 | 502 | 503 | 504));
+        if !transient || self.retries >= 4 {
+            return DownloadStep::Stop;
+        }
+        let delay = 1 << self.retries;
+        self.retries += 1;
+        DownloadStep::ResumeAfter(delay)
+    }
 }
 
 /// The minutes left, rounded, at least one: "about 3 min left" says it.
@@ -368,6 +421,55 @@ mod tests {
             "HTTP/2 302\r\ncontent-length: 0\r\nlocation: x\r\n\r\nHTTP/2 200\r\nContent-Length: 1221263360\r\n";
         assert_eq!(content_length(headers), Some(1_221_263_360));
         assert_eq!(content_length("HTTP/2 404\r\n"), None);
+        assert_eq!(content_length("HTTP/2 302\r\ncontent-length: 9\r\n\r\nHTTP/2 200\r\n"), None);
+    }
+
+    #[test]
+    fn refused_ranges_allow_one_clean_download_including_after_false_success() {
+        use DownloadStep::*;
+        for (code, http) in [(0, 416), (22, 416), (33, 200)] {
+            let mut download = Download::default();
+            assert_eq!(download.response(70, 70, 100, code, http), Restart);
+            assert_eq!(download.response(0, 40, 100, 18, 200), ResumeAfter(1));
+            assert_eq!(download.response(40, 40, 100, code, http), Stop);
+            assert_eq!(download.restart(), Stop);
+        }
+    }
+
+    #[test]
+    fn transient_errors_keep_the_prefix_and_share_one_retry_budget() {
+        use DownloadStep::*;
+        let mut download = Download::default();
+        assert_eq!(download.response(50, 50, 100, 22, 503), ResumeAfter(1));
+        assert_eq!(download.response(50, 60, 100, 56, 206), ResumeAfter(2));
+        assert_eq!(download.response(60, 100, 100, 0, 206), Verify);
+        assert_eq!(download.restart(), Restart); // bad checksum after resuming
+        assert_eq!(download.response(0, 70, 100, 18, 200), ResumeAfter(4));
+        assert_eq!(download.response(70, 70, 100, 22, 429), ResumeAfter(8));
+        assert_eq!(download.response(70, 70, 100, 28, 0), Stop);
+        assert_eq!(download.response(0, 100, 0, 0, 200), Verify);
+        for (code, http) in [(22, 404), (22, 403), (23, 206), (60, 0), (33, 200)] {
+            assert_eq!(Download::default().response(0, 0, 100, code, http), Stop);
+        }
+    }
+
+    #[test]
+    fn disconnect_after_final_byte_can_still_verify_on_the_last_attempt() {
+        use DownloadStep::*;
+        let mut download = Download::default();
+        for delay in [1, 2, 4, 8] {
+            assert_eq!(download.response(0, 0, 100, 7, 0), ResumeAfter(delay));
+        }
+        for code in [16, 18, 28, 56, 92] {
+            assert_eq!(download.response(0, 100, 100, code, 200), Verify);
+            assert_eq!(download.response(70, 100, 100, code, 206), Verify);
+            assert_eq!(download.response(70, 99, 100, code, 206), Stop);
+            assert_eq!(download.response(70, 100, 0, code, 206), Stop);
+            assert_eq!(download.response(70, 100, 100, code, 200), Stop);
+        }
+        for (code, http) in [(22, 503), (23, 200), (60, 200)] {
+            assert_eq!(download.response(0, 100, 100, code, http), Stop);
+        }
     }
 
     #[test]

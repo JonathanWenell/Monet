@@ -151,22 +151,18 @@ Flickable {
                     opacity: 0.9
                 }
             }
-            // Its banner, and over it its wide picture when there's one (Steam's, say).
-            Image {
+            GameImage {
                 anchors.fill: parent
-                source: page.game.art || ""
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
+                primary: wide
+                address: page.game.art || ""
+                localCopy: page.game.localArt || ""
                 sourceSize.width: 920
-                visible: status === Image.Ready
             }
-            Image {
+            GameImage {
+                id: wide
                 anchors.fill: parent
-                source: page.game.hero || ""
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
+                address: page.game.hero || ""
                 sourceSize.width: 1800
-                visible: status === Image.Ready
             }
             Rectangle {
                 anchors.left: parent.left

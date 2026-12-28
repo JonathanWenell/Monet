@@ -20,6 +20,725 @@ Test with `python3 tools/test.py tests.test_build_cleanup`. Check the last run
 with `journalctl --user -u monet-build-cleanup.service` or stop future runs with
 `systemctl --user disable --now monet-build-cleanup.timer`.
 
+If you build inside Documents, open Settings → Privacy → Search locations →
+Choose folders… and exclude this checkout’s `target/` directory. This keeps
+temporary installers and test game launchers out of Applications while the
+source tree stays searchable. File search may take a few minutes to remove
+older results as the index refreshes.
+
+## Sign-in after an update in 0.9.9-5
+
+Use a disposable account for these checks. The sign-in helper removes
+compiled desktop caches when the installed version or desktop revision
+changes. Run `tests.test_update_recovery.FreshCaches` and
+`tests.test_startup_timing.SessionStartup` in the private test session.
+
+1. Compare a repeat sign-in, a new desktop revision with the same version
+   number and a rollback. Include both app and vendor/app QML caches,
+   unrelated files and links to a folder outside the cache. Only the two
+   revision changes should remove compiled files. A failed removal should
+   leave the last successful version in place for another attempt.
+2. Replace individual startup records with a truncated file, a link to a
+   sentinel file or a named pipe without a writer. Verify that sign-in
+   finishes, the sentinel is unchanged and the updated browser defaults
+   reach Zen before saved apps reopen. Repeat sign-in to check that the
+   completed preparation is skipped.
+3. Simulate an interrupted hardware check with the lighter desktop and
+   delayed Steam start enabled. Confirm both stay enabled until a valid
+   answer arrives. Verify that an unsuccessful background refresh never
+   records success.
+
+Time the pre-desktop helper separately from session restoration. Use
+alternating runs of both versions on identical disposable directory
+trees. Include a large application cache with thousands of ordinary
+files and report the median separately from end-to-end boot time.
+
+## Reopening several apps in 0.9.9-5
+
+Start restoring a two-window Zen session, then switch to normal
+startup before retrying. Require one verified window from the saved
+profile. With native restore enabled, a single window or an unreadable
+preference file must leave the restore pending without a second launch.
+
+Recreate a two-window Zen save just before the browser starts and
+again after it owns the profile lock. Check the first ambiguous clock
+tick and replace the owner during the check. Only a fresh save from
+the verified instance should count as a successful save.
+
+Give the first Files process two matching saved windows and delay a
+third window in another process. Verify the next app starts without
+querying the delayed process. Require the complete set of sibling
+window IDs and repeat with a missing match, a completed older save
+and a cancellation during a required probe.
+
+Save two identical editor windows with unavailable documents. Restore
+once, return the files and reopen one window manually. Try an exact
+match, reordered tabs and an extra tab. On Retry, keep those tabs
+intact and restore the other window once. Try partial matches and
+replacement windows that reuse a closed editor's process ID. Check
+that a warning about unverified final documents survives a match.
+
+Save two editor windows with the same files open. Interrupt restore
+after one starts and retry. Repeat after cancelling a switch while
+one original window survives. Verify each window counts once. Delay
+the editor's tab query when it has already been confirmed and check
+that the next app opens without waiting. Cancel during a required
+query and check that no further window opens.
+
+Change Zen's restore preference between the profile check and the
+window manager's reply. A normal launch without verified tabs must
+remain a normal launch even when both browser windows are present.
+Repeat with a removed profile and with a genuine matching save.
+
+Save two Zen windows. Have the compositor report two immediately,
+then repeat with only one or a missing reply before both appear.
+Verify that late results can settle over two 400 ms checks without a
+second launch. Leave a window missing, replace the process, change
+the profile or lose a tab. Verify that Monet still reports the gap.
+
+In `tests.test_browser_session`, repeat with the temporary profile lock
+after 512 open descriptors. Check that the two-window session is saved,
+then replace the lock file and verify that the old descriptor is rejected.
+
+Save two Files windows. After just one reopens, navigate it to the
+other window's folder and choose Retry. Both windows should remain
+open with the new tabs intact. Repeat with a matching second window
+already open, after closing the first window, and with an older boot
+identifier. Disable recovery while checking tabs and verify that no
+new window opens. Check older saves without window identifiers too.
+
+Record a Zen window before its temporary profile has written a session.
+Provide the session after the first checkpoint and verify that the
+follow-up after 16 seconds captures it. Repeat with a second profile,
+a closed window and a permanently missing file. Check that the last
+case stops retrying and that private windows never trigger the retry.
+
+Give a temporary Zen profile two windows, close one just before logout
+and save the newer session with one window. Confirm the saved count
+matches, the intended profile opens once and no generic launch is sent.
+Repeat with two profiles, a skipped profile and ambiguous private windows.
+
+Save a visible main window and a minimized auxiliary window. Return
+just one window with no known role and check that it stays visible.
+Repeat with an explicit role and confirm it wins over visibility.
+Use two displays of the same model with different serial numbers.
+Check that missing hardware does not redirect a saved placement to
+the other display.
+
+Report two windows in alternating order with stable IDs. They should
+settle in two observations. Change the screen, work area, window role,
+maximize mode or fullscreen flag while keeping the rectangle fixed.
+Verify that each change requires another observation. Repeat with Zen
+and check that its tab matches also remain stable.
+
+Run `tests.test_multi_restore` with Files, Zen and an ordinary app in the
+same restore. Count one desktop snapshot before launching and at most
+one per polling round. Check a missed reply, two missed replies and an
+explicit launch rejection. Retry should recognize an app that opened
+late without starting another copy.
+
+Retry with one completed Files window, one pending Files window and
+another app to launch. Check that the other app opens before the tab
+query, the completed window stays put and only the pending window is
+queried. Repeat with two windows owned by the same process.
+
+Run `python3 tools/test.py tests.test_resume tests.test_workspace_return tests.test_reopen_work tests.test_trip_lifetime tests.test_return_summary`.
+Use an isolated session bus and a disposable account for the following checks.
+
+1. Reopen several ordinary apps together. A single KWin query per round
+   should cover all of them. Resize one window during startup. The
+   others should receive their saved positions as soon as they have two
+   matching observations. Check that existing windows stay put.
+2. Drop a KWin reply between observations. Check that each app launches
+   once and placement waits for two fresh observations. With two replies
+   missed in a row, **Retry** should remain available for unconfirmed apps.
+   Reopening again must skip confirmed apps.
+3. Use a named pipe without a writer for each of `work.json`,
+   `work-return.json` and `trip-apps.json` in the test account's
+   `$XDG_STATE_HOME/monet` folder. Run `monet-quick trip-apps-again` and
+   check for `done: true` in `work-again.json`. Repeat with a symlink and
+   deeply nested JSON. Never replace the active account's records.
+4. Hand off a saved Zen session with two windows, then simulate another
+   boot before the desktop is ready. Return the windows in reverse order.
+   Expect one launch and both original placements. With any previous
+   launch recorded, the second boot must leave the saved work alone.
+
+For timing, alternate the old and installed recovery helpers under
+virtual KWin. Give eight warm Qt clients distinct desktop IDs. Have the
+launch callback show their windows and verify the resulting rectangles
+before hiding the windows for the next run. Keep real waits and file
+writes enabled. Report recovery time separately from cold app startup.
+
+## App shortcuts and search in 0.9.9-5
+
+Run the native launcher checks with a private bus and a matching
+Qt and Plasma build. While activation is pending, add a startup row
+from another launcher, then a mapped window. Require one window and
+no second job. Repeat **New Window** twice on a single-window app
+before the first task appears. Expect one job. Check that a browser
+can still request another window. With two apps opening, map one and
+leave the other pending. Verify one desktop ID read per task at most.
+Test a fresh QML engine with a valid account preview and with a
+mismatched hash. The latter must load the system launcher.
+
+Run the Store in a disposable session with a saved catalog and no
+network access. Check both the first frame and the populated Home
+frame. Repeat with a malformed screenshot and with an excluded app
+inserted into an otherwise current cache. In both cases the Store
+must rebuild from local AppStream data. Verify that search results,
+sections, and EXE and MSI review still work on the next launch.
+
+Try separate system and user Flatpak directories and a redirected
+XDG data folder. Start with a user catalog only. Add a matching
+system copy, then replace or remove either copy during duplicate
+detection. Keep every app in the remaining catalogs, preferring
+system icons on ties. Compare the selected screenshots, captions
+and keyword matches before and after the cache is saved.
+
+With the notch in an isolated panel, disconnect the playback meter.
+Check the decorative wave at roughly 31 samples a second and no
+updates while hidden, paused or in reduced motion. Reconnect audio
+and verify that peaks follow the selected player.
+
+Finish the first Game boost audio query just before a scheduled CPU
+check. Replay short bursts and sustained work separately. Confirm
+that a 20 ms spike leaves default limits alone and sustained work
+still qualifies. Replace the app group and repeat with a manual limit.
+
+Edit a pinned folder while This PC is open. Its link should change
+without replacing the drive index. Remove the index in a private
+session and check that another Places edit restores it. A symlink or
+an index with extra hard links must never be reused.
+
+With two disposable Zen profiles, delay the second save and change
+or remove the first one after it matches. Check that the recovery
+record remains available. Turn off Reopen during preparation and
+again during window detection. No further launch or placement should
+follow either cancellation.
+
+Simulate a shader compiler renaming its main thread and interrupt one
+thread listing. Check the original CPU mask during a game, a call and
+thermal pressure. Start a new thread before the next poll and verify
+its limits. End the load and check restoration, including a manual
+affinity change and a reused process ID.
+
+Open Power from Quick Settings, then request the wired network control
+with Settings still open. Check that the existing window receives the
+page and activation token once. Repeat with the window closed, a stale
+socket and an older launcher. An unknown page must stay out of the
+listener. In startup measurements, queue a frame swap before the last
+page read and check that only a later synchronized frame counts.
+
+In a disposable session, restore a valid Keep awake timer, then test
+an expired record, a symlink, a pipe and an oversized file. Check that
+the app remains responsive and grants no hold for invalid state.
+Leave Sound open without changing devices for 13 seconds, then connect
+a headset and toggle microphone mute during a device read. Verify the
+new state appears without waiting for the periodic check. Close the
+panel and verify its device watcher disappears.
+
+Compare a cached Store launch with empty history and with 100 finished
+downloads in separate disposable homes. Check the first frame and
+populated Home frame separately. Delay building Home after the catalog
+arrives, then repeat with an unavailable catalog. The timing probe
+must wait for the cards in the first case and accept the recovery
+view in the second.
+
+Open Downloads after several hidden updates. Confirm that only current
+rows appear and that a row with keyboard focus survives a progress
+update. With 100 entries, leave during loading, reorder the queue and
+return. Press End during loading and check the last row, including a
+wrapped error message. Repeat with End then Home and check that later
+rows leave the view at the top. Check announcements on another page.
+
+Alternate a Fusion search and an ordinary query. With a Fusion action
+focused, navigate Back and Forward. Verify that focus returns to the
+same action. Scroll to the last row of Home and back. The height
+should stay constant and a loaded picture should stay available.
+Widen the window from one column to two and check that both the
+first and last rows still have artwork. Run `tests.test_store_navigation`,
+`tests.test_store_artwork` and `tests.test_store_downloads` including
+hardware rendering and fractional scaling.
+
+Run `tests.test_everyday_search.MenuSearchUI`. Change the running
+windows while the menu is closed, with no query and during a search.
+Only the active query should trigger a new ranking. Reopen the menu
+and check that the first query sees a window added while closed.
+
+Run `tests.test_notch_compact_media` and `tests.test_notch_music_preview`
+with a private player. Change tracks with compact artwork disabled, then
+with the notch hidden. Check that the image provider receives no compact
+requests. Reveal the notch and verify the current cover. Check the two
+Music tabs separately and confirm only the visible cover requests images.
+
+With notch audio levels on, feed 40 samples 33 ms apart to the live
+bars. After they settle, vary the peak by less than a third of a
+logical pixel and count frame swaps. Repeat with a slow ramp, a
+loud pulse, silence and pause. Expect no frames in the steady case,
+movement on the ramp and resting dots after silence or pause.
+Check reduced motion with `tests.test_notch_wave` and the selected
+player's stream with `tests.test_audio_native`.
+
+Compare the output of `monet-quick app-library` in English and other
+locales with a local launcher, its translated title, comments and
+an alternate action. Include accent marks, spaces, percent signs,
+question marks and hashes in icon and history paths. Confirm that
+the app list and dates match and a missing database stays absent.
+Time the scan separately from the whole window in private sessions.
+
+Open Apps in the full desktop preview, the paired window preview and
+the package. Compare the first grid with the original SVGs at 100%,
+125%, 150%, 175%, 190% and 200% in a private KWin session. Check Discourse,
+aliases and an overridden icon. A raster tile should request 48 times
+the display scale in pixels and keep the same logical width. Remove
+one optional PNG and check the SVG fallback. Switch themes and back.
+Compare launch to first frame, library reply to grid, and launch to
+grid separately, alternating versions after one warm-up per version.
+
+Enable microphone and Keep awake in Quick Settings. Open Night Light
+for at least two refresh intervals. Neither hidden control should
+poll. Return to the tiles and check both refresh immediately. The
+Keep awake detail view should still update its own status.
+
+Hide the notch during a countdown and cover it with Quick Settings.
+Check for unnecessary second updates and confirm that only the owner
+fires the alarm. Leave an expired mirrored deadline in place for one
+second. Confirm that it stops updating the clock. Reopen the timer and
+stopwatch to check visible second updates.
+
+With Quick Settings and the notch closed, count format watchers.
+Open a timed Do Not Disturb control. Switch between 12-hour and
+24-hour time using Settings, close and reopen, and check the time
+again. Repeat with a standalone control and with the clock hidden.
+
+Compare the packaged and preview versions of the Settings, Games and
+Store icons with the PNGs embedded in their original SVGs. In private
+KWin sessions, use Plasma's task model to check the desktop IDs,
+launcher URLs and theme icons at 48 and 128 pixels. Check a custom icon
+and a broken link in a temporary theme. Both should remain untouched.
+For timing, alternate the launch order, warm each cache once and use
+the same apps and Monet theme in both profiles. Measure the first
+submitted frame separately from a populated library or Settings page.
+
+Open System in the notch and focus Memory with the keyboard. Replay
+CPU samples and verify that the same four buttons remain, the readings
+change and focus stays on Memory. Open the graph, check history, then
+close the view and verify that sampling stops.
+
+Open Apps and Games through the same desktop shortcut target with and
+without `--apps`. With both windows already open, confirm that only the
+intended one receives the activation token. Import the installed helper
+under the Store and notch module names. Neither import should claim a
+window. Repeat a launch after truncating the private copy of its cache.
+
+On Light & Wallpaper, check that all eight built-in thumbnails appear
+and that both Hours cards use the same local resource. Compare time
+to the first frame and time to the populated page separately. While
+loading a personal photo, switch pages and return.
+
+With the clock closed, check that the notes folder has no active watcher
+in the clock. Open it and edit the same date from the calendar while
+the first lookup is pending. The clock should pick up the newer text.
+
+Start Settings from both the ordinary shortcut and the layout editor.
+Repeat with a missing, stale and truncated bytecode cache in a temporary
+copy. Confirm one request reaches the open window with the selected
+page and activation token intact. Open Storage and Backups from the
+compiled image files. Use the keyboard to cancel each confirmation
+and check that focus returns without starting an operation.
+
+Leave Quick Settings on Power through six timer ticks. Change the
+connection and unplug the simulated charger. Check battery and profile
+updates, then go back and check the connection and audio controls.
+Repeat on a host without the native battery service.
+
+Open Settings directly on Power & Sleep, Internet and Passwords. Check the first
+Loader source as well as the final page. Repeat with an empty target,
+an unknown target and the old privacy link. In Light & Wallpaper, delay the
+first reads and change the mode, a preference and the wallpaper before
+the replies arrive. Confirm the selected values and progress survive.
+Run `tests.test_helper_completion` and `tests.test_settings_feedback`.
+
+Run `tests.test_window_frame` for several first frames queued together,
+an unavailable effect, closing during a retry and native widget windows.
+In a private KWin session check the first frame and the next frame with
+glass in Settings, Apps, Games and Store. Games can finish loading the
+library before its first frame. Keep startup timing independent of blur.
+Run `tests.test_system_dial` and check small and large changes separately.
+
+Run `tests.test_everyday_search.MenuSearchUI` and the native launch
+fixture in `tests.test_app_launch.NativeLauncher`. Use a private session
+bus and disposable desktop entries. Check the **Apps** button under
+**All apps** and a search result that arrived before the native runner.
+Both should use the existing launcher. Activating that same app in
+**All apps** while it opens must still produce only one process.
+Check a non-ASCII desktop ID, a rejected launch followed by Retry and a
+missing module. Only the missing module should need the legacy helper
+for an ordinary installed app. Download results still use their review
+flow. For end-to-end timings, alternate old and new **Apps** clicks,
+logging both the first frame and the first frame with the grid populated.
+
+Run `tests.test_app_library` and `tests.test_library_feedback`. Verify
+bundled icons at normal and double scale. Check local overrides, a theme
+change, a file removed after enumeration and scrolling to both ends of a
+long list. Allow the last visible icon to finish loading and wait for a
+frame swap before recording readiness. Compare with the settled grid.
+
+Run `tests.test_window_watch` with a private session and synthetic frames.
+Include a refilled buffer and a stream that owns each snapshot. Compare
+CPU time for still and moving images with the preview open and minimized.
+Verify that alerts still fire and restoring shows the latest image even
+when the source stops sending frames.
+
+Run `tests.test_quick_startup` and `tests.test_accessible_desktop`.
+On a private session bus, time the installed `menu-app-open` command up to
+receipt of the request at a test launcher. Check the activation token and
+the number of requests. A real app's first frame is a separate measurement.
+For each app window, rename the frosted flag to matte, toggle solid and
+then clear the flags. The window should follow every change with one
+appearance watcher. Check both the app and Settings preview paths.
+
+Run `python3 tools/test.py tests.test_icon_index tests.test_menu_games tests.test_app_library tests.test_task_manager_names tests.test_local_apps tests.test_everyday_search tests.test_look.WindowsApps tests.test_look.WindowsPrograms tests.test_downloaded_apps tests.test_library_feedback`.
+Use an isolated account for manual checks. Search twice, then rename a
+launcher, change its icon, replace a Flatpak export link and remove an app.
+Each change should appear on the next search without signing out. Truncate
+the test account’s `monet/menu-summary-v1.json` in its cache directory.
+Check that the next search rebuilds it and that it contains no launch commands.
+
+For app icons, run `tests.test_look.Icons` as well. In a disposable account,
+run `monet-quick frames` twice, query Flatpak apps through Task Manager
+and run the refresh again. Verify that changing the set of requested
+icons leaves previously found icons available. Check both visible and
+missing Flatpak export folders in `XDG_DATA_DIRS`. A hidden export should
+still supply its filename when no theme has the icon.
+
+With a test launcher installed, remove its source icon, replace it with a
+truncated SVG and then publish a valid replacement. Refresh at each step.
+The last complete frame should remain until the replacement is ready.
+Removing the launcher should clear its generated frame and preserve custom
+icons. Repeat while installing a second icon during a directory scan.
+The following refresh must find the new icon.
+
+On an unchanged refresh, check that the source images are skipped and
+the generated files keep their timestamps. Change a texture, replace
+the source with another file of the same size, then truncate a generated
+frame. Each change should trigger a rebuild. A custom icon installed
+while a new frame is rendering must survive. Corrupt the disposable
+`monet/icon-frames-v1.json` cache and check that the next refresh repairs it.
+
+For timing, alternate the old and installed commands with a fresh profile
+for each run. Include first refresh, repeat refresh, `app-names` for three
+Flatpak apps, a refresh after that lookup, adding a test launcher and
+removing it. Compare app names and hashes of the generated icons.
+
+In Applications, type a short name and immediately press Enter. Repeat
+with keypad Enter and a longer name. Both searches should start on the
+key press and open the matching app once, even with a same-name folder.
+Start another query while the first is running. Clicking a previous row
+or pressing Down during the typing delay must leave the new query intact.
+Simulate a missing reply. Click **Retry** and verify that suggestions
+refresh without opening anything. Repeat with Enter. Closing the menu must
+cancel the retry. Check that a late reply cannot launch anything and a
+failed background scan leaves the first suggestions usable.
+
+Try **Fusion**, **Fusion 360** and **Fusion360** in both Applications and
+Apps with the Autodesk Fusion shortcut installed. Press Enter before the
+download check finishes. The menu should open the app once. Repeat without
+pressing Enter and check that any matching downloads appear below the app.
+An exact match should only check Downloads, Desktop and Applications.
+With a test file named `Fusion Setup.exe` under Documents, include the
+filename in the search to check the wider scan. Leave the file unopened.
+Exclude the test folder and check that the result disappears.
+
+In the disposable account, point Downloads at a broken link and put a
+recent installer in Desktop. The installer should still appear in Recent
+downloads. A directory-only tree should respect the same entry limit as
+a directory full of files.
+
+The named pipe test runs in a separate process with a timeout. It checks
+that a single unreadable shortcut cannot stall search, the Games menu,
+Apps, Task Manager, Steam shortcut updates or the autostart check. Keep the
+fixture inside the test directory so other desktop services never see it.
+
+## Storage overview and Trash in 0.9.9-5
+
+Run `tests.test_widget_activity.WidgetActivity.test_transfers` in
+the native Plasma test image. Check an indeterminate extraction,
+a simultaneous download, replacement of an existing queue file,
+missing notifications, cancellation, dismissal, lock and reopen.
+The panel should read the queue immediately on reopening, keep
+progress current during a burst and stop the timer when hidden.
+
+In a disposable home, time `monet-file-jobs status` with zero, one
+and 100 completed jobs. Compare decoded results and open the folders
+through Transfers. Include spaces, non-ASCII names, hashes, percent
+signs and question marks. Check a Store install and retry after
+reading an empty history. Run `tests.test_files_qol.Transfers`,
+`tests.test_store_downloads` and `tests.test_transfer_folders`.
+Use the native launcher fixture for folder dispatch and cancellation.
+
+Run `tests.test_desktop_polish.StorageDetails` with older downloads,
+including ties at the 30th entry and a symbolic link. Only visible
+rows need URLs. Compare the order with a stable size sort and keep
+the incomplete-scan warning above 5,000 directory entries.
+
+Run `python3 tools/test.py tests.test_maintenance.StorageScan tests.test_helper_completion tests.test_settings_navigation`.
+The Trash tests use disposable folders and simulated emptying commands.
+The overview fixture stalls OneDrive and checks that free space arrives
+first and that a separate cleanup command can finish.
+
+Use an isolated home for the UI checks. Open Storage, confirm that
+**Open Trash** is available and that the folder scan waits for a click.
+Test a folder containing only Trash metadata and then one with a zero-byte
+item in `Trash/files`. An unmeasured Trash should stay available for
+review. Double-click **Empty Trash** with the simulated helper and check
+that the warning about connected drives and both buttons fit on screen.
+Press Escape to cancel. Simulate a failure with exit status zero and
+`{"ok":false}`. Check that the warning stays visible, capacity refreshes
+and no second emptying command runs.
+
+For timing, alternate the old and new Settings helpers with the same home
+and drive inventory. Request `storage-disks`, `storage-capacity`, `onedrive`
+and `shared-files` in one event turn. Record the first capacity reply and
+the last reply separately. Wait for all helper processes to exit before
+sampling CPU time for the caller and its children.
+
+## File search cleanup
+
+Run `python3 tools/test.py tests.test_search_index tests.test_settings_navigation.SettingsNavigation.test_storage_index_review_can_be_scheduled_and_cancelled`.
+Use an isolated account or a disposable copy of the Baloo index for the
+sign-in test. Give the copy its own data, state and lock files. Record a
+few filename and content searches with `baloosearch6 -i` and compare
+their results in order after the test.
+
+In Settings → Storage → More storage settings, check that the offer only
+appears for a large index with at least 512 MiB and 25% of allocated
+space unused, with room for a temporary copy. Schedule and cancel the
+cleanup. The next sign-in should skip the worker. Schedule it again and
+leave a reader open on the disposable index. Confirm that the original
+file stays in place and the request is consumed. Finally repeat with an
+idle index. Check that the file shrinks, the search results match, and
+`kde-baloo.service` starts even if the worker fails.
+
+For the prepared copy, run the installed Settings helper and both
+search services under the same isolated account. All three must see the
+same XDG data and state directories. A private Settings process alone
+doesn't isolate the user service manager. Use these checks in order.
+
+1. Schedule cleanup and cancel while `monet-search-prepare.service` is
+   writing. Check that the worker stops and its temporary directory goes
+   away. The original index should still answer all six searches.
+2. Schedule again and let preparation finish. Verify the original file
+   is still in place. Start `monet-search-compact.service` and repeat
+   searches as soon as systemd reports it ready, even if the worker is
+   still releasing disk space. Compare ordered results and check that
+   there is no second copy operation.
+3. Change the index after preparation. A stale copy must never replace
+   newer contents. Check the fallback with a busy reader and with a
+   stopped copy worker. Expect a skipped cleanup and no partial files.
+   Run the worker again without a new request and verify it exits promptly.
+
+For the automatic refresh, leave the preparation service running after
+the snapshot appears. In the isolated account run `balooctl6 index` on
+a new document with a unique word. Check that the stale file disappears
+and the worker prepares one new copy after writes settle. Repeat with
+an edit during the first copy. Compare ordered searches for both the
+filename and the word before and after the swap. A second interrupted
+copy must leave the request for sign-in without starting a third copy.
+Also stop the waiting service without editing the index. The prepared
+copy should survive logout and be usable at the next sign-in.
+
+## Weather updates in 0.9.9-5
+
+Start a desktop weather widget and a panel widget with a valid cache
+and empty legacy settings. Check for one shared status read. Change
+the configured place while the helper is reading and release the old
+reply. Both widgets must show the new location without waiting for
+the next minute. Check explicit saves while the desktop is inactive
+and repeat with legacy settings that contain an actual location.
+
+## Daylight and theme changes in 0.9.9-5
+
+Run `tests.test_quick_startup` in a private runtime directory. For the
+Quick Settings listener, compare private dirty memory and voluntary
+context switches over three seconds with an empty pipe. Send a request
+and verify the reply. Repeat with a closed writer, a parent that exits
+and a host without process descriptors. A regular file or symlink in
+place of the pipe must survive both a read and a write attempt intact.
+
+Open Settings with animations on. The first page should appear at full
+opacity with no slide. Switch pages twice quickly and verify that the
+last page settles in place. With reduced motion enabled, play synthetic
+audio and check that the notch holds no level monitor. Restore motion
+and verify that the bars resume without restarting the player.
+
+Run `tests.test_helper_completion` and `tests.test_quick_startup` in a
+private session. Open Light & Wallpaper. Check the first frame with the
+saved theme and series, no pending requests and a finished photo status
+check. Change the settings in the test profile and reopen the page. A
+missing preview or incomplete painting should never appear as ready.
+Confirm that reading preferences and progress starts no new
+`monet-quick` process and that writes still go through the command.
+
+The collapsed Notch card should initially have no editor. Open it with
+Customize and with a direct `light#notch` link. Try both fast and delayed
+screen discovery. Change tabs, collapse the card and reopen it. The
+selected tab should persist, and each action should send one request.
+
+Run `python3 tools/test.py tests.test_daylight tests.test_look.Light tests.test_look.Paintings.test_hours_agree`.
+In a disposable account, restart `monet-light.timer`. Check that
+`monet-light.path` watches the light and weather preferences and that
+the service checks the current choice within 20 seconds. Fixed Mist or
+Smoke should leave both the sun and retry timers inactive.
+
+Choose **Follow the hours** and a location with a transition due in the
+next six hours. Compare `monet-daylight --transitions` with the calendar
+timer in `systemctl --user list-timers`. Change location while scheduling,
+switch to a fixed theme and check that the previous alarm disappears.
+Check the colour after sleep across sunset, and repeat with the scheme
+in KDE defaults only. Keep a custom colour scheme for a separate run.
+In an isolated service, simulate a failed `systemd-run`, restore it and
+verify that the minute retry stops once scheduling succeeds.
+
+## Dropdown window controls in 0.9.9-5
+
+Run `MONET_TITLE_NATIVE=1 python3 tools/test.py tests.test_title_bars tests.test_window_controls`
+on a development PC with the Monet KWin bridge. The pointer test counts
+calls from the title script in ordinary app content and full-screen games.
+Each evaluation should look up the window once and skip effect queries.
+Check the exposed edge again after the hover delay so a newly opened menu
+keeps its input. Change which actions an app allows while the controls are
+visible and verify that an outdated button cannot minimize or maximize it.
+
+On 27 December 2026, the private Wayland and XWayland drag fixture logged
+78 warnings about non-bindable window properties before the change and
+zero afterwards. Both runs completed 12 drags, 12 first clicks in app
+content, 12 closes and six actions on overlapping windows. A separate
+GPU-backed Task Manager run on Intel Iris Xe showed an intermittent
+buffer allocation warning. KWin tried AYUV and then successfully used
+ABGR8888 at the same dimensions. All eight Task Manager checks passed.
+Keep that warning separate from the button tests when investigating
+rendering failures.
+
+## Windows drive checks in 0.9.9-5
+
+Run `python3 -B -m unittest tests.test_windows_partitions` with sfdisk,
+blkid, mkfs.ntfs and mkfs.vfat installed. The native tests use temporary
+files and never mount a volume. An old NTFS filesystem in the reviewed
+space must stop preparation before a partition is added. Check both
+destinations on retry, including a matching label with a different
+filesystem ID. Neither a download nor a local ISO should begin processing.
+
+In the Settings navigation tests, a conflicting volume should replace
+the retry and ISO controls with **Review drive**. Open it with Enter and
+check that the system drive is expanded. No setup, restart or drive changes
+should start. **Create USB image** remains available independently.
+
+Delay the status response across a setup start and a page change. Only
+a fresh response may restore the install or restart controls. Fail two
+reads and check that progress stays visible and **Try again** repeats
+only the check. In a disposable runtime directory, hold the exclusive
+setup lock and publish a complete progress line. Subsequent progress
+checks should start no child process. Release the lock while leaving the
+line in place. Settings should request the full status before showing
+**Restart and install**. Repeat with an incomplete progress line.
+
+Run `tests.test_usb_media`, `tests.test_helper_completion` and the
+`test_windows_usb_*` Settings navigation cases. Check a completed image
+after a simulated device renumbering. **Open USB writer** must remain
+available only for the same filesystem, inode, change time and size.
+Old receipts without a filesystem ID still require an exact device match.
+Swap in a same-size file or a link and verify that neither action runs.
+Drop one status reply during preparation and check that progress returns.
+After two failures, **Check again** must only read status. A stopped
+worker with unfinished progress should offer an explicit retry.
+
+For Windows USB creation, interrupt a disposable build during export and
+again during the final image copy. Verify a retry removes only marked
+workspaces from the private cache before checking free space. A concurrent
+worker must leave the active job alone. On a filesystem supporting unnamed
+files, check that no image appears in Downloads until publication. Simulate
+low space in the cache and on a separate Downloads drive. Verify that
+Settings names the correct drive and rounds the missing MB up. Damage
+the second split WIM and check that verification blocks publication. Boot
+the successful image read-only in a disposable UEFI guest.
+
+For the Windows USB boot check on a Linux KVM host with QEMU and Pillow,
+use a raw image and a matched pair of Microsoft-enrolled OVMF files.
+Choose a new directory for the evidence.
+
+```sh
+python3 tools/test-windows-usb.py "$image" "$evidence/windows-usb" \
+    --ovmf-code "$code" --ovmf-vars "$vars"
+```
+
+Check `final.png` for the Windows 11 language dialog. A successful capture
+alone does not confirm boot. If Recovery appears, keep the screenshots and
+`usb-boot.tsv` together. Look for long pauses before the first 10 MiB even
+when failed reads stay at zero. Repeat with fresh VM state before drawing
+conclusions about the USB image. The test exposes only the read-only image
+and temporary firmware copies. No target disk or network is attached.
+
+Use temporary files for a partial Windows download. Return a short HTTP
+416 response with the matching ETag and check that the download restarts.
+Corrupt the saved prefix and check that the combined file fails the catalog
+hash check, followed by one clean attempt and another verification. Simulate
+a full disk while appending and verify that no network retry occurs.
+
+## Wi-Fi and Bluetooth in 0.9.9-5
+
+Run the connection tests in `tests.test_helper_completion`,
+`tests.test_quick_options`, `tests.test_notch_tool_settings` and
+`tests.test_settings_feedback`. Use a private bus to simulate a cable
+change and a Bluetooth device connecting. Several changes together should
+trigger a single refresh. Signal strength alone should trigger none.
+Leave each page open for 33 seconds. With event listeners available and
+no changes, expect two periodic refreshes for Internet and one for
+Bluetooth. Disabling the listeners should restore four-second checks.
+Minimize Settings and confirm the checks stop.
+
+Delay the Wi-Fi list while typing a password. The text and focus should
+survive the reply. Press Enter twice and check for a single join request.
+Simulate failed scans and a Bluetooth service restart. The previous rows
+should stay visible and a retry should read the state without toggling
+the radio. Also check the notch with an older installed helper.
+
+## USB backups and drive changes in 0.9.9-5
+
+Run `python3 tools/test.py tests.test_backup_jobs tests.test_look.Backups tests.test_usb_media tests.test_settings_feedback tests.test_helper_completion`.
+Use an isolated account and disposable drives for hardware checks.
+
+With no backup configured, check that the user timer remains active
+after a skipped service run. The job should succeed without starting
+Python. Configure a destination in the same session and let the next
+timer check run. Even with the drive disconnected, the service should
+run so that reminders and retries still work.
+
+1. Open **Settings → Backups**. Insert a Monet or Windows installer, a
+   read-only drive and two volumes with duplicate filesystem IDs. Check
+   that the page explains why those targets are unavailable. A separate
+   writable USB drive should appear without reopening the page.
+2. Select a writable drive. In Storage, check that **Open Backups** is
+   available and that formatting, resetting and creating Setup media are
+   unavailable. An erase review from before the selection must fail.
+3. Start a backup and trigger the scheduled service during the transfer.
+   Expect one rsync process tree. Watch progress while the page is open,
+   minimize and restore Settings, and check that progress updates do not
+   start a fresh drive scan. Confirm that **Stop** is disabled until the
+   current copy finishes.
+4. With temporary test data, interrupt the transfer. Check that the last
+   successful timestamp and older versions survive. Reconnect and use
+   **Copy now**. On ext4, test two equal-size edits half a second apart.
+   The latest edit should appear on the drive. Check the previous one in
+   the dated backup folder. After choosing **Stop**, confirm the files
+   remain on the drive and Storage offers its normal controls again.
+5. Before the first copy, **Open** should show the drive in Files. After
+   the copy, it should show your account folder on the drive.
+6. With earlier versions on, click the switch. Check that the warning
+   covers all accounts and that **Cancel** has focus. Press Space to
+   cancel. Verify that history stays on. Use the simulated Settings
+   helper for denial and deletion tests to preserve real snapshots.
+
 ## Setup USB cold boots in 0.9.9-5
 
 The Windows maker writes a single FAT32 partition. Booting the hybrid ISO
@@ -44,6 +763,15 @@ and reach the Hello page. Keep the first failure, including its screenshot,
 exception can occur even when the virtual disk reports zero failed reads.
 The separate ISO installation still requires Secure Boot and a desktop tour.
 
+Run `cargo test -p monet-usb` to check the Windows maker's decisions for
+busy servers, refused ranges and retry limits. Run the tests on Windows
+or under Wine as well to exercise the Windows file locks and drive checks.
+With a disposable cache, interrupt a download and corrupt a byte in the
+saved part. The resumed image must fail verification and trigger one
+fresh download. Interrupt that transfer too and check that it resumes
+at the new offset. A valid cached copy should pass without another image
+transfer. An ISO supplied by the user must stay unchanged, even if invalid.
+
 On the development PC, eight failed Beta 5 virtual boots stopped at
 `grubx64.efi+0x12642`. After accounting for EFI relocation, the same
 64 KiB of executable code at offsets `0x4000..0x14000` was missing in
@@ -58,6 +786,150 @@ reconnect it directly to the target PC and cold boot it several times.
 Record the stick model, port, firmware version and first error. Stop at
 Hello unless the target disk is disposable. A VM cannot verify the
 physical controller, flash memory or firmware on that PC.
+
+### Make and repair from Monet Settings
+
+Run `tests.test_setup_stick` with temporary files. Interrupt an image
+download, then provide the matching complete image in Downloads with
+too little free space to extract it. Verify that only a redundant,
+unlocked private partial download large enough to help can be removed
+after verification. Recheck space after removal and preserve modified,
+hard-linked, active and complete files.
+
+Run the Storage cases in `tests.test_settings_feedback` and the watcher
+and timeout cases in `tests.test_helper_completion` in a private session.
+Use simulated drives and an intercepted helper for destructive actions.
+
+1. Open a confirmation, then replace the stick at the same device path.
+   The action should be disabled as soon as the change arrives. The old
+   confirmation should close without sending a command. An unrelated
+   insertion should preserve the original choice after the check.
+2. Deliver a late inventory from before a swap. It must never restore a
+   verification message or authorize the old selection. A burst of
+   partition and mount events should result in one follow-up read.
+3. Fail the read once. The existing list should stay visible with disk
+   actions disabled. After a second failure, **Refresh** should work.
+   Check that success clears the error and that only inventories retry.
+
+Run `python3 -B -m unittest tests.test_setup_stick tests.test_usb_media` on
+Linux. The tests use temporary directories and simulated device inventories.
+They cover interrupted downloads and copies, servers that refuse to resume,
+lost or damaged files, a bad second EFI read, a replacement device during
+download, and failed verification followed by another repair.
+Have the server return a busy response, a partial transfer and then a
+refusal to resume. Check that the next request starts from byte zero.
+Repeat with a resumed response of the correct length containing wrong
+bytes. Only a fresh download matching the published checksum may reach
+the writer. A second mismatch must leave the stick and old cache intact.
+Delay the UDisks partition object, FAT32 label and mount interface in
+separate steps. The first format should be the only format. Replace the
+stick between steps and check that Monet stops before mounting it.
+For repair, open the drive list before the FAT32 details arrive. Try both
+clicking immediately and waiting for discovery to finish first. Only the
+same reviewed volume should proceed. A timeout, a new mount or a change
+of stick must stop the repair before any download or write.
+
+During transfer, delay the mount directory after the mount reply and
+leave the old path visible briefly after unmount. Confirm one write pass
+and one verification. A missing filesystem interface cannot confirm
+removal. Swap the device during verification or briefly present another
+mount path. Monet must stop without unmounting the replacement.
+Interrupt verification with the stick still mounted read-only. Choose
+**Check & repair** again. The helper should reopen that volume once and
+stop before copying if the filesystem stays read-only.
+
+On 28 December 2026 the installed preview resumed a copy interrupted
+at 816,840,704 of 1,088,929,792 bytes. The test simulated a read-only
+mount and a delayed directory with the actual 0.9.9-5 beta 6 files.
+All seven files and a separate personal file matched after copying to
+a single FAT32 partition in a disposable 2 GiB image. The virtual stick
+reached Hello in QEMU under plain UEFI and under Secure Boot firmware
+with Secure Boot both enabled and disabled. Physical media remain untested
+by this check.
+
+With Settings startup deferred, queue a drive check and a desktop
+launch that needs the fallback helper. Resume twice and confirm one
+completion per request. Use the same Games helper as the Settings host.
+In `tests.test_settings_feedback`, drop one status reply during repair.
+Only the status request should repeat. A new disk at the same device
+path must not inherit the previous stick's verification message.
+
+Run `python3 tools/test.py tests.test_helper_completion tests.test_setup_stick tests.test_usb_media`.
+While the worker holds its lock, missing, unreadable and stale progress
+files must keep disk controls locked. Progress checks should run outside
+the UI thread without starting a new process. Close Settings while the
+test worker verifies the stick, then reopen Storage after it finishes.
+Reopening should show the verified result for the same unmounted stick.
+Open that stick in Files and check that the unplug message clears.
+Changing the disk sequence, partition identity, boot ID or write counters
+must prevent reuse of that verification. If the drive has no counters,
+only a live completion can show the result. No check may repeat an erase.
+Simulate a full PC disk when saving progress during a copy. The worker
+must finish the copy and readback. A failure to save the selected drive
+must stop the operation before writing. A full stick or a failure to
+record the final result must never show that the stick is verified.
+
+During the write, `systemd-inhibit --list` should show one Monet request
+for sleep and shutdown with the reason “Preparing a USB stick”. Check
+that it starts after the download, remains active through verification
+and unmount, then clears on both completion and failure. Screen locking
+should still work. When logind is unavailable, the desktop fallback
+should request only idle sleep protection.
+
+In a disposable download test, close the connection partway through the
+image. Return HTTP 503 or 429 on the next range requests. Storage should
+show the saved percentage and retry automatically from the first missing
+byte. Before any bytes arrive, allow two retries. After receiving part of
+the image, allow up to four retries in total, waiting 1, 2, 4 and 8 seconds.
+An HTTP 416 or refusal to support ranges should allow one fresh start
+within the original deadline. Interrupt the fresh transfer and check that
+the next request uses its new offset. A certificate failure, failed local
+write or HTTP 404 should stop without dropping the saved partial file.
+All failures must leave the drive and the last verified image untouched.
+The complete image must match the published size and SHA-256 before any
+partition changes.
+
+Stop the server after three quarters of the transfer and let all attempts
+finish. Start a new reviewed operation. Verify that only the missing
+quarter transfers when the server supports byte ranges. Change the
+published digest and check that the next request starts from zero.
+Interrupt extraction after the final byte arrives. The next attempt must
+check the entire image again and work without downloading the image twice.
+Connect two simulated drives and fail the download on one. Its message
+belongs beside that drive alone. Replace the drive at the same path before
+the status reply and check that the message disappears. No operation
+should start automatically.
+
+For a physical check, open **Settings → Storage** before connecting a
+backed-up test stick. Confirm that the drive appears automatically. Choose
+**Make Setup USB**, verify the model and capacity, and confirm the erase.
+Wait for the verified result. Reconnect the stick, add a personal test
+file and remove `images/pxeboot/vmlinuz` from **the test stick only**.
+Choose **Check & repair**. Verify that exactly one file was replaced,
+the personal file is unchanged, and the drive is unmounted. Repeat the
+check on the healthy stick. Confirm that the original partition UUID is
+unchanged and cold boot to Hello.
+
+Run `tests.test_setup_stick` and `tests.test_usb_media` before testing
+interruption on disposable media. Stop the writer at 75% of the first
+large file on a 2 GiB FAT32 test volume. Unmount and remount it. There
+should be room for the rest of the payload but too little for a second
+complete copy. Choose **Check & repair** and check for the interrupted
+copy and resume messages. Read back all seven files after remounting,
+check that personal files are unchanged and confirm that a second
+repair writes nothing. Check a mismatched prefix, a linked file and a
+file replaced during review. None may be used for the resumed write.
+With a simulated drive inventory, keep the GPT partition UUID and change
+only the filesystem UUID. Both repair and erase must require a new review.
+
+Use a private cache and the published ISO to check PC-side staging. Kill
+the worker after preparation, before selecting any device. Verify there
+are no extracted files left in that cache. Retry offline with recent
+release metadata. On Btrfs, compare all seven sizes and hashes against
+an independent extraction, including the last partial block of each
+file. Repeat with range cloning unavailable. Simulate low staging space
+after a completed download, restore space and verify no second download.
+Neither a checksum mismatch nor a changed ISO may reach a drive reset.
 
 ## Native image dependencies in 0.9.9-5
 
@@ -77,6 +949,33 @@ signature cache. No failed check may leave a usable RPM in the output.
 
 ## Power & Sleep in 0.9.9-5
 
+Run `tests.test_power_connection` and `tests.test_helper_completion`.
+On a private system bus, change percentage, unplug and reconnect
+the simulated charger, send an invalid percentage and restart UPower.
+Expect fresh readings, kernel fallback and recovery without a child
+process. Hide the Python D-Bus bindings and verify that the command
+fallback returns the same readings. Measure first and repeat CPU
+cost separately and include child processes in the totals.
+
+Compare a fresh visit with the separate power, Keep Awake, graphics
+and session recovery commands. Verify that one shared command returns
+the four results independently. Stall one check and verify that the other
+three still update. Simulate an unavailable graphics preference, an
+invalid Keep Awake marker and a failed power read. A battery reading
+alone must never count as a complete Power & Sleep page.
+
+When the initial page is still loading after the first frame, the
+`power-overview-queued` event may precede `initial-page-ready`. The
+remaining queue must wait for both the page and the frame. Use a mixed
+queue with a write, launch, input payload or another page's request.
+Confirm that the entire queue stays in order until the page is ready.
+
+Run `tests.test_startup_timing.NativeStartup` and `tests.test_helper_completion`.
+The readiness probe should wait for a real battery response and the other
+page requests. A null battery is valid on a desktop. A failed read with
+no battery field should produce no time. Compare three visible refreshes,
+check a simulated charger change, then minimize and restore the window.
+
 Run `python3 tools/test.py tests.test_battery_management tests.test_power_reads tests.test_settings_navigation`.
 Use an isolated KDE profile for changes. Choose several screen timeouts in
 quick succession, change the lid action, leave the page and return. Check
@@ -90,6 +989,132 @@ readings, reject a charging-limit change, then retry. Check that the switch
 shows the reported limit and the retry message clears after success.
 
 ## Games and voice chat in 0.9.9-5
+
+Repeat the recorder and browser load test with plain hyphens and
+systemd's `\x2d` spelling for OBS Studio and GPU Screen Recorder.
+Neither should receive a new CPU ceiling in this scenario. Check
+that recovery removes an old limit only when both the original group
+identity and quota still match.
+
+Time the budget check with 13 and 37 disposable app scopes. Keep the
+unit name, replace its directory and reset its CPU counter. Check
+that the replacement starts with a fresh sample. Change the app
+slice and repeat. Keep the two-second interval, game detection,
+voice protection and quota decisions identical.
+
+Interrupt only the Steam thread listing during a protected match.
+Keep the download threads alive through the interruption and recovery.
+Check their CPU sets, repeat under heat and verify that a thread
+switching to audio leaves the download pool. Include a new worker on
+the first good scan. Check that custom CPU sets return intact on exit.
+
+Interrupt the app directory listing during a protected Discord call
+with Steam downloads and shader workers. Keep the same process group
+alive. No worker should change CPU affinity during the miss or on
+the next successful scan. Repeat with custom call weights, a replaced
+process group and an explicit stop.
+
+Replay a Steam launcher focus report with empty and busy game scopes.
+Switch to an actual game and back. Report one browser process as both
+active and fullscreen, then use two distinct processes. Check that
+each distinct process is classified once per report and that calls
+remain protected when the game loses focus.
+
+Simulate connecting AC while the foreground game is still in Power
+Saver. Send Balanced just after the cable signal and again across a
+scheduled recheck. Verify one performance request. Repeat with an
+unplug, loss of focus, cooling warning, profile change, invalidated
+profile or a ten-second delay. A stale event must never start a hold.
+
+Start download workers while a compiler is running and switch out of
+the game before the next worker poll. Check that the new download
+threads receive no temporary limits and inherited compiler limits are
+restored. Repeat with a temperature change while the game stays active.
+The new workers should receive the correct limit in one pass.
+
+During a simulated match or call, interrupt Steam's process ID lookup
+for one check. Verify the same running client keeps its worker limits
+and the next good read causes no extra writes. Change the executable
+or owner and check the old client is released. Repeat after exiting Steam.
+
+Reject one shader thread's CPU limit during a game. Check that the next
+ordinary poll retries it once. Repeat with a changed manual limit, a
+reused thread ID, a change in temperature and a game exit before retry.
+Confirm the fast polls do no extra work and the original masks return.
+
+Run `tests.test_priority` with the simulated clock. Keep a busy app
+in the background for at least 182 seconds. Check that the CPU limit
+stays in place at each minute boundary. Start a call during a refresh.
+The caller should regain its normal CPU share, even if the earlier
+refresh arrives late. Hang the audio query and check the same outcome.
+
+In `tests.test_priority.WorkerRecovery`, start a compiler helper from a
+non-leader thread before the simulated heat level changes. Compare the
+parent and child CPU sets through heating, cooling, service restart and
+game exit. Check that temporary limits are restored, an unrelated task
+keeps its own CPU set and steady checks skip the extra child scan.
+
+Delay the connection itself before the first property request. Check
+that Steam timers still run during the handshake. Stop the game and
+start another while the connection is pending. A late connection or
+error must leave the new game's hold intact. Repeat with legacy power
+profiles and check that each hold is released exactly once.
+
+On a private bus, delay the power service's property reply by 650 ms.
+Start a simulated game and call. Check for Steam timer activity during
+the delay, then repeat with the legacy service. Switch focus, unplug the
+simulated charger or disable boost before the reply. A late reply must
+respect the new state. Check that the service releases any active hold.
+
+Delay the systemd priority read for a newly opened background app while
+Steam and a voice app are active. Steam worker checks should continue
+during the delay. Start a call, switch focus or replace the app group
+before the reply and verify that no stale priorities are applied.
+
+Use `tests.test_rest` to check a large process list and a nested Steam
+group. Replace a process between checks. A partial read must prevent any
+operation that needs a complete list, and a symlink must never add a group.
+
+Run `tests.test_priority`. Simulate a failed thread start during a GPU
+probe and a voice query. Check that the next Steam timer still fires, the
+GPU retry observes the existing delay and voice detection resumes after a
+failed query. Keep these tests on a private bus with simulated controls.
+
+### Games artwork
+
+Run `python3 tools/test.py tests.test_games_library.SteamDiscovery tests.test_library_feedback`.
+Use an isolated Steam library with a mix of installed and owned games.
+Check both flat and nested copies of `header.jpg`. With a local image
+server, scroll through games with valid covers and no play history.
+Only the tall covers should be requested. Open a game with a working
+wide image and check that its banner stays unused.
+
+Try a missing cover, a corrupt cached banner and a server that accepts
+a request but sends no data. Check that the painted card remains usable
+and the banner appears after an error or about eight seconds of inactivity.
+Change games and scroll back while images are still loading. Check the
+title and artwork agree, including in **Continue playing**. Close Games
+both during the transfer and after it finishes.
+
+### Game priority and voice chat
+
+Change recording and playback streams throughout the first audio
+query after focus changes. Invalidate multiple replies in a row.
+Require a quick first retry, then spaced reads and one fresh answer
+when the burst stops. Verify focus loss cancels the pending work and
+the release deadline for an active caller stays in effect.
+
+Simulate a compiler replacement that reuses a process ID without
+changing the worker count. Check that the new worker receives the
+current limit and its own recovery record. Interrupt a thermal resize
+with a manual CPU selection equal to the next target. Restart the
+helper and check the manual choice survives.
+
+Simulate one failed foreground process group read during a match with
+no further focus reports. Check that controls are released immediately
+and return only after verifying the same process. Repeat with a second
+failure, a replacement process, a change of focus and a manual power
+choice. The recovery attempt must respect the current choice.
 
 Run `python3 tools/test.py tests.test_priority tests.test_rest tests.test_graphics_use tests.test_battery_management tests.test_settings_navigation tests.test_everyday_search`
 for the isolated scheduler, Settings and search checks.
@@ -207,6 +1232,103 @@ Use simulated firmware, authorization and game services for these checks.
    setting and the custom file should stay intact. Under a slow device
    scan, switch the overlay off. The delayed reply must leave it off.
 
+### Games library refresh and recovery
+
+In `tests.test_helper_completion`, refresh a closed Windows share, then
+replace its temporary report with an open one. Only the open share needs
+a worker. Malformed, missing and oversized reports must use the normal
+reader too. Never edit the machine's live drive report for these tests.
+
+In `tests.test_app_library`, switch languages and change a large launcher
+between reads. Check localized names, duplicate keys, alternate line
+breaks, indented fields and desktop action boundaries against a full read.
+
+Exercise at least 129 entries to cross two library block boundaries.
+Change progress in the middle block, then repeat an ID from the first
+block in the last one. Check that the progress stays correct and the
+duplicate is rejected. Test a truncated reply, a corrected reply and an
+empty library. Verify that an unsuccessful favorite edit can be corrected
+by the next read. In Apps, hold a tile while the list reorders and check
+that a fresh click is needed. A locked activity database should retain
+dates by app ID across successive refreshes of different blocks.
+
+Run `tests.test_library_feedback` for both Apps and Games. A valid list
+can include IDs such as `__proto__`, `constructor`, `1` and `01`. A repeated
+ID with a different title must keep the previous list in view. Refresh
+again with a corrected list and check that the error clears. In a large
+library, hold a tile, star or Play button while sorting. Releasing it must
+never act on a different game. Verify keyboard selection after sorting
+and resizing, then check a filter that reduces the result count to zero.
+
+Run `python3 tools/test.py tests.test_games_library tests.test_app_library tests.test_library_feedback tests.test_store_scrolling tests.test_helper_completion tests.test_task_manager_names`.
+Use an isolated account with temporary Steam folders. Leave real game files and launch options alone.
+
+1. Link two Steam paths to the same folder and give a second client its own folder.
+   Check that both libraries appear, each manifest is read once per refresh and
+   only games in the library have their artwork folders searched. Change the
+   active account and confirm the next refresh replaces its owned games.
+2. Replace a test manifest with incomplete data or a named pipe. Check that the
+   other games remain usable and restoring the file brings the game back on
+   refresh. An incomplete drive index must preserve Task Manager’s saved names.
+3. Keep the Games window visible. A download checks again five seconds after
+   each reply. A paused or waiting queue checks every 30 seconds. Neither
+   check should launch a separate Windows folder or FACEIT query.
+4. Stall the library helper for over 15 seconds. The current page should stay
+   open. Expect one automatic retry and a working **Try again** button. Keep
+   the expired process alive to check that further clicks cannot stack readers.
+   Verify that a slow game launch still finishes.
+5. In Apps and Games, scroll down several rows and select a tile with the
+   keyboard. Change another item's last-used time and refresh. Check that the
+   selected item stays selected and the visible rows keep their position
+   when the recently played shelf appears or disappears. Remove the selected
+   item and verify that Enter cannot open its replacement.
+6. Hold the mouse down on a tile, Play or Favorite. Scroll until the tile is
+   out of view, then release. Verify that nothing opens or changes and that
+   a fresh click acts on the visible item. Repeat after searching for a name
+   with accented letters and switching categories and sort order.
+7. Drag the window narrower and wider midway through a long library. The
+   top row should still include the original first item. Try again with a
+   keyboard selection in view, then at the bottom of the list. The selection
+   should stay visible and the last row should stay in view when starting at
+   the bottom. Check the same behavior with the recently played shelf shown.
+8. In software rendering mode, move the pointer over a game and away again.
+   The Play and Favorite icons should fade in and out. A saved favorite
+   should stay marked. Scroll the cover past the top and check for stray icons.
+9. With a disposable Apps history database, hold an exclusive write lock
+   during a refresh. New launchers should appear and known dates should
+   survive. Release the lock, clear history and refresh again. Previously
+   used items should disappear from **Recently used**.
+10. Start Apps and Games in a private desktop. Have the first library
+    response arrive before window creation, then repeat with it arriving
+    after the first frame. In each case expect one scan and one callback.
+    Switch away and back to verify a new scan. On an Apps timeout, check
+    that Retry reads the library again. Test helper startup failure too.
+11. Compare visible app names, descriptions and Task Manager aliases with
+    the full desktop entries in two languages, including one with a region
+    fallback. A game link in a comment or secondary action should leave
+    the app visible. A higher-priority launcher with the same name must
+    still hide the system copy.
+
+For launch timings, alternate versions in a private Wayland session. Record
+both the first frame and a frame with the expected grid count. Include the
+time before the interface starts loading. Keep remote artwork, ownership
+updates and firmware reads out of the comparison. Repeat with a delayed
+inventory response and report that delay separately. Record the processor
+selection if the runs use a fixed set of cores.
+
+On 27 December the account preview on the development laptop kept the
+original first item in the top row throughout 84 width changes in both
+libraries. To repeat, use the offscreen Qt software renderer and 500 entries
+from `LibraryFeedback.library` with the first entry marked as recently used.
+Start at 1140 × 760, set the grid's scroll position to 20 cell heights plus
+31 pixels, then resize in 20-pixel steps to 780, 1620 and back to 1140.
+Process events and wait 7 ms after each step. Measure UI thread CPU time
+with `time.thread_time_ns()` around each step, excluding result checks.
+Median time fell from 21.5 to 12.6 ms in Apps and 71.3 to 25.1 ms in Games.
+Keeping the window size fixed and scrolling down by 22 pixels per step in
+Games took 4.7–5.2 ms compared with 8.8–9.6 ms in the previous preview
+across two runs each. These timings describe the library UI on this PC.
+
 ### Game graphics on a hybrid laptop
 
 Run `python3 tools/test.py tests.test_games_library tests.test_local_games tests.test_look.WindowsPrograms tests.test_steam_drives`.
@@ -251,6 +1373,135 @@ options and leave any existing Steam client alone.
 
 ## Desktop checks in 0.9.9-5
 
+Run `python3 tools/test.py tests.test_settings_feedback tests.test_audio_native
+tests.test_bar_microphone tests.test_sound_choices tests.test_audio_outputs`.
+The Sound fixture uses a private PipeWire server. It checks both sliders
+against the server, switches speakers, adds and removes a second microphone,
+then restarts the server while the Settings window stays open. The separate
+Settings tests delay device lists until after a selection, simulate failed
+reads and check recovery with the native audio service unavailable.
+
+On hardware, open **Settings → Sound** and change the volume from the
+keyboard. Connect wired headphones, switch to Bluetooth and disconnect
+the headset. Check the device name, checkmark and volume after each change.
+Rename a speaker and check the new name before leaving the page. Minimize
+Settings, change devices and restore it to check the list again.
+
+Run `python3 tools/test.py tests.test_browser_session tests.test_reopen_work
+tests.test_multi_restore tests.test_return_summary`. With a disposable Zen
+profile, delay the first recovery write by two minutes. Check that the
+desktop stays usable and verified windows stay put. An unrelated failure
+should still notify promptly. Try closing one window or dismissing the
+report during the wait and check that nothing reopens.
+
+Run `cargo test -p monet -p monet-core` and
+`python3 tools/test.py tests.test_games_library tests.test_faceit tests.test_return_summary`.
+Check Games with a delayed Windows status response. Until the first
+answer, the sidebar should show **Checking…**. Switch windows several times
+while waiting. Only one check should run. A failed initial check should
+retry once, then offer **Check again**. Refresh after a confirmed answer
+and simulate a failed read. The confirmed action should stay in place.
+Close Games during a check and look for a crash in the session journal.
+Use the read-only status command for timing and leave the boot order alone.
+
+Run `python3 tools/test.py tests.test_system_info`. On a hybrid laptop with
+the dedicated GPU suspended, run `monet-quick about` and check both model
+names. The GPU's `power/runtime_status` should stay suspended and its
+`power/runtime_active_time` should stay unchanged.
+
+Run `python3 tools/test.py tests.test_rest` with the simulated memory and
+app activity in the test suite. Check that a missed timer tick, sleep, an
+app restart or missing audio data breaks the idle period. Sustained memory
+pressure should still trigger a warning after four minutes and allow an
+idle app to release memory after ten. Check that requests stop when free
+memory recovers. With plenty of free memory on the desktop, check that
+`monet-rest.service` exits successfully without updating `monet/rest.json`.
+Check both the image and account preview start `monet-rest-check`. Use a
+test copy with a temporary memory file and a stand-in for `monet-rest`.
+Missing or invalid data and every older-PC watch reading should invoke
+that stand-in. Verify that small apps alone never query KWin or audio.
+Simulate a 64 MiB increase between observations, then start a child
+process during the first request. The first case should restart the
+ten-minute wait and the second should stop before the next request.
+Use stub requests throughout so real apps keep their memory.
+
+Test Store with identical system and user Flathub catalogs, then with an
+app unique to the user catalog. Check the first load and the next open
+with the same profile. A matching pair should be parsed once. Check that
+the unique app appears after the change. Delay the Flatpak app listing
+and search for an app. Its page should stay open as the listing arrives.
+If the listing fails, retry from the app page and from **Installed**.
+Verify that neither retry starts an installation or reloads the catalog.
+
+In a disposable Store session, delay the catalog read while keeping the
+local app listing available. Open a search for Fusion 360. Check that
+**Open Autodesk Fusion** and **Fusion settings** appear for an installed
+profile. The download offer must stay hidden during the initial check.
+Open **On your Windows**, focus a result near the end, then complete the
+catalog read and press Enter. Verify that the intended result receives
+the action with a simulated launcher. Repeat with an unavailable catalog.
+Retry from search and verify that the query and local results stay put.
+Use `tests.test_store_navigation.StoreOpening` and
+`tests.test_store_installed.InstalledRefresh` for the controlled cases.
+
+With the same delay, start the Store on **Installed**. Check a user
+Flatpak and a system Flatpak with matching exported desktop entries.
+Confirm that the local list and search open the correct details before
+the catalog finishes. Intercept the launcher and check that Enter on
+**Open** sends the selected desktop ID exactly once. Local details alone
+must never enable repair or removal. After loading, only a matching
+Flatpak reference can supply those controls. Check the icon, scroll
+position and keyboard target as the catalog arrives. Change the app list
+in a disposable Flatpak installation, switch away and return. Confirm
+that a second visit without any changes skips the extra listing.
+
+Open **Power & Sleep** with startup tracing enabled. The first battery
+sample should cause no extra power policy read. Disconnect and reconnect
+the charger. Check that the page follows each change, including when a
+status read was in progress. Live draw and time estimates should continue
+to update without additional policy reads.
+
+Launch Settings, Games, Apps and Store several times in quick succession
+from their shortcuts. Expect one window per app. While Settings is opening,
+use its Sound shortcut and check that the same window opens Sound. With
+Store open, open two different Windows installers in Files. Check that each
+has its own review window, then cancel both. In a disposable session, stop
+an app during startup and open it again without clearing any files.
+Minimize each window and launch it again. Verify the original window
+returns with the same size and focus. Run `tests.test_window_launch`
+for interrupted clicks, stalled connections, isolated desktops and
+shortcuts through the preview installers. In a disposable copy, remove
+or truncate the checked Store cache and repeat the launch.
+Measure repeat launches separately from the time to draw the first frame.
+
+On a private Wayland desktop, overlap a second launch with closing the
+first window. Pause the second launcher just before `monet_window.claim`
+and release it as soon as KWin removes the first window. Verify a new
+window draws, including the requested **Power & Sleep** page in Settings
+and a **Fusion** search in Store. Repeat for Games and Apps. Keep the
+first process alive during teardown to catch a listener that accepts a
+click after its event loop stops.
+
+Hold the startup lock in a disposable session and launch four different
+Settings pages about 40 ms apart. Publish the listener, release the lock
+and verify the requests arrive once each with the right activation tokens.
+Check the last requested page and time delivery from the lock release.
+Repeat with the first process stopped before it publishes the listener.
+Only one of the waiting launches should take over.
+
+On a test account with a native Task Manager preview, upgrade to an
+image with a different Qt runtime. Check that the profile upgrade and
+the account preview installer both point Monet's old shortcut at
+`/usr/bin/plasma-systemmonitor`. The shortcut must retain its arguments,
+name, actions and keyboard binding. Repeat with a compatible bundle and
+with a custom command. Both should stay in place.
+
+Open Task Manager while a download changes a window title repeatedly.
+Check that game names appear during the download. In **Processes**, sort
+by CPU and close one of two identically named helpers from different
+apps. Verify the remaining helper's label against its PID. Switch pages
+and close the window with the table visible. Check for QML errors.
+
 With a sleeping NVIDIA laptop GPU, launch Task Manager on Applications,
 then repeat from a fresh process on Processes. Read the device's
 `power/runtime_active_time` before and after each launch. Both counters
@@ -289,7 +1540,14 @@ column. Check that closing a client removes its reading on the next
 poll. Replace a regular file descriptor with a graphics handle in the
 same process while keeping the descriptor count steady. The monitor
 should discover it within three polls and show use after the next
-counter sample. A change of owner needs a fresh baseline.
+counter sample. Repeat with a process holding thousands of handles,
+changing its open file count each poll. A change of owner needs a fresh
+baseline. With an NVIDIA workload running, switch away from Applications
+and Processes and close Task Manager. Check the continuous NVIDIA sampler
+exits even if the helper is killed, and that reopening the column starts
+only one copy. Simulate a driver exit and a silent driver. Verify old
+readings disappear, only one retry runs and integrated graphics keep
+updating.
 
 Run `python3 tools/test.py tests.test_find_files tests.test_disk_usage tests.test_files_navigation tests.test_panel_wake tests.test_notch_tabs`.
 Open **Find files here…** on a local folder with spaces in its name.
@@ -323,6 +1581,15 @@ first preview alone and check the final list starts at the top. Repeat
 with a file selected before the scan finishes. Verify the same file stays
 selected. A scan exceeding 60,000 entries should show a limit warning.
 
+Check the slow-drive cases in `tests.test_find_files`. With one match in
+the current folder and one in a delayed subfolder, the nearby item should
+appear before the second read finishes. Start another search while the
+first is blocked, then close the window. Neither action should wait for
+the old results. A failed search should clear provisional rows. Reopen
+the folder at its original path and choose **Retry**. Check the original
+name and file type are still in place. If only a subfolder was unreadable,
+the other results should remain usable alongside **Retry**.
+
 Narrow a search with a result selected beyond row 200. While the folder
 updates, check the selected path and file type. Rename a file before the
 scan completes and check the new name appears. Changing folders or clearing
@@ -332,6 +1599,99 @@ Space or Escape. Use the arrow keys to select the next result. Right-click
 a different file and choose **Preview**. Check a multi-slide presentation
 from both the launcher and Settings. Opening the preview should leave the
 document and the default application untouched.
+
+Preview a folder containing a regular file, a subfolder, a broken link
+and a hidden file. Check that the three visible names appear without
+a blank size column. Repeat with 250 and 251 visible files. Only the
+second list should report truncation. Fail the reader at startup,
+retry in the same window and close the window during a read. No reader
+should remain. For startup timings, measure the first paint of the
+file contents separately from the loading message.
+
+In a Space preview, quickly advance four pages and go back one. Check
+that page four and its counter agree. Leave the preview open for 25
+seconds and turn another page. Repeat on a presentation and spreadsheet.
+In a spreadsheet, the arrow keys should still move between cells.
+Replace the open file with a shorter version and turn a page. An invalid
+page should return to the first page of the replacement. Temporarily
+rename the containing folder, navigate back to a previously viewed page
+and check that the old contents disappear. Restore the folder and choose
+**Try again**. Check the requested page returns in the same window.
+The stalled reader and interrupted read tests in `tests.test_files_qol`
+use temporary documents and require no physical drive.
+
+With the beta Files build and its matching `monet-files` on PATH, run
+`python3 tests/fixtures/files-navigation-native.py target/files-preview --preview`.
+Start with a clean profile so a saved shortcut cannot mask a conflict
+with Selection Mode. This checks that Space opens and closes a file preview,
+F2 accepts spaces in the filename and a folder preview shows its contents
+before Escape closes it. Repeat with the existing shortcut profile in a
+disposable session.
+
+For an account upgrade, run both `tools/install-desktop-preview.py --retire`
+and the same command with `--launchers-only` as dry runs. Verify that
+the plan skips the old Windows USB marker and IBus caches. Use temporary
+profiles for the removal tests in `tests.test_native_preview` and
+`tests.test_switch_preview`. Check that a directory which replaced a link,
+personal edits and files outside the managed directories survive.
+
+On a Monet desktop with matching native build records, run
+`python3 tests/fixtures/window-files-preview.py --installed target/window-files-preview`.
+This checks the installed Activity, file dialog and Files payloads against
+their shipped hashes, stages temporary copies and tests both preview installers
+and rollback in disposable sessions. It checks Places updates and the libraries
+loaded by Settings, Store, Games and the portal. An identical file picker
+should load from the OS in a single Python start. The fixture also tests
+loading the private copy through a separate temporary manifest. To test newly built native
+code, replace `--installed` with the directory containing the matching
+`activity`, `file-dialogs` and `files` bundles.
+
+Use temporary archives for the retry checks in `tests.test_archive_apps`
+and `tests.test_files_qol.Transfers`. Rename the source folder before
+opening the extraction dialog. Restore it and choose **Try again**.
+Check the suggested destination before starting extraction. For a failed
+extraction with partial output, choose **Retry in new folder** and verify
+the original folder stays intact. A manually entered existing folder must
+still be rejected. In Transfers, press Retry twice quickly on the same row
+and check that only one new job starts. Pause, resume and cancel it. A
+successful completion must stay completed if the panel refreshes at the
+same time. Check that the other jobs remain visible when a saved record
+is damaged.
+
+For background extraction, check that Files opens the completed folder
+after the temporary extraction service exits. Include a folder with a
+literal `$HOME` in its name. Replace a failed archive with a different
+file at the same path and verify that Retry requests a fresh selection.
+Restore the original archive. Two failed retries should leave separate
+numbered folders and preserve partial files.
+
+In a disposable queue, simulate a remount by changing the saved device
+numbers for the source, destination and parent. Retry should still work
+with matching filesystem IDs and unchanged files. Swap either ID or
+change the source revision and check that no new folder appears. Older
+records without filesystem IDs must still match the device numbers.
+
+Run `python3 tools/test.py tests.test_store_observer tests.test_store_downloads tests.test_store_installed`
+for queue recovery, cancellation and responsiveness checks. With a
+simulated slow worker launch, verify that the Store accepts Cancel and
+multiple clicks submit just once. A saved list from a newer attempt
+must ignore an older transfer's Cancel or Retry request. Make one list
+read fail while browsing. The second check should succeed without a
+page change. If the problem persists, check that the last list stays
+visible and the warning clears after reading a repaired list, even
+when empty.
+
+Use the fake transactions in `tests.test_store_downloads.DownloadQueue`
+to start a new install before the first queue refresh after reboot.
+Confirm a previously queued removal waits for Retry and the new install
+finishes. With `tests.test_catalog_cache`, check that changing only the
+device number avoids both XML parsing and duplicate comparison, while
+changing the filesystem ID or file revision forces a fresh read.
+
+Use `tests.test_backup_jobs.ExternalCopies` with a disposable destination.
+Date the last successful copy in the future, fail the first automatic
+attempt, then let it succeed. Check the original history survives, the
+last success time is corrected and the next timer skips the drive scan.
 
 In a disposable home folder, give each Disk Usage tab a different filter.
 Check the result count and total size against the visible matches. Scroll,
@@ -346,6 +1706,16 @@ and check that closing it leaves you in the original folder. Select the
 old download again. Cancel the Trash prompt first, then move
 the test download to Trash. Check that no other file is selected, the
 parent total updates on Back and the test file can be restored.
+
+Run `python3 tools/test.py tests.test_disk_usage` to simulate a stalled
+drive, a disconnect during a scan and a delayed Trash permission check.
+Check that Stop, Back and Close work while the read is still blocked.
+Refresh several times, then open a different folder. A late reply must
+leave the current folder, capacity and Trash button alone. A temporary
+read failure should recover once. After a disconnect, stale rows should
+clear and Refresh should work when the folder is available again.
+With thousands of files, compare the final size and row count with the
+test folder. The preview should stay small as the byte count grows.
 
 Open a deeply nested folder in Disk Usage. Filter for a file and select
 it. In Find files, sort by Modified and adjust the Name column by hand.
@@ -363,6 +1733,39 @@ For a local Applications menu preview on an older deployment, use
 `python3 tools/install-desktop-preview.py --settings --menu-search --apply`.
 The menu loads at the next sign-in. Test pressing Enter immediately after
 typing, as well as choosing a result when the search has finished.
+Search for “Finder” and “Activity Monitor”. Confirm that Files and Task
+Manager each open once. Minimize Task Manager and use the panel shortcut.
+It should restore the existing window. In the private action fixture,
+delay the app ID, emit multiple updates and check for one activation.
+Repeat with no matching window and click again while the helper is busy.
+Only one helper should run. A standalone Settings preview should work
+with no other preview installed.
+
+With a large Documents folder, change the query during a deep search,
+then repeat and close the menu. Check that the old `monet-quick menu-search`
+process exits in each case. Leave a search open and check that a deeply
+nested installer appears without moving the first result.
+
+Run `python3 tools/test.py tests.test_input_portal` to check the input
+portal on a private session bus. The test requests a real input context
+twice and checks the same daemon serves both requests. On a fresh KDE
+login, check `systemctl --user --failed` after opening a sandboxed app.
+An existing IBus owner should keep its PID. On a system without one,
+the portal request should start Monet’s fallback without a second panel.
+
+On an image with all keyboard packages installed, use disposable accounts
+to compare the first input request with and without the packaged list.
+Time the service condition through `CreateInputContext`, then repeat with
+the account cache in place. Compare sorted `ibus list-engine --name-only`
+output and the generated registry bytes. The second launch should leave
+the registry untouched. In a disposable copy, truncate the packaged
+registry and verify IBus rebuilds the full list. Separately, truncate
+the account's Monet-provided copy to 114 bytes, keeping its receipt.
+Check the full engine count after restarting the isolated daemon. A
+successful context request alone can hide a list with no engines.
+Add an engine through `IBUS_COMPONENT_PATH` after a default start and
+check that it appears on the next start and stays available.
+
 Search for “disk recovery key” or “reservnyckel” in Swedish. Delay the
 security reply for more than a second. Focus should land on the recovery
 row, or Encryption if recovery is unavailable, without opening a dialog.
@@ -472,6 +1875,20 @@ fallback. Confirm that Monet only leaves no Windows job at first sign-in.
 With **Save room for Windows**, check that the displayed sizes match the free
 extent and that changing the choice invalidates the erase confirmation. Boot
 twice before opening **Settings → Play on Windows**. No ISO should download.
+
+On a Monet-only install, check that **Play on Windows** skips the launcher
+and game inventories. With a delayed Windows check, open another page
+and return. The old reply must not replace the new result. Interrupt the
+check twice. Confirm that **Try again** reads the status without starting
+setup, requesting authorization or restarting the PC.
+
+On a dual-boot test system, compare the first eight Windows games with
+Games in gallery order, including shared Steam installs. Check the last
+update date against the Bridge cache. Simulate a slow or unreadable cache
+in a disposable profile. The previous tiles should remain visible. Use
+the keyboard to retry just the library and verify focus returns to
+**Restart in Windows** without activating it. Check that opening Updates
+doesn't start a Windows probe.
 
 Try the Microsoft download and an existing Microsoft ISO separately. Test a
 changed disk layout before download and before partition creation. Confirm
@@ -607,6 +2024,91 @@ separate run of the revised Steam step in the installed Home guest created
 the retry shortcut without calling the downloader. This baseline predates
 the automatic download and password tests above.
 
+## Store browsing in 0.9.9-5
+
+Run `tests.test_store_installed.LocalStartup` and `tests.test_startup_timing`.
+Compare warm Store launches in both orders using the same cached
+rankings. Time the first frame and the populated page separately.
+Open an EXE and an MSI for review with spaces, accents, a hash,
+a question mark and a percent sign in their names. Check the names
+in the dialogs and cancel both. Repeat with stale rankings offline,
+then verify the next successful refresh replaces the saved counts.
+
+Run `python3 tools/test.py tests.test_desktop_requests tests.test_app_launch tests.test_app_library tests.test_games_library.TheWindowItself`.
+In a private desktop session, delay the launcher response and press
+**Open** repeatedly for the same app. Check for one request and verify a
+different app can open while the first is waiting. Drop the reply. The
+notice should name the app without starting it again or moving focus.
+Return `accepted=true` with `state=unconfirmed` on a repeat click. The
+notice should remain visible. A later `running` reply should clear it.
+Reject a request for a removed shortcut and verify the Store rechecks
+installed apps. With no launcher on the private bus, open a disposable
+Flatpak offline. Check for a single launch from inside its sandbox.
+
+Run `python3 tools/test.py tests.test_store_installed tests.test_store_navigation tests.test_store_artwork tests.test_store_scrolling tests.test_catalog_cache`.
+Delay catalog loading and launch directly into Tools. Begin a search
+or switch to Downloads. When results arrive, check the text, focus and
+current section. Repeat with a search link and an app link. The search
+should be editable immediately and the app should open exactly once.
+
+In a disposable profile, load different system and personal catalogs
+and finish the deferred saves. Remove the personal catalog and reopen
+offline. Personal-only apps should disappear. Switch the active catalog
+during a read and again during a save. Check the first displayed results
+and the next cache hit against the new revision. Truncate the final XML
+component after several batches and verify that no partial list appears.
+
+Start on Tools with a five-row Home fixture. Confirm that Home has no
+ranking cards or pending screenshot requests until you open it. Check
+that each ranked app appears once. Scroll to the bottom, return to a
+ranking by keyboard and change its installation status. Check that the
+focus, scroll position and page height stay steady. Open the app and
+return after another status change. Enter should still open the same app.
+
+With a local image server, let the featured screenshot stall while the
+first row loads normally. Check that the painting shows without a blank
+frame and that another picture loads after the stalled request expires.
+Jump directly to the last row, then back. Check the request log for
+duplicates and for screenshots of rows you passed over. Replace the
+catalog while the window is open. Check category totals, filters,
+built-in labels and ordering against the replacement catalog.
+
+## Store installer reviews and search in 0.9.9-5
+
+Run `tests.test_store_installed`, `tests.test_store_navigation`,
+`tests.test_store_installers` and
+`tests.test_look.OurOwnStore` in the test runner's private session. The
+navigation tests use disposable downloads and intercept program launches.
+
+- Delay the catalog. Send a local EXE with no native alternative.
+  Check for a focused Cancel button before the catalog arrives. Send a
+  second file during the first read. Let the catalog arrive and check
+  that the first review still has focus. Repeat with a Spotify installer
+  first. Both files should wait for the alternative lookup, in order.
+- Start the Store on **Installed** with a slow Flatpak listing. Deliver
+  an old cancelled download to the window. Only one listing should run.
+  Repeat with a completion during startup and check for a fresh listing.
+  Refuse to start background threads, then restore them. Both the
+  installed list and catalog should offer a working retry.
+- Open Home and check that the app page, installer and Fusion setup
+  have no objects yet. Visit an app and use Back and Forward. Verify the
+  same details page is reused. Send two different files twice each before
+  catalog readiness. Only one review should open at a time, in order.
+- With a review or Fusion setup open in the Store, send two different
+  installer paths to the same window. Send the second path again. Close
+  each dialog with Escape. Each file should appear once, in order, with
+  focus on the safe action. The page behind it should ignore shortcuts.
+- Delay the first read past the timeout, then choose **Review again**.
+  Let the original read finish last. The new result must stay visible.
+  Replacing a file before opening it must require another review and a
+  fresh click. Escape during the final check must prevent launch.
+- Check short prefixes, exact keywords, multiword searches and tied
+  scores against the same catalog. Changing popularity should update
+  ranking without preparing the search fields again.
+- In the test profile, replace the Windows app list with `null`. Local
+  Store searches should still work. Restore the list and search again.
+  Windows matches should return without restarting the Store.
+
 ## Store installation and repair in 0.9.9-4
 
 Run `python3 tests/fixtures/store-extensions-flatpak.py` as an ordinary
@@ -621,6 +2123,19 @@ For the desktop check, open an installed Flathub app's page, choose
 to load the restored components. In Bottles, check that creating an
 Application bottle now completes. Keep license acceptance and account
 sign-in separate from the automated test.
+
+In the Store, search a fixture with hundreds of Windows matches and
+several Monet matches. Check the first and last cards by keyboard,
+including which system would open each. While a Windows check is
+pending, press and hold a result. Let the list change, then release.
+No replacement app should open. A transient read failure should keep
+the previous Windows list. A confirmed empty list should clear it.
+
+Delay the Fusion lookup. Keep typing and confirm that no duplicate
+installer prompt appears while checking. After a timeout, retry and
+complete the first request late. Only the retry should affect the page.
+Remove the shortcut or change searches while Open is checking it.
+Neither case should launch a program.
 
 For the optional Fusion check, search for **Fusion 360** and open
 **View Bottles**. Install Bottles if needed. Create an Application bottle
@@ -640,6 +2155,232 @@ Fusion**. Allow time for WebView2 and the Autodesk packages to finish.
    test opting in to browser return. Record sign-in, opening and saving a
    design, reopening it after a restart and relaunching after a Fusion
    update as separate checks.
+   Run `python3 tools/test.py tests.test_fusion_setup tests.test_store_installed`
+   for simulated updates. In a disposable profile using Autodesk’s build
+   icon, change the build folder and the launcher's INI together. Check
+   that **Fusion settings** is still available before opening the app.
+   After a cold launch, verify both generated icons if browser return
+   was enabled, or just the app icon otherwise. Personal shortcuts
+   should stay byte-for-byte unchanged. Pause a deployment for one or two
+   seconds between replacing the INI and its target. Confirm one launch
+   after the files settle. Two competing launch files must stop the
+   operation. Switch builds during Wine discovery and check that a
+   synthetic browser return reaches only the new Identity Manager once.
+   In a disposable account, remove a generated preview shortcut's helper
+   or retire the build named in a previous image's direct command. Run
+   `monet-quick trip-apps-again` with no saved apps. Check that the generated
+   shortcuts now use the installed helper and keep the automatic graphics
+   preference. Repeat with a deleted sign-in entry and a custom launcher.
+   Neither should change. Verify that a second run makes no edits, the
+   browser default stays the same and no Wine process starts.
+5. On a high-DPI screen, close Fusion and Bottles. Search for Fusion
+   again and choose **Fusion settings**. Check **Match this screen’s
+   scale** and save. While it saves, click the shortcut several times.
+   Expect one launch after the save. In a disposable profile replace
+   the build during the display change. Check for the previous scale,
+   unchanged shortcuts and a prompt to review again. Check the original profile against
+   `bottle.yml.before-monet-display`. Start Fusion and compare the
+   size of the welcome controls with other apps. Click its shortcut
+   again during startup and once the main window opens. Verify one
+   Fusion instance and no second sign-in window. Repeat after the
+   launcher has returned but before Fusion shows a window. Repeat with
+   an updater that restarts Wine during the handoff. With a second
+   Bottles app using the same `steam_proton` class, check that
+   only the Fusion window comes forward. Give the other app the same
+   guest process number and a matching title. With XRes available,
+   verify that only the Fusion process in its own PID namespace gets
+   focus, even if its window title only shows a document name. With
+   two verified design windows, alternate which one is in front before
+   switching to another app and clicking the shortcut. Check that the
+   frontmost visible design on this desktop returns. Repeat after
+   minimizing one design and with the guest window PID missing. Repeat
+   with an incorrect nonzero PID on the design and a matching guest PID,
+   app ID and title on a second Wine app. Verify that only the actual
+   design comes forward. Simulate a window list timeout and check that
+   XRes can still find the design. If the
+   windows cannot be distinguished safely, expect an Alt+Tab hint.
+   For a real second editor, use a disposable design, save your work
+   and select **Open second window** on the Store's Fusion result.
+   Autodesk does not support multiple instances. Check that cancelling
+   its prompt leaves the first window intact. If testing a second
+   instance, use a different blank design. Verify two editor processes
+   share one Wine server. Check that a third request is declined and
+   a normal launcher click brings an existing editor forward.
+
+   On Wayland, move one design to another desktop, raise it there and
+   return to a different app on the first desktop. Click Fusion. Verify
+   the local design returns, even if minimized or if XWayland lists
+   both designs on desktop zero. Move both to the same other desktop
+   and confirm the shortcut can switch to it. Split the designs across
+   two other desktops and verify focus stays put. Repeat the local
+   single-desktop check without Monet Work to exercise the X11 fallback.
+   Close Fusion and reopen it with only the Wine server still running.
+   Check that a game and Fusion never inherit each other's fullscreen
+   state through a shared runner name. Apps with their own desktop IDs
+   should still reopen at the saved size.
+
+   In a disposable session, start the window before `monet-work` and
+   start the service one second later. Verify that only the main window
+   gets `monet-autodesk-fusion.desktop`. Leave dialogs, hidden helpers
+   and personal desktop IDs alone. Resize the main window and reopen
+   it. Check the saved size and screen again with a game open. To test
+   a preview upgrade, install the window placement preview and run
+   `python3 tools/install-desktop-preview.py --reload-work` with the
+   updated service running. The active script should pick up the new
+   QML without a sign-out. A disabled script should stay disabled.
+
+   For a burst test, open several design windows from one process with
+   a game sharing the Wine class. Add another design while the first
+   check is in progress. Confirm all designs get the correct desktop ID
+   and only one identification helper runs at a time for that process.
+   The game, transient dialogs and custom IDs must remain unchanged.
+   Repeat with a notification during helper shutdown and verify the
+   last window is still recognized. Run
+   `python3 tools/test.py tests.test_reopen_work.OnTheBus tests.test_fusion_setup`
+   for the pipe, ownership and fallback checks.
+   During a minimized worker check, send repeated X11 title changes. A
+   newly active worker should still be detected. Restore the window just
+   before and after the sample ends and check that all original timer
+   values return. Use simulated timers for the boundary cases.
+6. If web dialogs are blank, try **Use software rendering for blank
+   web dialogs**. Verify that only WebView2 gets the rendering flag,
+   the 3D view still uses the original GPU and the existing browser
+   association stays intact. Clear the scale and web options and save to
+   test returning to 100% scale and hardware rendering for web dialogs.
+7. For browser return, confirm the hidden shortcut uses one `%u` and
+   the running Fusion bottle's Wine server. On a disposable profile,
+   keep a Wine console waiting for input, start a second test program
+   with the launcher's Flatpak PID sharing options, then send the
+   original console input and verify it exits normally. Repeat with
+   another bottle open. Check that the Fusion handler refuses to start
+   a new session if Fusion has exited. Use synthetic input in tests
+   and never copy or log an actual browser return URL.
+8. With **Reopen your work** on and Fusion minimized, move a Files
+   window and wait for the desktop to settle. Verify that Monet saves
+   the new position within a few seconds. Start a game and check that
+   frequent changes during play still defer the full desktop check.
+   Quit the game, leave Fusion open and check that normal saves resume.
+   With **Reopen your work** off, window changes should trigger no
+   process checks or restart file writes by the restart service.
+9. With Intel primary and an NVIDIA laptop GPU, open **Fusion settings**.
+   Check **Use dedicated graphics for Fusion** against the saved Bottles
+   setting. In a disposable profile, save each choice and relaunch.
+   Confirm NVIDIA when checked and Intel when cleared. Save an unrelated
+   setting and check that the choice stays put. Repeat with a custom
+   GPU environment override or DXVK disabled. Expect no graphics switch.
+   For an isolated rendering check, run `tests/fixtures/gpu-probe-d3d11.c`
+   as a Windows executable with each adapter's Bottles settings. Verify
+   pixel readback, device name and active driver in the DXVK log. DXVK
+   can report an AMD vendor ID to the program on NVIDIA hardware.
+10. Turn on **Automatic graphics for Fusion**. Close the setup dialog
+    and reopen it. The manual option should reappear with its previous
+    value when you clear Automatic. Save the choice and check the
+    shortcut again after a simulated Autodesk update.
+    In a disposable, offline Bottles Application profile, install DXVK
+    and use the same probe with `MONET_GPU_PROBE_RESULT` in the inherited
+    variables list. Test two fresh launches through the installed Fusion
+    helper. With NVIDIA saved and battery power reported, expect an Intel
+    readback. With Intel saved and a charger reported, expect NVIDIA.
+    Confirm each driver in the DXVK logs and check that the saved choice
+    did not change. Repeat with missing power information. The saved
+    choice should apply. A live Wine session or sign-in handoff should
+    always reuse the existing session.
+11. In a disposable profile, let the launch command exit successfully
+    before the Wine server starts. Delay the main window by at least a
+    second. Click the shortcut six times before the window appears.
+    Verify one launch and keep a separate window focused during the
+    wait. After the main window appears, click the shortcut to raise it.
+    Repeat with an updater that replaces its Wine server and with a
+    command that starts no client. In the last case, verify that a fresh
+    click can try again after four seconds. No automatic retry should run.
+    Also test a command that keeps running until the window closes.
+    Check that both locks are available while the main window is visible
+    and that closing the app allows an immediate reopen.
+12. Minimize Fusion for less than five seconds. Verify no timers change.
+    Leave its only design window minimized for at least seven seconds and
+    inspect the dedicated Bottles scope. On a PC that allows changing
+    timer slack, check the frequently scheduled secondary threads of
+    Wine's device service and Autodesk Identity Manager. Check the
+    dedicated Wine server separately. With one editor process its timer
+    may change to 2 ms. With two editor processes sharing a session,
+    verify that the server can qualify for 8 ms with both minimized in
+    either order, and that restoring either resets its timer.
+    Compare CPU time from `cpu.stat` and scheduling counts from the
+    secondary workers' `schedstat` over equal intervals. At Sign In
+    include at least 30 seconds per sample and alternate which version
+    runs first. The periodic activity can distort shorter samples.
+    To record a 90-second sample, leave all design windows minimized
+    and run `python3 tools/bench-fusion-idle.py` from the checkout.
+    Wait for the first adjustment before measuring. Set `--seconds` to
+    a multiple of 30 from 30 to 600. Check the window, editor and scope
+    counts. The tool counts each Bottles scope once and estimates CPU
+    use by process type at three-second intervals.
+    The units are percentages of one logical CPU. Short-lived processes
+    can contribute to the total without appearing in the breakdown.
+    `webview2_mean_by_role` splits the WebView2 total between the page
+    renderer, graphics process and other browser processes. The graphics
+    process also runs with software rendering. Its CPU time does not
+    measure GPU load.
+    `webview2_gpu_policy` reports the Fusion browser host's command line
+    policy without storing its arguments. `disabled` means the host used
+    `--disable-gpu`. `default` means the switch was absent and WebView2
+    could still fall back to software. `mixed` indicates both policies
+    were observed and `unknown` means no complete host command was seen.
+    For a rendering comparison, restart Fusion between modes, let Home
+    settle and compare equal 60-second samples on the same power source.
+    Repeat the starting mode at the end. Restore the window after each
+    run and check Home, Open and the local file picker. Cancel without
+    opening a file. Verify the saved profile and normal launcher afterward.
+    Check that the tool stops if the window is restored, even briefly.
+    Keep another Wine window open in a separate profile.
+    Verify its timers, Fusion's main thread and any custom timer settings
+    stay unchanged. Restore Fusion, open a second design window or stop
+    Monet Work in a test session. Verify the original timers return.
+    Close the second window with the first still minimized. Check that
+    the helper starts again after the five-second delay and one-second
+    sample. Add a second already minimized window, then change its desktop
+    identity. Two designs must never retain the single-window adjustment.
+    Start a second worker 40 seconds after the initial adjustment. Check
+    for one-second samples at 8, 24 and 45 seconds. Only the last one
+    should pick up this worker. Eligible timers go from 50 µs to 16 ms.
+    Verify the main Identity Manager thread and the WebView2 processes
+    keep their original timers.
+    Reset one timer to 50 µs between checks. Monet must leave it alone.
+    Verify the helper sleeps after the last check. Restore the remaining
+    window during each sample to check cancellation. Interrupt a sample
+    with a property change that leaves the window minimized. Verify the
+    helper retains only timers it adjusted once sampling stops. Repeat
+    with inaccessible timer files. Fusion should still work.
+13. In a disposable account, check the installed Fusion helper with
+    `python3 -I -v` and `--identify` followed by the window's host PID.
+    Verify that Xlib loads from the Store's private window cache. Run with
+    a missing entry and with a copy truncated to its 16-byte header. Verify
+    that the helper falls back to source without changing the app or the
+    cache. With a second Wine app using the same class and an Autodesk
+    title, reopening Fusion should still select its own window. Check both
+    Store previews and restore their installation receipts.
+14. With hover titles on, activate a Fusion design and click tools in
+    its first row. Check the title stays above them while maximized and
+    floating. Drag the title to restore, double-click to maximize and
+    repeat on another screen. Check the notch and title buttons both
+    accept clicks. Switch to a dialog and verify no title intercepts it.
+    On Fusion Home at fractional scale, check that invisible one-pixel
+    Wine helpers at the screen origin leave both sides of the title
+    visible. Open a menu over the title and check it returns on dismissal.
+    With accelerated rendering, look for a continuous tint below the
+    clock and beside the notch as its width changes. Click the notch,
+    minimize Fusion and check that all of the title disappears. Restore
+    Fusion and verify that the background returns without a seam.
+    Focus a window beside Fusion, move it across the title, then move it
+    away. The title should yield only during overlap. Check that a
+    screen-sized Wine window with a small horizontal offset realigns
+    with the display and a smaller window keeps its chosen position.
+    Turn hover titles off and verify the original frame returns.
+15. Open Settings and the Store. Verify that only the controls appear
+    on each title bar and that the task switcher still shows both names.
+    Minimize, click the launcher several times, then close and reopen
+    immediately. Expect a single visible window within the work area.
+    Drag it as it appears and check that it stays where you put it.
 
 Open `Fusion Client Downloader.exe` and `Fusion Admin Install.exe`
 from Files. Both should offer **Fusion options**. Verify that Escape
@@ -1835,10 +3576,17 @@ Windows apps must be removed in Windows,
 and immutable OS components cannot be deleted individually. Unrecognized native
 app data is not guessed or silently claimed to be erased.
 
-Storage has an on-demand More storage settings dialog with Filelight disk maps,
-app management, cache-folder review and older Downloads to review. Older does
-not mean unused. Flatpak's own unused-runtime calculation excludes pinned and
-needed runtimes; cleanup requires explicit review, rechecks the plan and lets
+Open **More storage settings** to check Disk Usage, app management, cache
+folders and older downloads. Delay one read past six seconds in a disposable
+profile. The other results should appear and work independently. Choose **Retry
+failed checks** and verify that only failed checks run. Close and reopen the dialog
+during review and check that removal still needs a fresh confirmation.
+With a narrow window, click **Review cleanup** where it overlaps the sidebar.
+Storage should stay open. Double-clicking must never confirm removal. In the
+USB dialog, press Escape and check that no disk operation starts.
+
+An older download may still be useful. Flatpak's own unused-runtime calculation
+excludes pinned and needed runtimes. Cleanup requires review, rechecks the plan and lets
 Flatpak re-evaluate usage inside its transaction. Failed cleanup keeps the list.
 No personal file is deleted by scanning or opening the dialog.
 
@@ -4420,6 +6168,7 @@ still a release step. Local evidence is in `target/098-security-vm/`.
 - [ ] With a disposable Steam profile, launch an app 730 probe named `cs2.sh` through the native game helper and Steam's wrapper. Check that the normal 50,000 ns timer slack becomes 1 ns in the probe and a new thread only on automatic dedicated GPU selection. Verify the parent stays unchanged. Repeat on battery, in power saver, with Game boost off, with custom timer slack and with another app ID. Check that the game arguments pass through unchanged.
 - [ ] During a quiet match, verify that one audio listener starts after focus settles. Start and stop a call. At each app review, check that playback and recording apps keep their CPU share. Interrupt the listener and verify that the next review checks the audio server again. Alt+Tab rapidly, then close the game and check for leftover listeners.
 - [ ] On a 20-thread machine, sustain more than five CPUs in a disposable background app. Confirm that only this app's `cpu.max` changes to `20000 5000` with Game boost active. Check recovery on Alt+Tab, game exit, unplug, disabling Game boost and restarting the priority service. Repeat with a custom quota and verify it remains unchanged. Check that calls, capture and a second game stay responsive.
+- [ ] Keep a game fullscreen on one monitor. In a Bottles Application profile, first leave Fusion idle, then run a CPU-heavy background export. Check that only the busy job can trigger a limit. Switch to Fusion on the second monitor while the audio check is pending. Its usual CPU and I/O settings should return on focus. Start a game inside a limited group and check that its CPU cap disappears at the next two-second check.
 - [ ] After a long session of game and desktop switches, verify that TuneD still applies each requested profile. On the development ThinkPad check `/sys/firmware/acpi/platform_profile` and CPU `energy_performance_preference` during play and after leaving. Check the TuneD journal for worker exceptions. Confirm network and storage hotplug callbacks still work on the built image.
 - [ ] Quit Steam and verify that the fast shader checks stop. With Steam closed, `monet-priority` checks for the client every five seconds.
 - [ ] Play a fullscreen game (Proton and native), Alt+Tab out to Zen and back a dozen times: no hitch a few seconds after each; `~/.local/state/monet/work.json`'s time stays as it was until the game quits (or five minutes pass), then updates within twenty seconds
@@ -7903,6 +9652,29 @@ and optional Python HTTP requests are suppressed. Native mode uses private KWin
 OpenGL and native KDE controls, with an absolute socket path for isolated clients.
 Ready-frame captures are taken only after timing, with an explicit completion
 handshake so the client cannot be killed before saving them.
+
+Settings defaults to Power & Sleep in this benchmark. Use
+`--apps settings --settings-page light` to time Light & Wallpaper.
+Its ready frame requires the theme, saved series and painting status.
+Use `--apps settings --settings-page updates` for Updates. The probe waits
+for the version, release notes, reset state and history check to settle.
+Look for one completed `updates-overview` command with no failed helpers.
+The isolated system bus can leave recovery information unavailable.
+Use `tests.test_update_recovery.UpdateReads` to exercise a valid snapshot
+and failures. In `tests.test_settings_feedback`, hold the old reset status
+until the fake helper confirms a newer choice. Verify the old response
+has no effect and malformed replies only repeat the status read.
+The ready event records process CPU time and completed child CPU time
+separately. Check helper failures before comparing runs.
+
+When Flathub is set up for both the system and the user, add
+`--include-user-catalog --reuse-cache` to the Store benchmark. It copies
+the user catalog into a temporary directory, keeps separate homes for
+the two variants and reuses their cache paths across samples. On identical
+catalogs, expect one `catalog-cache-miss` followed by `catalog-duplicate`
+on the first candidate launch. Later launches should show one
+`catalog-cache-hit` and one `catalog-duplicate`. Compare Store's first
+usable frame and its peak memory at that frame.
 
 ```sh
 python3 tools/bench-app-readiness.py --samples 5 --reuse-cache --wayland --capture \

@@ -4,6 +4,31 @@ This beta builds on the [0.9.9-4 beta 5 build](https://github.com/JonathanWenell
 When the [beta downloads](https://github.com/JonathanWenell/Monet/releases) are available,
 open **Settings → Updates**, enable **Show beta versions** and choose **Install beta**.
 
+## Beta 7 candidate checks on 28 December 2026
+
+The Store now releases its busy state if a download or Fusion settings
+worker cannot start. A failed CPU inventory no longer drops Steam's
+background limits. With disposable workers on a 20-thread machine, the
+shader and download workers kept their four-thread limits through the
+failed read and recovered their original affinities on exit. Both Intel
+and NVIDIA returned a rendered frame. CS2 frame times and voice quality
+during a download still need a live game and call.
+
+In private KWin sessions, minimized Settings and Store each used less than
+one millisecond of process CPU in separate 12-second samples and reopened
+successfully. Two minimized Fusion editors together averaged 90% of one
+logical CPU over 60 seconds during testing. WebView2 accounted for 36
+percentage points. This measurement includes Wine and Autodesk helpers
+and does not establish a performance improvement or a battery saving.
+
+The Windows download paths now verify complete transfers even if the
+connection closes with an error after the last byte. The USB maker passed
+31 Windows-target tests under Wine and nine simulated download cases.
+On a 16 GB virtual USB drive, the current writer booted the verified beta 6
+Setup ISO to Hello with Secure Boot enabled. A separate Windows 11 drive
+reached language selection. Both trials recorded zero failed USB reads.
+Repeat the Setup check with the signed beta 7 ISO before publication.
+
 ## Getting to Windows from Games
 
 **Install Windows…** opens the setup page even on a Monet-only install.
@@ -14,6 +39,17 @@ identities. Existing partitions are never resized. When a possible Windows
 volume is present, **Find Windows…** offers the existing boot repair and
 restart flow with confirmation.
 
+After a setup request, Settings waits for a new status before offering
+another install. A failed check keeps the last progress and retries after
+one second. During preparation, Settings reads progress on a worker thread
+while the installer holds its lock. An incomplete record, a released lock
+or a terminal percentage sends Settings back to the full status check.
+
+On the development laptop, 24 paired checks of a simulated installation
+with a private lock and progress file took a median 159 ms per full helper
+request and 0.72 ms per progress read. The measurement covers the Settings
+request and reply. Download and installation times remain unmeasured.
+
 Games finds **ROB RUN** by name before it is in the user's Steam library.
 The store and download actions stay in Monet. **Restart & Install** passes
 the game ID to Windows Steam through Monet Bridge. Shared-library guidance
@@ -22,6 +58,1297 @@ explains how to reuse an existing download.
 Testing covers the Settings and Games flows with simulated system actions
 and a real GPT append on a disposable sparse file. A physical Windows
 installation, restart and ROB RUN session still need verification.
+
+## App startup and idle checks on 28 December 2026
+
+Find files keeps the current path visible while it waits for the user to
+choose a location. It reuses the folder list until the bookmarks or
+standard folders change. In five offscreen folder changes with 3,000
+synthetic pins, median time fell from 298 ms to 1.6 ms. With 15 pins
+it fell from 5.3 ms to 1.6 ms. Search and disk traversal are separate.
+
+In six paired launches per case on a private KWin display at 190% scale,
+the search field first painted in a median 1,073 ms instead of 1,179 ms
+with 15 pins. With 300 pins it took 1,158 ms instead of 1,114 ms. Other
+tests were running, and the startup difference was inconsistent. Opening
+the location menu for the first time now includes loading the pins.
+That call took 11 ms instead of 4 ms with 15 pins and 42 ms instead
+of 9 ms with 300 pins.
+
+Now Playing stops the progress timer while the session is locked or
+the display is off. In a private Plasma session near the end of a track,
+each 3.2-second hidden interval issued zero position requests, down
+from three. On return the player caught up within 86 ms in both tests.
+Playback continued throughout.
+
+When the last voice app closed during shader compilation, Game boost
+made 902 executable checks instead of 1,804 in a 902-process replay.
+If a game appears before Steam assigns its process group, Monet retries
+once after 150 ms. It checks the original process identity and waits
+the full two seconds before boosting. In a simulated CS2 launch the
+compiler and download workers used four of 20 CPUs, Discord kept its
+priority and the helper restored its changes at the end. A separate
+launch test kept one Steam environment across simulated battery, AC
+and battery states. It selected the default, dedicated and default GPU
+in order and preserved a manual override. Physical GPU selection and
+frame times still need testing.
+
+Opening Storage directly now starts the drive inventory and space reads
+after the first window frame, while the page is still loading. A queue
+containing any other request, including a drive change, waits as before.
+Each run made one inventory request and one grouped space request.
+
+| Median time to the populated Storage page | Previous preview | Installed preview |
+|---|---:|---:|
+| From controls ready, warm cache | 245 ms | 130 ms |
+| From launch, warm cache | 1,290 ms | 1,235 ms |
+| From controls ready, empty app cache | 259 ms | 129 ms |
+| From launch, empty app cache | 1,967 ms | 1,554 ms |
+
+These were alternating fresh launches in a private KWin session with a
+test drive service returning an empty inventory. The wait after the
+controls appeared fell in all nine warm and five empty-cache pairs.
+First-frame times varied. Real drives and cloud services can take longer.
+
+The Store now waits for the active catalog view to update and submit a
+frame before saving a rebuilt cache. With Home deliberately delayed, an
+earlier swap used to release the writer 189 ms too soon. Four fresh
+catalogs in the installed preview all drew first and all four second
+launches reused the cache. Opening Installed directly skips the wait for
+Home. A two-second fallback still releases the worker if rendering stalls.
+
+Weather created no hidden forecast rows at startup or across three
+simulated lock and wake cycles, down from 13 and 39 respectively. In
+one panel run the first opening took 41 ms instead of 21 ms. Subsequent
+openings took a median of 5 ms, up from 4 ms. Weather still refreshes
+its shared data while the detailed view is closed.
+
+When an unrelated editor inherited an old Steam process number in a
+simulation, executable checks per cycle fell from 901 to zero on the
+desktop and from 922 to zero during a call. Starting Steam still enabled
+the fast checks. Game performance was outside the scope of this test.
+
+When one saved Files window matches the owner and active folder of the
+only returning window, both restore paths allow about six seconds for
+its tabs to load. They still verify the complete layout. Both installed
+helpers kept one window at five seconds of simulated delay and rejected
+an unrelated folder. If the tab state never arrives, recovery can still
+open another copy. Separate tests with the installed Dolphin in a private
+session matched paths containing accents, spaces, a hash and a percent sign.
+
+Applications now checks each window title once as search results arrive
+and once when it sorts them. Six task changes during a search with only
+folder results caused zero extra sorts, down from six. Pressing Enter
+as a matching window appeared or disappeared opened the correct result
+in both tests. Separate English and Swedish Plasma sessions each launched
+a test shortcut exactly once.
+
+The table gives median elapsed time from the first incoming result
+to the menu sending the launch request with Enter already pressed.
+Each version ran ten times per case with 80 simulated windows, 20
+existing folder results and one incoming installed app. The busy case
+also inserted 40 window matches ahead of the app.
+
+| Incoming results | Previous menu | Installed preview | Window title reads |
+|---|---:|---:|---:|
+| App alone | 8.24 ms | 7.45 ms | 0 in both |
+| Window matches and app | 42.85 ms | 15.62 ms | 12,800 → 160 |
+
+These tests used the menu's Qt filters and synthetic task metadata.
+They exclude the time the app itself takes to open.
+
+With individual app volumes hidden, 12 volume changes on a private
+PipeWire stream produced zero hidden mixer updates, down from 12.
+Speaker and microphone changes still arrived. The Sound panel also
+passed checks with the mixer missing, the screen locked and the
+display asleep.
+
+When eight PDFs took three extra checks to appear among 160 simulated
+processes, Monet scanned the process list 12 times, down from 40.
+Command line reads fell from 6,400 to 1,952. Each launch still checks
+for duplicates independently. During recovery each window must still
+match the live process, session and documents.
+
+In 490 simulated Steam startup cases with 70 threads, the median wait
+for a second check of a worker's name fell from 2 seconds to 1 second.
+The longest wait fell from 3.5 seconds to 1.75 seconds. This change uses
+the existing timer during games and calls. Game frame times and
+whole-system battery use remain unmeasured in these checks.
+
+Settings keeps all sidebar labels and keyboard targets available. It
+loads artwork within one row of the viewport and keeps it for the life
+of that list. Loading all swatches asynchronously left 25 images
+unfinished at the first paint in one test, so the final version still
+loads nearby artwork synchronously. Direct launches of Light & Wallpaper
+and Updates both drew 15 sidebar images instead of 24 at 190% scale.
+All 15 were ready before the first paint in four starts per page.
+The installed sidebar matched the previous version pixel for pixel in
+the scroll area, excluding the moving scrollbar, at 15 positions each
+at 100%, 125%, 150%, 175%, 190% and 200% scale. The 200% test used
+right-to-left layout.
+
+With the other suites stopped, fresh Settings processes in private
+KWin at 190% scale and warm caches produced the following medians.
+The timing ends at a frame after the initial page data settled.
+
+| Page | Previous | Installed | Faster launches |
+|---|---:|---:|---:|
+| Light & Wallpaper | 1,127 ms | 1,071 ms | 7 of 9 |
+| Updates | 1,090 ms | 1,026 ms | 3 of 6 |
+
+Light & Wallpaper's first frame took 840 ms, down from 924 ms.
+Updates used about 1% more instructions through the first frame and
+about 1.4% fewer through the populated frame. The timing advantage
+on Updates varied too much to call it consistent.
+
+The standalone Brightness and Night Light controls keep their
+30-second refresh while closed. In private Plasma, each requested
+only its own status. With simulated services, Brightness started
+five utility commands and Night Light started two, down from 14
+each. Opening Brightness still checks the keyboard backlight. These
+counts do not measure total idle power.
+
+Games reuses the download queue state until the library changes.
+For 2,400 simulated entries, including 120 installed games, returning
+to the window and receiving an unchanged answer used a median 4.24 ms
+of GUI thread CPU time, down from 7.63 ms. With a download, the
+medians were 3.89 and 4.90 ms respectively. Each return still read
+the library once. These are medians of three runs of 23 returns.
+The test excludes time in the launcher and in games themselves.
+
+At sign-in, Kate and KWrite can share a window check with other apps
+before examining their documents. In both installed previews a pair
+of editor windows recovered after one missed window-manager reply.
+Two missed replies left the saved session available for Retry. Retry
+also recognizes a matching launcher while the editor starts. Only
+verified windows and document state count as restored.
+
+Settings reads update history while it checks the installed OS. If
+the list of recovery builds is incomplete, the running version label
+can use the same replies. Restart and rollback still require validated
+data. The next visit checks again.
+
+In 15 alternating pairs, the installed helper returned all five answers
+in a median 140 ms, down from 182 ms, with identical data. In nine
+fresh windows with warm caches on private Wayland at 190% scale, the
+median first frame took 1,090 ms versus 1,080 ms before. The first
+frame with complete data took 1,309 ms versus 1,371 ms and improved
+in four pairs. With 300 ms delays on both the journal and OS status
+requests, complete data appeared sooner in all six pairs, in a median
+1,294 ms versus 1,606 ms. Compare timings within each test only.
+
+With an empty app cache for each launch, the median time to the
+complete page went from 1,891 to 1,809 ms. Only three of six pairs
+were faster. In a separate four-pair test, removing the Settings
+sidebar artwork saved about 4% of user-space instructions through
+the first frame. The installed version keeps the artwork.
+
+While Bluetooth detail is open, Quick Settings reads Bluetooth alone.
+In 6.4 seconds on private Plasma, both versions requested two refreshes.
+Replaying the requests with simulated services reduced utility calls
+from 28 to two. Live device updates and the three-second retry remain
+active. This measures background work with the panel open. Whole-PC
+power use still needs measurement.
+
+Files keeps the saved tabs pending while a matching launcher starts
+Dolphin. Both installed previews retained the session past the first
+400 ms check with a delayed launcher. A launcher alone cannot confirm
+that a window and its tabs were restored.
+
+During simulated Fusion startup with 49 Wine processes, the ten
+window checks used a median 10.6 ms of CPU time in total, down from
+19.3 ms. Their timing and choice of window stayed the same. This
+test excludes startup of the Autodesk editor itself.
+
+Disk Usage wakes for capacity, progress or completion and keeps a
+deadline for unresponsive drives. A simulated 1.5-second stall fired
+the old timer 47 times. Both local previews fired it zero times.
+When a reader finishes after cancellation it can free a slot for
+the newest scan. Stopping a scan preserves a pending check of
+whether the selected item can go to Trash.
+
+The scanner now checks cleanup rules once per directory. In 11
+alternating pairs on a generated tree of 48,324 entries, median
+scanner CPU time fell from 327 to 249 ms. All 11 pairs returned
+identical reports with lower CPU time. In nine pairs of fresh processes
+on private Wayland at 190% scale, median time to paint the completed
+list fell from 1,222 to 1,163 ms on this tree but rose from 803 to
+843 ms for 23 files. The faster run varied across pairs. Starting
+the scan before Qt initialized gave no consistent improvement in
+six more pairs, so the window still starts its own scan.
+
+With the window already open on the same 23 files, the median time
+from pressing **Refresh** to painting the populated table fell from
+43.7 ms to 21.2 ms in Files and 18.6 ms in Settings. The test ran
+25 times on each installed copy between two batches of 25 on the
+previous version. It measures the widget paint event on the private
+desktop and excludes the final display refresh.
+
+The Store suspends its waiting animation and defers download list
+updates while minimized or hidden. An unfocused window that is still
+on screen keeps updating. In a private Qt session, the minimized
+meter moved 75 times in 1.17 seconds before the change and zero times
+after it. The restored meter moved 75 times. With 100 simulated jobs,
+the hidden list skipped 40 intermediate updates and caught up on
+restore. These measurements cover the interface. Downloads continue.
+
+New PDF windows share the desktop window check with Files at sign-in.
+Restoring eight PDF windows plus Files took two compositor snapshots
+instead of ten in a simulated session. Each PDF still needed an
+independent document and page check. With three PDFs and one missed
+reply, all three recovered. Two missed replies kept each window
+available for Retry.
+
+In a 20-CPU simulation with thermal limits active, a temporary read
+error let a renamed shader compiler use 16 CPUs instead of two. A
+separate missed Steam read briefly let a download use all 20. The
+installed helper kept each worker on its original two CPUs through
+ten checks spaced 250 ms apart. It made no extra scheduling changes
+or recovery writes. Live CS2 frame times and battery use are unmeasured.
+
+Games can receive separate focus and visibility events when its window
+returns during a download. It starts the first check immediately and
+lets the matching event share that work for 150 ms. In a private Qt
+session with a simulated download, three restores and two hide/show
+cycles requested 15 helper calls, down from 25. A manual refresh or
+another focus change still starts a fresh check.
+
+Storage keeps listening for drive changes while hidden. A change
+immediately disables the old list and clears the previous USB result.
+The inventory waits until the page is visible again. A real Settings
+window with simulated devices made one initial request instead of two.
+Four separated mount changes while hidden triggered zero scans, down
+from four. Restoring the window triggered one scan. A second hide and
+restore with no changes triggered none.
+
+Files starts the isolated preview reader as the dialog opens. It creates
+the view needed for the result, and the reader skips desktop theme
+plugins. Folders show names even when the listing contains no file
+sizes. A folder with exactly 250 visible children no longer reports
+that the preview was shortened.
+
+The following times run from starting the command to the first paint
+of the content widget. The test launched fresh processes in a private
+Wayland session at 190% scale on four logical CPUs. These are medians
+of nine pairs in alternating order with temporary files. They exclude
+the shortcut dispatch in Dolphin and the final display refresh.
+
+| Space preview | Previous | Installed | Faster pairs |
+| --- | ---: | ---: | ---: |
+| JPEG | 1,110 ms | 670 ms | 9 of 9 |
+| PDF | 1,214 ms | 736 ms | 9 of 9 |
+| Plain text | 748 ms | 685 ms | 9 of 9 |
+| Spreadsheet | 788 ms | 636 ms | 7 of 9 |
+
+The reader returned identical data for the test photo, PDF,
+presentation, spreadsheet and text document in Files and Settings.
+The blank dialog sometimes appeared later, particularly for PDF
+previews. The measurements above track the first usable content.
+
+The previous local Files preview fell back to the system version
+after a library update. In a clean profile, Selection Mode intercepted
+Space. The saved shortcuts on the development PC hid this conflict.
+The rebuilt Dolphin 26.12.0 preview passed with both profiles, including
+opening a folder with Space and renaming a file with spaces. The test
+checked the loaded executable and library.
+
+The refreshed Activity plugin matches this PC's installed plugin.
+When the file picker library also matches the OS byte for byte,
+the preview launcher uses the system copy and avoids restarting
+Python. In 22 alternating pairs the Settings launch step through
+window reservation and preview validation took a median 72 ms,
+compared with 144 ms with an identical private library. This measures
+the preview launcher before Qt starts. The comparison excludes window
+rendering and applies only to account previews.
+
+Fusion's Wine runner already selects ntsync here. In an isolated
+Windows wait test, the client and Wine server together used 15.64%
+of one CPU core with the default, 15.75% with fsync and 16.55%
+with server waits. The test simulated a mix of timers and signals.
+Other patterns gave mixed results. Fusion's synchronization settings
+remain unchanged and its minimized CPU usage still needs attention.
+
+The upgrade dry runs now finish with the older mixed preview receipts
+on this PC. They skip three runtime cache entries and preserve a
+directory that replaced an old link. Removal and rollback were tested
+only in disposable profiles.
+
+An expired timer on a hidden copy of the notch produced 99 clock
+updates in a one-second test. The installed preview produced zero.
+An active hidden timer still finished once. The test replaced the
+ring command and checked the visible countdown and stopwatch separately.
+
+During a simulated 1.6-second burst of stream changes at game launch,
+audio list commands fell from 28 to 8. The first retry still runs
+after 75 ms. Repeated stale responses can now delay the next check
+by half a second before background limits are applied. In this test,
+the final answer arrived 204 ms after the burst, up from 72 ms. The
+deadline for releasing existing limits during a call is unchanged.
+
+Zen recovery accepts one confirmed profile window after the user
+switches to normal startup. In a simulated two-window retry, the
+check finished at 0.4 seconds instead of timing out at 25.2 seconds.
+An unreadable preference or partial tab restore still allows retry.
+
+The desktop launcher shares one pass over Plasma's window list among
+apps that are still opening. It stops scheduling these checks when all
+launches settle. While waiting for Wayland activation it can discover
+an existing window or a launch from elsewhere. It raises the window
+or follows that launch. Repeated requests for a single-window app
+share one job, even from **New Window**. Apps that allow another
+window still honor that request.
+
+On the development PC, two release builds ran in private sessions
+with real KDE launch jobs and a simulated task model. Each run used
+96 unrelated windows and one or two unmapped app windows. After 100
+warm-up updates, each run averaged 1,800 model resets. These are
+median update costs across 11 alternating pairs. App startup and
+first frame times are outside this measurement.
+
+| Apps opening | Previous | Updated | Faster pairs |
+| --- | ---: | ---: | ---: |
+| One | 109 µs | 83 µs | 10 of 11 |
+| Two | 227 µs | 84 µs | 11 of 11 |
+
+When the first of two windows appeared, the launcher read 98 desktop
+IDs, down from 194. With the optional microphone and Keep awake tiles
+enabled, Quick Settings launched no helpers for the hidden tiles
+during 6.4 seconds on Night Light, down from four. Returning to the
+tiles refreshed both controls.
+
+The Steam worker checks also cover reused process IDs and a restart
+midway through a thermal change. In the simulated recovery test a
+replacement worker received its intended eight CPUs, and the user's
+two-CPU choice survived recovery. Zen now checks the save time against
+the current browser's start with clock-tick precision. A two-window
+save 100 ms before startup was rejected and one 250 ms after passed.
+
+Games reads the boot report when the Windows drive is closed. Open
+drives and uncertain reports still use the separate reader with a timeout.
+This saved one process at launch on the development laptop. Apps skips
+unneeded translations in large launchers. It reads the current files
+and respects changes to the language, names and visibility. Reading 263
+launchers with a fixed, empty activity history took a median 49 ms, down
+from 54 ms across 19 pairs. The six locale tests produced identical lists.
+
+The next comparison measured fresh windows through the first frame with
+a populated grid. Both versions used the same preview icon, four logical
+CPUs, warm caches and a private Wayland desktop at 190% scale. The test
+used the local drive report, simulated firmware and ownership responses
+and disabled remote artwork. Each row covers ten alternating pairs.
+
+| Library | Previous median | Installed median | Faster pairs | Fewer user-space instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Games with 260 test manifests | 1,259 ms | 1,134 ms | 8 of 10 | 4.9% |
+| Apps with 69 entries | 1,131 ms | 1,118 ms | 5 of 10 | 1.2% |
+
+Both apps executed fewer instructions in all ten pairs. Apps still showed
+no consistent improvement in overall launch time. Preloading image plugins
+on a second thread made Games slower in a separate eight-pair test, so
+the beta keeps the normal image loader.
+
+The notch now requests cover art only for the visible Music tab. Ten
+simulated changes requested ten images, down from twenty. Both hidden
+tabs together requested zero. The compact cover also skips updates while
+disabled, asleep or hidden and picks up the current track when shown.
+
+Steam worker checks still run every 250 ms during monitoring. With two
+nested process groups the installed preview used 299 µs of CPU per check,
+down from 473 µs. With six it used 508 µs, down from 855 µs. These medians
+cover 14 pairs with simulated workers. Game frame rates were unmeasured.
+Zen recovery can now find a profile lock within the first 4,096 open
+descriptors and stops at a verified match. A two-window test with the
+lock at descriptor 603 previously skipped the session and now saves it.
+
+Apps and Games keep one verified library per window. On a refresh they
+compare blocks of 64 records, decode changed blocks and check IDs across
+the entire result. They still accept the original JSON format. A broken
+reply leaves the current selection and last working list available. A
+local favorite edit invalidates reuse. Apps also keeps its tiles when the
+count stays the same and cancels a held click if the data changes.
+
+With 2,400 generated titles and one changed entry, median UI thread CPU
+time fell from 98–114 to 39–41 ms in Apps and from 81–95 to 42–44 ms in
+Games. With 260 entries it fell from 35–40 to 6 ms and from about 13 to
+9–11 ms respectively. The ranges cover two runs of seven refreshes per
+version in opposite orders on one logical CPU. These timings include
+processing the helper's reply, excluding scans and rendering. Large
+refreshes can still take more than one frame.
+
+Full startup includes the scan and first populated frame. With 69 apps
+on private Wayland at 190% scale, the installed preview opened sooner in
+two sets of paired trials and later in the other. The ten-pair run saw
+about 0.5% fewer instructions through the populated frame. With 260 test
+Steam manifests and remote lookups disabled, the quieter eight-pair run
+took a median 1,048 ms for Games, compared with 1,067 ms before. The
+timing variation is too large to claim consistently faster startup.
+
+When a download grows, the notch keeps the same controls and updates
+their size labels. It still checks older files for completion and for
+partial downloads with empty placeholders. In private Plasma, 40 size
+changes rebuilt zero cards, down from 480. Median process CPU over the
+sequence fell from 1,377 to 12 ms across three runs with Downloads open.
+
+Zen window recovery rechecks the last matching process and profile lock
+on each successful poll, falling back to a search if ownership changes.
+In a two-window fixture with 384 processes and the owner last, 14 polls
+needed 397 process inspections instead of 5,376. Switching windows also
+uses less CPU to recognize games. In 14 paired trials with 96 simulated
+browser processes, median focus-check CPU fell from 4.64 to 2.86 ms and
+the game scan from 4.96 to 2.98 ms. These checks do not measure FPS.
+
+Settings → Updates starts one helper for five local checks. The version
+and history share the current deployment snapshot when it's valid. If a
+damaged recovery entry prevents that check, the version can still use the
+running system's identity. Each result appears independently. Changing
+the reset choice invalidates pending reads and blocks repeat clicks until
+the helper returns. Installation, reset and rollback keep separate commands.
+
+On the development laptop, the median time to the first populated Updates
+frame fell from 1,302 to 1,136 ms. Combined process and child CPU time fell
+from 1,657 to 1,203 ms. The installed preview finished sooner in eight of
+nine alternating pairs after warmup. These were fresh processes on four
+logical CPUs with separate warm caches, private KWin at 190% scale and
+isolated services. This measures opening the page, excluding network
+update checks, downloads and installation.
+
+With the grouped Quick Settings button closed after its initial load,
+unlocking started zero helpers in private Plasma, down from two. Reopening
+still refreshed both system status and audio outputs. The Wi-Fi page
+checks the radio separately and falls back to the full check on failure.
+Five isolated runs used a median 211 ms of CPU per radio check compared
+with 296 ms for full status. The hidden mixer releases its subscriptions.
+
+Apps and Games now check duplicate string IDs in a lookup table. Games
+also reuses visible tiles and ranks each title once when sorting. With
+2,400 generated entries, the installed preview used a median 95 ms of UI
+thread CPU time for an Apps refresh, down from 167 ms. In Games, sorting
+by recent activity fell from 116 to 12 ms and a full progress refresh
+from 195 to 73 ms. Each comparison used seven operations on one logical
+CPU. Running the previous version first in a separate staged test also
+showed a reduction. Full refreshes can still interrupt scrolling. These
+measurements exclude the library scan, painting, Steam and gameplay.
+
+Editor recovery validates each window snapshot once for all tabs. The
+installed placement helper checked three tabs and their cursors in a
+median 270 ms in Kate and 339 ms in KWrite, down from 610 and 597 ms
+respectively in six private trials per version. A simulated retry for
+149 files needed 14 layout validations, down from 1,054. Turning off
+Reopen during confirmation stops pending window placement and subsequent
+tab launches.
+
+The Store now looks for both catalogs in the same Flatpak locations
+as its list of installed apps. It keeps both paths until the final
+merge, even when they match. If Flatpak switches one copy during
+comparison, apps in the other copy remain available. Eight offline
+launches of the installed preview checked a custom data folder, a
+separate personal installation and two installations with identical
+or different catalogs. All four cases showed the expected listings
+on the first and second launch without requesting a metadata refresh.
+
+On a cache miss the Store picks screenshot sizes in one pass, skips
+unrelated keyword translations and checks cached icon paths with
+fewer allocations. Ten alternating pairs in private KWin at 190% scale
+loaded the same 3,397 apps with empty caches after a warmup pair.
+While other checks ran, median time to populated Home fell from
+4,328 to 4,111 ms. Eight pairs were faster. The updated process used
+fewer instructions in every pair. First frame times were similar at
+1,326 and 1,338 ms. These measurements exclude network downloads.
+
+When the notch cannot match playback to a live audio signal, its
+small decorative wave updates every 32 ms. Three paired offscreen
+Qt runs measured a median of 31 phase changes per second, down from
+63. CPU time for that test fell from 44 to 25 ms per second, with no
+redraws on pause. The live audio meter still follows the stream.
+
+The Store validates cached entries in a single pass through each field.
+It rejects a snapshot that contains an excluded app even when the file
+identity matches. A cache hit skips loading the XML parser. Reading the
+catalog still starts after the first frame. In a separate trial, starting
+that work earlier delayed the first frame, so the trial was discarded.
+
+On this laptop, 24 alternating pairs with 3,397 saved listings took a
+median of 75 ms of CPU time to validate before and 39 ms after during
+other tests. The new validator used fewer instructions in all 24 pairs.
+Both versions agreed on 2,000 deliberately altered entries and 15
+searches. A separate check verified that an excluded app forces a rebuild.
+
+With the same saved catalog and no pending downloads, 10 paired launches
+in private KWin at 190% scale compared the previous and installed versions.
+Each started a new Store process with warm caches. The median first frame
+arrived in 1,085 ms, down from 1,131 ms. A populated Home frame took
+1,463 ms, down from 1,503 ms. Six pairs were faster for each measure.
+The installed version used fewer instructions through Home in nine pairs.
+These results exclude network refreshes and first-time catalog generation.
+
+With empty caches in five isolated sessions and the other tests
+stopped, the installed Store showed its first frame in a median 1.37 s
+and populated Home in 4.50 s. Two runs alongside the test suites took
+6.49 and 7.27 s to populate Home. All seven read the same 3,397 apps
+from the local catalog without downloading anything. Parsing the XML
+was the largest single cost. Three alternative readers returned the
+same entries but showed no consistent speedup, so the reader is unchanged.
+
+The This PC watcher loads the HTML entity table only when editing a
+Downloads bookmark. It skips rewriting an identical drive list if its
+owner, permissions and link count are still correct. In five paired
+private sessions the median private memory fell by 508 KiB. Six edits
+to Places caused zero drive index replacements, down from six. Pinned
+links still updated, and a missing index was recreated.
+
+Quick Settings checks the requested page before loading the other
+controls. It passes the activation token and page directly to a running
+Settings window. Startup, stale sockets and older installations still
+use the normal launcher. A partial write is never replayed.
+
+On this laptop, 16 alternating pairs in a private session compared the
+previous and installed shortcuts. The median time from launching the
+helper to receiving a request at the Settings socket fell from 128 to
+56 ms. With Settings closed, dispatch to a stand-in for systemd-run
+took 118 and 111 ms respectively. These timings exclude systemd scope
+creation and drawing the page. The inactive Keep awake check went from
+136 to 120 ms. It loads temporary file support only when writing state.
+The timer reader ignores symlinks, pipes and oversized records.
+
+The startup probe now requires a scene graph sync after the page data
+settles, followed by a frame swap. Earlier runs could count a queued
+swap from a previous frame. Recheck both versions with the same probe
+before comparing time to visible content.
+
+With the native mixer and audio service connected, Sound listens for
+device changes while open. In a private Plasma session with PipeWire,
+an unchanged panel started one extra device check in 13 seconds, down
+from four. Both runs excluded the initial check. Changes such as device
+aliases may take up to the next 12-second check to appear. A missing
+watcher or a failed read keeps the three-second retry.
+
+The Store keeps the download count, progress and announcements current
+without building history rows until Downloads is visible. Downloads
+starts with a screenful and adds up to three more rows per timer tick.
+Leaving stops the timer. Pressing End during loading follows the last
+row until you move away. Returning to a Fusion search with Forward
+restores focus to the same action if it is still available.
+
+The Store builds suggested app controls only for matching searches.
+Home creates image layers and shadows as cards approach the viewport.
+The cards keep their size, keyboard position and previously loaded
+artwork when you scroll away.
+
+The timing probe now waits for deferred Home content. The old probe
+could finish when the catalog arrived, before the cards appeared.
+In private KWin at 190% scale, ten warm pairs per history size
+alternated the previous and installed versions. Both read a cached
+catalog. The measurements include the launcher and end at a populated
+Home frame with the expected queue length, excluding remote artwork.
+
+| Completed downloads | Median first frame | Median populated Home | Faster Home launches |
+|---|---:|---:|---:|
+| 100 | 1,115 → 858 ms | 1,420 → 1,108 ms | 8 of 10 |
+| 0 | 1,032 → 991 ms | 1,384 → 1,319 ms | 6 of 10 |
+
+With 100 downloads, median peak resident memory through that frame
+fell by 29 MiB and process CPU time by 395 ms. With no history,
+median peak memory rose by 3.3 MiB, with each version using less
+in five pairs. The installed preview used fewer instructions in
+every pair for both history sizes.
+
+In two separate trials per version, delivering 100 finished jobs
+while Downloads was hidden took 342–398 ms before and 11–15 ms after.
+The first switch to Downloads took 44 ms, up from 8–9 ms when every
+row was built in advance. These times measure the synchronous calls.
+The rest of the history fills in while the first rows are usable.
+
+The Transfers panel resets its periodic check after a fresh read.
+A watched extraction without percentage progress needs a fallback
+every three seconds while running or paused. Downloads, commands,
+failed reads and missing watchers keep the one-second fallback.
+During six seconds with a paused extraction, helper calls fell from
+six to two and helper CPU time from 472 to 152 ms. Nine progress
+changes in a mixed queue took nine reads instead of 16. In the test,
+all nine appeared within 265 ms. If every notification is lost when
+only quiet extractions are visible, a new download can take up to
+three seconds plus a helper read to appear.
+
+The Applications menu now ranks changing windows only while an open
+search needs the results. Twelve simulated task changes used to trigger
+12 passes with the menu closed and another 12 with an empty query.
+Both counts fell to zero. An active search still updated 12 times,
+including after closing and reopening the menu.
+
+Transfers now reads completed jobs without preparing a new download or
+loading an HTTP client to format file URLs. Storage keeps the 30 largest
+older downloads during its scan and builds links only for those entries.
+Across 12 alternating pairs of private processes on this laptop, median
+time to read an empty queue fell from 114 to 88 ms. With one completed
+extraction it fell from 210 to 122 ms and with 100 from 224 to 138 ms.
+Scanning a folder of 5,001 older files took 132 ms instead of 292 ms.
+The installed helpers returned the same results, including order and
+the 5,000-entry scan limit. These times include process startup.
+
+The Store also waits until it needs the boot ID to read it. Across
+eight warm launch pairs at 190% scale, median first frame took 1,126
+vs 1,138 ms and cached listings took 1,502 vs 1,473 ms. First frames
+used fewer instructions in every pair. The timings do not establish
+a further improvement in how soon the catalog appears.
+
+The Store can show cached listings, icons and local installer reviews
+without loading Python's HTTP client. It loads the XML reader on the
+catalog worker and the download queue tools when they are needed.
+The timing probe now blocks optional requests without preloading the
+HTTP client itself.
+
+On this laptop, 12 alternating pairs of warm starts in private KWin
+at 190% scale cut median time to the Store's first frame from 1,278
+to 1,128 ms. The catalog was visible in 1,419 ms, down from 1,635 ms.
+A second run with the installed preview during other checks took
+1,422 vs 1,538 ms to first frame. First frames arrived sooner in
+19 of 24 pairs and used fewer user-space instructions in all 24.
+With harmless EXE and MSI files the installed review opened in 774 ms,
+down from 1,005 ms across 12 pairs. Those checks end before launch
+or installation and exclude remote artwork.
+
+The nine music bars in the notch now share one animation. Tiny changes
+accumulate until the target moves by a third of a logical pixel.
+In a private Qt software rendering test, 40 near-steady samples caused
+zero additional frames after settling, down from 116. Larger changes
+still moved the bars and silence returned them to their resting height.
+This measures redraws during playback. Battery impact remains unmeasured.
+
+The library reader now escapes Linux paths directly for local art
+and read-only history databases. It avoids starting Python's HTTP
+client for local paths and skips comment checks on unused translations.
+Ten language settings produced byte-identical app lists, including
+a localized test launcher. With 69 apps and a private history database,
+the installed scan took 190 ms, down from 239 ms, and was faster in
+all 12 pairs. User-space instructions fell from 412 to 327 million.
+
+At 190% scaling, launch to the populated grid used fewer instructions
+in all 12 private KWin pairs. Elapsed time improved in six pairs
+(1,187 to 1,173 ms median), and first frame in five (1,009 to 974 ms).
+The scan win has yet to translate into consistently faster opening.
+An experiment loading the detail page separately also delayed its
+first click, so the existing page layout remains in place.
+
+Apps can now use the original PNGs from 80 Monet icons. The package
+stores one copy per painting in the Games directory, adding about
+5.2 MiB of image data. Aliases share the same file. Other SVGs and personal
+icons keep their previous loading paths. The Discourse painting was
+missing because its SVG comment contained an invalid UTF-8 byte.
+All 20 visible icons rendered on the installed preview at 100%, 125%,
+150%, 175%, 190% and 200%. Raster requests use the screen's pixel density.
+
+On this laptop ten alternating pairs opened Apps with 69 entries on
+a private KWin desktop at 100%, with four fixed CPU cores and warm caches. From
+the end of the library query to the first populated grid frame,
+median time fell from 141 to 115 ms and user-space instructions from
+680 to 332 million. The preview won eight of ten drawing comparisons.
+From launch to that frame, the medians were 1,004 and 990 ms, with
+five wins. The first window also won only five pairs. The evidence
+supports faster drawing, with no consistent overall launch gain.
+
+At this laptop's 190% scale, two series with opposite starting orders
+gave 20 measured pairs after warm-up. Grid drawing fell from 170 to
+125 ms, faster in 17 pairs. Instructions during drawing fell from
+684 to 337 million. The first frame took 1,021 ms versus 985 ms
+previously. Launch to populated grid took 1,189 versus 1,197 ms,
+but improved in only eight pairs. The next comparison should isolate
+the delay before the library request and the first window frame.
+
+Hidden clock controls in Quick Settings and the notch now release
+their format watchers. In a private replay with this laptop's settings,
+closed panels kept three file watchers instead of five. Defaults kept
+two. Across 40 simulated configuration changes, median watcher CPU
+time over three runs fell from 122 to 71 ms on this configuration.
+That measures work during file changes. It cannot predict battery
+life. Monet's time format command refreshed the open panel in four
+consecutive tests. An external editor that overwrites the file in
+place may leave the old format visible until the next panel opening.
+
+The Linux package and local preview expose the original PNGs embedded
+in the Settings, Games and Store icons. KDE can skip parsing the SVG
+at each requested size. The SVGs remain available. On a private KWin
+desktop the Plasma task model matched all three test windows to their
+launchers and theme icons. At 48 pixels the different scaling paths
+changed channel values by about three out of 255 on average.
+
+On this laptop ten alternating pairs per app used four fixed CPU cores,
+warm caches and the Monet theme. For each pair the same installed
+launcher ran with and without the preview icons in separate profiles.
+These medians end at the first submitted frame. A fully loaded library
+or catalog can take longer.
+
+| App | Previous | Preview | Faster pairs | Fewer user-space instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Settings | 1,061 ms | 963 ms | 5 of 10 | 8.3% |
+| Games | 1,102 ms | 1,027 ms | 7 of 10 | 5.6% |
+| Store | 1,198 ms | 1,125 ms | 5 of 10 | 6.8% |
+
+Instruction counts in the instrumented process and its workers fell
+in all 30 pairs. The elapsed time varied more between runs.
+
+The notch keeps its four System buttons alive while readings change.
+Keyboard focus now stays on the selected button. Over 20 simulated
+CPU changes, the number of button replacements fell from 80 to zero.
+Median process CPU time fell from 504 to 31 ms in the overview and
+from 391 to 30 ms with details open. This test covers the open view.
+It does not measure battery life or idle savings with the notch closed.
+
+The shared Apps and Games launcher now uses checked bytecode. Both
+private window hosts and the OS installer generate a cache from their
+own copy of the source. In an isolated session on this PC, 30 alternating
+pairs per shortcut measured delivery to an existing listener. The median
+fell from 36.2 to 27.5 ms for Apps and from 35.5 to 27.3 ms for Games.
+All 60 pairs improved. These timings end at receipt of the request.
+
+Light & Wallpaper decodes the top row while building the next row.
+The two Hours cards share one image. Deferring the entire grid sometimes
+left blank tiles when the controls appeared, so only the top row and
+personal photo load in the background. All eight built-in previews were
+ready in ten measured launches of the revised version.
+
+| First launch with warm caches | Previous | Installed | Faster pairs |
+| --- | ---: | ---: | ---: |
+| Light & Wallpaper, window created to controls ready | 348 ms | 288 ms | 6 of 10 |
+| Light & Wallpaper, start to ready frame | 1,140 ms | 1,189 ms | 4 of 10 |
+| Power & Sleep, start to ready frame | 1,254 ms | 1,112 ms | 6 of 8 |
+
+These are medians after one warm-up pair in private KWin sessions on
+four fixed CPU cores. Both pages used fewer user-space instructions in
+every pair. The time before the window appeared still varied substantially.
+
+The collapsed clock now releases its folder watcher. A private Plasma
+fixture counted one fewer idle thread and a single notes read on each
+of three ordinary opens. When another widget saved a note during a read,
+a deferred refresh retrieved the edit. This does not quantify battery life.
+
+The Settings shortcut now loads checked bytecode and falls back to source
+if the cache is missing or damaged. Storage and Backups share a separate
+confirmation dialog so other pages can skip loading it. Over 24 alternating
+pairs, a repeat shortcut delivered the page and activation token to a
+private listener in a median of 38 ms, down from 49 ms. All 24 improved.
+This measures delivery, excluding the existing window's reaction.
+
+For new windows, eight alternating pairs per page in a private KWin
+session with warm caches and four fixed CPU cores gave mixed results.
+With other checks stopped, Light & Wallpaper went from 1,226 to
+1,258 ms to the first ready frame (four pairs faster), Power & Sleep
+from 1,541 to 1,368 ms (five faster). Both medians were slower during
+concurrent tests. The instrumented process and its workers executed
+2–3% fewer user-space instructions on both pages. First-launch latency
+still needs work.
+
+In the native Power panel, six accelerated timer ticks previously led
+to twelve redundant status and audio checks. The installed preview ran
+none and still refreshed the power profile on a simulated unplug.
+The older host fallback retained its six status reads. This measures
+helper calls while the panel is open.
+
+Settings opens the requested page without loading Light & Wallpaper first.
+The installed preview opened each of the 24 pages, Welcome and legacy
+links in a private session. Light & Wallpaper can read preferences and
+wallpaper status after the first frame while the controls load. Writes
+still wait for the page. A late reply preserves more recent edits.
+
+The earlier comparison of direct page loading used the saved original and preview in
+a private KWin session on this PC. Each case had one warm-up pair and
+six measured pairs with alternating launch order, a warm cache and
+four fixed CPU cores. Times are medians to the first frame with the
+requested controls ready.
+
+| Settings page | Original | Preview | Faster pairs |
+| --- | ---: | ---: | ---: |
+| Light & Wallpaper | 1,349 ms | 1,452 ms | 3 of 6 |
+| Power & Sleep | 1,505 ms | 1,574 ms | 3 of 6 |
+| Light & Wallpaper with a simulated 280 ms service delay | 1,734 ms | 1,539 ms | 6 of 6 |
+
+With the delay, the wait after building the page fell from 301 to 87 ms.
+Normal launches varied and both medians rose. The follow-up above
+measured the window and initial page separately.
+
+The shared window code starts checking for KWin blur before the first
+frame and applies it once that frame is on screen. In six more paired
+Settings launches the request followed the first frame by 2 to 3 ms.
+Median readiness stayed near 1.34 seconds. Widgets without a frame
+signal retain their previous delay.
+
+The System dials skip animation for changes of one or two points.
+Replaying 17 small changes recorded on this PC in an isolated Qt
+software renderer reduced frames from 136 to 35 and CPU time from
+97 to 42 ms. Larger changes still animated. These results cover the
+dial alone. Sampling intervals and warning thresholds are unchanged.
+
+Eight built-in search shortcuts now use the same launcher as installed
+apps. Both the shortcut and desktop entry must match. Older menus can
+still use the helper. In an isolated desktop session, the median time
+from selection to a test program starting fell from 104 to 5 ms across
+24 launches per path. Each shortcut ran three times on each path.
+
+For Files, a second test measured from menu selection until KWin
+reported Dolphin's window. Each run used a fresh temporary home and
+private Wayland session on the same PC. After one warm-up pair, the
+median fell from 788 to 726 ms. The new path was faster in five of six
+pairs, alternating the order. The test stopped at window creation and
+did not time loading a populated folder.
+
+The Task Manager shortcut now restores a window as soon as the desktop
+identifies it. A missing window still gets a 150 ms grace period before
+launch. The panel creates the launch helper only when needed. In six
+paired trials with a minimized test window on a private KWin desktop,
+the median time to regain focus fell from 161 to 15 ms.
+
+Calendar still checks the day every minute. While it can watch the notes
+file, it skips repeat reads for five minutes after a successful read.
+Five accelerated ticks within that interval started zero helpers, down
+from five. Edits, hover and resume still request a fresh read. A missing
+file or failed read keeps the shorter retry interval.
+
+The Store can review local Flatpak bundles and Windows downloads
+without a catalog lookup when there is no Flathub alternative to check.
+It still checks the file and asks before opening it. Sending a second
+file while the first is being read keeps the original order. Opening
+**Installed** or a search starts the local app listing as the window
+opens. A past download in the queue no longer forces a duplicate scan.
+A new completion or a change to the Flatpak installation still triggers
+a fresh listing. A failure to start a worker leaves Retry available.
+
+These are median times in milliseconds from launch on this laptop.
+For each row, six pairs alternated the previous and installed previews
+after a warm-up. A private Wayland desktop had seven installed apps,
+an initialized Flatpak profile and remote artwork disabled. The installer
+test used a harmless placeholder and waited for its name and a focused
+Cancel button. The Installed test waited for a frame with app cards.
+
+| Store destination | First frame before → after | Usable view before → after |
+|---|---:|---:|
+| Local EXE review, empty Store catalog cache | 1,191 → 1,190 | 3,908 → 1,204 |
+| Installed, empty Store catalog cache | 1,108 → 1,159 | 1,296 → 1,203 |
+| Installed, cached catalog and a 550 ms listing delay | 935 → 1,112 | 1,582 → 1,240 |
+
+The usable view arrived earlier in all six pairs in each test. The
+first frame varied and was sometimes later. The Store still starts
+catalog parsing after that frame. Experiments starting the parser
+earlier slowed initial painting, so the preview keeps the current order.
+
+The **Apps** button under **All apps** and installed apps found by Monet’s
+supplemental search now use the same native launcher as pinned apps. A
+missing module still uses the command helper. A native rejection keeps
+the menu open and does not send a second request.
+
+On this laptop, 15 alternating pairs of search activations started a
+small test program in a median of 5.7 ms, down from 101.2 ms. Both paths
+used the same native launcher and a private session bus. The native
+Plasma menu also started just one process when a search activation was
+immediately followed by a click on the corresponding app.
+
+In a separate test, the installed **Apps** button opened the actual
+library in a private Wayland desktop with a warm cache. Across ten
+alternating pairs, the first frame took a median of 1.03 seconds, down
+from 1.22 seconds. The grid of 69 apps appeared in 1.35 seconds, down
+from 1.50 seconds. Both improved in nine pairs. These timings include
+the app itself. Other apps can take different amounts of time to start.
+
+A second test opened **Apps** directly on a private Wayland desktop.
+The installed version loads Monet’s bundled artwork in the background.
+Other themes, individual overrides and missing pictures still use the
+desktop icon loader. After a warm-up, ten alternating pairs measured
+the first frame with the visible icons loaded for a library of 69 apps.
+The median fell from 1.47 to 1.26 seconds, faster in nine pairs. The
+part after receiving the app list took 181 ms, down from 307 ms, and
+improved in every pair. Median peak memory rose by about 1.3 MiB.
+
+The 20 visible icons matched the earlier screenshots at 100%, 125%,
+175% and 200% scale. At 150%, some paintings landed one physical pixel
+higher. The click targets and tile sizes stayed the same.
+
+**Watch a Window** skips scaling unchanged frames and pauses drawing
+while minimized. Alerts and the notch still receive updates. The capture
+service already copies each frame before releasing its source buffer,
+so the preview can keep that copy. Other sources that reuse memory still
+get a separate snapshot.
+
+In two offscreen tests on this PC, a still 960 × 720 preview used about
+87% less CPU time for frame handling. With a changing video minimized,
+the reduction was about 92%. Each test alternated ten batches of ten
+synthetic frames per version. For visible moving video the median cost
+per batch went from 43.5 to 45.1 ms in one run and from 69.3 to 69.2 ms
+in the other. Whole-system idle power and battery life were outside
+the scope of these tests.
+
+When no backup destination has been set up, the quarter-hour timer
+skips the Python helper. An isolated systemd test skipped three checks
+and then ran four after setup without a new login. A saved destination
+still enables the check even if its drive is disconnected.
+
+The command helper defers unused Python imports on this laptop. In 15
+paired trials of the installed command, the median time for a menu search
+result to reach a private test launcher fell from 110 to 80 ms. The
+launcher checked the desktop ID and activation token on every call. The
+Apps library command took 121 ms, down from 139 ms, and the menu game
+check took 97 ms, down from 121 ms. These measurements include starting
+the helper. They exclude the selected application's own startup.
+
+With the lighter command helper and one appearance watcher per window,
+eight paired launches on a private Wayland desktop gave the following
+medians. Both versions already started the library scan early. The test
+used 69 desktop apps and 260 synthetic Steam manifests with remote updates
+disabled. The grid was ready sooner in five of eight Apps pairs and four
+of eight Games pairs. Individual timings varied considerably.
+
+| Window | First frame before → after | Populated grid before → after |
+|---|---:|---:|
+| Apps | 916 → 795 ms | 1,209 → 1,106 ms |
+| Games | 1,086 → 941 ms | 1,250 → 1,134 ms |
+
+### Earlier library changes
+
+Apps and Games now start the first scan while creating their windows. The
+host holds an early result or error until the grid requests it. It consumes
+that result once. If a folder stalls, Apps releases the loading screen
+after 15 seconds and offers Retry. The timeout applies to inventory reads.
+Opening apps and installing games keep their own completion handling.
+
+The shortcut reader keeps the active language, its fallback and the base
+fields each view needs. It still checks the main desktop entry before
+classifying a game. Results for 257 shortcuts matched the previous reader
+in 12 locales. Across 12 paired trials, median CPU time went from 55 to
+45 ms for the app list, 42 to 34 ms for a Task Manager lookup that needed
+an alias scan, and 51 to 32 ms for the menu’s game check.
+
+The next comparison used the existing on-demand details pages in both
+versions, 69 desktop apps and 260 synthetic Steam manifests. Each cell below
+is the median time in seconds from launch to a populated grid. The tests
+used a private Wayland desktop with remote artwork and external updates
+disabled. The fixed-core run restricted only the test programs.
+
+| Launch conditions | Pairs | Apps before | Apps after | Games before | Games after |
+|---|---:|---:|---:|---:|---:|
+| Normal scheduling | 10 | 1.18 | 1.29 | 1.22 | 1.23 |
+| Four fixed performance cores | 8 | 1.44 | 1.23 | 1.30 | 1.33 |
+| Normal scheduling with a 500 ms inventory delay | 4 | 1.61 | 1.34 | 1.73 | 1.23 |
+
+With normal scheduling the wait from first frame to populated grid fell
+from 328 to 272 ms in Apps and 207 to 187 ms in Games. The delayed test
+shows the benefit when a read takes longer. Overall startup on fast storage
+varied between runs and showed no consistent improvement.
+
+The Store creates app details, installer review and Fusion setup on first
+use. It keeps each view for the rest of the visit so a late reply or a
+return to a previous page reaches the same controls. Two installer files
+sent twice each before catalog readiness produced two reviews in order.
+
+On this laptop eight alternating launch pairs on a private Wayland
+desktop used a fresh graphics cache, identical saved catalog and rankings,
+and blocked network requests. At window creation the number of child
+objects fell from 1,501 to 699. Median peak resident memory through the
+first populated Home frame fell from 324 to 313 MiB. That frame arrived
+in 1,633 ms, down from 1,683 ms, with a shorter time in only four pairs.
+An offscreen test with a fixture app measured the first details command
+at about 22 ms, up from 5 ms. Rebuilding an uncached catalog still took
+several seconds. None of the alternate XML readers tested here showed a
+consistent advantage.
+
+The Store uses the last saved Flathub rankings as soon as the catalog
+arrives. It refreshes expired rankings in the background. Three paired
+trials with a warm catalog and an artificial 1.25-second network delay
+measured the time from the start of catalog loading to a frame with the
+saved order. The median for Tools fell from 1.55 seconds to 0.30 seconds.
+Home went from 1.46 seconds to 0.33 seconds. Tools built its 1,034 entries
+once per trial and Home showed ten top apps on the first pass. With fresh
+rankings, Tools timings were similar at 250 and 264 ms.
+
+The installed preview read details for all eight Flatpak apps in a median
+281 ms, down from 859 ms over five paired trials after warmup. The sizes,
+permissions and Repair availability matched. New apps use the system
+Flathub for both details and installation, including on PCs with a second
+Flathub configured for one account. Back cancels the information request.
+The download queue runs independently.
+
+Apps and Games build their details controls when opened. Their first focus
+event no longer repeats a just-completed library read. Ten launches per
+version in a private Wayland session alternated the launch order. Median
+time to a populated grid went from 1.22 to 1.19 seconds for 69 apps and
+from 1.24 to 1.01 seconds for 260 simulated games. Five Games launches
+repeated the initial scan before the change and none did afterward.
+Timings varied, with an earlier Games run taking longer overall. Opening
+details costs about 15–23 ms of UI work in an offscreen check. These tests
+cover library windows. In-game performance still needs a separate test.
+
+Light & Wallpaper, Notifications and Display with live brightness controls
+watch preference changes and keep a 30-second fallback while visible.
+Timed Do Not Disturb, older brightness controls and read errors retain
+their previous checks. With Do Not Disturb off, a 35.5-second idle trial
+on Notifications recorded one extra helper call instead of nine. Helper CPU
+time fell from 3.17 to 0.35 seconds. The installed preview picked up both
+in-place edits and file replacements on all three pages.
+
+With two simulated Zen windows whose saved titles could not distinguish
+them, Monet confirmed the saved session in a median 0.41 seconds across
+three trials, down from 5.40 seconds. This measures the wait after the
+browser saved its tabs. Monet still waits for identifiable windows to
+settle before placing them and leaves ambiguous windows alone.
+
+## Settings and background activity on 28 December 2026
+
+The Power & Sleep worker now queries UPower directly. A visible
+page keeps its four-second refresh and charger events. Each read
+closes its own connection. A failed or invalid reply falls back to
+kernel data. Systems without Python D-Bus bindings keep the previous
+command. Light & Wallpaper also opens local previews without loading
+the HTTP client.
+
+On the development laptop, 12 paired repeat reads returned the same
+values. Median CPU time per refresh, including the previous child
+process, fell from 6.66 to 2.25 ms. The first direct read used 18 ms
+of CPU against 15 ms previously while loading the bindings. A private
+bus verified transitions between charger states, a malformed reply,
+service loss and recovery. No helper process started on the direct
+path. Whole-system power consumption was outside this test.
+
+The Quick Settings listener waits for a Windows app request without
+loading the full settings command suite. It watches the desktop process
+and the request pipe together. On hosts that cannot supply a process
+descriptor, it keeps the one-second parent check. A name collision
+with another file or a symlink leaves that file alone.
+
+On this laptop the original listener made 175 voluntary context
+switches in about 175 seconds. In separate 3.12-second tests with
+private pipes, that count went from three to zero. Private dirty
+memory fell from about 50 MiB to 4.2 MiB for the layout editor preview.
+The previously cached Settings launcher went from 7.8 MiB to 4.2 MiB.
+All five installed entry points returned the same prompt request.
+The existing desktop listener renews after a request or an hour.
+
+Settings shows its first page at full opacity. Later page changes still
+follow the motion preference. The launch probe now waits for the page to
+finish moving and for its controls to load. On Power & Sleep a battery
+reading alone could previously count as success when the timers were
+missing. Use the same probe for both versions when comparing launches.
+
+On this laptop, eight paired Light & Wallpaper launches on a private
+Wayland desktop used separate warm caches and alternating launch order.
+The installed preview reached the first complete frame sooner in seven
+pairs. Median time fell from 1,473 to 1,303 ms. The interval from the
+first frame to the complete page fell from 364 to 214 ms.
+
+Power & Sleep now starts one command for the power policy, Keep Awake,
+graphics and session recovery checks. If only power reads are queued,
+that command can run while the page loads after the first frame.
+Each result arrives separately. A write, launch, input payload or
+unrelated request keeps the whole queue waiting for the page.
+
+In ten paired Power & Sleep launches under the same conditions, CPU
+time through the complete frame fell in all ten pairs. The median for
+Settings and its completed child processes went from 1,740 to 1,391 ms.
+The wait after the first frame fell from 300 to 233 ms, shorter in nine
+pairs. The first frame itself varied. Its median rose from 1,084 to
+1,110 ms and total time fell only slightly, from 1,370 to 1,342 ms.
+The private bus lacked the optional graphics preference. On the live
+account all four results matched the separate commands.
+
+Reduced motion now disconnects the notch audio meter. With the same
+synthetic audio in two-second samples, the old meter produced 53 level
+updates and used 18 ms of CPU time. The installed meter produced none
+and used under 1 ms. Restoring motion brought back the live meter.
+This measures the isolated widget with music playing. It says little
+about whole-system idle power or battery life.
+
+Light & Wallpaper reads preferences and painting progress in the existing
+Settings worker pool. The notch editor loads when Customize or a direct
+link opens it. Collapsing it preserves the selected tab. The installed
+preview passed direct link and rapid navigation checks at 100%, 150% and
+200% scaling with simulated screen replies.
+
+On this laptop ten paired Light & Wallpaper launches used a private
+Wayland desktop, separate warm caches and alternating launch order.
+The installed version finished sooner in all ten pairs. Median time
+to the first frame changed from 1,187 to 1,156 ms. The frame with the
+theme, wallpaper choice and painting status arrived in 1,383 ms, down
+from 1,731 ms. Median CPU time through that frame for the Settings
+process and completed children fell from 1,814 to 1,287 ms. These
+measurements include the test probe. They exclude sign-in and the
+first uncached launch.
+
+Power & Sleep also uses a worker for fresh battery readings. Three
+refreshes in a visible, inactive test window used 270 ms of CPU in
+10.0 seconds before and 44 ms in 10.7 seconds after installation.
+The comparison used kernel readings with unrelated commands simulated.
+A separate private UPower test checked the change from battery to AC.
+The graphics preference query was unavailable on the private bus and
+returned the saved mode on the live account. Whole-PC battery savings
+remain unmeasured.
+
+Each app window now uses the same appearance watcher as Monet’s desktop
+widgets. A single worker handles the glass settings, including a change
+from frosted to matte that leaves the number of files unchanged.
+
+In a 103-second sample on this laptop, the Bottles group with Fusion
+minimized at sign-in averaged 43.5% of one CPU core. Most of the spikes
+every 30 seconds came from Autodesk Identity Manager and Wine. A separate
+issue caused ordinary window title updates to cancel checks for newly
+active background helpers. The installed fix passed ten restore checks
+under continuous title changes with real X11 events and simulated timers.
+Its effect on total Fusion CPU use remains unmeasured.
+
+Power & Sleep reads 20 preferences in one KConfig request, with the
+individual KDE queries available as a fallback. The account preview on
+the development laptop returned the same values in 12 paired trials.
+Median elapsed time for the power command fell from 258 to 165 ms.
+CPU time including child processes fell from 456 to 163 ms.
+
+Five paired launches after warmup used a private Wayland session and
+alternated the launch order. Median time from launch to the first frame
+with Power & Sleep data went from 1.71 to 1.50 seconds. The data portion
+went from 394 to 263 ms. Light & Wallpaper had similar launch times in
+both versions. During 13 seconds with that page visible and idle, the old
+version started three extra commands and the new one started none.
+
+Until the first shared network is active, the listener loads only the
+network reader. Across ten paired starts with a simulated network and
+the installed Python cache, median proportional memory use fell from
+11.2 to 8.3 MiB. The full watcher checks the connection again before
+scanning sockets. It keeps its answers and pending prompts across
+subsequent network changes. If an update temporarily leaves an older
+reader without the required methods, the watcher retries at the next check.
+
+With sharing off, the network listener now schedules one wake per minute
+instead of twelve. A simulated clock covered ten minutes per run. Active
+sharing still checks listening programs every five seconds. In a separate
+test with simulated CS2 and Discord streams and 18 background apps, median
+CPU time per audio event fell from 987 to 161 microseconds. These checks
+measure helper activity. Battery life and in-game frame times need separate
+measurements.
+
+## Setup USB recovery on 28 December 2026
+
+The current writer booted the existing 0.9.9-5 beta 6 Setup ISO to
+Hello from 2 and 32 GB virtual sticks with plain UEFI and from 16 and
+64 GB with Secure Boot enabled. A private repair test resumed a copy
+interrupted at 11 MiB, restored a damaged bootloader, preserved unrelated
+files and made no changes on the second repair.
+
+The Windows USB builder reads back the EFI loader, boot configuration,
+boot.sdi, boot.wim and setup.exe from the FAT image before publishing
+it. In a disposable image, a one-byte change in boot.sdi blocked
+publication and the ready record. A clean retry with the real Windows
+boot.wim and test files took 4.35 seconds for the readback.
+
+A separate, previously generated Windows USB image reached the language
+dialog on plain UEFI and with Secure Boot. The first read-only Secure
+Boot run without a target disk stopped at `0xc000000f`. Two fresh
+repeats passed. A writable overlay with a blank virtual disk also
+reached the dialog.
+
+On 28 December a read-only repeat reproduced `0xc000000f` with
+7,194,112 bytes read and nearly 16 seconds of cumulative read time.
+QEMU spent several seconds at a time waiting during early USB reads.
+Even a status query that did no disk work changed the timing. A second
+sparsely monitored boot reached Recovery with `0xc0000102`.
+With the same image and Monet's regular VM monitoring cadence, two
+controls and the new `tools/test-windows-usb.py` probe all reached
+Windows 11 language selection by 36 seconds. Each read 747,184,128
+bytes with zero failed reads. This points to a timing problem in the
+virtual USB path. The exact cause inside QEMU remains open. These checks
+stopped before installation and used no physical drives.
+
+If a complete local image passes verification and staging needs more
+space, Monet can discard an interrupted download for that exact image.
+It checks the lock, ownership, permissions, size and file identity
+before cleanup, then measures available space again. The installed
+preview passed 62 Setup tests. A simulated low-space retry prepared
+all seven files without a new download. Separate tests preserved active,
+edited, hard-linked and complete files.
+
+An interrupted download that reached the exact expected length can now
+finish without another request. A complete HTTP 200 response or a resumed
+206 response still has to pass full image verification. If a file appears
+or changes at Setup.iso during the transfer, Monet uses a separate cache
+file for this and later releases. If it cannot save to a cache slot, it
+keeps the download under its digest. Monet verifies the image again before
+reuse. The installed preview passed 58 tests with temporary files, including
+late disconnects, corrupt data, repeated attempts and cache conflicts.
+
+The installed preview resumed a copy stopped at 75% of the live system
+file. It verified all seven files, preserved an unrelated file and found
+nothing left to repair on the second pass. This used a temporary directory
+and cached beta 6 downloads. The verified files were copied to a
+single-partition FAT32 image and checked again. Three offline UEFI VMs
+reached Hello with Secure Boot enabled, disabled and unavailable.
+
+Repair now refuses to overwrite a newly arrived file. It also checks for
+edits to an existing destination immediately before replacement. Those
+last two operations are separate, so avoid editing Setup files during
+repair. Physical USB disconnects and desktop firmware still need testing.
+
+## Sound in Settings on 28 December 2026
+
+The Sound page now follows volume, device and port changes from the audio
+service. It groups related changes before reading the speaker and microphone
+lists. Moving a slider sends the new level directly to the selected device.
+If the per-app mixer fails to load, the device controls still follow
+the audio service and only the app list needs regular checks. If the
+device connection also fails, Settings uses the existing command controls.
+Allowing a connecting service up to 240 ms avoids a duplicate device scan
+at startup. Later device changes still settle for 60 ms.
+
+In a 12.5-second idle trial with the mixer missing, helper requests fell
+from 15 to four. Private PipeWire tests of the installed preview covered
+device removal, volume changes and reconnection with and without the mixer.
+
+On the development laptop, three runs per version opened **Settings → Sound**
+in an isolated account with two virtual speakers. Over about 12 seconds
+per run, the previous preview started 11 to 13 helper commands, including
+six on startup. The updated preview started four in each run, all on startup.
+The comparison counts requests from Settings. It does not measure battery
+life or time to open the window.
+
+## Storage in Settings
+
+Opening Storage starts two helpers. One reads the drive list while the
+other reports free space, Windows file sharing and OneDrive in that order.
+The folder scan still waits for **Measure folder sizes**. If the capacity
+check fails twice, **Try again** repeats just that check.
+
+On 27 December 2026, 12 paired runs on the development laptop used the
+real drive list and an isolated account with OneDrive signed out. Median
+time to the free space reply fell from 160 to 129 ms. All four replies
+arrived in 250 ms, down from 300 ms. Median CPU time for the caller and
+its workers fell from 885 to 512 ms. These timings cover the requests
+through their replies and exclude drawing the window.
+
+**Open Trash** works before a scan. Emptying Trash requires a separate
+confirmation that includes connected drives. Settings checks the command
+result and the local Trash folder before reporting success. On failure,
+it refreshes capacity and offers **Open Trash** to review remaining files.
+
+Scheduling **Reduce size at next sign-in** starts a low-priority worker
+that prepares a smaller copy of the file search index. You can keep
+searching or cancel the cleanup. If the index changes during or after
+the first copy, Monet stops using that copy. It waits for a quiet
+20-second interval and tries once more, with a two-minute limit on the
+wait. At sign-in, Monet checks the database revision, the copy and the
+search tables. If the index changed again or file watches were unavailable,
+the original sign-in checks still apply. A busy or rebuilt index stays
+in place.
+
+On 27 December 2026 a disposable copy of the laptop's 12.64 GiB index
+took about 17 seconds to compact and release with the previous worker.
+In two trials using the installed workers in isolated systemd units,
+background preparation took about 19 seconds. With the prepared copy,
+systemd reported search ready after 0.19 and 0.23 seconds. Six filename
+and content searches returned the same results in the same order while
+the old file was still being released. The resulting index was 1.26 GiB.
+These timings cover the search service dependency only. They exclude
+the rest of desktop sign-in.
+
+On 28 December a new document indexed after preparation forced a fresh
+copy at sign-in with the previous worker. In a paired test on disposable
+copies of the same 12.64 GiB index, the time to search readiness fell
+from 2.128 seconds to 0.208 seconds. Background work including the wait
+took 46.6 seconds in total. Ten queries matched in order, including the
+new document by name and content. In a separate test with the installed
+service settings, adding a file during the copy stopped the stale write
+and removed its partial file within 0.129 seconds. After the background
+retry, systemd reported search ready in 0.231 seconds.
 
 ## Downloads and protected games
 
@@ -289,6 +1616,179 @@ It did not use an Epic account.
 
 ## Games and calls
 
+If the first audio or priority check completes just before the two-second
+timer fires, Game boost counts the CPU work done since that reply. It
+allows the same 10% timer tolerance as the indexer. A private replay
+with eight busy threads on 20 logical CPUs no longer imposed a quota
+for 20 or 300 ms bursts. Both 1.5 and 1.96 seconds of the same load
+still qualified on the first timer tick. Later samples, manual limits
+and call protection are unchanged. This measures quota decisions only.
+
+An interrupted thread listing could drop the CPU limit on a shader
+compiler after it renamed its main thread. The next check can now
+identify the same process by owner and start time. A transient failure
+preserves its existing limits. Exit, changed identity and lost access
+still end tracking. In a simulated CS2 session the compiler kept four
+CPUs during a missed read instead of regaining all 16 available to it.
+Under simulated thermal pressure it kept two. The next complete poll
+applied the limit to a new thread and ending the load restored the
+original mask. The policy limits themselves are unchanged.
+
+Steam can report a game window before its process appears in the
+expected group. Monet retries a missing membership once after 150 ms,
+including at the two-second focus check. It requires the same process
+and start time. Private launch simulations recovered after both brief
+misses and stopped on a replacement process, another focused window or
+a persistent miss. Unplugging suppressed the performance request.
+These checks do not measure in-game frame times.
+
+Game boost recognizes OBS Studio and GPU Screen Recorder when systemd
+escapes hyphens in their names. In a 20-CPU simulation with an active
+recorder and browser, the previous preview limited both to two CPUs.
+The installed helper applied neither limit. Recovery still releases a
+limit from the previous preview only if the saved group identity and
+quota match.
+
+The priority service reuses the result of classifying a named app
+scope. It still checks the process group identity and reads live CPU
+usage every two seconds during Game boost. With 13 simulated apps,
+median CPU time per budget check fell from 644 to 330 microseconds.
+With 37 it fell from 1,533 to 766 microseconds.
+This measures the installed helper's check
+only. Frame rates and total battery use still need separate tests.
+
+If Steam's thread directory is briefly unreadable, Monet checks the
+workers it already knows about and finishes discovery on the next
+successful scan. On a simulated 20-CPU machine, two download workers
+kept their four-CPU limit during a match and two-CPU limit under heat.
+The old version briefly let them use all 20. The installed preview
+made no affinity changes during the gap or recovery and restored the
+original limits on exit. Frame times still need a live game test.
+
+An interrupted app scan could briefly remove Discord's protection and
+undo the limits on Steam downloads and shader work. Monet now checks
+the identity of the previously detected call's process group before
+releasing those limits. A simulated interruption and recovery on 20
+logical CPUs used to widen the download workers from four CPUs to
+20 and shader workers from eight to 16. The installed preview kept
+both limits and avoided all eight CPU affinity changes. Custom call
+weights survived. Stopping protection or replacing the group still
+released the previous limits. This replay used simulated processes.
+
+The priority service skips unrelated units during voice checks,
+avoids searching Steam's game scopes when its own launcher has focus,
+and checks a process only once when it appears in both active and
+fullscreen reports. In isolated replays using the installed helper,
+median CPU time per idle voice check fell from 454 to 251 microseconds.
+The Steam launcher case with six scopes fell from 545 to 73 microseconds.
+A browser with 80 processes in both reports took 3.9 ms, down from
+7.8 ms. A single report still took 3.7 ms. The regular checks for
+voice chat and games keep their intervals. These tests measure service
+work only. Gameplay and frame times still need a live comparison.
+
+When AC arrives before Power Saver returns to Balanced, Monet can
+respond to that second signal during the next ten seconds. It checks
+focus, cooling, battery state and preferences again. Choosing another
+profile cancels the shortcut. No extra timer runs. In a simulated CS2
+match with Discord and a busy browser, the wait after Balanced for
+background worker protection fell from 9.75 seconds to zero. The
+browser limit took effect after two seconds, down from 11.75 seconds.
+This tests scheduling, with no physical cable change or FPS measurement.
+
+When leaving a game, Monet checks for inherited shader worker limits
+without first scanning and limiting new Steam downloads. In a simulated
+focus change with 140 unrelated threads and four new download workers,
+the installed preview skipped 144 thread name reads and eight affinity
+writes. A simulated temperature change needed 25 reads instead of 46
+and applied the four new limits once. These checks cover scheduling work.
+
+If Steam's process ID and Flatpak lookups fail during a game or call,
+Monet checks the tracked client's executable and owner before releasing
+its workers. In a simulated 20-CPU match, one interrupted read used to
+expand two-CPU limits to 16 or 20 and cause eight affinity changes over
+two checks. The installed worker kept the limits with no extra writes.
+This test did not measure frame rates or voice quality.
+
+If a Steam shader thread misses a CPU limit, Monet retries once at the
+next regular check. It rechecks the thread, game, current limit and
+thermal policy first. In a simulated 20-CPU session a rejected change
+left the compiler eligible for 16 CPUs for all 20 seconds of the test.
+The installed worker restored the intended eight within two seconds.
+It also recovered a change from eight to two under simulated heat
+without adding a poll. The test measured scheduling only.
+
+If Monet briefly loses track of a foreground game's process group, it
+releases the controls and checks again after 150 ms. The same process
+must still be running. A new focus report takes precedence. The usual
+two-second delay protects other apps during window switching. The
+simulation covered a missed check, a replaced process, a manual power
+choice and unplugging. No frame rate measurement was made in this test.
+
+While regulating a busy app, the existing two-second check now renews
+the list of audio streams shortly before it expires. A stream change
+still invalidates the list immediately. A slow reply cannot extend the
+old deadline or put a limit back on an app that just started a call.
+
+In a 182-second simulated match, background CPU limits previously
+dropped for two seconds at seconds 60, 120 and 180. The account preview
+kept them in place in all three cases. Both runs made three audio
+queries. The preview avoided six changes to CPU limits. This test
+measured scheduling decisions only.
+
+When changing CPU limits for Steam shader work, Monet now checks for
+helpers created since the previous scan. In a simulated 20-CPU session
+with a game, voice chat and downloads, one helper kept eight CPUs while
+its parent dropped to two. The reverse transition left another helper
+on two CPUs. Both now follow the parent and return to their original
+16 CPUs after the game. Ten checks at steady load made no extra child
+queries. A fork that happens during the check can still escape this
+snapshot. The test did not measure game FPS.
+
+The connection to the power service now opens asynchronously. In three
+private sessions with simulated CS2 and Discord and a 650 ms connection
+delay, median time in the focus handler fell from 654 to 3 ms. The first
+Steam check ran after 240 ms, down from 657 ms. The installed helper
+completed two checks during the delay. Cancelling a pending connection
+left no performance hold behind. System bus address lookup is still
+synchronous.
+
+Steam checks now continue while Monet waits for the power services.
+In three private sessions simulating CS2, Discord and a 650 ms delay in
+the power service, the first Steam check arrived after a median of 259 ms,
+down from 730 ms. Two checks ran during each delay. The installed helper
+also ran two checks with each of the current and legacy services.
+This measures how quickly Monet responds. Game frame times and voice
+quality still need testing during play.
+
+If a list of background apps is incomplete, Monet checks the original
+process group directly before restoring a browser call’s CPU and disk
+priorities. If that check is interrupted, Monet keeps the recovery
+record for the next check. A replacement group or a priority the user
+has changed is left alone. Tests simulated interruptions during a call
+and when switching away from a game.
+
+The game priority service now reads the initial CPU and disk weights
+of new apps in a background worker. It checks the current game,
+foreground app, audio activity and app group identity again before
+applying any change. During a simulated 650 ms systemd delay with
+CS2 and Discord, the installed service ran two Steam checks during
+each stall, up from zero. In three trials per version, median time
+spent blocking the priority callback fell from 652.5 to 1.9 ms.
+This tests responsiveness of the helper. It does not measure FPS.
+
+If the operating system cannot start a background worker, Steam monitoring
+continues and the audio check can run again. Both failures reproduced with
+simulated thread limits. The installed preview kept the normal GPU retry
+delay and released the waiting audio checks.
+
+The Steam timer now lists app groups once per check and shares that list
+between voice protection and shader worker discovery. Each operation still
+checks the current process or group before changing it. In 12 alternating
+batches using a simulated Steam and Discord session, the median CPU cost
+per check fell from 635 to 410 microseconds with 17 app groups and from
+1,108 to 607 microseconds with 53 groups. This small reduction in background
+work leaves the scheduling policy unchanged. CS2 frame times remain unmeasured.
+
 The priority service listens for app launches during games, Steam
 downloads and voice chat. It groups events for 150 ms before checking
 new app instances. Active audio and foreground apps remain exempt.
@@ -492,6 +1992,424 @@ On 24 December the installed sampler identified Intel Iris Xe Graphics at
 Vulkan tests that delayed initialization for nine seconds. The earlier
 sampler missed the Intel workload. These tests used simulated window tracking.
 
+## Weather while idle on 28 December 2026
+
+The panel and desktop now share the initial forecast read when no
+legacy location needs importing. One private Plasma replay started
+one command across both widgets, down from three. A location change
+during an active read previously left both views showing the old
+location. Waiting for Plasma to release the previous command before
+asking again let both receive the new location. The fallback wait is
+bounded at 150 ms. Inactive views still finish explicit writes.
+
+The weather helper now loads its network client only for an actual
+forecast request. In eight alternating pairs with a synthetic warm
+cache, median CPU time per read fell from 130 to 86 ms and the JSON
+was identical. This measures the helper in isolation. It does not
+estimate whole-system idle usage or battery life.
+
+The desktop weather card skips the regular status command while the
+forecast is fresh and the settings and forecast files are both being
+watched. Five accelerated minute ticks in a private Plasma test started
+five helpers before the change and none after. The timer still runs.
+The installed preview checked again after expiry, manual refresh,
+reactivation, changes to the files and removal of the forecast. This
+test counted commands and did not measure battery life.
+
+## Background memory checks on 28 December 2026
+
+The two-minute timer can skip starting Python when at least half the
+RAM and at least 3 GiB are free. In 20 alternating pairs on the laptop,
+the median time for the installed command fell from 43.7 ms to 4.5 ms.
+This measures a single check with plenty of available RAM. Both the
+staged image scripts and account preview ran the full helper with a
+simulated low reading. The live user service exited successfully without
+writing idle history.
+
+Under pressure, Monet skips the desktop check for small background apps
+and restarts the idle wait after a large allocation. A simulated launcher
+started a new worker after the first 128 MiB request. The previous helper
+asked for 675 MiB in total. The updated helper stopped at 128 MiB.
+Requests in this comparison were recorded in a test fixture.
+
+Eleven checks used the running Fusion session's real process list with
+simulated low memory, a minimized window, no audio and no CPU activity.
+Fusion stayed protected in every check. No app memory was reclaimed in
+these tests. Performance while editing a design remains unmeasured.
+
+## Daylight scheduling on 28 December 2026
+
+The development laptop logged 1,219 light checks in a single session
+with Smoke selected. The new timer checks at activation and every six
+hours. A preference, weather location, clock or time zone change also
+updates the schedule. In a full day with a fixed theme and no such
+changes, the recurring schedule has four checks, down from 1,440.
+
+Follow the hours uses the same offline calculation for each minute in
+the next six hours, including a five-minute overlap. A calendar timer
+runs only at the predicted transitions and checks the actual light
+and current choice again. If scheduling fails, a minute timer retries.
+KDE can keep the active scheme in its defaults file. Monet now reads
+that value when the account file omits it and respects a custom scheme.
+
+For four locations including Stockholm, the high Arctic and the date
+line, the installed helper predicted the same 2,354 changes as the
+previous calculation across all 2,102,400 minute checks in 2026.
+In isolated user services a test sunset ran in its scheduled second.
+Blocking transient timer creation triggered a retry that cleared itself
+on the next minute after recovery. Restarting the timer or reloading
+the user manager can trigger an additional activation check. This test
+did not include a physical suspend cycle or measure battery life.
+
+## First use of the keyboard portal on 27 December 2026
+
+The image build prepares the default IBus keyboard list. On demand, Monet
+checks for an existing input service before using the list. Monet only
+refreshes its own recorded copies. If a partial copy matches the beginning
+of the same packaged list, Monet can restore it automatically. Custom
+keyboard paths and settings leave discovery to IBus.
+
+In nine paired runs on this PC with isolated homes and session buses, the
+median time from the service condition through the first input context
+fell from 2,073 ms to 145 ms. Repeat starts took 89 ms and 91 ms respectively.
+Both paths produced identical registry bytes and the same 1,373 engine names.
+In a staged image test IBus rebuilt the full list after the packaged copy
+was truncated. An account copy cut to 114 bytes previously left IBus running
+with zero engines. The installed repair restored all 1,373. A custom engine
+added after a default start also appeared on the next launch.
+These measurements cover the local preview and input portal only. A complete
+image boot remains to be checked.
+
+## App icons and Task Manager on 27 December 2026
+
+Task Manager can use the icon name directly when KDE already searches
+the Flatpak export folder. If the folder is missing from the desktop's
+search path, Monet still looks for the exported image. Different requests
+can now share the same index. During a scan, Monet checks targets of
+links only for requested icon names.
+
+The icon refresh skips rendering when the source image, generated frame
+and theme textures still match. If an update removes the image temporarily
+or leaves an incomplete SVG, the last good frame stays visible while the
+launcher still requests it. Removing the launcher clears unused generated
+frames. A custom icon added during rendering stays in place.
+
+On this laptop, [13 paired trials](TESTING.md#app-shortcuts-and-search-in-099-5)
+alternated the previous and updated account previews. Each trial used
+a new disposable profile and the laptop's installed themes and Flatpak
+exports. Both versions returned the same app names and icon references.
+All 25 generated frames matched byte for byte with the test launcher
+present.
+
+| Median elapsed time per command | Previous | Updated | Faster pairs |
+|---|---:|---:|---:|
+| First icon refresh | 409 ms | 249 ms | 13/13 |
+| Repeat refresh | 180 ms | 151 ms | 11/13 |
+| Task Manager lookup for three Flatpak apps | 335 ms | 139 ms | 13/13 |
+| Refresh after the lookup | 361 ms | 159 ms | 13/13 |
+| Refresh after adding a launcher | 382 ms | 219 ms | 13/13 |
+| Refresh after removing it | 343 ms | 177 ms | 13/13 |
+
+These times include process startup and file writes. They exclude app
+installation, the service's two-second delay for grouping updates and
+the time KDE takes to redraw its menus.
+
+## Bringing open windows forward on 27 December 2026
+
+The launchers send the requested page and activation token before
+checking the account preview’s native libraries. Settings and Games
+also defer imports until a window needs to start. Store uses a checked
+Python cache and can load its source if the cache is missing or truncated.
+An incomplete request no longer brings a window forward on a blank page.
+
+On this laptop, 15 pairs of launches per app alternated the previous
+account preview and the installed update. Each timing starts at process
+launch and ends when a private listener receives the whole request.
+The medians exclude drawing the window and loading the catalog.
+
+| Repeat click | Previous preview | Updated preview |
+| --- | ---: | ---: |
+| Games | 63.2 ms | 36.4 ms |
+| Apps | 82.0 ms | 48.0 ms |
+| Settings | 78.7 ms | 39.5 ms |
+| Store | 99.5 ms | 31.1 ms |
+
+In a private Wayland desktop, all four shortcuts restored the original
+window with its previous size and focus. Four simultaneous launches per
+app produced one window each. Two Windows installers opened separate
+reviews alongside Store. A second launch recovered after the first
+process stopped during startup and after it left a stale socket.
+
+## Reopening apps during startup and shutdown on 28 December 2026
+
+Files now reads Dolphin’s native session details with a small D-Bus
+client. The accessibility fallback remains available for older builds.
+In ten interleaved checks of a private Dolphin window with 250 files,
+median verification took 292 ms before and 153 and 161 ms in the two
+installed previews. Encoding 4,096 selected paths produced identical
+bytes in 62 and 53 ms, down from 159 ms. Separate one-tab and three-tab
+restore checks included percent signs and non-ASCII folder names.
+These timings exclude starting Dolphin and painting the restored view.
+
+When one Zen profile saves later than another, the last confirmation
+now rechecks the earlier profile before clearing the recovery record.
+Turning off Reopen during preparation or while waiting for the window
+stops the pending action. A retry of an interrupted browser launch
+reuses the current launch check. With 384 simulated processes it
+needed two ownership scans before dispatching the next app, down from
+four. Median dispatch fell from 222 ms to 75 and 88 ms in the two
+installed previews. This test excludes browser startup and page loads.
+
+PDF recovery reads the tabs of each process only when it needs another
+match. It checks sibling windows together and still confirms the result
+before placing a window. With a simulated 250 ms delay in an unrelated
+viewer, median dispatch of the next app went from 294 ms to about 2 ms
+in both installed previews. A necessary tab read can still wait up to
+six seconds. Turning off Reopen during a read stops further launches
+and placement.
+
+Files now stops asking for tab layouts once it has matched the saved
+windows. It checks all sibling window IDs when a process owns several
+windows. With both matches in the first process and a simulated 250 ms
+delay in an unrelated process, median dispatch of the next app fell from
+286 ms to 3–4 ms in the two installed helpers. A required lookup can
+still wait up to ten seconds.
+
+On Retry, a manually reopened editor can count once even with extra
+or reordered tabs. Exact matches take priority. Monet checks the
+window ID as well as the process ID before reserving an owner. In
+a private test where the original window already held every missing
+file, Retry took about 3 ms in each installed helper, down from 284 ms
+with a simulated 250 ms delay in an unrelated editor.
+
+Monet checks the open tabs of an editor only when a saved window
+needs matching. In a private interrupted sign-in test, a simulated
+250 ms editor delay had held up the next launch for 286 ms. Each
+installed helper dispatched it in about 3 ms across three trials.
+Surviving windows and launches already in progress are accounted for
+before matching documents. This keeps one editor from counting for
+two when both windows had the same files open.
+
+Monet keeps the browser process ID and the result of the tab check
+together. If the preference for reopening tabs becomes readable or
+changes while waiting for the window manager, a plain launch can
+no longer count as a verified tab restore. The previous helper
+confirmed a simulated restore without reading any saved tabs.
+Both local copies now distinguish that case from a verified restore.
+
+Zen can finish saving both windows before the compositor reports
+the second one. Monet now checks twice more at 400 ms intervals,
+rechecking the original process, profile and tabs. Both installed
+helpers confirmed late second windows after 400 or 800 ms in a
+private replay, including a missed compositor reply. Two windows
+visible immediately incurred no extra wait. A genuinely missing
+window still offered Retry. No test launched a second browser.
+
+Files tracks a confirmed window by boot, process and window identity.
+Changing tabs before Retry can no longer make it count twice. In four
+private replays, Retry left exactly two windows open. The previous
+version left one or three. Turning recovery off during a slow tab check
+now stops the launch. Older saves without a known window still use tab
+matching.
+
+If a Zen window is still missing from the browser's own session file,
+Monet schedules one follow-up after 16 seconds. Tests using temporary
+compressed sessions recovered a late first profile, a second profile
+and a close that Zen saved after Monet. Completed and private sessions
+needed no extra check. An immediate shutdown before Zen saves or a
+persistently missing session file can still require fallback recovery.
+
+When a Zen window closes just before logout, Monet updates the saved
+count for a matching profile. Tests with temporary compressed Zen
+sessions confirmed that the newer one-window save reopened in the
+right profile, including when another profile remained open. If the
+normal and private windows are ambiguous, Zen handles placement.
+
+When an app reopens fewer windows than it saved, recovery preserves
+matches by identity and role first. If the remaining windows are
+indistinguishable it prefers the one that was visible. A private KWin
+test reproduced a sole returning window being minimized and confirmed
+that it stayed visible with the preview. Two displays of the same model
+with conflicting serial numbers no longer share a placement.
+
+Before launching anything, recovery retries a missed window list once
+after 400 ms. Each request uses its own KWin script and reply address.
+A late response from the first check cannot overwrite the second one.
+If both fail, the saved work stays available for retry. Private KWin
+checks included a leftover script and a delayed response.
+
+While waiting for Zen's restored windows to settle, Monet keeps only
+the last live session summary for that check. A replaced or changed
+save forces another read. Owner checks continue on every candidate
+match. A named pipe in place of a session or preferences file now
+fails promptly so recovery can continue.
+
+In a synthetic two-window restore with 128 tabs, the helper decoded the
+session once, down from 14 times, and made all 15 owner checks. Median
+CPU time for the helper fell from 113 to 16 ms. Browser launch time
+was outside this measurement.
+
+Settings, Store, Games and Apps now close their shared launch listener
+when Qt quits. On a private KWin desktop, we paused a second launcher
+just before it checked for an existing window. We resumed it as soon as
+KWin removed the first window. Previously, all four launches reported
+success without opening a window. All four reopened in the installed
+preview. Settings showed Power & Sleep and Store kept the Fusion search.
+Each app also recovered after a startup interruption and a stale socket.
+
+During startup, the normal launcher waits on the kernel lock with a
+ten-second timeout. If the caller already uses the alarm or blocks it,
+Monet keeps the previous bounded polling fallback. In 16 alternating
+pairs, four Settings launches started 65 ms apart behind a held lock.
+From lock release to the private listener receiving all four requests,
+median time fell from 25.1 ms to 1.3 ms. The last request arrived last
+in four previous trials and all 16 updated trials. Scheduling order
+can still vary. In six separate runs with the Settings UI, Power & Sleep
+was the final page in all six, including three where the first launcher
+was stopped. Each run drew one window.
+
+The image installer and preview installers precompile the shared module
+with a checked source hash. In 24 alternating pairs with the same code,
+median CPU time to import it fell from 13.2 ms to 7.9 ms. A disposable
+copy picked up an edit with the same size and timestamp. These measurements
+exclude the time needed to load and draw an app.
+
+## Local Store results on 27 December 2026
+
+The Store checks installed apps and Windows shortcuts while Flathub
+loads. Searching for Fusion 360 waits for the local check before offering
+a download. If the catalog is unavailable, you can still open an installed
+copy of Fusion, change its settings and browse **On your Windows**.
+**Try again** below search results keeps the query. A delayed catalog
+update preserves the selected Windows app and scroll position.
+
+On this laptop, three paired runs in a private Wayland session simulated
+a catalog failure after 2.5 seconds. The median time from the first frame
+to both **Open Autodesk Fusion** and **Fusion settings** appearing fell
+from 2,531 to 88 ms. A separate run with the system catalog and an empty
+Store cache showed both buttons after 288 ms, 3,266 ms before the catalog
+loaded. These tests read the installed shortcut and profile without
+starting Fusion or opening a design.
+
+**Installed** and search now show local Flatpaks with matching exported
+desktop entries as soon as the app list arrives. Installed starts in name
+order and remembers a separate sort choice. The Store keeps desktop icons
+when the catalog fills in more details. Local entries alone allow **Open**.
+Repair and removal require matching catalog data. Returning to the Store
+checks Flatpak's change markers on the existing background worker.
+
+On the same laptop, three paired runs started on **Installed** with an
+empty Store cache, the system catalog and remote artwork and rankings
+disabled. The median time from the first window frame to a frame with
+the app list fell from 2,615 to 200 ms. All eight Flatpaks appeared in
+each run. The timings exclude launching the Store and starting an app.
+With a simulated catalog failure, the previous preview showed no apps
+and the installed preview showed all eight. In a separate private session
+with no catalog results, **Open** launched a disposable Flatpak exactly
+once, confirmed by a file written from inside its sandbox.
+
+The Store, Apps and **Open Steam** in Games now send a desktop entry
+directly to the session launcher on a background thread. Requests for
+the same entry share a ticket while a reply is pending. If no launcher
+is reachable before sending, the checked menu helper can open the app.
+A timeout after sending leaves the decision to retry with the user.
+If the desktop accepts a repeat click but reports the original launch as
+unconfirmed, the app keeps the warning visible. A private Wayland test of
+the installed Store sent one request for six presses and kept the Fusion
+warning visible after the delayed catalog finished loading.
+After a refusal the Store checks whether the shortcut is still present.
+
+On this laptop, 12 paired tests with a private D-Bus launcher reduced the
+median request time from 143 ms to 3 ms. In an isolated Wayland session,
+the installed Store found the account’s Fusion shortcut during a catalog
+stall. Six quick presses of **Open Autodesk Fusion** sent one request
+to a test launcher that delayed its reply by 260 ms. These measurements
+end at the launcher reply and exclude application startup. With no
+launcher service, the offline Store opened a disposable Flatpak once.
+Removing its exported shortcut before pressing **Open** showed a notice
+and refreshed the results without starting a process for the app.
+
+## Store catalog rebuilds on 27 December 2026
+
+The Store reads AppStream in small batches and keeps the last component
+until the parser has seen its end. It checks the complete document before
+showing any apps. If Flatpak changes the source during a read, the Store
+tries the new revision once. Personal entries stay out of the system
+catalog cache. The first visit replaces older cache records in place.
+
+The Store handles opening a section or starting a search as soon as the
+window opens. Loading the catalog later leaves the current search or
+section in place. App links, Flatpak references and Windows files with
+a possible Flathub alternative still wait for app data. Other local
+Windows installers and Flatpak bundles can open for review immediately.
+
+Four paired launches per version alternated the previous and updated
+account previews on this laptop. The tests opened Tools under an isolated
+Wayland session on Intel Iris Xe with 3,397 apps, identical system and
+personal catalogs, and remote artwork disabled. Each pair of launches
+used an empty Store catalog cache followed by a repeat visit. OS file
+caches stayed warm. Times are medians in milliseconds.
+
+| Time to display Tools | Previous preview | Updated preview |
+| --- | ---: | ---: |
+| From launch with an empty catalog cache | 4,984 | 4,365 |
+| From the start of the rebuild | 3,547 | 3,034 |
+| From launch on a repeat visit | 1,719 | 1,565 |
+| From the start of a cached read | 352 | 361 |
+
+Most of the difference on repeat visits came before catalog loading.
+Separate full reads produced identical app records in English and Swedish.
+When a test process exited immediately before replacing its cache file,
+the next launch recovered and a further visit reused the new entries.
+
+## Store browsing on 27 December 2026
+
+The Store prepares category membership, counts, filters, built-in app
+labels and Monet’s picks with the search index on the catalog worker.
+Installations, active jobs and popularity still update independently.
+Direct links skip building Home. Home requests screenshots near the
+viewport and keeps the loaded images on the way back. The Store and
+Games share an eight-second inactivity timeout for pictures, with
+separate caches. App downloads use a different worker.
+
+On this laptop, 15 alternating runs per version used the same cached
+3,397 apps, 1,000 popularity entries and 30 simulated installations.
+The installed previews returned identical lists, ordering and counts.
+Median times in milliseconds cover data preparation only.
+
+| Operation | Previous preview | Updated preview |
+| --- | ---: | ---: |
+| Prepare search and categories once per catalog | 16.1 | 35.1 |
+| Refresh category counts | 21.9 | <0.1 |
+| List 1,034 Tools apps by name | 40.6 | 7.0 |
+| List 801 Games by popularity | 27.4 | 5.0 |
+
+Earlier launch checks used an isolated Wayland session on Intel Iris Xe
+with a copy of the local Flatpak catalog. The first Tools launch took
+5.8 seconds to display data while rebuilding the cache. Three cached
+launches of Home or Tools took 1.7–1.9 seconds. Remote artwork was
+disabled for these launches. A local image server confirmed that a
+stalled featured picture left other cards usable and a later picture
+loaded successfully. No live installation was required.
+
+## Games artwork on 27 December 2026
+
+Games uses Steam’s local banners first. When a tall cover or a game’s
+wide image loads successfully, the window skips the backup banner.
+After a missing image, a decoding error or about eight seconds without
+network progress, the card can use the banner. A broken local banner
+falls back to its web address. The Steam cache scan skips pipes and
+symbolic links.
+
+On the development laptop, three runs per version with isolated caches
+and a local image server delaying each response by 55 ms gave these results.
+The installed window requested 75 images instead of 150 while scrolling
+through 75 games with no play history. The first 15 visible covers were
+ready in a median of 510 ms, down from 723 ms. Scrolling back added no
+requests in either version. In a separate library of 450 simulated Steam
+games, 13 alternating runs per version reduced the median helper time
+from 59 to 45 ms. These timings exclude game startup and gameplay.
+
 ## Game launches on 24 December 2026
 
 The Games library already selected graphics for recognized Windows games.
@@ -613,17 +2531,27 @@ still need verification. See [the procedure](TESTING.md#game-graphics-on-a-hybri
   app samples also added 0 ms. Under an NVIDIA Vulkan load, the same
   Applications window passed inventory and live sampling to the driver.
   The windows used a private desktop session on AC power.
-- The Graphics column remembers graphics descriptor numbers and their
-  type in memory. It checks every known graphics handle each poll and
-  rotates full scans of stable processes. Replacing an unrelated handle
-  with a graphics handle at the same count can take up to three polls
-  to detect. Changing owners starts a new counter sample.
+- The Graphics column checks every known graphics handle each poll and
+  rotates full scans of stable processes. For large tables it also keeps
+  descriptor numbers in memory so changes to the count don't trigger
+  thousands of redundant link lookups. It discards unrelated paths.
+  Reusing a descriptor for graphics at the same count can take up
+  to three polls to detect. Changing owners starts a new counter sample.
   On the development ThinkPad, 18 pairs of scans two seconds apart
   found the same 15 clients each time. Median CPU time per scan fell
   from 44 to 26 ms. Six paired Intel app list samples went from 91 to
   47 ms, with 0 ms of NVIDIA active time. The installed helper also
   matched full scans across 4,800 simulated process lifetimes. These
   measurements cover only the helper's CPU time.
+- On the same ThinkPad with Fusion open, the entire Graphics column
+  sampler, including NVIDIA's driver tool, averaged 7.54% of one CPU
+  core before and 4.67% after matching the two-second refresh interval
+  and splitting large scans. Each version ran twice for seven updates
+  after warm-up, reversing the run order for the second pair. Three
+  minimize and restore cycles and a forced Task Manager exit left no
+  running NVIDIA sampler. The Intel and NVIDIA Vulkan test processes
+  both cleared on the first update
+  after exit. These measurements cover monitoring overhead only.
 - The first two retries for an unresponsive laptop panel are at 90 and
   300 ms. The final retry is still at 1.4 seconds. Session activation can
   accelerate a pending wake. Tests used simulated events and a read-only
@@ -1294,6 +3222,116 @@ weights of 17 other apps. The foreground check now recognizes Bottles
 Application profiles and still honors explicit game markers. The live
 Fusion process passed the new check and retained memory protection.
 
+The CPU budget uses the same Application check while a game is running.
+In an isolated Linux scope on the development PC, the installed helper
+used Fusion's process names and simulated CPU readings. A half-core load
+stayed unrestricted. An eight-core load received four CPUs. Focusing
+Fusion while audio detection was pending or starting a game in a child
+group restored the original limit. The live Fusion session stayed
+untouched. Game frame rates still need a separate benchmark.
+
+## Reopening work at sign-in
+
+Monet compares restored windows by ID across two desktop observations.
+Changing only the stacking order used to exhaust the simulated 40-second
+wait. The same two-window test now places the windows after two observations
+following launch. A change to the screen, work area, role, bounds,
+maximization or fullscreen state still delays placement until it settles.
+
+On Retry, Monet checks Files tabs only for windows that still need to
+be matched. In a simulated session with one completed Files window,
+one pending window and another app, the other app launched before the
+first tab check. The number of tab checks fell from three to one.
+
+Files, Zen and ordinary apps share one desktop query per polling round.
+A test restoring two Files windows, Zen and an ordinary app needed two
+queries including the initial check, down from five. A missed reply took
+one extra query. After two missed replies the session remained available
+for Retry. An explicit launch rejection no longer waits for a new window.
+
+Once Zen has restored the expected windows and tabs, a changed tab title
+can no longer use up the remaining time for verification. A test with two
+windows and four tabs passed even when Zen finished 24.8 seconds into a
+25-second wait. Placement needs two consecutive matching observations.
+If there is too little time left, Zen keeps its own placement. Incomplete
+restores and damaged launch records still leave the option to retry.
+
+Monet now moves saved work into the restore queue with one rename. If a
+second reboot interrupts sign-in before any launch, the next boot can
+pick up that untouched session. In a simulated two-window Zen session
+the installed preview opened the profile once and restored both positions
+even when the windows arrived in reverse order. A newer checkpoint or
+an existing return record prevents automatic replay.
+
+Before Plasma starts, Monet now checks only the directories where Qt
+stores its compiled files. An unchanged version and desktop revision
+skip the scan. After an update, the helper replaces its version record
+once cache removal succeeds. A damaged record or a named pipe at that
+path no longer holds up the desktop.
+
+On 27 December, alternating trials compared the previous and updated
+account previews on this laptop. The test used disposable caches with
+79 application folders, 336 subfolders and 12 QML caches. Times are
+medians for the pre-desktop helper alone.
+
+| Sign-in case | Pairs | Previous | Updated |
+|---|---:|---:|---:|
+| Repeat, both mouse bindings saved | 11 | 30 ms | 20 ms |
+| Repeat, inherited middle-click setting | 9 | 39 ms | 29 ms |
+| Desktop revision changed | 7 | 115 ms | 87 ms |
+| Revision changed, 10,000 extra files in one app cache | 5 | 337 ms | 81 ms |
+
+The session helper also reads the installed version once. In 11 pairs
+with app launches and desktop services simulated, its median fell from
+126 to 84 ms. A separate recovery test replaced four startup records
+with pipes without writers. Zen preparation finished before the restore
+request, and the next sign-in skipped the completed work. Neither
+measurement includes a reboot or the time apps take to open.
+
+The sign-in command now loads the recovery code once and reads each
+checkpoint from disk when needed. The image installer builds checked
+Python caches for recovery, Files, Zen, editors and PDFs. If a cache is
+missing, stale or truncated, the reader can load its source.
+
+On 27 December, 15 alternating trials per version ran
+`monet-quick trip-apps-again` in an isolated account with no saved apps.
+With a read-only installation simulated by disabling bytecode writes,
+the previous build had no recovery cache. Median time fell from 458 to
+168 ms, with the updated build faster in all 15 pairs. This laptop's
+writable preview already had a cache. Its median went from 148 to 146 ms,
+with the update faster in eight pairs. These timings cover just the
+recovery command. They exclude boot and any app launches.
+
+Ordinary apps now share a window check each time Monet looks for
+newly opened windows. Those with two consecutive matching sizes and
+positions move together. If one app keeps resizing, the rest can settle
+first. A missed reply triggers another check within the original time
+limit. A second consecutive failure leaves the pending apps available
+for Retry. Monet still saves an opening record before launch and a
+separate confirmation for each app.
+
+On 27 December, [nine alternating pairs](TESTING.md#reopening-several-apps-in-099-5)
+compared the previous account preview with the installed update on this
+laptop. Eight Qt clients reopened real windows on a private KWin desktop.
+All eight returned to their saved rectangles in every run. The updated
+helper finished sooner in all nine pairs.
+
+| Median per recovery | Previous | Updated |
+|---|---:|---:|
+| Elapsed time | 1,521 ms | 1,273 ms |
+| Recovery helper CPU time | 111 ms | 33 ms |
+| KWin scripts for window checks and placement | 25 | 4 |
+| Checkpoint and summary writes | 50 | 34 |
+
+These runs used warm clients and include the normal polling delays.
+They exclude boot, cold application startup and restoring document
+contents. The CPU times cover the helper alone.
+
+A separate test replaced one recovery record at a time with a named
+pipe without a writer. With each of the three records the old command
+hit the 2.5-second test timeout. The updated sign-in command completed
+in 142–153 ms, leaving the pipe untouched.
+
 ## Drive navigation in Files
 
 With the default start location, Up returns to This PC from Home, the
@@ -1376,11 +3414,565 @@ launcher and its target again when the user confirms. It refuses to edit
 a running bottle or replace another browser handler. Browser return is
 off by default. Existing Fusion shortcuts are rechecked before launch.
 
+The 0.9.9-5 preview adds **Fusion settings** for the dedicated profile.
+Monet keeps the current graphics choice unless you change it. With an
+Intel primary GPU and a supported NVIDIA GPU, **Use dedicated graphics
+for Fusion** selects NVIDIA for the next launch. Clear it to select Intel.
+This changes only Fusion's Bottles profile. The Store hides this choice
+for unrecognized configurations, including custom environment variables
+and profiles with DXVK disabled. Monet can also match the screen scale
+in Bottles and Wine or use software rendering for embedded WebView2 dialogs.
+
+On the development laptop, an isolated Direct3D 11 test rendered and
+read back the expected image on both Intel Iris Xe and NVIDIA RTX A500.
+The installed Store saved both choices in a disposable copy of the
+profile. These checks cover GPU selection. Performance on a real model
+and battery life still need measurement.
+
+On supported Intel and NVIDIA laptops, **Fusion settings → Automatic
+graphics for Fusion** checks for external power on each fresh launch
+from Monet. On battery it chooses Intel. When plugged in it chooses
+NVIDIA. The setting is optional and lives in Monet’s shortcut. The
+launcher uses a temporary copy of the Bottles graphics preference.
+Unclear power readings or an unavailable Bottles interface leave the
+manual choice in effect. Connecting a charger while Fusion is running
+does not move the open design or restart Wine.
+
+On 27 December, Fusion minimized at Sign In still held the laptop’s
+NVIDIA GPU open. Its Bottles group used a median 44% of one CPU core
+over six three-second samples. In separate offline test profiles,
+the automatic launcher passed a Direct3D 11 pixel readback on each
+physical GPU with simulated charger states and the opposite adapter
+saved. The saved adapter stayed unchanged. This test did not measure
+changes in idle CPU use or battery life.
+
+With hover titles enabled, the Fusion design gets a fixed 40-pixel row
+above its tools. It shares the plain title and controls of Settings and
+the Store. KWin draws this row separately from Wine, using the glass tint
+over the desktop and solid paper over other windows. On the development
+laptop Wine took back the reserved row about 30 ms after a native maximize.
+The Fusion controls now fit the client directly below the title and
+remember its floating size for Restore. A window that starts filled with
+no previous size restores to three quarters of the available width and
+height. Native clients still use KWin's maximize and restore. The row
+stays visible beside another app, yields to overlapping windows and hides
+during full screen. Dialogs keep their usual controls.
+Private XWayland and Wayland clients using the Fusion desktop ID each
+accepted five toolbar clicks, repeated maximize and restore, minimize,
+drag and close using the installed preview. A simulated center notch
+received its own clicks and the title returned after dismissing KWin's
+window menu.
+
+Fusion's title background continues underneath the notch. KWin uses the
+panel's live alpha to tint only the exposed area, so the real clock and
+controls keep their input. The mask is loaded only while the title and
+notch overlap. Software rendering keeps the split background.
+
+On the development laptop, two transparent one-pixel helper windows at
+the screen origin hid both halves of the title while Fusion Home was
+active. Monet now ignores these tiny unmanaged windows when checking
+for overlap. Menus, dialogs and panels retain priority. At 190% scale
+the running Fusion session showed the title and all three controls
+around the notch, with the toolbar fully visible below.
+
+Wine maps the editor's Browser and Comments as separate X11 windows
+that bypass KWin's normal stacking. On the development laptop these
+covered a foreground Wayland app and intercepted clicks even at zero
+opacity. Monet Work sends the covered areas of each editor to one helper
+per Fusion process while there are floating tools. The helper checks
+the Bottles profile, XRes owner and direct parent and excludes managed
+windows and modal dialogs. It subtracts the covered pixels from each
+tool's bounding shape and restores Wine's latest shape on return.
+The helper stops watching shape changes during unobstructed editing.
+
+At 190% scale, switching to another app removed both panels from the
+picture and hit testing. Moving a small Wayland window across the
+Browser left the uncovered rows and Comments available. Returning to
+the design restored all 54 Browser rectangles. Private X11 checks also
+cover a replacement shape, a late popup, worker loss and an unrelated
+owner. For multiple editors, the helper matches each tool to its direct
+parent and uses X11 stacking order to distinguish identical window sizes.
+It releases clipping when the window lists disagree. Switching focus
+between the same editors no longer requires scanning the X11 window tree.
+
+Each separate design gets its own title controls, including designs
+identified after another editor has taken focus. A private KWin session
+with two simulated Wine editors checked overlapping and side-by-side
+windows, switching focus, minimizing either or both and closing one.
+On 28 December, the development laptop also ran two real Fusion editors,
+one with an existing design and the other with a blank design. The two
+editor processes shared a Wine server but had separate Bottles scopes.
+Switching between them hid the covered editor's panels and kept the
+foreground editor's title controls. Restoring either editor cancelled
+the idle policy in both minimization orders.
+
+The Store offers **Open second window** for the managed Fusion shortcut.
+This asks the Autodesk launcher to join the existing Wine session.
+Autodesk warns that multiple instances are unsupported. Monet leaves
+that confirmation to the user. Save first and use different designs.
+The action checks the existing editor, launcher locks, Wine server,
+clients and installation before dispatch. Ordinary opens still focus an
+existing window. The Store helper declines a third editor.
+
+Settings and the Store keep their names in the task switcher. Monet
+restores their saved size on the first event loop turn and recenters
+positions that were already outside the original work area. Activation
+brings an off-screen window back into view. A single delayed check
+handles a late Wayland resize and cancels on interactive movement.
+Closing the last window also stops the app accepting new launch requests
+before the event loop exits.
+
+In earlier minimized sign-in tests the Bottles group averaged
+44–52% of one CPU core in three one-minute samples. All high-frequency
+workers eligible for timer grouping already had the setting.
+
+After five seconds with all Fusion editors minimized, Monet Work
+checks the desktop entry, X11 owner and dedicated Bottles profile. It
+samples secondary threads of Wine's device service and Autodesk Identity
+Manager for one second. Workers scheduled at least 300 times per second
+while using under 10% of one core can group nearby timer wakeups within 16 ms.
+With one editor process, the dedicated Bottles Wine server gets a 2 ms
+allowance only when it wakes at least 1,000 times per second while using
+under 20% of one core. With two or more editor processes in the same Wine
+session the allowance is 8 ms, with at least 2,000 wakeups per second and
+under 30% of one core. Windows sharing one process count as one editor.
+Monet checks the runner executable, account, sandbox, process namespace
+and Wine prefix. Only timers at the default 50 µs qualify. Identity Manager
+can hand work to a previously quiet thread after the first check. Monet
+samples the remaining workers 8, 24 and 45 seconds after the initial
+adjustment. It skips threads it selected earlier, even if the app resets
+their timers. Interrupted samples close their unused timer files.
+After that the helper waits for window events. It leaves editor and
+rendering threads alone. Restoring any editor, adding or removing a
+design window, losing its Fusion identity or disconnecting Monet Work
+restores the original timers. If all remaining editors stay minimized,
+the helper checks them again after the delay.
+
+With both real editors minimized on AC power, four one-minute samples
+compared the shared server allowances in the order 8, 2, 2, 8 ms. Means
+combine both scopes and are percentages of one logical CPU.
+
+| Component | 2 ms | 8 ms |
+|---|---:|---:|
+| Both scopes | 73.29% | 71.31% |
+| Wine server | 18.23% | 17.17% |
+| Autodesk Identity Manager | 9.99% | 8.55% |
+| WebView2 | 27.93% | 28.53% |
+
+Total CPU use fell in both pairs. Browser CPU use showed no consistent
+improvement. In a separate four-minute comparison, allowing 16 ms for
+WebView2 graphics workers increased mean browser CPU use from 28.17%
+to 29.08%. The preview leaves browser timers and rendering settings
+unchanged. These results cover a single laptop with software web
+rendering and two open designs. A separate 60-second run of the
+installed preview counted two editors and two scopes. Together they
+averaged 71.48% of one logical CPU. WebView2 accounted for 28.06%,
+including 21.88% in the renderer and 5.98% in the graphics process.
+
+With an open design minimized on AC power, four one-minute measurements
+on the development laptop compared the previous helper with the extra
+Wine server adjustment. Each pair used the opposite order. The entire
+Bottles group averaged 43.95% of one logical CPU before and 40.47% with
+the adjustment. Scheduling cycles across sampled threads dropped from
+about 15,086 to 13,147 per second. A separate one-minute sample of the
+installed preview averaged 37.77%. WebView2 activity varied between
+samples, so use the paired runs for comparison. Short WebView2 timer
+trials showed no consistent benefit and its settings stayed unchanged.
+These measurements cover one session and do not establish battery savings
+or a change in CAD frame rate.
+
+On the development laptop, 16 pairs of samples alternated the original
+4 ms helper on and off with Fusion minimized at Sign In. Each sample covered
+about 1.6 seconds after startup. Median CPU use of the Bottles group fell
+from 42.65% to 37.2% of one core. CPU use fell in 13 pairs, with occasional
+spikes in both modes. The sampled workers went from a median 5,238 to
+3,052 scheduling cycles per second. Starting the helper used a separate
+median 225 ms of CPU time. In ten runs cancelled before sampling, the
+helper skipped opening X11 and left all timers unchanged.
+
+Two Identity Manager workers alternated bursts. With the original
+600 ms interval both qualified in eight of 14 trials. A one-second
+sample found both in all 14, with little change to median CPU use.
+In 13 further pairs, the one-second sample with 8 ms timer slack was
+compared with the original 600 ms sample and 4 ms slack. Median CPU
+use fell from 38.65% to 35.11% of one core. The sampled workers went
+from a median 3,770 to 2,279 scheduling cycles per second. Each pair
+used opposite settings for about 2.1 seconds each after initialization,
+alternating which setting ran first. All 13 pairs used less CPU with
+the new settings. CPU spikes still occurred.
+
+Two longer pairs covered about 32 seconds per setting, in opposite
+orders. The Bottles group used 44.83% and 45.21% of one core with the
+previous helper, and 41.64% and 42.20% with the updated helper. Fusion
+remained minimized at Sign In. These runs exclude helper startup.
+
+The installed desktop script activated automatically on the minimized
+window in 6.3 seconds. It adjusted eight Identity Manager workers and one
+Wine device worker. Stopping the helper through Monet Work restored their
+timers and ended the process in about 78 ms. A private KWin test with
+simulated timer files also covered restoring a window, brief switches,
+closing a second design and a game sharing the Wine class. These checks
+cover idle use. CAD speed, cloud sync during editing and battery life
+still need measurement.
+
+In the 16 ms preview, the follow-up check uses the same process, bottle
+and window checks as the first sample. A restore or disconnect cancels
+the sample. It cannot catch every later change of worker. In a private
+KWin session with simulated timer files, a second worker became active
+after the first sample. The helper adjusted it about 16 seconds after
+the first worker. Restoring the window after the check or during a
+second sample returned the timers to normal within 27 ms in both the
+source and installed previews. An unrelated
+game kept its original timers. The test session denied direct timer
+access, which is also covered by a test that skips the adjustment.
+
+On the development laptop with Fusion minimized at Sign In, four
+30-second pairs alternated the previous 8 ms version and the installed
+16 ms helper. The table shows medians after startup. CPU percentages
+are shares of one core. The first two rows cover the secondary Identity
+Manager and Wine device threads, including ones left at their defaults.
+
+| Measurement | Previous | Updated | Lower in |
+|---|---:|---:|---:|
+| Worker scheduling cycles per second | 4,208 | 3,637 | 4 of 4 pairs |
+| Worker CPU | 11.35% | 10.23% | 4 of 4 pairs |
+| Whole Bottles group CPU | 43.62% | 43.93% | 2 of 4 pairs |
+
+Two preliminary 60-second pairs also showed fewer worker scheduling
+cycles and mixed CPU results for the group. Shorter samples can miss a
+burst about every 30 seconds. The extra check found a new worker in three
+of the four installed runs. These results show less scheduling activity
+in the helpers. Overall CPU savings and battery impact remain unproven.
+
+On the running laptop, cancelling through Monet Work restored the
+original timers within 62 ms in two trials, including one during the
+follow-up sample. The editor's timer stayed at 50 µs. The installed
+helper used about 13 ms of CPU for the follow-up and recorded no
+scheduling cycles in the next five seconds.
+
+With three follow-up checks, the installed helper caught a handoff after
+46 seconds in a private KWin session with simulated timers. Restoring the
+window during or after the final check returned the timers to normal
+within 21 ms. On the laptop's actual minimized Fusion sign-in screen,
+the three checks used 39 ms of CPU in total. Only the ten adjusted
+timer files stayed open. The next eight seconds showed no further
+scheduling activity from the helper.
+
+Two 78-second recordings on the same laptop tracked an Identity Manager
+worker that the previous check missed. In half-second samples where it
+ran, the median fell from 539 to 237 scheduling cycles per second.
+Five-second CPU bursts continued about every 30 seconds. These samples
+do not establish a speedup for the whole application or for CAD work.
+
+The staggered checks put the first follow-up seven seconds earlier
+and keep the same number of samples. In a private KWin session the
+installed preview picked up a simulated worker nine seconds after
+the initial adjustment. A separate late handoff still worked at
+46 seconds. The helper also skips loading Python's subprocess module
+on the window identification and idle paths. In 16 paired launches
+using an invalid process ID to isolate startup, median CPU time fell
+from 96 to 87 ms for idle checks and from 100 to 89 ms for identification.
+These measurements exclude the work of the running Windows application.
+
+On 28 December two minimized recordings on the development laptop
+covered 96 and 93 seconds. The Bottles scope averaged 42.36% and 46.41%
+of one logical CPU. WebView2 averaged about 15% in both, with software
+rendering enabled for web dialogs. Qt WebEngine averaged under 0.1%.
+Identity Manager averaged 9.16% and 9.54%, with bursts every 30 seconds.
+The Store now explains the CPU cost of software rendering. This preserves
+the setting for PCs that need it to display web dialogs.
+
+Temporarily restricting four heartbeat workers to one logical CPU
+reduced Identity Manager's average CPU use in two 30-second pairs, but
+increased scheduling activity and time spent waiting for CPU time.
+The preview leaves CPU affinity unchanged. Grouping browser threads
+also showed no consistent improvement. The browser remains unmodified.
+Microsoft's [WebView2 suspension API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_3#trysuspend)
+requires the host to hide the web view first. Monet can check the
+desktop window state, but Fusion controls the embedded view.
+
+Four pairs of 30-second runs alternated which helper ran first.
+The standard helper allowed 16 ms for all eligible timers. An experimental
+version allowed 32 ms for five heartbeat workers. Identity Manager used
+less CPU and recorded fewer scheduling cycles in all four pairs.
+Average CPU use fell from 9.76% to 8.87% of one logical CPU, with
+3,509 and 3,223 scheduling cycles per second respectively. Average
+three-second peaks across the runs stayed around 33%. The whole
+scope used less CPU in three pairs. Other desktop tests overlapped
+some runs, so the total can reflect differences in machine load.
+
+Three more pairs used 60 seconds per run, with other desktop tests
+paused. The first pair started with the experimental helper and the
+next two started with the standard helper. The table shows means as
+percentages of one logical CPU. Each run covered two heartbeat bursts.
+
+| Minimized Fusion | Standard 16 ms | Experimental 32 ms heartbeat |
+|---|---:|---:|
+| Whole Bottles scope | 40.94% | 43.21% |
+| WebView2 | 13.81% | 14.87% |
+| Wine server | 11.65% | 12.02% |
+| Autodesk Identity Manager | 9.31% | 8.87% |
+| Fusion editor | 5.77% | 6.18% |
+
+Identity Manager averaged 3,508 scheduling cycles per second with the
+standard helper and 3,095 with the experiment. The entire scope used
+more CPU in all three longer comparisons. The beta keeps the 16 ms
+setting. On restore all 38 monitored secondary timers returned to 50 µs.
+
+In the last standard timer run, WebView2's renderer accounted for
+10.68% of one logical CPU and its graphics process for 2.95%.
+All timer comparisons used software rendering for web dialogs.
+
+A separate check on the same laptop compared software rendering with
+WebView2's default GPU selection. One temporary launch removed only the
+`--disable-gpu` override from a copy of the Bottles environment in memory.
+The WebView2 graphics process showed activity on the NVIDIA GPU. Some
+work may still use software. The CAD graphics settings, AC power and
+16 ms timer policy stayed the same throughout. Each row covers 60 seconds
+minimized at Home. Values are percentages of one logical CPU.
+
+| Web rendering in test order | Whole Bottles scope | WebView2 | Identity Manager |
+|---|---:|---:|---:|
+| Software, original session | 42.27% | 13.02% | 9.07% |
+| GPU allowed, first sample | 47.44% | 14.55% | 9.10% |
+| GPU allowed, repeat | 43.51% | 13.80% | 9.18% |
+| Software restored, first sample | 45.80% | 13.63% | 8.75% |
+| Software restored, repeat | 42.05% | 13.50% | 8.92% |
+
+Both fresh launches used more CPU in the first sample. Even on the
+repeat, allowing GPU acceleration showed no CPU saving on this laptop.
+These short runs give no reason to switch the user's rendering mode.
+
+The existing Autodesk session reached Home, survived two minimize and
+restore cycles and displayed the Open dialog and local file picker.
+Both dialogs closed without opening a file. A new account sign-in and
+CAD editing were outside this test. The normal Monet shortcut reopened
+Home with the original software setting. The saved Bottles profile
+matched the pre-test copy byte for byte.
+
+Launching checks the active Autodesk build and focuses an open Fusion
+window. Browser return now joins the
+existing Bottles session for the same account and Wine prefix. In a
+disposable profile, a second Flatpak invocation with a separate PID
+namespace stopped the Wine server and left the first process frozen.
+With the same PID namespace, the server survived five handoffs and the
+original process responded to input and exited normally.
+
+When opening Fusion again, Monet looks for the account's Bottles scope
+first and checks the owner, Flatpak and Wine prefix before using a server.
+It falls back to the process list if that scope is missing or stale.
+During the gap between the updater and the design window, the launcher
+rechecks the current Wine session before starting another copy.
+If Bottles exits successfully but no Fusion client appears for four
+seconds, Monet releases both locks and offers **Open Store**. This opens
+the Fusion search with local settings and the online option. A client
+that appears during the last check gets the remaining startup time.
+Monet never repeats the launch automatically or passes sign-in links to
+the Store.
+
+On 28 December the installed shortcut found the running Fusion window
+in all ten checks, taking a median 15 ms for process and window lookup.
+A separate test ran the installed launcher with a missing profile in a
+private session. The notification action requested the paired Store’s
+Fusion search. The test intercepted the Store launch. Neither check
+measured opening or editing a design.
+
+Before reopening apps, Monet checks for missing targets in its generated
+Fusion and Autodesk Identity Manager shortcuts. The repair recognizes
+retired desktop previews and old commands that point directly to a removed
+Autodesk build. It checks the current installation under the setup lock.
+Working targets, edited shortcuts, deleted entries and browser defaults
+stay untouched. In a disposable account, both preview layouts and the
+previous image's direct commands recovered without starting Wine. The
+second sign-in left the repaired files unchanged.
+
+Fusion and games can both appear as `steam_proton` and even report the
+same process number from different sandboxes. Monet now checks the
+host process, dedicated Bottles profile and installed Fusion shortcut
+before assigning a desktop ID to the main window. This lets Fusion
+remember its own size and screen. Clicking the shortcut again can
+find the window even when its title only shows a document name.
+When several windows match, Monet checks which process owns each one.
+It can also check ownership when Wine leaves out the window PID.
+For multiple verified designs it uses the stacking order on the
+current desktop, preferring a visible design over a minimized one.
+If it still cannot tell which to raise, it offers Alt+Tab.
+
+On 27 December the account preview passed six focus checks in a private
+KWin session with two simulated design windows and an unrelated window
+titled Autodesk Fusion. The last two checks minimized one design and
+then removed both guest window PIDs. A separate read-only check on the
+running Fusion instance matched its minimized window to the correct
+Wine process. The private checks did not open a CAD document.
+
+On the development laptop the open Fusion window gained its desktop
+ID while staying minimized, with its position and size unchanged.
+In an isolated KWin session a test window reopened at its saved width
+of 565 pixels while a game using the same Wine class stayed at 408.
+The test also covered starting the desktop service late and upgrading
+the running KWin script. These checks cover desktop integration only.
+
+On the development PC, the Atomic checkout reset Python source timestamps.
+Fusion's window helper recompiled 37 Xlib modules each time it identified
+a window. The installer now builds a private, source-checked cache using
+the target interpreter. The Store and system Python keep their usual import
+paths. A source change invalidates the affected cache entry even if the
+file size and timestamp stay the same.
+
+On 27 December, 16 alternating pairs of identification checks on the real
+minimized Fusion window took a median 326 ms before and 194 ms after
+installation. The check was faster in all 16 pairs. A private KWin test
+used two windows sharing the same Wine class, with the Fusion title on the
+wrong one. Across ten pairs, the time to run the focus helper and verify
+the correct active window fell from a median 329 ms to 188 ms. This test
+supplied the client ID and measured the ownership lookup and focus request.
+It excluded Autodesk startup and rendering.
+
+On 28 December, the Fusion shortcut also recovered when Wine reported a
+different nonzero process number or the window list request failed. When
+Wine windows disagree, Monet checks which Linux process owns each one.
+If that check is unavailable on a desktop with sandbox process IDs, Monet
+leaves focus alone. The isolated window helper now initializes only the
+X-Resource extension on supported Python Xlib versions.
+
+In a private KWin session the old helper missed a simulated design when
+its window reported the wrong process number. It also chose the wrong
+window when a second app had the expected number, title and desktop ID.
+The installed helper found the design in both cases. It returned to the
+frontmost of two designs in four alternating checks. With a competing
+Wine window and both versions able to select the design, median time
+to confirm focus fell from 181 ms to 159 ms in 12 paired trials.
+
+In 20 alternating pairs of read-only checks against the real minimized
+Fusion window, median X11 setup time fell from 62 ms to 41 ms. These
+measurements cover window handling. They do not measure editing speed
+or CPU use while the sign-in page is idle.
+
+On Wayland, XWayland can list every design on desktop zero. When
+several Wine windows are open and Monet can identify every Fusion
+editor process in the session, the shortcut asks KWin to select the frontmost visible
+design on the current desktop. A minimized local design takes precedence
+over one on another desktop. If all designs are elsewhere, Monet switches
+only when there is a single destination. Older sessions keep the X11
+fallback. The startup window check never requests a change of focus.
+
+On 28 December a private KWin session reproduced a switch to the wrong
+desktop with two simulated designs and another Wine window. The installed
+preview picked the local design both visible and minimized. It left the
+other app in front when the designs were split across two other desktops.
+With both designs on one desktop, median time from starting the focus
+helper to confirming the active window fell from 153 ms to 118 ms in
+12 alternating pairs. A second set during regression tests measured
+200 ms and 151 ms respectively. Both used simulated Bottles discovery.
+The single-window check stayed around 108 ms in the quieter run.
+
+Monet Work now shares one helper across a burst of Fusion windows from
+the same process. Its first scan includes notifications queued while
+Python and X11 start. The helper keeps the connection open for 180 ms
+after a scan to handle late windows, checking ownership again each time.
+If another notification arrives as the helper exits, Work compares the
+counts and requests a fresh scan. The existing 2.5 second limit applies
+to the entire helper.
+
+On 27 December, six trials per version in private KWin sessions opened
+nine simulated designs from one process, including a late window. The
+median total helper CPU time fell from 2,040 to 171 ms and elapsed time
+to recognize all nine fell from 697 to 539 ms. The game, transient
+dialog, hidden helper and personal desktop ID were left alone. Nine
+notifications for the real minimized Fusion window also shared one
+process. These measurements cover window detection only.
+
+After an Autodesk update, **Fusion settings** recognizes Monet shortcuts
+that still point to the previous build’s icon. A cold launch refreshes
+the app icon and any existing Monet browser shortcut. It leaves personal
+shortcuts and browser preferences alone. If the launcher files are
+temporarily missing, Monet checks again after 80 ms, then at increasing
+intervals for about three seconds. It checks the build before and after
+finding the Wine session. A launch or browser return is sent at most once.
+
+Opening Fusion while Monet changes the screen scale waits up to one minute
+for settings to finish. Repeated clicks share the pending launch. If
+Autodesk replaces the build while the display setting is being written,
+Monet tries to restore the previous scale and asks for a fresh review.
+The Store leaves the existing shortcuts in place.
+
+On 27 December, six tests on the development laptop each started seven
+shortcut processes during one simulated settings save. Each produced one
+launch after the save. In a separate private KWin session, a test window
+appeared 40 ms after a shortcut click. The median time to request focus
+fell from 384 to 113 ms over six alternating runs per version. The test
+used XWayland and verified the active window after each request. It
+simulated Wine process discovery and did not time Fusion startup or CAD.
+
+The shortcut watches for a Fusion window within the original 25-second
+startup limit. It releases the launch lock when the window appears or
+after four seconds without a Fusion client following a clean Bottles exit.
+This check never raises a window or relaunches the program. In two private
+KWin trials with a delayed test window and simulated Wine startup, six
+quick clicks sent six commands before the change and one afterward.
+The foreground window kept focus until the next deliberate click.
+
+In a separate offline Bottles profile, a Windows test launcher started
+a delayed window and exited. Bottles stayed running until the window
+closed. The installed shortcut released its lock while the window was
+visible and allowed another launch immediately after it closed. Six
+presses during startup produced one launcher and one child process.
+The test used the installed Wine runner and a private KWin display.
+
+With 10 ms left in a simulated settings save, median time to dispatch
+fell from 250.5 to 30.5 ms over nine paired trials on this laptop. In 25
+paired checks of the real process list, median time to rule out a matching
+Wine session fell from 9.3 to 4.7 ms. The installed shortcut still checked
+the account, Flatpak and Wine prefix before reusing a session.
+
+On 27 December, alternating 13 fresh Store processes per version on the
+development laptop reduced the median time to find the shortcut and
+settings from 127 to 22 ms. The test read the installed profile and
+excluded window creation and Fusion startup. A simulated build change
+in a disposable profile kept settings available and refreshed both icons.
+The installed helper also completed 1,000 lookups with a directory in
+place of the icon without leaving any extra file handles open.
+
+Applications and Apps recognize **Fusion 360** and **Fusion360** from
+the Autodesk Fusion shortcut. The Applications helper also finds
+**Fusion** without the publisher prefix. With an exact app match it
+delays installer discovery until the menu stays open and then checks
+Downloads, Desktop and Applications. A filename search still includes
+Documents and the rest of the home folder, subject to search exclusions.
+Recent downloads counts directories and hidden items toward its scan
+limit and skips broken folder links.
+
+On 27 December, alternating the previous and updated helpers on the
+development laptop gave median first responses of 184 and 142 ms
+over 17 runs each for **Fusion**. The previous helper missed the
+installed app. The second pass took 1,040 and 203 ms over nine runs
+each. These timings cover the search commands, excluding menu delays
+and Fusion startup. A private Plasma session launched a test shortcut
+once per query in English and Swedish.
+
+Enter and keypad Enter now skip the Applications typing delay. When the
+app is already available, opening it skips the pending Downloads scan.
+Replacing a query or closing the menu detaches both kinds of searches.
+Old desktop results cannot be activated during the typing delay. If the
+suggestions helper stalls, the menu releases it after eight seconds
+for the first pass or 25 seconds for a deeper scan. A failed second pass
+preserves the first matches. With no suggestions, **Retry** refreshes
+the list without launching a result.
+
+On 27 December, 11 alternating runs per version and query on the
+development laptop measured the time from Enter to sending the native
+query in a Qt test window. The median fell from 256 to 1.4 ms for
+**Zen** and from 95 to 1.3 ms for **Fusion**. These measurements exclude
+the search itself and application startup. In a private Plasma session,
+the menu released a stalled helper and a repeat search for **Fusion360**
+launched the test shortcut once.
+
 The installed Store completed the review in a disposable profile with
 the original bottle settings and a copy of the launcher layout. The
 test verified the backup byte for byte, the compatibility setting, the
 shortcut and its icon fallback. It left browser return disabled and did
-not start Wine. The real installation remains at Autodesk sign-in.
+not start Wine. Changing the display size uses the Bottles registry
+tool after confirmation.
 
 Before calling this a complete setup, repeat the install on a fresh
 account. Verify the browser return after Autodesk sign-in, opening

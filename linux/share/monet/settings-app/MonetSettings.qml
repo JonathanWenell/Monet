@@ -24,9 +24,9 @@ Shared.MonetWindow {
     id: sheet
 
     readonly property real speed: Kirigami.Units.longDuration > 1 ? Kirigami.Units.longDuration / 200 : 0
-    readonly property real availableWidth: typeof windowArea !== "undefined" && windowArea.width > 0
+    readonly property real availableWidth: typeof windowArea !== "undefined" && windowArea?.width > 0
         ? windowArea.width : Math.min(Screen.width, Screen.desktopAvailableWidth)
-    readonly property real availableHeight: typeof windowArea !== "undefined" && windowArea.height > 0
+    readonly property real availableHeight: typeof windowArea !== "undefined" && windowArea?.height > 0
         ? windowArea.height : Math.min(Screen.height, Screen.desktopAvailableHeight)
     width: Math.max(1, Math.min(1000, availableWidth - 64))
     height: Math.max(1, Math.min(780, availableHeight - 96))
@@ -62,7 +62,10 @@ Shared.MonetWindow {
         category: "Updates"
         property alias showBetas: sheet.showBetas
     }
-    property string page: "light"
+    // The asynchronous Loader starts before Component.onCompleted. Select
+    // the requested page now so a direct launch compiles only that page.
+    property string page: destinationFor(firstPage)[0] || "light"
+    property int pageRevision: 0
     readonly property bool pageReady: pageLoader.status === Loader.Ready
     property var searchResults: []
     property int searchRevision: 0
@@ -77,6 +80,7 @@ Shared.MonetWindow {
     property bool loadScheduled: false
     property var windowsFiles: ({})
     property bool outputBusy: false
+    property var outputRead: null
     property string outputProblem: ""
     // The output last asked for (and microphoneWanted, the microphone), for Try again: by its
     // name, it's found again even if PipeWire has given it another number since.
@@ -84,18 +88,35 @@ Shared.MonetWindow {
     // Microphones to choose from (an interface's inputs each by name), and a change underway.
     property var microphones: []
     property bool microphoneBusy: false
+    property var microphoneRead: null
     property string microphoneProblem: ""
     property var microphoneWanted: null
     property bool statusBusy: false
+    property bool preferenceEvents: false
+    property bool preferencePending: false
+    property bool preferenceReadFailed: false
     readonly property bool pollingActive: visible && visibility !== Window.Minimized
-        && (typeof windowActivity === "undefined" || windowActivity.active)
+        && (typeof windowActivity === "undefined" || !!windowActivity?.active)
     readonly property var statusPages: ["light", "wifi", "bluetooth", "display", "sound", "power"]
-    readonly property bool statusPage: statusPages.includes(page)
+    readonly property bool liveSound: page === "sound" && pageLoader.item?.liveSound === true
+    readonly property bool statusPage: statusPages.includes(page) && !liveSound
     onPollingActiveChanged: {
+        preferencePending = false
         if (!pollingActive) return
-        refresh()
+        if (page === "wifi" || page === "bluetooth") Qt.callLater(refreshExposedConnections)
+        else if (page === "notifications" && !loadScheduled) {
+            // The first exposure precedes the deferred startup requests.
+            // Only a previously populated page needs a catch-up read.
+            if (readingNotifications || notifyBusy !== "") preferencePending = typeof notifyInfo.quiet === "boolean"
+            else loadNotifications()
+        } else if (statusBusy && !loadScheduled && ((page === "light" && typeof info.light === "string")
+                   || (page === "display" && typeof info.night === "boolean")))
+            preferencePending = true
+        else refresh()
         if (page === "power") loadKeepAwake()
+        if (page === "backups" && !loadScheduled) loadBackup()
         if (page === "input") loadInputDevices()
+        if (page === "windows" && windowsReadPending) checkWindows()
     }
     onActiveChanged: {
         if (active && page === "display") scheduleLoad()
@@ -209,6 +230,15 @@ Shared.MonetWindow {
         const top = pagePosition(target).y
         const margin = Math.min(40, Math.max(0, (scroller.height - target.height) / 2))
         scroller.contentY = Math.max(0, Math.min(top - margin, scroller.contentHeight - scroller.height))
+    }
+    // Keep an expanded question and its actions together, moving only
+    // enough to reveal the part that would otherwise be off screen.
+    function revealRow(item) {
+        const top = pagePosition(item).y
+        if (top < scroller.contentY + 12) scroller.contentY = Math.max(0, top - 12)
+        else if (top + item.height > scroller.contentY + scroller.height - 12)
+            scroller.contentY = Math.min(Math.max(0, scroller.contentHeight - scroller.height),
+                                         top + item.height - scroller.height + 12)
     }
     function revealSearchTarget() {
         const target = findSearchTarget(pageLoader.item, pendingAnchor)
@@ -349,10 +379,26 @@ Shared.MonetWindow {
     // What the helper reported.
     property var info: ({})
     property var prefs: ({ hours: true, placard: true, glass: "clear", weather: true, dodge: true })
+    property var prefRead: null
+    property var prefSaves: ({})
+    property int lightSaves: 0
     // Your photo, painted (monet-paint): {state: "" | "painting" | "ready", percent, preview, failed}.
     property var photoInfo: ({ state: "" })
     property bool photoLoading: false
+    property int photoRevision: 0
     property var nets: []
+    property bool connectionEvents: false
+    property bool connectionPending: false
+    property int connectionRevision: 0
+    property bool connectionUnavailable: false
+    property string radioBusy: ""
+    property string radioFailed: ""
+    property bool netsLoading: false
+    property bool netsPending: false
+    property bool netsFailed: false
+    property bool useCachedNetworks: false
+    property bool joinBusy: false
+    property string deviceFailed: ""
     // The cables (monet-quick lan): {available, devices: [{device, profile, state, ipv4, ipv6, gateways, dns}]}.
     property var wiredNetwork: null
     property bool wiredNetworkLoading: false
@@ -420,9 +466,11 @@ Shared.MonetWindow {
     property bool programGraphicsSaving: false
     property bool programGraphicsFailed: false
     property int programGraphicsRevision: 0
-    readonly property string batteryPowerZone: typeof info.battery !== "number" ? "unknown"
-        : info.plugged === true ? "ac" : info.battery <= (powerInfo.batterySaverThreshold || 20) ? "low" : "battery"
-    onBatteryPowerZoneChanged: Qt.callLater(() => { if (pollingActive && page === "power") powerStateRefresh.restart() })
+    function powerZone(sample) {
+        if (typeof sample.battery !== "number") return "unknown"
+        if (sample.plugged === true) return "ac"
+        return sample.battery <= (powerInfo.batterySaverThreshold || 20) ? "low" : "battery"
+    }
     Timer { id: powerStateRefresh; interval: 150; onTriggered: if (sheet.pollingActive && sheet.page === "power" && !sheet.powerBusy) sheet.reloadPower() }
     property var inputInfo: ({})
     property bool inputLoaded: false
@@ -475,9 +523,51 @@ Shared.MonetWindow {
     property int storageRequest: 0
     property bool storageLoaded: false
     property bool storageBusy: false
+    property string trashStatus: ""
+    readonly property bool emptyingTrash: trashStatus === "working"
+    readonly property bool trashMeasured: storageInfo.measured === true
+        && Number.isFinite(storageInfo.trash) && storageInfo.trash >= 0
+    readonly property bool hasTrashItems: trashMeasured && (storageInfo.trashHasItems === true
+        || (storageInfo.trashHasItems === undefined && storageInfo.trash > 0))
+    readonly property bool canEmptyTrash: storageLoaded && !storageBusy && !emptyingTrash && hasTrashItems
+    property int storageVisit: 0
+    property int oneDriveRequest: 0
     property var disks: []
     property bool disksLoading: false
+    property bool diskRefreshPending: false
+    property bool diskReadFailed: false
+    readonly property bool checkingDisks: disksLoading || diskRefreshPending
+    readonly property bool disksReady: disksLoaded && !checkingDisks && !diskBusy
+    Timer {
+        id: diskRetry
+        interval: 400
+        onTriggered: {
+            if (sheet.diskRefreshPending || sheet.page !== "storage" || sheet.diskBusy)
+                sheet.disksLoading = false
+            else sheet.readDisks(false)
+        }
+    }
     property bool diskBusy: false
+    property string setupUsbMessage: ""
+    property bool setupUsbBusy: false
+    property int setupUsbMisses: 0
+    property string setupUsbResultSequence: ""
+    property var setupUsbFinished: null
+    Timer {
+        id: setupUsbPoll
+        interval: 1200
+        onTriggered: sheet.ask("setup-usb status", (out, code) => {
+            const job = sheet.json(out, {})
+            // Missing status is not a finished write. Keep the controls
+            // locked during a short retry. Never resend make or repair.
+            if ((code !== 0 || !job.state || job.state === "idle") && sheet.setupUsbMisses < 2) {
+                sheet.setupUsbMisses++
+                setupUsbPoll.restart()
+                return
+            }
+            sheet.showSetupUsb(code === 0 ? job : {})
+        })
+    }
     property bool disksLoaded: false
     property string diskProblem: ""
     property var retained: []
@@ -565,8 +655,16 @@ Shared.MonetWindow {
     // The screens that can show HDR or keep pace with games: [{name, hdr, vrr}].
     property var screenInfo: []
     // Backups: earlier versions, and the copy on a drive.
-    property var backup: ({ versions: true, drives: [], lookBack: {} })
+    property var backup: ({ drives: [], lookBack: {} })
     property bool backupLoading: false
+    property bool backupProblem: false
+    property string backupMessage: ""
+    property string keepMessage: ""
+    Timer {
+        id: backupRetry
+        interval: 1200
+        onTriggered: if (sheet.page === "backups" && sheet.pollingActive) sheet.readBackup("backup", false)
+    }
     // The earlier versions of one file, when Files asked for them.
     property var earlier: ({})
     property bool earlierBusy: false
@@ -720,6 +818,8 @@ Shared.MonetWindow {
     property var wentBack: ({})
     // Reset this PC: { pending } once it waits for the next restart.
     property var resetState: ({})
+    property int resetRevision: 0
+    property bool changingReset: false
     property var accessInfo: ({})
     property var displaySizes: []
     property bool scaleBusy: false
@@ -748,19 +848,148 @@ Shared.MonetWindow {
     // Windows: the game (or {} for Windows itself) waiting for a yes.
     property var asking: null
     property var windowsSetup: ({})
+    property bool windowsSetupLoading: false
+    property bool windowsSetupRefreshPending: false
     property bool windowsSetupStarting: false
+    property bool windowsSetupCurrent: false
+    property int windowsSetupMisses: 0
     property string windowsSetupProblem: ""
     property url windowsIso: ""
+    property bool windowsChecking: false
+    property bool windowsReadPending: false
+    property bool windowsRetryPending: false
+    property bool windowsCheckFailed: false
+    property bool windowsGamesLoading: false
+    property bool windowsGamesFailed: false
+    property bool windowsGamesLoaded: false
+    signal windowsGamesRead(bool ok)
+
+    Timer {
+        interval: 1000
+        running: sheet.windowsRetryPending && sheet.pollingActive && sheet.page === "windows"
+        onTriggered: {
+            sheet.windowsRetryPending = false
+            sheet.checkWindows(false)
+        }
+    }
+
+    function checkWindows(mayRetry = true) {
+        if (page !== "windows" || windowsChecking || windowsRetryPending) return
+        windowsReadPending = !pollingActive
+        if (windowsReadPending) return
+        windowsChecking = true
+        const visit = pageRevision
+        ask("about windows", (out, code) => {
+            sheet.windowsChecking = false
+            if (sheet.page !== "windows") return
+            if (visit !== sheet.pageRevision) {
+                sheet.checkWindows()
+                return
+            }
+            const info = sheet.json(out, {})
+            if (code !== 0 || !["Ready", "Not found", "Unavailable (not a UEFI system)"].includes(info.windows)) {
+                // A failed probe isn't evidence that Windows disappeared.
+                if (mayRetry) sheet.windowsRetryPending = true
+                else sheet.windowsCheckFailed = true
+                return
+            }
+            sheet.windowsCheckFailed = false
+            if (info.windows !== sheet.pc.windows) sheet.asking = null
+            sheet.pc = Object.assign({}, sheet.pc, info)
+            if (info.windows !== "Ready") {
+                sheet.games = []
+                sheet.gamesUpdated = 0
+                sheet.windowsGamesLoaded = false
+                sheet.windowsGamesFailed = false
+                return
+            }
+            if (!sheet.pollingActive) {
+                sheet.windowsReadPending = true
+                return
+            }
+            sheet.loadWindowsGames()
+            sheet.ask("ready", out => {
+                if (visit === sheet.pageRevision) sheet.ready = sheet.json(out, sheet.ready)
+            })
+        })
+    }
+
+    function loadWindowsGames() {
+        if (windowsGamesLoading || page !== "windows" || pc.windows !== "Ready") return
+        windowsGamesLoading = true
+        const visit = pageRevision
+        ask("windows-library", (out, code) => {
+            sheet.windowsGamesLoading = false
+            if (sheet.page !== "windows" || sheet.pc.windows !== "Ready") return
+            if (visit !== sheet.pageRevision) {
+                if (sheet.pollingActive && !sheet.windowsChecking && !sheet.windowsRetryPending && !sheet.windowsCheckFailed)
+                    sheet.loadWindowsGames()
+                return
+            }
+            const result = sheet.json(out, {})
+            const valid = code === 0 && Array.isArray(result.games) && result.games.length <= 8
+                && result.games.every(g => g && typeof g.id === "string" && g.id
+                    && typeof g.name === "string" && g.name && typeof g.art === "string" && typeof g.here === "boolean")
+            sheet.windowsGamesFailed = !valid
+            if (valid) {
+                if (JSON.stringify(sheet.games) !== JSON.stringify(result.games)) sheet.games = result.games
+                sheet.gamesUpdated = Number.isSafeInteger(result.updated) ? result.updated : 0
+                sheet.windowsGamesLoaded = true
+            }
+            sheet.windowsGamesRead(valid)
+        })
+    }
 
     function refreshWindowsSetup() {
-        ask("windows-setup-status", (out, code) => {
-            if (code === 0) sheet.windowsSetup = sheet.json(out, sheet.windowsSetup)
+        readWindowsSetup(false)
+    }
+
+    function readWindowsSetup(poll) {
+        if (!pollingActive || page !== "windows" || windowsSetupStarting) return
+        // A start or page change can race an earlier disk inspection. Do
+        // one fresh read after it finishes instead of applying stale state.
+        if (windowsSetupLoading) {
+            windowsSetupRefreshPending = true
+            return
+        }
+        windowsSetupLoading = true
+        const progressOnly = poll && windowsSetupCurrent && windowsSetup.status === "preparing" && windowsSetup.active
+        ask(progressOnly ? "windows-setup-status --progress" : "windows-setup-status", (out, code) => {
+            sheet.windowsSetupLoading = false
+            if (!sheet.pollingActive || sheet.page !== "windows" || sheet.windowsSetupStarting) {
+                sheet.windowsSetupRefreshPending = false
+                return
+            }
+            if (sheet.windowsSetupRefreshPending) {
+                sheet.windowsSetupRefreshPending = false
+                sheet.refreshWindowsSetup()
+                return
+            }
+            const info = code === 0 ? sheet.json(out, {}) : {}
+            if (progressOnly && info.status === undefined) {
+                sheet.refreshWindowsSetup()
+                return
+            }
+            if (typeof info.status !== "string"
+                    || (info.active !== undefined && typeof info.active !== "boolean")
+                    || (info.percent !== undefined && (!Number.isInteger(info.percent)
+                        || info.percent < 0 || info.percent > 100))) {
+                // Retain the last progress and drive warning. An unreadable
+                // status never authorizes another install or a restart.
+                sheet.windowsSetupCurrent = false
+                sheet.windowsSetupMisses = Math.min(2, sheet.windowsSetupMisses + 1)
+                return
+            }
+            sheet.windowsSetup = info
+            sheet.windowsSetupMisses = 0
+            sheet.windowsSetupCurrent = true
         })
     }
 
     function startWindowsSetup(iso, retry, review) {
-        if (windowsSetupStarting || windowsSetup.active) return
+        if (!windowsSetupCurrent || windowsSetupStarting || windowsSetup.active) return
         windowsSetupStarting = true
+        windowsSetupCurrent = false
         windowsSetupProblem = ""
         const argument = (review ? " --space " + review : "")
             + (iso ? " " + hex(String(iso)) : (retry ? " --retry" : ""))
@@ -768,8 +997,8 @@ Shared.MonetWindow {
             if (code !== 0) sheet.windowsSetupProblem = sheet.json(out, {}).message
                 || i18n("Windows setup couldn't start. Wait for any current setup to finish, then try again.")
             else if (iso) sheet.windowsIso = ""
-            sheet.refreshWindowsSetup()
             sheet.windowsSetupStarting = false
+            sheet.refreshWindowsSetup()
         })
     }
     // When Windows games were last updated (an update trip), as Unix time; 0 if never.
@@ -839,15 +1068,26 @@ Shared.MonetWindow {
             sheet.loadReturn()
         })
     }
+    // Check immediately on entry or restore. A drive waiting for review
+    // doesn't need a full inventory on every progress tick.
     Timer {
-        interval: 1800
+        readonly property bool observing: sheet.pollingActive && sheet.page === "windows"
+        onObservingChanged: {
+            sheet.windowsSetupCurrent = false
+            sheet.windowsSetupMisses = 0
+            if (observing) sheet.refreshWindowsSetup()
+        }
+        interval: sheet.windowsSetupMisses === 1 ? 1000
+            : sheet.windowsSetupMisses === 0 && (sheet.windowsSetup.active || sheet.windowsSetup.status === "preparing") ? 1800 : 15000
+        running: observing && !sheet.windowsSetupLoading && !sheet.windowsSetupStarting
+        onTriggered: sheet.readWindowsSetup(true)
+    }
+    Timer {
+        interval: sheet.returnInfo.busy ? 1800 : 15000
         repeat: true
         triggeredOnStart: true
         running: sheet.pollingActive && sheet.page === "windows"
-        onTriggered: {
-            sheet.loadReturn()
-            sheet.refreshWindowsSetup()
-        }
+        onTriggered: sheet.loadReturn()
     }
     // While a restart's apps are still reopening, its summary on Power & Sleep keeps up.
     Timer {
@@ -924,13 +1164,20 @@ Shared.MonetWindow {
     readonly property var clocks: ({ en: ["en_US.UTF-8", "en_GB.UTF-8"] })
 
     title: i18n("Settings")
+    readonly property bool plainTitleBar: true
     visible: false
     Component.onCompleted: open(firstPage)
 
+    function destinationFor(which) {
+        const destination = (which === "privacy#passwords" ? "passwords" : (which || "")).split("#")
+        return destination[0] && (destination[0] === "welcome" || pages.some(p => p.id === destination[0]))
+            ? destination : []
+    }
+
     function open(which) {
         fitAvailableScreen()
-        const destination = (which === "privacy#passwords" ? "passwords" : (which || "")).split("#")
-        if (destination[0] && (destination[0] === "welcome" || pages.some(p => p.id === destination[0]))) {
+        const destination = destinationFor(which)
+        if (destination.length) {
             pendingAnchor = /^[a-z-]+$/.test(destination[1] || "") ? destination[1] : ""
             anchorAttempts = 0
             page = destination[0]
@@ -952,6 +1199,18 @@ Shared.MonetWindow {
     onPageChanged: {
         highlightedItem = null
         currentAnchor = ""
+        ++pageRevision
+        windowsRetryPending = false
+        windowsReadPending = false
+        ++connectionRevision
+        connectionPending = false
+        connectionUnavailable = false
+        preferencePending = false
+        preferenceReadFailed = false
+        radioFailed = ""
+        deviceFailed = ""
+        netsPending = false
+        useCachedNetworks = page === "wifi"
         joining = ""
         asking = null
         renaming = false
@@ -1013,13 +1272,104 @@ Shared.MonetWindow {
 
     function refresh() {
         // onPageChanged can run before the statusPage binding re-evaluates.
-        if (!pollingActive || !statusPages.includes(page) || statusBusy) return
+        if (!pollingActive || !statusPages.includes(page) || liveSound || statusBusy) return
+        if (page === "light" && lightSaves) return
+        if (page === radioBusy || (page === "bluetooth" && busyDevice !== "")) return
         statusBusy = true
         const requestedPage = page
-        ask("status " + requestedPage, out => {
+        const revision = connectionRevision
+        ask("status " + requestedPage, (out, code) => {
             sheet.statusBusy = false
-            if (sheet.page !== requestedPage) { sheet.refresh(); return }
-            if (!sheet.dragging) sheet.info = Object.assign({}, sheet.info, sheet.json(out, {}))
+            if (sheet.page !== requestedPage || sheet.connectionRevision !== revision) {
+                sheet.refresh()
+                return
+            }
+            if (sheet.connectionPending) {
+                sheet.connectionPending = false
+                Qt.callLater(sheet.refreshConnections)
+            }
+            const next = sheet.json(out, {})
+            if (requestedPage === "light" || requestedPage === "display") {
+                sheet.preferenceReadFailed = code !== 0 || (requestedPage === "light"
+                    ? !["mist", "smoke", "hours"].includes(next.light) : typeof next.night !== "boolean")
+                if (sheet.preferenceReadFailed) return
+            }
+            if (requestedPage === "bluetooth" || requestedPage === "wifi") {
+                const enabled = next[requestedPage]
+                sheet.connectionUnavailable = code !== 0 || (enabled !== null && typeof enabled !== "boolean")
+                if (!sheet.connectionUnavailable && enabled !== sheet.info[requestedPage] && sheet.radioFailed === requestedPage)
+                    sheet.radioFailed = ""
+                if (!sheet.connectionUnavailable && requestedPage === "bluetooth") {
+                    if (Array.isArray(next.devices) && JSON.stringify(next.devices) !== JSON.stringify(sheet.devices)) {
+                        if (sheet.deviceFailed) {
+                            const before = sheet.devices.find(d => d.address === sheet.deviceFailed)
+                            const after = next.devices.find(d => d.address === sheet.deviceFailed)
+                            if (!before || !after || before.connected !== after.connected) sheet.deviceFailed = ""
+                        }
+                        sheet.devices = next.devices
+                    }
+                    delete next.devices
+                }
+                if (sheet.connectionUnavailable) return
+            }
+            if (sheet.dragging) return
+            const updated = Object.assign({}, sheet.info, next)
+            if (requestedPage === "power") {
+                // load() already requested policy. Compare actual samples with
+                // the same threshold so loading preferences cannot retrigger it.
+                const before = sheet.powerZone(sheet.info)
+                const after = sheet.powerZone(updated)
+                if (before !== "unknown" && after !== "unknown" && before !== after)
+                    powerStateRefresh.restart()
+            }
+            sheet.info = updated
+        })
+    }
+
+    function refreshExposedConnections() {
+        // The first show also schedules load(). Don't mistake exposure for
+        // a device change and queue another full refresh behind that one.
+        if (!loadScheduled && !statusBusy) refreshConnections()
+    }
+
+    function refreshConnections() {
+        if (!pollingActive || (page !== "wifi" && page !== "bluetooth" && page !== "power")) return
+        if (statusBusy) { connectionPending = true; return }
+        refresh()
+        if (page === "wifi") {
+            loadWiredNetwork()
+            loadNetworks()
+        }
+    }
+
+    function loadNetworks() {
+        if (page !== "wifi" || joining || joinBusy || radioBusy === "wifi") return
+        if (netsLoading) { netsPending = true; return }
+        netsLoading = true
+        const cached = useCachedNetworks
+        useCachedNetworks = false
+        rescan.stop()
+        const revision = connectionRevision
+        ask(cached ? "wifi-list cached" : "wifi-list", (out, code) => {
+            sheet.netsLoading = false
+            // A scan may already be in flight when the password editor opens.
+            // Replacing its Repeater would destroy the editor and its focus.
+            if (sheet.page === "wifi" && sheet.connectionRevision === revision && !sheet.joining && !sheet.joinBusy) {
+                const rows = sheet.json(out, null)
+                const valid = code === 0 && Array.isArray(rows)
+                sheet.netsFailed = !valid && !cached
+                if (valid && (!cached || rows.length)) {
+                    sheet.netsLoaded = true
+                    if (JSON.stringify(rows) !== JSON.stringify(sheet.nets)) sheet.nets = rows
+                }
+                // Cached names let the user start typing right away. A missing
+                // cache isn't evidence that there are no networks nearby.
+                if (cached) rescan.restart()
+            }
+            if (sheet.netsPending) {
+                sheet.netsPending = false
+                if (sheet.pollingActive) sheet.loadNetworks()
+            }
         })
     }
 
@@ -1035,18 +1385,12 @@ Shared.MonetWindow {
     function load() {
         refresh()
         if (page === "light") {
-            ask("prefs", out => sheet.prefs = sheet.json(out, sheet.prefs))
+            loadPrefs()
             loadPhotoState()
         } else if (page === "wifi") {
             loadWiredNetwork()
-            ask("wifi-list", out => { sheet.nets = sheet.json(out, []); sheet.netsLoaded = true })
+            loadNetworks()
             ask("hotspot", out => sheet.hotspot = sheet.json(out, sheet.hotspot))
-        } else if (page === "bluetooth") {
-            ask("bt-list", out => sheet.devices = sheet.json(out, []))
-        } else if (page === "sound") {
-            ask("outputs", out => { if (!sheet.outputBusy) sheet.outputs = sheet.json(out, []) })
-            loadMicrophones()
-            loadAppsSound()
         } else if (page === "about") {
             ask("startup", out => sheet.startup = sheet.json(out, {}))
         } else if (page === "security") {
@@ -1057,12 +1401,7 @@ Shared.MonetWindow {
             }
         } else if (page === "windows") {
             loadReturn()
-            ask("ready", out => sheet.ready = sheet.json(out, sheet.ready))
-            ask("game-marks", out => sheet.gameMarks = sheet.json(out, sheet.gameMarks))
-            // The games Windows plays, from the one library the Games gallery shows too.
-            ask("library", out => sheet.games = sheet.json(out, []).filter(g => g.windows !== "")
-                .map(g => ({ id: g.windows, name: g.name, art: g.art, here: g.plays === "monet" })))
-            call(["monet", "games", "--updated"], out => sheet.gamesUpdated = parseInt(out) || 0)
+            checkWindows()
         } else if (page === "datetime") {
             ask("time", out => sheet.clock = sheet.json(out, sheet.clock))
             if (zones.length === 0) {
@@ -1081,7 +1420,7 @@ Shared.MonetWindow {
             loadReturn()
         } else if (page === "input") {
             loadInputDevices()
-            ask("prefs", out => sheet.prefs = sheet.json(out, sheet.prefs))  // Windows+Z goes with Snap layouts
+            loadPrefs()  // Windows+Z goes with Snap layouts
             if (knownLayouts.length === 0) {
                 ask("layouts-known", out => sheet.knownLayouts = sheet.json(out, []))
             }
@@ -1094,9 +1433,18 @@ Shared.MonetWindow {
             loadDisplay()
         } else if (page === "storage") {
             loadDisks()
-            if (!storageBusy) loadStorage()
-            ask("onedrive", out => sheet.oneDrive = sheet.json(out, sheet.oneDrive))
-            ask("shared-files", out => sheet.windowsFiles = sheet.json(out, {}))
+            if (!emptyingTrash) trashStatus = ""
+            loadStorage()
+            const visit = ++storageVisit
+            if (!oneDriveBusy) {
+                const request = ++oneDriveRequest
+                ask("onedrive", out => {
+                    if (request === sheet.oneDriveRequest) sheet.oneDrive = sheet.json(out, sheet.oneDrive)
+                })
+            }
+            ask("shared-files", out => {
+                if (visit === sheet.storageVisit) sheet.windowsFiles = sheet.json(out, {})
+            })
         } else if (page === "backups") {
             loadBackup()
             ask("versions", out => sheet.earlier = sheet.json(out, {}))
@@ -1126,10 +1474,15 @@ Shared.MonetWindow {
             loadPrevious()
             ask("whats-new", out => sheet.whatsNew = sheet.json(out, {}))
             ask("went-back", out => sheet.wentBack = sheet.json(out, {}))
-            ask("reset-state", out => sheet.resetState = sheet.json(out, {}))
+            requestResetState()
         }
-        if (page === "windows" || page === "updates" || page === "about") {
-            ask("about", out => sheet.pc = sheet.json(out, sheet.pc))
+        if (page === "updates" || page === "about") {
+            const requested = page
+            const visit = pageRevision
+            ask(page === "updates" ? "about updates" : "about", (out, code) => {
+                if (code === 0 && sheet.page === requested && visit === sheet.pageRevision)
+                    sheet.pc = Object.assign({}, sheet.pc, sheet.json(out, {}))
+            })
         }
     }
 
@@ -1172,35 +1525,135 @@ Shared.MonetWindow {
     }
 
     function loadBackup() {
-        if (backupLoading) return
+        readBackup("backup", true)
+    }
+    function updateEarlierState(result) {
+        if (!result || typeof result.versions !== "boolean") return false
+        // Local snapshots are independent of drive discovery and USB copy progress.
+        backup = Object.assign({}, backup, {versions: result.versions,
+            kept: result.kept || 0, lookBack: result.lookBack || {}})
+        return true
+    }
+    function setKeep(on) {
+        if (backupLoading || typeof backup.versions !== "boolean" || backup.versions === on) return
         backupLoading = true
-        ask("backup", out => {
+        keepMessage = ""
+        sheet.ask("keep " + (on ? "on" : "off"), (out, code) => {
+            const result = sheet.json(out, {})
+            const known = sheet.updateEarlierState(result)
+            if (known && !result.versions) sheet.earlier = ({})
+            if (code !== 0 || !known || result.ok !== true || result.versions !== on)
+                sheet.keepMessage = i18n("The change didn’t go through. Check the setting below and try again.")
             sheet.backupLoading = false
-            sheet.backup = sheet.json(out, sheet.backup)
+            if (!known && sheet.page === "backups") sheet.loadBackup()
+        })
+    }
+    function openBackupDrive() {
+        if (backupLoading || backupProblem || diskRefreshPending || !backup.plugged || !backup.drive) return
+        backupLoading = true
+        backupMessage = ""
+        ask("backup-open-drive " + backup.drive, (out, code) => {
+            const result = sheet.json(out, {})
+            if (code !== 0 || !result || result.ok !== true)
+                sheet.backupMessage = i18n("The drive couldn't be opened. Try plugging it in again.")
+            sheet.backupLoading = false
+        })
+    }
+    function readBackup(command, mayRetry) {
+        if (backupLoading) return
+        backupRetry.stop()
+        backupLoading = true
+        ask(command, (out, code) => {
+            const result = sheet.json(out, {})
+            const valid = code === 0 && result && result.ok !== false && Array.isArray(result.drives)
+                && result.drives.every(d => d && typeof d.uuid === "string" && /^[0-9A-Fa-f-]{4,40}$/.test(d.uuid))
+            sheet.backupProblem = !valid
+            if (valid) {
+                sheet.backup = result
+                sheet.backupMessage = result.changed === false ? i18n("The drive changed. Choose it again to continue.") : ""
+            } else {
+                if (code === 0) sheet.updateEarlierState(result)
+                // Retry only discovery. A drive selection or copy is always explicit.
+                if (mayRetry) backupRetry.restart()
+            }
+            sheet.backupLoading = false
+        })
+    }
+    function copyBackup() {
+        if (backupLoading || backup.copying || !backup.plugged || backupProblem) return
+        backupMessage = ""
+        backupLoading = true
+        ask("backup-now " + backup.drive, (out, code) => {
+            const result = sheet.json(out, {})
+            if (code === 0 && result && result.ok === true)
+                sheet.backup = Object.assign({}, sheet.backup, {copying: true, percent: 0, error: ""})
+            else
+                sheet.backupMessage = i18n("Couldn't start the backup. Check the drive and try again.")
+            sheet.backupLoading = false
+        })
+    }
+    function backupProgress() {
+        if (backupLoading || backupProblem || !backup.copying) return
+        backupLoading = true
+        ask("backup-progress", (out, code) => {
+            const latest = sheet.json(out, {})
+            const running = code === 0 && latest && latest.copying === true && latest.drive === sheet.backup.drive
+            if (running)
+                sheet.backup = sheet.changed(sheet.backup, ["percent"], latest.percent || 0)
+            sheet.backupLoading = false
+            if (!running && sheet.page === "backups" && sheet.pollingActive)
+                sheet.loadBackup()
         })
     }
 
     function loadPhotoState() {
         if (photoLoading) return
+        const revision = photoRevision
         photoLoading = true
         ask("paint-state", out => {
+            if (revision !== sheet.photoRevision) return
             sheet.photoLoading = false
             const was = sheet.photoInfo.state
             sheet.photoInfo = sheet.json(out, sheet.photoInfo)
             if (was === "painting" && sheet.photoInfo.state === "ready")
-                sheet.ask("prefs", more => sheet.prefs = sheet.json(more, sheet.prefs))
+                sheet.loadPrefs()
         })
     }
 
     function flip(key, command) {
+        if (key === "wifi" || key === "bluetooth") {
+            if (connectionUnavailable) { refreshConnections(); return }
+            if (radioBusy || (key === "wifi" ? joinBusy : busyDevice !== "")) return
+            ++connectionRevision
+            radioBusy = key
+            radioFailed = ""
+            const wanted = info[key] !== true
+            ask("quick-options " + key + (wanted ? " on" : " off"), (out, code) => {
+                sheet.radioBusy = ""
+                if (sheet.page !== key) return
+                const result = sheet.json(out, {})
+                if (code !== 0 || result.ok !== true || result.enabled !== wanted) {
+                    sheet.radioFailed = key
+                } else {
+                    const updated = Object.assign({}, sheet.info)
+                    updated[key] = wanted
+                    sheet.info = updated
+                    if (key === "wifi") {
+                        sheet.joining = ""
+                        sheet.nets = []
+                        sheet.netsLoaded = false
+                        sheet.netsFailed = false
+                    }
+                }
+                sheet.refreshConnections()
+            })
+            return
+        }
         const on = info[key] !== true
         const next = Object.assign({}, info)
         next[key] = on
         info = next
         tell(command + (on ? " on" : " off"))
-        if (key === "wifi" && on) {
-            rescan.restart()
-        }
     }
 
     // Windows' Games folder going into Steam here (Steam closes for a moment).
@@ -1229,12 +1682,33 @@ Shared.MonetWindow {
         ask("screen-" + what + " " + name + (on ? " on" : " off"), out => sheet.screenInfo = sheet.json(out, sheet.screenInfo))
     }
 
+    function loadPrefs() {
+        // A read may finish after a click or start while its write is in
+        // progress. Keep those fields and still accept the rest of the reply.
+        const edited = Object.assign({}, prefSaves)
+        prefRead = edited
+        ask("prefs", out => {
+            if (sheet.prefRead !== edited) return
+            sheet.prefRead = null
+            const next = Object.assign({}, sheet.prefs, sheet.json(out, {}))
+            for (const key of Object.keys(edited)) next[key] = sheet.prefs[key]
+            sheet.prefs = next
+        })
+    }
+
+    function savePref(key, value, command) {
+        if (prefRead) prefRead[key] = true
+        prefSaves[key] = (prefSaves[key] || 0) + 1
+        prefs = Object.assign({}, prefs, { [key]: value })
+        ask(command, () => {
+            if (--sheet.prefSaves[key] === 0) delete sheet.prefSaves[key]
+            if (key !== "series") sheet.refresh()
+        })
+    }
+
     function pref(key) {
         const on = prefs[key] === false
-        const next = Object.assign({}, prefs)
-        next[key] = on
-        prefs = next
-        tell("pref " + key + (on ? " on" : " off"))
+        savePref(key, on, "pref " + key + (on ? " on" : " off"))
     }
 
     // Settings' Glass slider: monet-light dresses the desktop in it, once the slider is let go.
@@ -1242,8 +1716,7 @@ Shared.MonetWindow {
         if (prefs.glass === level) {
             return
         }
-        prefs = changed(prefs, ["glass"], level)
-        tell("glass " + level)
+        savePref("glass", level, "glass " + level)
     }
 
     function chooseSeries(name) {
@@ -1251,23 +1724,37 @@ Shared.MonetWindow {
             photoPicker.open()
             return
         }
-        prefs = changed(prefs, ["series"], name)
-        ask("series " + name)
+        savePref("series", name, "series " + name)
     }
 
     // A photo of yours, painted in Monet's hand in the four lights: it takes a minute or so,
     // then the wall changes to it by itself (monet-quick paint-run).
     function paintPhoto(url) {
         const path = decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
+        // The first timer tick and any old status reply must wait for the
+        // helper to replace the previous painting job.
+        const revision = ++photoRevision
+        photoLoading = true
         photoInfo = { state: "painting", percent: 0 }
-        ask("paint-photo " + hex(path), out => sheet.photoInfo = sheet.json(out, { state: "", failed: true }))
+        ask("paint-photo " + hex(path), out => {
+            if (revision !== sheet.photoRevision) return
+            sheet.photoInfo = sheet.json(out, { state: "", failed: true })
+            sheet.photoLoading = false
+        })
     }
 
     function chooseLight(mode) {
+        // Invalidate a status request already in flight and read back the
+        // actual mode once all outstanding selections have finished.
+        ++connectionRevision
+        ++lightSaves
         const next = Object.assign({}, info)
         next.light = mode
         info = next
-        tell("light " + mode)
+        ask("light " + mode, () => {
+            --sheet.lightSaves
+            sheet.refresh()
+        })
     }
 
     // Sliders send their latest value at most every 120 ms.
@@ -1289,36 +1776,80 @@ Shared.MonetWindow {
     }
 
     function join(name, key) {
+        if (joinBusy || radioBusy === "wifi" || joining !== name) return
+        joinBusy = true
+        ++connectionRevision
         joinState = "joining"
         ask("wifi-join " + hex(name) + (key ? " " + hex(key) : ""), out => {
+            sheet.joinBusy = false
+            if (sheet.page !== "wifi") return
             const result = sheet.json(out, { ok: false })
-            if (result.ok) {
+            if (sheet.joining === name && result.ok) {
                 sheet.joining = ""
                 sheet.joinState = ""
-            } else {
+            } else if (sheet.joining === name) {
                 sheet.joinState = "failed"
             }
-            sheet.load()
+            sheet.refreshConnections()
         })
     }
 
     function connectDevice(device) {
-        if (!/^[0-9A-Fa-f:]{17}$/.test(device.address)) {
-            return
-        }
+        if (busyDevice || radioBusy === "bluetooth" || !/^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(device.address)) return
+        ++connectionRevision
         busyDevice = device.address
-        ask((device.connected ? "bt-disconnect " : "bt-connect ") + device.address, () => {
+        deviceFailed = ""
+        const action = device.connected ? "disconnect" : "connect"
+        ask("quick-options bluetooth-device " + action + " " + device.address, (out, code) => {
             sheet.busyDevice = ""
-            sheet.ask("bt-list", out => sheet.devices = sheet.json(out, sheet.devices))
+            if (sheet.page !== "bluetooth") return
+            const result = sheet.json(out, {})
+            if (code !== 0 || result.ok !== true) sheet.deviceFailed = device.address
+            else if (Array.isArray(result.devices)) sheet.devices = result.devices
+            sheet.refreshConnections()
         })
     }
 
-    function loadMicrophones() {
+    // Keep at most one read and one pending refresh per list. A selection
+    // invalidates the old read even if it returns after the switch finishes.
+    function loadOutputs(changed) {
+        if (outputBusy) return
+        if (outputRead) {
+            if (changed) outputRead.again = true
+            return
+        }
+        const request = {again: false}
+        outputRead = request
+        ask("outputs", out => {
+            if (sheet.outputRead !== request) return
+            sheet.outputRead = null
+            if (request.again && sheet.pollingActive && sheet.page === "sound") {
+                sheet.loadOutputs(false)
+                return
+            }
+            const found = sheet.json(out, null)
+            if (Array.isArray(found) && JSON.stringify(found) !== JSON.stringify(sheet.outputs)) sheet.outputs = found
+        })
+    }
+
+    function loadMicrophones(changed) {
         if (microphoneBusy) return
+        if (microphoneRead) {
+            if (changed) microphoneRead.again = true
+            return
+        }
+        const request = {again: false}
+        microphoneRead = request
         ask("microphones", out => {
-            if (sheet.microphoneBusy) return
-            const found = sheet.json(out, sheet.microphones)
-            sheet.microphones = Array.isArray(found) ? found : []
+            if (sheet.microphoneRead !== request) return
+            sheet.microphoneRead = null
+            if (request.again && sheet.pollingActive && sheet.page === "sound") {
+                sheet.loadMicrophones(false)
+                return
+            }
+            const found = sheet.json(out, null)
+            if (!Array.isArray(found)) return
+            if (JSON.stringify(found) !== JSON.stringify(sheet.microphones)) sheet.microphones = found
             // In use after all (chosen elsewhere, or it came back): nothing left to try again.
             if (sheet.microphones.some(m => m.default && sheet.sameDevice(m, sheet.microphoneWanted))) sheet.microphoneProblem = ""
         })
@@ -1335,6 +1866,7 @@ Shared.MonetWindow {
     function pickMicrophone(input) {
         if (!input || !Number.isInteger(input.id) || microphoneBusy || input.default === true) return
         microphoneBusy = true
+        microphoneRead = null
         microphoneProblem = ""
         microphoneWanted = input
         ask("input " + input.id + deviceKey(input), (out, code) => {
@@ -1353,6 +1885,7 @@ Shared.MonetWindow {
             return
         }
         outputBusy = true
+        outputRead = null
         outputProblem = ""
         outputWanted = output
         ask("output " + output.id + deviceKey(output), (out, code) => {
@@ -1396,6 +1929,23 @@ Shared.MonetWindow {
             const words = l.slice(1).trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
             return "<font color=\"" + marks[l[0]] + "\">" + l[0] + "</font>&nbsp;&nbsp;" + words
         }).join("<br>")
+    }
+
+    function requestResetState(pending) {
+        // A read started on a previous visit can finish after a confirmed change.
+        if (changingReset) return
+        const change = typeof pending === "boolean"
+        const revision = ++resetRevision
+        changingReset = change
+        ask(change ? (pending ? "reset on" : "reset off") : "reset-state", (out, code) => {
+            if (revision !== sheet.resetRevision) return
+            sheet.changingReset = false
+            const result = sheet.json(out, {})
+            if (code === 0 && typeof result.pending === "boolean")
+                sheet.resetState = result
+            else if (change)
+                sheet.requestResetState()
+        })
     }
 
     // When asked: first look, then install. By itself (once a day, unless that's off) the helper does both.
@@ -2353,27 +2903,50 @@ Shared.MonetWindow {
     }
 
     function emptyTrash() {
-        storageInfo = changed(storageInfo, ["trash"], 0)
-        ask("empty-trash", () => loadStorage())
+        if (!canEmptyTrash) return
+        ++storageRequest
+        trashStatus = "working"
+        ask("empty-trash", (out, code) => {
+            // Even a failed command can have removed some items. Discard the
+            // old measurement and refresh only capacity, never replay a write.
+            sheet.storageInfo = {}
+            sheet.trashStatus = code === 0 && sheet.json(out, {}).ok === true ? "done" : "failed"
+            sheet.loadStorage()
+        })
+    }
+    function validCapacity(result) {
+        return Number.isFinite(result.total) && result.total > 0
+            && Number.isFinite(result.free) && result.free >= 0 && result.free <= result.total
     }
     function loadStorage() {
-        const request = ++storageRequest
+        if (storageBusy || emptyingTrash) return
+        storageLoaded = false
+        readCapacity(++storageRequest, true)
+    }
+    function readCapacity(request, mayRetry) {
         ask("storage-capacity", (out, code) => {
             if (request !== sheet.storageRequest) return
+            const result = sheet.json(out, {})
+            const valid = code === 0 && sheet.validCapacity(result) && result.measured === false
+            if (!valid && mayRetry && sheet.page === "storage") {
+                sheet.readCapacity(request, false)
+                return
+            }
+            sheet.storageInfo = valid ? result : {}
             sheet.storageLoaded = true
-            if (code === 0) sheet.storageInfo = sheet.json(out, sheet.storageInfo)
         })
     }
     function measureStorage() {
-        if (storageBusy) return
+        if (storageBusy || emptyingTrash) return
         const request = ++storageRequest
         storageBusy = true
+        trashStatus = ""
         storageProblem = ""
         ask("storage", (out, code) => {
             sheet.storageBusy = false
             if (request !== sheet.storageRequest) return
             const result = sheet.json(out, {})
-            if (code === 0 && result.measured === true) {
+            if (code === 0 && result.measured === true && sheet.validCapacity(result)) {
                 sheet.storageInfo = result
                 sheet.storageLoaded = true
             } else {
@@ -2383,20 +2956,90 @@ Shared.MonetWindow {
         })
     }
     function loadDisks() {
-        if (disksLoading || diskBusy) return
+        if (checkingDisks || diskBusy) return
         disksLoading = true
+        readDisks(true)
+    }
+    function readDisks(mayRetry) {
         ask("storage-disks", (out, code) => {
+            // A newer hotplug event owns the next inventory. Never publish
+            // the old layout or a verification result in the meantime.
+            if (sheet.diskRefreshPending) {
+                sheet.disksLoading = false
+                return
+            }
             const result = sheet.json(out, {})
+            const valid = code === 0 && result.ok === true && Array.isArray(result.disks)
+                && result.disks.every(d => d && typeof d.path === "string" && Array.isArray(d.partitions)
+                    && Array.isArray(d.gaps))
+            if (!valid && mayRetry && sheet.page === "storage") {
+                // UDisks can announce a partition before its block object.
+                // Keep the last rows in place and disabled until it settles.
+                diskRetry.restart()
+                return
+            }
+            sheet.diskReadFailed = !valid
+            sheet.disksLoaded = valid
+            sheet.disks = valid ? result.disks : []
+            if (sheet.setupUsbResultSequence) {
+                sheet.setupUsbResultSequence = ""
+                sheet.setupUsbMessage = ""
+            }
+            // Some drives lack write counters. Show a live completion once
+            // for that same unmounted stick, never from a saved status file.
+            const finished = sheet.setupUsbFinished
+            sheet.setupUsbFinished = null
+            if (!valid) {
+                sheet.disksLoading = false
+                return
+            }
+            const job = finished && result.setupJob && result.setupJob.state === "idle"
+                    && sheet.disks.some(d => d.sequence === finished.sequence && d.setupReady
+                        && !d.locked && d.partitions.length === 1
+                        && !d.partitions[0].busy && !d.partitions[0].mounts.length)
+                ? finished : result.setupJob
+            if (job && ["running", "starting"].includes(job.state)) {
+                sheet.showSetupUsb(job)
+            } else if (job && job.sequence && ["done", "failed", "interrupted"].includes(job.state)
+                    && sheet.disks.some(d => d.usb && d.sequence === job.sequence
+                        && (job.state !== "done" || d.setupUsb))) {
+                sheet.setupUsbResultSequence = job.sequence
+                sheet.setupUsbMessage = job.message
+            }
             sheet.disksLoading = false
-            sheet.disksLoaded = code === 0 && result.ok === true
-            sheet.disks = sheet.disksLoaded && Array.isArray(result.disks) ? result.disks : []
-            if (!sheet.disksLoaded && sheet.diskProblem === "")
-                sheet.diskProblem = i18n("Couldn't read the drives. Try refreshing.")
         })
     }
-    function changeDisk(action, disk, target, format, size, name) {
-        if (diskBusy || disksLoading) return
+    function currentDisk(drive) {
+        return !!drive.token && disks.some(d => d.path === drive.path && d.sequence === drive.sequence
+            && d.token === drive.token && !d.locked)
+    }
+    function showSetupUsb(job) {
+        setupUsbMisses = 0
+        setupUsbBusy = job.state === "starting" || job.state === "running"
+        diskBusy = setupUsbBusy
+        setupUsbResultSequence = ""
+        setupUsbFinished = job.state === "done" && !job.receipt ? job : null
+        // The worker can finish after a hotplug. Only the fresh inventory
+        // can confirm the result belongs to the stick that is still here.
+        setupUsbMessage = !setupUsbBusy && (job.state === "done" || job.sequence) ? "" : job.message || (setupUsbBusy
+                ? i18n("Checking the selected stick…")
+                : i18n("Couldn’t confirm the USB status. Refresh the drive list before unplugging."))
+        if (setupUsbBusy) setupUsbPoll.restart()
+        else loadDisks()
+    }
+    function startSetupUsb(operation, drive) {
+        if (!disksReady || !currentDisk(drive)) return
         diskBusy = true
+        setupUsbBusy = true
+        setupUsbResultSequence = ""
+        diskProblem = ""
+        setupUsbMessage = i18n("Checking the selected stick…")
+        ask("setup-usb " + operation + " " + drive.token, (out, code) => sheet.showSetupUsb(sheet.json(out, {})))
+    }
+    function changeDisk(action, disk, target, format, size, name) {
+        if (!disksReady || !currentDisk(disk)) return
+        diskBusy = true
+        setupUsbMessage = ""
         diskProblem = ""
         ask("storage-disks " + [action, disk.token, target, format, size, name ? hex(name) : "-"].join(" "), (out, code) => {
             const result = sheet.json(out, {})
@@ -2531,6 +3174,9 @@ Shared.MonetWindow {
     Item {
         id: frame
         anchors.fill: parent
+        // Passive tap handlers can still see presses inside a modal overlay.
+        // Keep navigation and page actions inert until the dialog has left.
+        enabled: pageLoader.item?.modalVisible !== true
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
         // Mist or smoke, from the colors Monet's light chose.
@@ -2546,6 +3192,7 @@ Shared.MonetWindow {
         }
 
         Shortcut {
+            enabled: frame.enabled
             sequences: ["Escape"]
             onActivated: {
                 if (typeof pageLoader.item?.cancelConfirmation === "function" && pageLoader.item.cancelConfirmation()) return
@@ -2554,6 +3201,7 @@ Shared.MonetWindow {
             }
         }
         Shortcut {
+            enabled: frame.enabled
             sequences: [StandardKey.Find]
             onActivated: search.forceActiveFocus()
         }
@@ -2676,12 +3324,16 @@ Shared.MonetWindow {
                     // and the page that opens (from a notification, say) is scrolled into view.
                     T.ScrollBar.vertical: SettingsControls.Rail { id: navScroll; tone: look }
 
+                    // A direct link near the bottom can scroll the list before
+                    // the first frame. Skip the initial artwork at the top.
+                    property bool positioned: sheet.page === "light"
                     function reveal() {
                         const focus = sheet.activeFocusItem
                         const shown = focus && focus.parent === navColumn ? focus : pebble.target
                         if (shown && (shown.y < contentY || shown.y + shown.height > contentY + height)) {
                             contentY = Math.max(0, Math.min(shown.y - (height - shown.height) / 2, contentHeight - height))
                         }
+                        positioned = true
                     }
                     onHeightChanged: Qt.callLater(reveal)
                     onWidthChanged: Qt.callLater(reveal)
@@ -2824,30 +3476,41 @@ Shared.MonetWindow {
                                     anchors.rightMargin: side.compact ? 3 : 10
                                     spacing: side.compact ? 5 : 12
                                     // A swatch cut from the paintings, with a white mark.
-                                    Item {
+                                    Loader {
                                         Layout.preferredWidth: side.compact ? 22 : 26
                                         Layout.preferredHeight: side.compact ? 22 : 26
-                                        Image {
-                                            anchors.fill: parent
-                                            source: sheet.art + "swatch-" + (modelData.swatch || modelData.id) + ".png"
-                                            sourceSize: Qt.size(56, 56)
-                                            smooth: true
-                                        }
-                                        SettingsControls.Glyph {
-                                            anchors.centerIn: parent
-                                            anchors.verticalCenterOffset: 1
-                                            width: 15
-                                            height: 15
-                                            path: modelData.glyph
-                                            filled: modelData.filled === true
-                                            color: Qt.rgba(0, 0, 0, 0.3)
-                                        }
-                                        SettingsControls.Glyph {
-                                            anchors.centerIn: parent
-                                            width: 15
-                                            height: 15
-                                            path: modelData.glyph
-                                            filled: modelData.filled === true
+                                        // Keep labels and focus targets in the layout. Draw the
+                                        // swatch up to a row ahead, then drop the scroll binding
+                                        // so revisiting this row never has to rebuild its artwork.
+                                        active: navList.positioned && navItem.visible && navList.height > 0
+                                            && navItem.width > 0 && navItem.height > 0
+                                            && navItem.y < navList.contentY + navList.height + navItem.height
+                                            && navItem.y + 2 * navItem.height > navList.contentY
+                                        onLoaded: active = true
+                                        sourceComponent: Item {
+                                            Image {
+                                                objectName: "settingsSwatch-" + modelData.id
+                                                anchors.fill: parent
+                                                source: sheet.art + "swatch-" + (modelData.swatch || modelData.id) + ".png"
+                                                sourceSize: Qt.size(56, 56)
+                                                smooth: true
+                                            }
+                                            SettingsControls.Glyph {
+                                                anchors.centerIn: parent
+                                                anchors.verticalCenterOffset: 1
+                                                width: 15
+                                                height: 15
+                                                path: modelData.glyph
+                                                filled: modelData.filled === true
+                                                color: Qt.rgba(0, 0, 0, 0.3)
+                                            }
+                                            SettingsControls.Glyph {
+                                                anchors.centerIn: parent
+                                                width: 15
+                                                height: 15
+                                                path: modelData.glyph
+                                                filled: modelData.filled === true
+                                            }
                                         }
                                     }
                                     Text {
@@ -2864,13 +3527,16 @@ Shared.MonetWindow {
                                         elide: Text.ElideRight
                                     }
                                     // Opens in KDE's settings, not here.
-                                    SettingsControls.Glyph {
-                                        visible: modelData.kde !== undefined
+                                    Loader {
+                                        active: modelData.kde !== undefined
+                                        visible: active
                                         Layout.preferredWidth: 11
                                         Layout.preferredHeight: 11
-                                        path: "M7 17L17 7M9 7h8v8"
-                                        color: look.ink
-                                        opacity: navHover.hovered ? 0.6 : 0.32
+                                        sourceComponent: SettingsControls.Glyph {
+                                            path: "M7 17L17 7M9 7h8v8"
+                                            color: look.ink
+                                            opacity: navHover.hovered ? 0.6 : 0.32
+                                        }
                                     }
                                 }
                                 HoverHandler { id: navHover }
@@ -2937,8 +3603,9 @@ Shared.MonetWindow {
             function fold(text) {
                 return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
             }
+            readonly property var words: fold(search.text.trim()).split(/\s+/).filter(word => word !== "")
             function matches(entry) {
-                const words = fold(search.text.trim()).split(/\s+/).filter(word => word !== "")
+                if (!words.length) return true
                 const all = fold(entry.name + " " + entry.words)
                 return words.every(word => all.indexOf(word) !== -1)
             }
@@ -2986,10 +3653,7 @@ Shared.MonetWindow {
                     let ancestor = item
                     while (ancestor && ancestor !== scroller.contentItem) ancestor = ancestor.parent
                     if (!followFocus || !sheet.active || !item || !ancestor || item === leftBehind) return
-                    const top = sheet.pagePosition(item).y
-                    if (top < contentY + 12) contentY = Math.max(0, top - 12)
-                    else if (top + item.height > contentY + height - 12)
-                        contentY = Math.min(Math.max(0, contentHeight - height), top + item.height - height + 12)
+                    sheet.revealRow(item)
                 }
                 onHeightChanged: Qt.callLater(revealFocus)
                 onContentHeightChanged: {
@@ -3047,6 +3711,7 @@ Shared.MonetWindow {
                         if (status === Loader.Loading) loadingDelay.restart()
                     }
                     objectName: "settingsPageLoader"
+                    property bool shownOnce: false
                     x: scroller.pageMargin
                     y: 28
                     width: Math.max(0, scroller.width - 2 * x)
@@ -3066,8 +3731,10 @@ Shared.MonetWindow {
                     onLoaded: {
                         pageInput.stopWheelAnimation()
                         scroller.contentY = 0
-                        if (sheet.speed > 0) enter.restart()
+                        // The first page has no previous page to transition from.
+                        if (shownOnce && sheet.speed > 0) enter.restart()
                         else enter.complete()
+                        shownOnce = true
                     }
                 }
 
@@ -3135,30 +3802,45 @@ Shared.MonetWindow {
             onTriggered: sheet.loadPhotoState()
         }
 
+        // Keep one follow-up when config changes during a read or a write.
+        // A burst of saves should not rebuild a focused control mid-gesture.
         Timer {
-            interval: 4000
+            interval: 180
+            running: sheet.preferencePending && sheet.pollingActive && (sheet.page === "notifications"
+                ? !sheet.readingNotifications && sheet.notifyBusy === "" : !sheet.dragging && !sheet.statusBusy)
+            onTriggered: {
+                sheet.preferencePending = false
+                if (sheet.page === "notifications") sheet.loadNotifications()
+                else sheet.refresh()
+            }
+        }
+        Timer {
+            id: statusRefresh
+            objectName: "settingsStatusRefresh"
+            // A sparse check still picks up missed changes and newly installed
+            // apps. Timed quiet periods and legacy brightness can change
+            // without a config write. Keep the usual cadence in those cases.
+            readonly property bool watched: sheet.preferenceEvents && (
+                (sheet.page === "light" && !sheet.preferenceReadFailed)
+                || (sheet.page === "display" && !sheet.preferenceReadFailed && pageLoader.item?.liveBrightness === true)
+                || (sheet.page === "notifications" && !sheet.notificationReadFailed && !sheet.notifyFailed
+                    && (!sheet.notifyInfo.quiet || sheet.notifyInfo.quietIndefinite === true)))
+            interval: watched ? 30000
+                : sheet.page === "power" || !sheet.connectionEvents || sheet.connectionUnavailable || (sheet.page === "wifi" && sheet.netsFailed)
+                  ? 4000 : sheet.page === "bluetooth" ? 30000 : 15000
             repeat: true
             running: sheet.pollingActive && (sheet.statusPage || sheet.page === "notifications")
             onTriggered: {
-                sheet.refresh()
-                if (sheet.page === "bluetooth" && sheet.busyDevice === "") {
-                    sheet.ask("bt-list", out => sheet.devices = sheet.json(out, sheet.devices))
-                }
+                if (sheet.page === "wifi" || sheet.page === "bluetooth") sheet.refreshConnections()
+                else sheet.refresh()
                 if (sheet.page === "notifications") sheet.loadNotifications()
-                // Networks come and go (and are slow to show after waking): look again, but never
-                // while a password is being typed, which a new list would wipe. A cable, too.
-                if (sheet.page === "wifi") {
-                    sheet.loadWiredNetwork()
-                    if (sheet.joining === "")
-                        sheet.ask("wifi-list", out => { sheet.nets = sheet.json(out, sheet.nets); sheet.netsLoaded = true })
-                }
             }
         }
 
         Timer {
             id: rescan
-            interval: 4000
-            onTriggered: sheet.ask("wifi-list", out => sheet.nets = sheet.json(out, []))
+            interval: 900
+            onTriggered: if (sheet.pollingActive) sheet.loadNetworks()
         }
 
         Timer {

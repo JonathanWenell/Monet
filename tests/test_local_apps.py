@@ -98,6 +98,7 @@ class LocalApps(unittest.TestCase):
     def test_packaged_class_is_preserved_only_for_the_default_launch(self):
         program, _ = self.package_icon()
         desktop = program.parent.parent / "share/applications/demo.desktop"
+        desktop.with_name("bad.desktop").write_text('[Desktop Entry]\nType=Application\nExec="unclosed\n')
         desktop.write_text(desktop.read_text() + "StartupWMClass=DemoWindow\n")
         standard = self.q.native_shortcut(program, "Demo", self.apps)
         self.assertEqual(self.q.desktop_entry(standard.read_text())["StartupWMClass"], "DemoWindow")

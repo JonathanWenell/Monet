@@ -136,6 +136,7 @@ class EverydaySearch(unittest.TestCase):
         with patch.object(self.q, '_', words.gettext), patch.object(self.q, 'kwrite') as write:
             for query, target in (('sluta låsa skärmen', 'power#lock'),
                                   ('nedladdningsmapp', 'storage#downloads'),
+                                  ('undanta mappar', 'privacy#search-locations'),
                                   ('senaste spelet', 'games#performance'),
                                   ('aktivera säker start', 'security#security-device'),
                                   ('slå på secure boot', 'security#security-device'),
@@ -168,6 +169,12 @@ class EverydaySearch(unittest.TestCase):
             popen.assert_not_called()
             self.assertTrue(self.q.open_search_result("calendar"))
             self.assertEqual(popen.call_args.args[0], ["plasmawindowed", "org.monet.calendar"])
+
+    def test_search_locations_opens_the_file_indexing_module(self):
+        with patch.object(self.q.subprocess, 'Popen') as launch:
+            self.assertEqual(self.q.main(['kde', 'filesearch']), 0)
+            command = launch.call_args.args[0]
+            self.assertEqual((command[0], command[-1]), ('systemsettings', 'kcm_baloofile'))
 
     def test_find_files_starts_the_local_search_without_forwarding_query_text(self):
         self.assertEqual(self.q.everyday_search("search by name")[0]["id"], "find-files")
@@ -288,6 +295,8 @@ if QT:
                 self.actions.append(command)
                 result = {"ok": not self.fail}
                 delay = 100
+            elif verb == "kde":
+                self.actions.append(list(command)); result = {"ok": True}
             elif verb == "search-open":
                 self.actions.append(command[2]); result = {"ok": not self.fail}
                 code = 1 if self.fail else 0
@@ -449,6 +458,16 @@ class SettingsSearchUI(unittest.TestCase):
         self.activate_result("search-size")
         self.assertEqual(self.window.property("page"), "accessibility")
 
+    def test_exclude_folders_reaches_the_file_search_picker(self):
+        self.type_query("exclude folders")
+        self.activate_result("search-search-locations")
+        self.assertEqual(self.window.property("page"), "privacy")
+        button = self.item("fileSearchSettings")
+        button.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        QTest.qWait(20)
+        self.assertEqual(self.helper.actions, [["helper", "kde", "filesearch"]])
+
     def test_old_search_response_cannot_replace_a_newer_query(self):
         self.helper.delays = {"birthday": 450, "headphones": 20}
         self.type_query("birthday"); QTest.qWait(180)
@@ -579,19 +598,30 @@ class MenuSearchUI(unittest.TestCase):
         # priority code and source-row activation.
         representation = re.sub(r'readonly property TaskManager.TasksModel runningTasks: TaskManager.TasksModel \{.*?\n        }', '''readonly property var runningTasks: QtObject {
             property int count: 3
+            property var reads: ({titles: 0, apps: 0})
+            property string chatTitle: "ChatGPT"
+            signal dataChanged()
+            onChatTitleChanged: dataChanged()
             function index(row, column) { return row }
             function data(row, role) {
-                const titles = ["chatgpt — Files", "chatgpt.x86_64.rpm — Archives", "ChatGPT"]
-                const apps = ["Files", "Archives", "ChatGPT"]
+                if (role === Qt.DisplayRole) ++reads.titles
+                else ++reads.apps
+                const titles = ["chatgpt — Files", "chatgpt.x86_64.rpm — Archives", chatTitle, "ChatGPT"]
+                const apps = ["Files", "Archives", "ChatGPT", "Browser"]
+                if (row >= titles.length) return role === Qt.DisplayRole ? "Document " + row : "Editor"
                 return role === Qt.DisplayRole ? titles[row] : apps[row]
             }
         }''', representation, flags=re.S)
-        functions = "\n".join(re.search(r"    (function " + name + r"\(.*?\n    })", source, re.S).group(1)
-                              for name in ("findEveryday", "runEveryday", "launchEveryday"))
+        functions = source[source.index("    property var everydayResults:"):source.index("    readonly property Kicker.RootModel apps:")]
         receiver = re.search(r"onNewData: (\(source, data\) => \{.*?\n        })", source, re.S).group(1)
         # All apps is the real menu's model without the games launchers add, launched by source row.
         without_games = re.search(r"(    property var launcherGames: .*?\n    function launchFromAllApps\(row\) \{.*?\n    })",
                                   source, re.S).group(1)
+        # Exercise the shared controller without connecting to Plasma or
+        # sending requests to an actual app. Keep the helper-only case too.
+        controller = (ROOT / 'linux/share/monet/widgets/LaunchController.qml').read_text()
+        controller = controller[controller.index("Item {"):controller.index("    Component.onCompleted:")]
+        controller = controller.replace("id: controller", "id: appLauncher") + "}"
         qml = imports + '''
 import QtQuick.Window
 Window {
@@ -602,20 +632,13 @@ Window {
         property rect usableScreen: Qt.rect(0, 0, Screen.width, Screen.height)
         property string firstName: "Test"
         property bool expanded: true
-        property var everydayResults: []
-        property string everydaySource: ""
-        property string everydayQuery: ""
-        property string everydayRunningQuery: ""
-        property bool everydayPending: false
-        property string everydayError: ""
-        property string openingResult: ""
         property string launched: ""
         property string requestedMenu: ""
         property var sent: []
+        property var cancelled: []
         property var suppliedResults: null
         property var appendResult: function(row) { nativeResults.append(row) }
         property var updateResult: function(row, key, value) { nativeResults.setProperty(row, key, value) }
-        signal everydayReady()
         function i18n(text, a, b) {
             if (typeof fixtureWords === "undefined") return text;
             if (arguments.length > 2) return fixtureWords.i18n(text, a, b);
@@ -626,12 +649,21 @@ Window {
         function i18nd(domain, text, argument) { return text.replace("%1", argument) }
         function launch(model, index) { launched = "native-" + index }
         function isStarting(id) { return false }
-        Item {
-            id: appLauncher
-            visible: false
+        property bool nativeLauncher: false
+        property bool acceptApp: true
+        property var nativeRequests: []
+        onNativeLauncherChanged: appLauncher.backend = nativeLauncher ? launcherStub : null
+        QtObject {
+            id: launcherStub
             property var states: ({})
             function canOpenNewWindow(id) { return false }
+            function key(id) { return id.endsWith(".desktop") ? id : "" }
+            function open(id, source, newWindow) {
+                root.nativeRequests = root.nativeRequests.concat([[id, source === root, newWindow]])
+                return root.acceptApp
+            }
         }
+        CONTROLLER
         function showAppMenu(item, id) { requestedMenu = id }
         property var everyApp: empty
         WITHOUT_GAMES
@@ -660,9 +692,8 @@ Window {
         QtObject {
             id: helper
             function connectSource(source) { root.sent = root.sent.concat([source]) }
-            function disconnectSource(source) {}
+            function disconnectSource(source) { root.cancelled = root.cancelled.concat([source]) }
         }
-        Timer { id: everydayDelay; interval: 140; onTriggered: root.runEveryday() }
         function disconnectSource(source) {}
         property var complete: RECEIVER
         FUNCTIONS
@@ -670,6 +701,7 @@ Window {
     }
 }
 '''.replace("RECEIVER", receiver).replace("FUNCTIONS", functions).replace("WITHOUT_GAMES", without_games).replace("REPRESENTATION", representation)
+        qml = qml.replace("CONTROLLER", controller)
         if getattr(self, "native_runner", False):
             qml = re.sub(r'property var finder: QtObject \{.*?\n        }',
                          'property var finder: Kicker.RunnerModel { mergeResults: true }', qml, count=1, flags=re.S)
@@ -677,6 +709,7 @@ Window {
         qml = qml.replace("id: page", 'id: page; objectName: "testPage"; anchors.fill: parent')
         qml = qml.replace("id: root;", 'id: root; objectName: "testRoot";')
         qml = qml.replace("id: results", 'id: results; objectName: "testResults"')
+        qml = qml.replace("id: priorityDelay", 'id: priorityDelay; objectName: "testPriorityDelay"')
         self.engine = QQmlApplicationEngine(); self.errors = []
         if hasattr(self, "words"): self.engine.rootContext().setContextProperty("fixtureWords", self.words)
         self.engine.warnings.connect(lambda values: self.errors.extend(v.toString() for v in values))
@@ -701,8 +734,8 @@ Window {
 
     item = SettingsSearchUI.item
 
-    def deliver(self, source, results=None, code=0):
-        payload = {"stdout": json.dumps({"results": results or []}), "exit code": code}
+    def deliver(self, source, results=None, code=0, more=False):
+        payload = {"stdout": json.dumps({"results": results or [], "more": more}), "exit code": code}
         result = self.root.property("complete").call([self.engine.toScriptValue(source), self.engine.toScriptValue(payload)])
         self.assertFalse(result.isError(), result.toString())
         QTest.qWait(30)
@@ -730,6 +763,63 @@ Window {
         QTest.keyClick(self.window, Qt.Key_Return); QTest.qWait(30)
         self.assertTrue(self.root.property("openingResult").endswith(" download-open " + token))
 
+    def wait_for_deep(self):
+        for _ in range(150):
+            source = self.root.property("deepSource")
+            if source:
+                return source
+            QTest.qWait(10)
+        self.fail("Deferred download search did not start")
+
+    def test_deep_results_append_without_duplicates_or_moving_the_first_choice(self):
+        quick = self.query("installer")
+        self.assertIn(" menu-search quick ", quick)
+        row = dict(id="download-01", name="Installer", detail="Downloads", icon="package")
+        second = dict(row, id="download-02", name="Other Installer")
+        self.deliver(quick, [row], more=True)
+        self.assertFalse(self.root.property("everydayPending"))
+        deep = self.wait_for_deep()
+        self.assertEqual(deep, "nice -n 15 " + quick.replace(" menu-search quick ", " menu-search "))
+        self.deliver(deep, [second, row])
+        self.assertEqual(self.root.property("everydayResults").toVariant(), [row, second])
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertTrue(self.root.property("openingResult").endswith(" download-open 01"))
+
+    def test_background_scan_does_not_hold_up_a_new_query_or_route_enter_to_the_old_one(self):
+        self.deliver(self.query("oldquery"), [], more=True)
+        deep = self.wait_for_deep()
+        current = self.query("headphones")
+        self.assertEqual(self.root.property("cancelled").toVariant(), [deep])
+        suggestions = quick_helper().everyday_search("headphones")
+        self.deliver(current, suggestions, more=True)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertTrue(self.root.property("openingResult").endswith("search-open headphones"))
+        self.deliver(deep, [dict(id="download-01", name="old", detail="", icon="package")])
+        self.assertEqual(self.root.property("everydayResults").toVariant(), suggestions)
+
+    def test_change_and_close_cancel_inflight_scans_even_without_a_reply(self):
+        self.deliver(self.query("missing"), [], more=True)
+        first = self.wait_for_deep()
+        self.deliver(self.query("tools"), [], more=True)
+        second = self.wait_for_deep()
+        self.assertNotEqual(first, second)
+        self.deliver(first, [dict(id="download-01", name="stale")])
+        self.assertEqual(self.root.property("deepSource"), second)
+        self.root.setProperty("expanded", False)
+        self.assertEqual(self.root.property("cancelled").toVariant(), [first, second])
+        self.assertEqual(self.root.property("deepSource"), "")
+        self.assertFalse(self.root.property("everydayPending"))
+        self.deliver(second, [dict(id="download-02", name="stale")])
+        self.assertEqual(self.root.property("everydayResults").toVariant(), [])
+
+    def test_empty_first_pass_waits_for_nested_installer_before_opening_a_folder(self):
+        self.deliver(self.query("nested"), [], more=True)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertTrue(self.root.property("deepSource"))
+        self.assertEqual(self.root.property("launched"), "")
+        self.deliver(self.wait_for_deep(), [dict(id="download-01", name="nested", detail="", icon="package")])
+        self.assertTrue(self.root.property("openingResult").endswith(" download-open 01"))
+
     def test_installed_app_fallback_opens_before_native_runner_finds_it(self):
         quick = quick_helper()
         desktop = "chatgpt.desktop"
@@ -741,6 +831,112 @@ Window {
         QTest.keyClick(self.window, Qt.Key_Return)
         self.assertTrue(self.root.property("openingResult").endswith(" menu-app-open " + token))
         self.assertEqual(self.root.property("launched"), "")
+
+    def test_installed_search_uses_local_launcher_once_and_preserves_utf8(self):
+        self.root.setProperty("nativeLauncher", True)
+        desktop = "org.example.Résumé.desktop"
+        row = dict(id="app-" + desktop.encode().hex(), name="Résumé", detail="", icon="application")
+        self.deliver(self.query("resume"), [row])
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertEqual(self.root.property("nativeRequests").toVariant(), [[desktop, True, False]])
+        self.assertFalse(self.root.property("expanded"))
+        self.assertFalse(self.root.property("openingResult"))
+
+    def test_builtin_app_shortcuts_match_the_current_catalog_and_launch_once(self):
+        helper = quick_helper()
+        with patch.object(helper, "entry_by_id", return_value={"Type": "Application", "Exec": "fixture"}):
+            apps = [row for row in helper.search_catalog() if row["target"].endswith(".desktop")]
+        self.assertIn("system-monitor", {row["id"] for row in apps})
+        self.root.setProperty("nativeLauncher", True)
+        expected = []
+        for row in apps:
+            with self.subTest(row=row["id"]):
+                self.root.setProperty("expanded", True)
+                self.root.launchEveryday(row)
+                expected.append([row["target"], True, False])
+                self.assertEqual(self.root.property("nativeRequests").toVariant(), expected)
+                self.assertFalse(self.root.property("expanded"))
+                self.assertFalse(self.root.property("openingResult"))
+
+    def test_alias_rejection_does_not_send_another_request(self):
+        self.root.setProperty("nativeLauncher", True)
+        self.root.setProperty("acceptApp", False)
+        self.root.launchEveryday(dict(id="files", target="org.kde.dolphin.desktop"))
+        self.assertEqual(self.root.property("nativeRequests").toVariant(), [["org.kde.dolphin.desktop", True, False]])
+        self.assertTrue(self.root.property("expanded"))
+        self.assertTrue(self.root.property("everydayError"))
+        self.assertFalse(self.root.property("openingResult"))
+
+    def test_only_matching_shortcut_pairs_can_skip_search_open(self):
+        self.root.launchEveryday(dict(id="files", target="org.kde.dolphin.desktop"))
+        self.assertTrue(self.root.property("openingResult").endswith(" search-open files"))
+        self.root.setProperty("nativeLauncher", True)
+        for ident, target in [("store", "org.kde.ark.desktop"), ("store", "file:///tmp/untrusted.desktop"),
+                              ("headphones", "org.kde.dolphin.desktop"), ("files", None),
+                              ("download-01", "monet-store.desktop")]:
+            self.root.setProperty("openingResult", "")
+            self.root.launchEveryday(dict(id=ident, target=target))
+            self.assertFalse(self.root.property("nativeRequests").toVariant())
+            command = "download-open 01" if ident == "download-01" else "search-open " + ident
+            self.assertTrue(self.root.property("openingResult").endswith(" " + command))
+
+    def test_rejected_application_stays_open_without_fallback_and_allows_retry(self):
+        self.root.setProperty("nativeLauncher", True)
+        self.root.setProperty("acceptApp", False)
+        desktop = "example.desktop"
+        row = dict(id="app-" + desktop.encode().hex(), name="Example", detail="", icon="application")
+        self.deliver(self.query("example"), [row])
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertTrue(self.root.property("expanded"))
+        self.assertTrue(self.root.property("everydayError"))
+        self.assertFalse(self.root.property("openingResult"))
+        self.assertEqual(self.root.property("nativeRequests").toVariant(), [[desktop, True, False]])
+        self.root.setProperty("acceptApp", True)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertEqual(len(self.root.property("nativeRequests").toVariant()), 2)
+        self.assertFalse(self.root.property("expanded"))
+
+    def test_apps_button_uses_native_launcher_without_starting_search_helper(self):
+        self.root.setProperty("nativeLauncher", True)
+        self.page.setProperty("everything", True)
+        self.item("menuAppLibrary").go()
+        self.assertEqual(self.root.property("nativeRequests").toVariant(), [["monet-apps.desktop", True, False]])
+        self.assertFalse(self.root.property("expanded"))
+        self.assertFalse(any(" launch " in cmd for cmd in self.root.property("sent").toVariant()))
+
+    def test_apps_button_still_opens_the_library_without_the_native_module(self):
+        self.page.setProperty("everything", True)
+        self.item("menuAppLibrary").go()
+        command = " launch " + b"monet-apps.desktop".hex()
+        self.assertEqual(sum(cmd.endswith(command) for cmd in self.root.property("sent").toVariant()), 1)
+        self.assertFalse(self.root.property("expanded"))
+
+    def test_malformed_app_tokens_cannot_launch_paths_or_urls(self):
+        self.root.setProperty("nativeLauncher", True)
+        invalid = ["", "aa-", "ff", "aa" * 256, "1"]
+        invalid += [name.encode().hex() for name in (
+            "file:///tmp/test.desktop", "../test.desktop", "applications:test.desktop",
+            "a\\test.desktop", "test\x00.desktop", "test", "two words.desktop")]
+        for token in invalid:
+            self.root.setProperty("everydayError", "")
+            self.root.launchEveryday({"id": "app-" + token})
+            self.assertFalse(self.root.property("openingResult"), token)
+            self.assertTrue(self.root.property("everydayError"), token)
+        self.assertFalse(self.root.property("nativeRequests").toVariant())
+        self.assertTrue(self.root.property("expanded"))
+        self.root.launchEveryday({"id": "download-01"})
+        self.assertTrue(self.root.property("openingResult").endswith(" download-open 01"))
+
+    def test_enter_on_a_product_alias_does_not_wait_for_installers(self):
+        quick = quick_helper()
+        entry = dict(Type="Application", Name="Autodesk Fusion", Keywords="Fusion 360;CAD;")
+        with patch.object(quick, "menu_entries", return_value=[("fusion.desktop", entry)]):
+            matches = quick.installed_app_matches("Fusion 360")
+        self.deliver(self.query("Fusion 360"), matches, more=True)
+        self.assertFalse(self.root.property("everydayPending"))
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertTrue(self.root.property("openingResult").endswith(" menu-app-open " + b"fusion.desktop".hex()))
+        self.assertEqual(self.root.property("deepSource"), "")
 
     def test_unpacked_application_is_the_first_result_ahead_of_documents(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -805,12 +1001,11 @@ Window {
     def test_enter_waits_for_suggestions_and_stale_responses_cannot_launch(self):
         old = self.query("birthday")
         QTest.keyClick(self.window, Qt.Key_Return)
-        self.query("headphones")
-        self.assertEqual(self.root.property("everydaySource"), old)
-        QTest.qWait(180)
-        self.assertEqual(self.root.property("everydaySource"), old)
-        self.deliver(old, quick_helper().everyday_search("birthday"))
         new = self.query("headphones")
+        self.assertEqual(self.root.property("cancelled").toVariant(), [old])
+        self.deliver(old, quick_helper().everyday_search("birthday"))
+        self.assertEqual(self.root.property("everydaySource"), new)
+        self.assertFalse(self.page.property("launchWhenFound"))
         self.assertTrue(new.endswith("headphones".encode().hex()))
         self.assertEqual(self.root.property("everydayResults").toVariant(), [])
         self.assertEqual(self.root.property("openingResult"), "")
@@ -830,17 +1025,135 @@ Window {
         self.deliver(self.root.property("everydaySource"), quick_helper().everyday_search("headphones"))
         self.assertTrue(self.root.property("openingResult").endswith("search-open headphones"))
 
+    def test_retry_click_refreshes_without_opening_a_result(self):
+        source = self.query()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.deliver(source, code=1)
+        button = self.item("menuRetrySuggestions")
+        self.assertTrue(button.isVisible())
+        pos = button.mapToScene(button.boundingRect().center()).toPoint()
+        self.assertTrue(self.window.contentItem().boundingRect().contains(pos))
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, pos)
+        self.assertEqual(self.root.property("everydaySource"), source)
+        self.assertEqual(self.root.property("sent").toVariant(), [source, source])
+        self.assertTrue(self.search.hasActiveFocus())
+        self.deliver(source, quick_helper().everyday_search("headphones"))
+        self.assertFalse(button.isVisible())
+        self.assertTrue(self.item("menuSearchResult-headphones").isVisible())
+        self.assertEqual(self.root.property("openingResult"), "")
+        self.assertEqual(self.root.property("launched"), "")
+
+    def test_keypad_enter_submits_short_name_and_empty_pass_without_extra_waits(self):
+        self.search.setProperty("text", "zen")
+        self.search.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Enter)
+        self.assertEqual(self.finder.property("query"), "zen")
+        source = self.root.property("everydaySource")
+        self.assertTrue(source.endswith(" quick " + b"zen".hex()))
+        self.deliver(source, more=True)
+        self.assertTrue(self.root.property("deepSource"))
+        self.assertEqual(self.root.property("launched"), "")
+        self.root.setProperty("expanded", False)
+        self.assertFalse(self.page.property("launchWhenFound"))
+
+    def test_stalled_query_can_be_retried_and_closing_detaches_the_retry(self):
+        source = self.query()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        deadline = self.root.findChild(QObject, "menuSearchTimeout")
+        self.assertIsNotNone(deadline)
+        deadline.setProperty("interval", 10)
+        QTest.qWait(100)
+        self.assertEqual(self.root.property("cancelled").toVariant(), [source])
+        self.assertTrue(self.root.property("everydayError"))
+        self.assertFalse(self.root.property("everydayPending"))
+        self.assertFalse(self.page.property("launchWhenFound"))
+        self.assertEqual(self.root.property("launched"), "")
+        QTest.keyClick(self.window, Qt.Key_Return)
+        retry = self.root.property("everydaySource")
+        self.assertTrue(retry)
+        self.root.setProperty("expanded", False)
+        self.assertEqual(self.root.property("cancelled").toVariant(), [source, retry])
+        self.assertFalse(deadline.property("running"))
+        self.deliver(retry, quick_helper().everyday_search("headphones"))
+        self.assertEqual(self.root.property("openingResult"), "")
+        self.assertEqual(self.root.property("everydayResults").toVariant(), [])
+
+    def test_old_application_cannot_be_activated_while_typing_a_different_name(self):
+        self.query("chatgpt")
+        self.add_app()
+        row = self.item("menuApplicationResult-0")
+        self.assertTrue(row.property("enabled"))
+        self.search.setProperty("text", "zen")
+        self.assertFalse(row.property("enabled"))
+        QTest.keyClick(self.window, Qt.Key_Down)
+        self.assertTrue(self.search.hasActiveFocus())
+        self.assertEqual(self.root.property("launched"), "")
+
+    def test_paste_cut_in_the_middle_of_an_emoji_still_runs_search(self):
+        prefix = "a" * 255
+        # TextField truncates the paste at 256 UTF-16 code units.
+        self.search.setProperty("text", prefix + "🔎")
+        self.search.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        source = self.root.property("everydaySource")
+        self.assertTrue(source.endswith(" quick " + prefix.encode().hex()))
+
+    def test_optional_scan_timeout_preserves_first_choice(self):
+        rows = quick_helper().everyday_search("headphones")
+        self.deliver(self.query(), rows, more=True)
+        deep = self.wait_for_deep()
+        deadline = self.root.findChild(QObject, "menuSearchTimeout")
+        deadline.setProperty("interval", 10)
+        QTest.qWait(100)
+        self.assertEqual(self.root.property("cancelled").toVariant(), [deep])
+        self.assertFalse(self.root.property("everydayError"))
+        self.assertEqual(self.root.property("everydayResults").toVariant(), rows)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertTrue(self.root.property("openingResult").endswith("search-open headphones"))
+
+    def test_suggestion_failure_does_not_cancel_pending_native_application(self):
+        self.finder.setProperty("querying", True)
+        self.search.setProperty("text", "chatgpt")
+        self.search.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.deliver(self.root.property("everydaySource"), code=1)
+        self.assertEqual(self.root.property("launched"), "")
+        self.add_app()
+        self.finder.setProperty("querying", False)
+        self.finder.queryFinished.emit()
+        QTest.qWait(30)
+        self.assertEqual(self.root.property("launched"), "native-20")
+        self.assertEqual(len(self.root.property("sent").toVariant()), 1)
+
     def add_app(self, name="ChatGPT", ident="applications:chatgpt.desktop"):
         # The folder deliberately ranks ahead of the application in KRunner.
         row = {"display": name, "description": "Application", "decoration": "system-run", "favoriteId": ident, "url": ""}
         self.root.property("appendResult").call([self.engine.toScriptValue(row)])
         QTest.qWait(20)
 
+    def wait_for_native_query(self, query):
+        for _ in range(100):
+            if self.finder.property("query") == query:
+                return
+            QTest.qWait(10)
+        self.fail("Native query did not start for " + query)
+
+    def test_short_prefixes_are_coalesced_but_a_short_app_name_is_still_searched(self):
+        queries = []
+        self.finder.queryChanged.connect(lambda: queries.append(self.finder.property("query")))
+        for text in ("z", "ze", "zen"):
+            self.search.setProperty("text", text)
+            QTest.qWait(135)
+        self.assertEqual(queries, [])
+        self.wait_for_native_query("zen")
+        self.assertEqual(queries, ["zen"])
+
     def test_cold_application_metadata_promotes_without_a_running_window_change(self):
         tasks = self.page.property("runningTasks")
         if hasattr(tasks, "toQObject"): tasks = tasks.toQObject()
         tasks.setProperty("count", 0)
         self.query("zen")
+        self.wait_for_native_query("zen")
         row = dict(display="Zen Browser", description="Web Browser", decoration="zen", favoriteId="", url="")
         self.root.property("appendResult").call([self.engine.toScriptValue(row)])
         QTest.qWait(20)
@@ -871,7 +1184,7 @@ Window {
                         258:['','applications:chatgpt.desktop','']}.get(role,['','',''])[row]
         model=Metadata(self.root)
         self.root.setProperty('suppliedResults',model)
-        self.query('ch');QTest.qWait(50)
+        self.query('ch');self.wait_for_native_query('ch');QTest.qWait(50)
         self.assertEqual(self.item('menuApplicationResult-0').property('name'),'ChatGPT')
         self.assertEqual(self.item('menuApplicationResult-1').property('name'),'ChatGPT.exe')
         self.assertEqual(self.results.property('count'),1)
@@ -887,10 +1200,17 @@ Window {
         self.search.forceActiveFocus()
         for char in 'chatgpt':
             QTest.keyClick(self.window,Qt.Key(ord(char.upper())));QTest.qWait(15)
+        self.assertEqual(queries, [])
+        self.finder.setProperty("querying", True)
         QTest.keyClick(self.window,Qt.Key_Return)
+        self.assertEqual(queries,['chatgpt'])
+        self.assertTrue(self.root.property("everydaySource").endswith(" quick " + b"chatgpt".hex()))
         self.assertEqual(self.root.property('launched'),'')
+        self.finder.setProperty("querying", False)
+        self.finder.queryFinished.emit()
         QTest.qWait(200)
         self.assertEqual(queries,['chatgpt'])
+        self.assertEqual(len(self.root.property("sent").toVariant()), 1)
         self.assertEqual(self.root.property('launched'),'native-20')
 
     def test_application_precedes_same_name_folder_and_launches_source_row(self):
@@ -905,6 +1225,24 @@ Window {
         QTest.keyClick(self.window, Qt.Key_Return)
         self.assertEqual(self.root.property("launched"), "native-20")
         self.assertEqual(self.root.property("openingResult"), "")
+
+    def test_ready_application_skips_waiting_download_scan(self):
+        source = self.query("chatgpt")
+        self.add_app()
+        self.deliver(source, more=True)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertEqual(self.root.property("launched"), "native-20")
+        self.assertEqual(self.root.property("sent").toVariant(), [source])
+
+    def test_down_can_reach_current_shortcuts_while_native_results_are_pending(self):
+        self.finder.setProperty("querying", True)
+        self.add_app()
+        self.deliver(self.query(), quick_helper().everyday_search("headphones"))
+        QTest.keyClick(self.window, Qt.Key_Down)
+        self.assertTrue(self.item("menuSearchResult-headphones").hasActiveFocus())
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertTrue(self.root.property("openingResult").endswith("search-open headphones"))
+        self.assertEqual(self.root.property("launched"), "")
 
     def test_windows_apps_and_keyboard_cross_all_sections(self):
         source = self.query("chatgpt")
@@ -968,6 +1306,133 @@ Window {
         QTest.keyClick(self.window, Qt.Key_Return)
         self.assertEqual(self.root.property("launched"), "native-23")
         self.assertFalse(self.errors, self.errors)
+
+    def test_window_changes_only_rerank_an_open_search(self):
+        tasks = self.page.property("runningTasks")
+        if hasattr(tasks, "toQObject"): tasks = tasks.toQObject()
+        passes = []
+        timer = self.page.findChild(QObject, "testPriorityDelay")
+        timer.triggered.connect(lambda: passes.append(True))
+
+        def idle_change(count):
+            QTest.qWait(70)
+            passes.clear()
+            tasks.setProperty("count", count)
+            self.root.property("updateResult").call([0, "description", f"Changed {count}"])
+            QTest.qWait(70)
+            self.assertEqual(passes, [])
+
+        idle_change(0)  # Open menu, empty search.
+        self.query("chatgpt")
+        self.wait_for_native_query("chatgpt")
+        row = dict(display="ChatGPT", description="Activate running window on Desktop 1",
+                   decoration="chatgpt", favoriteId="", url="")
+        self.root.property("appendResult").call([self.engine.toScriptValue(row)])
+        QTest.qWait(50)
+        self.assertEqual(self.results.property("count"), 21)
+        self.root.setProperty("expanded", False)
+        idle_change(3)  # The query text persists until the popup reopens.
+        self.root.setProperty("expanded", True)
+        self.query("chatgpt")
+        self.wait_for_native_query("chatgpt")
+        QTest.qWait(50)
+        self.assertEqual(self.results.property("count"), 20)
+        self.assertEqual(self.item("menuApplicationResult-0").property("name"), "ChatGPT")
+        tasks.setProperty("count", 0)
+        QTest.qWait(50)
+        self.assertEqual(self.results.property("count"), 21)
+
+    def test_only_window_candidates_require_task_updates(self):
+        tasks = self.page.property("runningTasks")
+        if hasattr(tasks, "toQObject"): tasks = tasks.toQObject()
+        passes = []
+        self.page.findChild(QObject, "testPriorityDelay").triggered.connect(lambda: passes.append(True))
+        self.query("chatgpt")
+        self.wait_for_native_query("chatgpt")
+        row = dict(display="ChatGPT", description="File", decoration="chatgpt", favoriteId="", url="")
+        self.root.property("appendResult").call([self.engine.toScriptValue(row)])
+        QTest.qWait(70)
+        passes.clear()
+        tasks.setProperty("count", 0)
+        QTest.qWait(70)
+        self.assertEqual(passes, [])
+        # A candidate can precede both the task and its app metadata.
+        self.root.property("updateResult").call([20, "description", "Activate running window on Desktop 1"])
+        QTest.qWait(70)
+        self.assertEqual(self.results.property("count"), 21)
+        tasks.setProperty("count", 3)
+        QTest.qWait(70)
+        self.assertEqual(self.results.property("count"), 20)
+        self.root.property("updateResult").call([20, "description", "File"])
+        QTest.qWait(70)
+        self.assertEqual(self.results.property("count"), 21)
+        passes.clear()
+        tasks.setProperty("count", 1)
+        QTest.qWait(70)
+        self.assertEqual(passes, [])
+
+    def test_window_titles_are_read_once_per_refresh_and_duplicate_titles_keep_the_app(self):
+        tasks = self.page.property("runningTasks")
+        if hasattr(tasks, "toQObject"): tasks = tasks.toQObject()
+        self.deliver(self.query("chatgpt"))
+        self.wait_for_native_query("chatgpt")
+        before = tasks.property("reads").toVariant()
+        for label in ["ChatGPT", "Document 9", "Document 5", "Missing"]:
+            row = dict(display=label, description="Activate running window on Desktop 1",
+                       decoration="app", favoriteId="", url="")
+            self.root.property("appendResult").call([self.engine.toScriptValue(row)])
+        self.assertLessEqual(tasks.property("reads").toVariant()["titles"] - before["titles"], 3)
+        QTest.qWait(70)
+        before = tasks.property("reads").toVariant()
+        tasks.setProperty("count", 50)
+        QTest.qWait(70)
+        after = tasks.property("reads").toVariant()
+        self.assertEqual(after["titles"] - before["titles"], 50)
+        self.assertLessEqual(after["apps"] - before["apps"], 6)
+        self.assertEqual(self.results.property("count"), 23)
+        tasks.setProperty("count", 2)
+        QTest.qWait(70)
+        self.assertEqual(self.results.property("count"), 24)
+        tasks.setProperty("count", 4)
+        # Enter in the same event turn must wait for the new top result.
+        QTest.keyClick(self.window, Qt.Key_Return)
+        QTest.qWait(70)
+        self.assertEqual(self.root.property("launched"), "native-20")
+
+    def test_title_change_during_insertion_preserves_the_new_window_match(self):
+        tasks = self.page.property("runningTasks")
+        if hasattr(tasks, "toQObject"): tasks = tasks.toQObject()
+        self.deliver(self.query("chatgpt"))
+        self.wait_for_native_query("chatgpt")
+        window = dict(display="ChatGPT", description="Activate running window on Desktop 1",
+                      decoration="chatgpt", favoriteId="", url="")
+        self.root.property("appendResult").call([self.engine.toScriptValue(window)])
+        tasks.setProperty("chatTitle", "New chat")
+        self.root.property("appendResult").call([self.engine.toScriptValue(dict(window, display="New chat"))])
+        QTest.qWait(70)
+        self.assertEqual(self.results.property("count"), 21)
+        self.assertEqual(self.item("menuApplicationResult-0").property("name"), "New chat")
+        tasks.setProperty("chatTitle", "ChatGPT")
+        QTest.keyClick(self.window, Qt.Key_Return)
+        QTest.qWait(70)
+        self.assertEqual(self.root.property("launched"), "native-20")
+
+    def test_enter_as_a_window_closes_uses_the_remaining_application(self):
+        tasks = self.page.property("runningTasks")
+        if hasattr(tasks, "toQObject"): tasks = tasks.toQObject()
+        self.deliver(self.query("chatgpt"))
+        self.wait_for_native_query("chatgpt")
+        window = dict(display="ChatGPT", description="Activate running window on Desktop 1",
+                      decoration="chatgpt", favoriteId="", url="")
+        app = dict(window, display="ChatGPT installed", description="Application", favoriteId="applications:chatgpt.desktop")
+        for row in (window, app):
+            self.root.property("appendResult").call([self.engine.toScriptValue(row)])
+        QTest.qWait(70)
+        self.assertEqual(self.item("menuApplicationResult-0").property("name"), "ChatGPT")
+        tasks.setProperty("count", 0)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        QTest.qWait(70)
+        self.assertEqual(self.root.property("launched"), "native-21")
 
     def test_late_running_application_metadata_updates_priority(self):
         tasks = self.page.property("runningTasks")

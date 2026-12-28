@@ -4,11 +4,14 @@ Reading a page never changes settings. Controls keep their last snapshot while a
 request is in flight, and writes are serialized before refreshing that snapshot.
 """
 import json
+from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QListWidget,
     QListWidgetItem, QPushButton, QSlider, QVBoxLayout, QWidget)
 from notch_pages import Page, label, button, row
 from actions import tr
+
+BLUETOOTH_READER = None
 
 SYSTEM_PAGES = {'display', 'power', 'sound', 'output-order', 'mouse', 'touchpad',
                 'windows', 'notifications', 'theme', 'bluetooth', 'devices'}
@@ -131,7 +134,10 @@ class SystemPage(Page):
             self.device_text.setAccessibleName(tr('USB devices')); self.form.addWidget(self.device_text)
 
     def request(self, args, done):
-        self.host.worker([self.host.helpers/'monet-quick', *args], done, self.failed)
+        helper = self.host.helpers/'monet-quick'
+        if args == ['status', 'bluetooth'] and BLUETOOTH_READER and Path(BLUETOOTH_READER).is_file():
+            helper = Path(BLUETOOTH_READER)
+        self.host.worker([helper, *args], done, self.failed)
 
     def refresh(self):
         if self.pending: return
@@ -141,13 +147,13 @@ class SystemPage(Page):
             'sound': [['status','sound'], ['sound','devices']], 'output-order': [['output-order','get']],
             'mouse': [['input']], 'touchpad': [['input']], 'windows': [['input']],
             'notifications': [['notify']], 'theme': [['status','light']],
-            'bluetooth': [['status','bluetooth'], ['bt-list']],
+            'bluetooth': [['status','bluetooth']],
         }
         if self.key == 'devices':
             self.host.worker(['lsusb'], self.usb_loaded, self.failed); return
-        requests = iter(queries[self.key]); result = {}
+        requests = queries[self.key]; result = {}
         def next_request():
-            args = next(requests, None)
+            args = requests.pop(0) if requests else None
             if args is None:
                 self.pending = False; self.retry.setEnabled(True)
                 self.apply_snapshot(result); return
@@ -156,6 +162,10 @@ class SystemPage(Page):
                     data = json.loads(raw)
                     if args == ['bt-list']: data = {'devices': data}
                     if not isinstance(data, dict) or data.get('ok') is False: raise ValueError()
+                    if args == ['status', 'bluetooth']:
+                        if 'bluetooth' not in data: raise ValueError()
+                        # Older installed helpers only return the switch.
+                        if 'devices' not in data: requests.append(['bt-list'])
                     result.update(data)
                 except (ValueError, TypeError):
                     self.failed(tr('Could not read these settings.')); return

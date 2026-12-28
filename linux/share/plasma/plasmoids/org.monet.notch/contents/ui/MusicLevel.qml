@@ -22,8 +22,15 @@ Item {
         return String(value || "").trim().toLowerCase().replace(/\.desktop$/, "")
     }
 
+    // A paused or reduced-motion wave is static. Only follow audio and
+    // player ownership while the wave can actually display live peaks.
+    Loader {
+        id: inputs
+        active: wave.moving && meter.monitoring && !!meter.player
+        sourceComponent: Pulse.SinkInputModel {}
+    }
     Instantiator {
-        model: meter.sources
+        model: inputs.active ? meter.sources : null
         delegate: QtObject {
             required property int index
             required property var model
@@ -34,7 +41,7 @@ Item {
         onObjectRemoved: (index, row) => meter.playerRows = meter.playerRows.filter(other => other !== row)
     }
     Instantiator {
-        model: Pulse.SinkInputModel {}
+        model: inputs.item
         delegate: QtObject {
             id: stream
             required property var model
@@ -64,7 +71,7 @@ Item {
                 }
                 return score
             }
-            readonly property bool listen: meter.monitoring && meter.playing && rank > 0 && rank === meter.bestMatch && !model.Muted && !model.Corked && model.Volume > 0
+            readonly property bool listen: inputs.active && rank > 0 && rank === meter.bestMatch && !model.Muted && !model.Corked && model.Volume > 0
             readonly property real peak: listen && taps.object?.available ? Math.max(0, taps.object.volume) : 0
             // Plasma's monitor binds to the owning output when it starts. Moving the
             // playback stream must create a fresh monitor on its new output.

@@ -70,6 +70,14 @@ class NativeAudio(unittest.TestCase):
     def test_native_changes_are_immediate_and_idle_does_not_spawn_commands(self):
         self.fixture('native')
 
+    @unittest.skipUnless(any(Path('/usr').glob('lib*/qt6/qml/org/kde/kirigami/qmldir')), 'Kirigami settings')
+    def test_sound_settings_follow_devices_and_recover_without_idle_polling(self):
+        self.fixture('settings-sound')
+
+    @unittest.skipUnless(any(Path('/usr').glob('lib*/qt6/qml/org/kde/kirigami/qmldir')), 'Kirigami settings')
+    def test_sound_settings_without_mixer_poll_only_apps_and_keep_live_levels(self):
+        self.fixture('settings-no-mixer')
+
     def test_missing_native_module_falls_back_with_fresh_coalesced_requests_and_retry(self):
         self.fixture('fallback')
 
@@ -94,3 +102,7 @@ class NativeAudio(unittest.TestCase):
     @unittest.skipUnless(shutil.which('plasmawindowed'), 'native Plasma widget host')
     def test_full_sound_widget_tracks_native_level_and_renders(self):
         self.fixture('widget')
+
+    @unittest.skipUnless(shutil.which('plasmawindowed'), 'native Plasma widget host')
+    def test_sound_widget_tracks_hotplug_without_the_hidden_app_mixer(self):
+        self.fixture('widget-hidden-apps')

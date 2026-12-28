@@ -29,6 +29,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -41,6 +42,7 @@ PARTS = {"kwin_wayland": "windows", "plasmashell": "desktop", "Xwayland": "xwayl
 STEAM = {"steam.desktop", "com.valvesoftware.Steam.desktop"}
 SHOWN = 8
 RECHECK_GROUPS = 3  # Rediscover same-count replacements within three Graphics column polls.
+WATCH_SECONDS = 2
 # The graphics devices KDE's system monitor reads (ksystemstats): PCI display devices of these
 # makers, numbered in the order udev lists them, which is their place in /sys/devices.
 PCI = Path("/sys/bus/pci/devices")
@@ -103,6 +105,33 @@ def graphics_handles(directory, numbers):
     return handles
 
 
+def cached_handles(directory, pid, last, refresh):
+    """Revalidate known GPUs each poll. Never cache the targets of other links."""
+    info = os.fstat(directory)
+    key = (info.st_ino, info.st_size)
+    same = last and last[0][0] == info.st_ino
+    # Linux procfs supplies a descriptor count. Use it as a hint only.
+    if same and info.st_size and last[0] == key and pid % RECHECK_GROUPS != refresh:
+        checked = graphics_handles(directory, last[1])
+        if checked == last[1]:
+            if last[2] is not None and refresh is not None:
+                checked.update(graphics_handles(directory, (
+                    fd for fd in last[2] if fd not in checked and int(fd) % RECHECK_GROUPS == refresh)))
+            return key, checked, last[2]
+
+    names = os.listdir(directory)
+    # A busy Wine server can have thousands of handles and a different
+    # count every poll. Keep a bounded set of numbers for big tables.
+    # Discover additions immediately and rotate checks for reused slots.
+    if refresh is not None and 512 <= len(names) <= 32768:
+        numbers = set(names)
+        if same and last[2] is not None:
+            names = [fd for fd in names if fd not in last[2] or fd in last[1]
+                     or int(fd) % RECHECK_GROUPS == refresh]
+        return key, graphics_handles(directory, names), numbers
+    return key, graphics_handles(directory, names), None
+
+
 def drm_clients(proc=PROC, nvidia_users=None, *, pids=None, card=None, cache=None, refresh=None):
     """Every DRM client this account can see: {(device, client): (pid, engines)}. A client
     open in several processes (a parent and its children) belongs to the first one."""
@@ -121,21 +150,11 @@ def drm_clients(proc=PROC, nvidia_users=None, *, pids=None, card=None, cache=Non
         except OSError:
             continue
         try:
-            handles = None
-            if cache is not None:
-                # On Linux procfs reports the open descriptor count as st_size.
-                # Treat it only as a hint. Recheck each known link every time.
-                info = os.fstat(directory)
-                key = (info.st_ino, info.st_size)
-                last = previous.get(pid)
-                if info.st_size and last and key == last[0] and pid % RECHECK_GROUPS != refresh:
-                    checked = graphics_handles(directory, last[1])
-                    if checked == last[1]:
-                        handles = checked
-            if handles is None:
+            if cache is None:
                 handles = graphics_handles(directory, os.listdir(directory))
-            if cache is not None:
-                cache[pid] = key, handles
+            else:
+                cache[pid] = cached_handles(directory, pid, previous.get(pid), refresh)
+                handles = cache[pid][1]
             if (nvidia_users is not None and "nvidia" in handles.values()
                     and read(task + "/comm").strip() != "nvidia-smi"):
                 # Ignore control nodes, the monitor itself and KDE's dmon.
@@ -206,28 +225,59 @@ def nvidia_use(text, index=None):
     return use
 
 
+def run_pmon():
+    """Keep the continuous driver query tied to the lifetime of --watch."""
+    # QProcess.kill() skips Python's finally blocks. pmon can ignore a broken
+    # pipe indefinitely, holding the card awake after its reader has gone.
+    # Sleep until either end goes away. Only --watch owns the write end of
+    # stdin. The driver writes directly to the reader, without an extra copy.
+    events = select.poll()
+    events.register(0, select.POLLIN)
+    if events.poll(0):
+        return
+    command = ["nvidia-smi", "pmon", "-s", "u", "-d", str(WATCH_SECONDS)]
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL) as driver:
+        try:
+            pidfd = os.pidfd_open(driver.pid)
+            try:
+                events.register(pidfd, select.POLLIN)
+                events.poll()
+            finally:
+                os.close(pidfd)
+        finally:
+            driver.kill()  # The context manager reaps this exact child.
+
+
 class NvidiaStream:
     """`nvidia-smi pmon` running on for --watch: its newest share for each program on each card."""
 
-    def __init__(self, command=("nvidia-smi", "pmon", "-s", "u", "-d", "1"), clock=time.monotonic):
+    def __init__(self, clock=time.monotonic):
         self.clock, self.latest, self.lock, self.process = clock, {}, threading.Lock(), None
-        if not shutil.which(command[0]):
+        self.last_output = clock()
+        if not shutil.which("nvidia-smi"):
             return
         try:
-            self.process = subprocess.Popen(list(command), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            command = [sys.executable, "-I", "-S", __file__, "--pmon"]
+            self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, text=True, errors="replace")
         except OSError:
             return
-        threading.Thread(target=self.read, args=(self.process.stdout,), daemon=True).start()
+        threading.Thread(target=self.consume, daemon=True).start()
+
+    def consume(self):
+        with self.process.stdout as output:
+            self.read(output)
 
     def read(self, lines):
         columns = None
         for line in lines:
+            self.last_output = self.clock()  # Even an idle card prints a line.
             columns = nvidia_columns(line) or columns
             row = nvidia_row(columns, line)
             if row:
                 with self.lock:
                     if row[2] > 0:
-                        self.latest[row[:2]] = (row[2], self.clock())
+                        self.latest[row[:2]] = (row[2], self.last_output)
                     else:
                         self.latest.pop(row[:2], None)
 
@@ -242,10 +292,18 @@ class NvidiaStream:
                     use[pid] = max(use.get(pid, 0.0), share)
         return use
 
+    def failed(self):
+        return self.process is not None and (
+            self.process.poll() is not None or self.clock() - self.last_output > 4 * WATCH_SECONDS)
+
     def stop(self):
-        if self.process and self.process.poll() is None:
-            self.process.kill()
-            self.process.wait()
+        if self.process:
+            self.process.stdin.close()
+            try:
+                self.process.wait(timeout=0.25)
+            except subprocess.TimeoutExpired:
+                return False  # Don't start a second copy over a blocked driver.
+        return True
 
 
 def nvidia_report(index=None):
@@ -372,7 +430,7 @@ def app_report(proc, use, ok):
     return {"version": 1, "ok": ok, "apps": shown}
 
 
-def watch(write=print, proc=PROC, stream=None, clock=time.monotonic, wait=time.sleep, every=2.0, rounds=None):
+def watch(write=print, proc=PROC, stream=None, clock=time.monotonic, wait=time.sleep, every=WATCH_SECONDS, rounds=None):
     """For Task Manager's Graphics column: each process's share, a line every two seconds, until
     whoever reads them stops (or rounds have passed, in a test)."""
     # On a laptop, pmon alone would keep the card awake for as long
@@ -380,18 +438,28 @@ def watch(write=print, proc=PROC, stream=None, clock=time.monotonic, wait=time.s
     gated = stream is None and bool(desktop_policy()["sleepingDevices"])
     cache = {}
     refresh = 0
+    retried = False
     def scan():
-        nonlocal stream, refresh
+        nonlocal stream, refresh, retried
         users = set() if gated else None
         # A non-graphics fd can become a graphics fd without changing the
-        # count. Recheck a third of stable processes in full each round.
+        # count. Rotate checks across processes or large descriptor tables.
         clients = drm_clients(proc, users, cache=cache, refresh=refresh)
         refresh = (refresh + 1) % RECHECK_GROUPS
-        if gated and not users:
+        if gated and (not users or not nvidia_awake()):
             if stream:
                 stream.stop()
                 stream = None
-        elif stream is None and (not gated or nvidia_awake()):
+            retried = False
+        elif stream is not None and stream.failed():
+            # Recover once per visible session or wake. An unsupported driver
+            # must not turn into a new process every two seconds.
+            stopped = stream.stop()
+            stream = None
+            if stopped and not retried:
+                stream = NvidiaStream()
+            retried = True
+        elif stream is None and not retried:
             stream = NvidiaStream()
         return clients, users
     try:
@@ -598,6 +666,24 @@ def skip_monitor_inventory(args, parent):
     return bool(desktop_policy()["sleepingDevices"]) and not nvidia_awake()
 
 
+def watch_stdout():
+    # Also stop promptly if Task Manager itself exits. No final /proc scan
+    # or write to a closed pipe is needed to notice the reader is gone.
+    reader = select.poll()
+    reader.register(sys.stdout, 0)  # Only hangup, error or invalid fd.
+
+    def wait(seconds):
+        if reader.poll(seconds * 1000):
+            raise BrokenPipeError
+
+    def write(line):
+        data = (line + "\n").encode()
+        while data:
+            data = data[os.write(1, data):]
+
+    watch(write, wait=wait)
+
+
 if __name__ == "__main__":
     if Path(sys.argv[0]).name == "nvidia-smi":
         # This link lives in Task Manager's private directory, never in the
@@ -613,7 +699,9 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--policy"]:
         print(json.dumps(desktop_policy()))
     elif sys.argv[1:] == ["--watch"]:
-        watch(lambda line: print(line, flush=True))
+        watch_stdout()
+    elif sys.argv[1:] == ["--pmon"]:
+        run_pmon()
     elif len(sys.argv) == 3 and sys.argv[1] == "--device" and re.fullmatch("gpu[0-9]+", sys.argv[2]):
         print(json.dumps(device_report(sys.argv[2])))
     elif not sys.argv[1:]:

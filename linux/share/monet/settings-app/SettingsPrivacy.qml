@@ -75,10 +75,22 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
+            objectName: "search-search-locations"
+            tone: look
+            divider: false
+            title: i18n("Search locations")
+            detail: i18n("Exclude folders from file search and downloaded app suggestions in the Applications menu.")
+            SettingsControls.Pill {
+                objectName: "fileSearchSettings"
+                tone: look
+                text: i18n("Choose folders…")
+                onClicked: sheet.ask("kde filesearch")
+            }
+        }
+        SettingsControls.SettingRow {
             checkable: true
             checked: sheet.privacyInfo.remember !== false
             tone: look
-            divider: false
             tappable: true
             title: i18n("Remember recent files")
             detail: i18n("Files and the menu show what you opened lately")

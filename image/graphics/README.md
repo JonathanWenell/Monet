@@ -9,7 +9,13 @@ The plugin measures nothing itself. While the column is in view it runs
 `/usr/libexec/monet-graphics-use --watch` and reads one JSON line every two seconds,
 `{"version": 1, "pids": {"1201": 7.0}}`. That helper reads AMD's and Intel's per-program
 engine time (DRM fdinfo) and NVIDIA's report (`nvidia-smi pmon`, by column name). Once
-the column is gone, the plugin stops the helper; nothing is measured in the background.
+the column is gone, the plugin stops the helper. The helper also watches its output
+pipe for loss of the reader. A separate guard waits on a pipe from the helper and a
+pidfd for the NVIDIA sampler. It stops and reaps that sampler even when KDE kills
+the helper without running its cleanup code. The sampler uses the column's two-second
+interval. If it exits or goes silent for more than four intervals the helper drops
+the old samples and tries once more while the view and card stay active.
+
 KDE's own NVIDIA plugin expects the column layout of drivers before 2023 and doesn't
 cover AMD or Intel.
 

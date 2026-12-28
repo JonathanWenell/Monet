@@ -12,35 +12,51 @@
                                   {"error": "..."}
 
 The catalog is Flathub's own, which Flatpak keeps on the PC and up to date: names, words and
-pictures in the session's language, read here in under a second. Monet's picks (store/
+pictures in the session's language, cached between visits. Monet's picks (store/
 content.yaml) make the front page, Flathub's monthly installs put the apps people use first,
 and Bazzite's blocklist keeps out what doesn't belong in a store. A search also finds the apps
 in your Windows (monet-windows-drive lists them), and suggests apps for familiar tasks from
 other systems. Installing goes through Flatpak's own
 library, which asks polkit (an administrator installs without a password, as in any store).
 """
-import configparser
-import json
-import hashlib
+import sys
+
+# Normal opens can hand the requested page to the existing window before
+# loading the catalog and network libraries. Workers and reviews run alone.
+def open_store():
+    from monet_window import claim
+    instance = claim("store", sys.argv[1] if len(sys.argv) > 1 else "")
+    if instance is None:
+        sys.exit(0)
+    return instance
+
+
+if __name__ == "__main__":
+    instance = None if sys.argv[1:] and sys.argv[1].startswith("--") else open_store()
+    # Keep search, cache writing and installer tools out of the first frame.
+    # As in monet-quick, older Python versions simply ignore the hint.
+    __lazy_modules__ = ("hashlib", "heapq", "shlex", "shutil", "tempfile", "urllib.parse")
+
 import functools
+import hashlib
+import heapq
+import json
 import math
 import os
-import queue
 import re
 import shlex
 import shutil
 import stat
 import subprocess
-import sys
 import threading
 import tempfile
 import time
 import unicodedata
 import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ET
+from bisect import bisect_left
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import SimpleNamespace
 
 STARTUP_STARTED = time.monotonic()
 
@@ -49,11 +65,10 @@ LIBEXECDIR = "@LIBEXECDIR@"
 DATADIR = "@DATADIR@"
 HOME = Path.home()
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "monet/store"
-CATALOGS = (Path("/var/lib/flatpak/appstream/flathub/x86_64/active"),
-            HOME / ".local/share/flatpak/appstream/flathub/x86_64/active")
 PICKS = Path(DATADIR) / "monet/store/content.yaml"
 BLOCKLIST = Path("/usr/share/ublue-os/bazaar/blocklist.yaml")
 WINDOWS_APPS = HOME / ".local/share/monet/windows-apps.json"
+WINDOWS_APPS_LIMIT = 8 * 1024 * 1024  # Match the Applications menu's index limit.
 SYSTEM_APPS = Path("/usr/share/applications")
 # Flathub's monthly installs, once a day, for putting the apps people use first.
 POPULAR = "https://flathub.org/api/v2/collection/popular?page={}&per_page=250"
@@ -63,8 +78,10 @@ REF = re.compile(r"app/[\w.-]+/[\w]+/[\w.-]+")
 APP_ID = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}")
 # A download with no progress for this long has lost Flathub (a stalled pull can wait for minutes).
 DOWNLOAD_IDLE_SECONDS = 45
-# Bump when parser/localization/icon semantics or the cached app shape change.
-CATALOG_CACHE_SCHEMA = 1
+# Keep the filename stable across format changes. Replace obsolete data in
+# place. Version 1 could put personal entries into a deferred system cache.
+CATALOG_KEY_VERSION = 1
+CATALOG_CACHE_SCHEMA = 2
 CATALOG_CACHE_LIMIT = 32 * 1024 * 1024
 
 # The sections down the side, by AppStream's main categories (the words are the window's).
@@ -170,12 +187,20 @@ def languages(env=None):
 
 def localized(element, tag, langs):
     """The text of the child `tag` in the nearest language, else the untranslated one."""
+    children = element.findall(tag)
+    if not children:
+        return ""
+    if len(children) == 1:
+        child = children[0]
+        lang = child.get(LANG)
+        return (child.text or "").strip() if lang is None or lang in langs else ""
     plain, found = None, {}
-    for child in element.findall(tag):
+    for child in children:
         lang = child.get(LANG)
         if lang is None:
-            plain = plain if plain is not None else child.text
-        else:
+            if plain is None:
+                plain = child.text
+        elif lang in langs:
             found.setdefault(lang, child.text)
     for lang in langs:
         if found.get(lang):
@@ -186,8 +211,14 @@ def localized(element, tag, langs):
 def nearest(elements, langs):
     """Of an element given once per language, the one in the nearest language, else the
     untranslated one (or None)."""
+    if len(elements) == 1:
+        lang = elements[0].get(LANG)
+        return elements[0] if lang is None or lang in langs else None
     by_lang = {e.get(LANG): e for e in elements}
-    return next((by_lang[l] for l in langs if l in by_lang), by_lang.get(None))
+    for lang in langs:
+        if lang in by_lang:
+            return by_lang[lang]
+    return by_lang.get(None)
 
 
 def html(text):
@@ -226,26 +257,44 @@ def screenshots(element, langs=()):
     """[{image (for the page), thumb, caption}], the default one first."""
     shots = []
     for shot in element.findall("screenshot") if element is not None else []:
-        images = []
+        # Pick the two smallest suitable thumbnails in one pass. Equal
+        # widths use the URL as the tie-breaker, regardless of XML order.
+        source = last = small = big = None
         for image in shot.findall("image"):
+            if not image.text or not image.text.startswith("https://"):
+                continue
+            last = image.text.strip()
+            kind = image.get("type")
+            if kind == "source" and source is None:
+                source = last
+            if kind != "thumbnail":
+                continue
             try:
                 width = int(image.get("width") or 0)
             except ValueError:
-                width = 0
-            if image.text and image.text.startswith("https://"):
-                images.append((width, image.get("type") or "", image.text.strip()))
-        if not images:
+                continue
+            if width >= 600 and (small is None or (width, last) < small):
+                small = (width, last)
+            if width >= 1200 and (big is None or (width, last) < big):
+                big = (width, last)
+        if last is None:
             continue
-        thumbs = sorted(i for i in images if i[1] == "thumbnail")
-        source = next((i for i in images if i[1] == "source"), images[-1])
-        big = next((i for i in thumbs if i[0] >= 1200), source)
-        small = next((i for i in thumbs if i[0] >= 600), big)
-        entry = {"image": big[2], "thumb": small[2], "caption": localized(shot, "caption", langs)}
+        picture = big[1] if big else source or last
+        entry = {"image": picture, "thumb": small[1] if small else picture,
+                 "caption": localized(shot, "caption", langs)}
         if shot.get("type") == "default":
             shots.insert(0, entry)
         else:
             shots.append(entry)
     return shots[:8]
+
+
+def local_uri(path):
+    """Encode local files without loading the HTTP client on the way to the first frame."""
+    raw = os.fsencode(path)
+    if not raw.startswith(b"/"):
+        raise ValueError("A local Store URL needs an absolute path")
+    return "file://" + urllib.parse.quote_from_bytes(raw)
 
 
 def icon_of(component, folder):
@@ -255,23 +304,78 @@ def icon_of(component, folder):
         kind, name = icon.get("type"), (icon.text or "").strip()
         if kind == "cached" and name and "/" not in name and icon.get("scale") in (None, "1"):
             for size in ("128x128", "64x64"):
-                path = folder / "icons" / size / name
-                if path.is_file():
-                    return path.as_uri()
+                path = os.path.join(folder, "icons", size, name)
+                if os.path.isfile(path):
+                    return local_uri(path)
         elif kind == "remote" and name.startswith("https://") and not remote:
             remote = name
     return remote
 
 
+def regular_reader(path):
+    """Do not wait on pipes if an update replaces a file during the scan."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    stream = os.fdopen(fd, 'rb')
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        stream.close()
+        raise OSError('Expected a regular file')
+    return stream
+
+
+def catalog_entries(stream):
+    """Drain complete components without dispatching every XML tag to Python."""
+    import xml.etree.ElementTree as ET
+
+    builder = ET.TreeBuilder()
+    # Keep a reference to the document as it grows. The extra parent belongs
+    # only to the tree builder. The XML parser still validates the original
+    # document, including its encoding and single root.
+    document = builder.start("document", {})
+    # Forward only XML events. parser.close() must finish validating the
+    # input before the builder can close its extra parent.
+    target = SimpleNamespace(start=builder.start, end=builder.end, data=builder.data)
+    parser = ET.XMLParser(target=target)
+    while chunk := stream.read(16 * 1024):
+        parser.feed(chunk)
+        if len(document):
+            root = document[0]
+            # Only the last child can still be open across a chunk boundary.
+            if len(root) > 1:
+                yield from root[:-1]
+                del root[:-1]
+    parser.close()
+    builder.end("document")
+    yield from document[0]
+
+
 def read_catalog(folder, langs, blocked=frozenset()):
-    """{id: app} of the desktop apps in a Flathub catalog folder (appstream.xml there)."""
-    path = folder / "appstream.xml"
+    """Only publish a catalog after the entire XML document has parsed."""
+    import xml.etree.ElementTree as ET
+
     try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
+        with regular_reader((folder / "appstream.xml").resolve()) as stream:
+            return desktop_apps(catalog_entries(stream), folder, langs, blocked)
+    except (OSError, ET.ParseError, LookupError, ValueError):
         return {}
+
+
+def catalog_keywords(component, languages):
+    """Skip entire translated groups unless they can contribute to search."""
+    words = set()
+    for group in component.findall("keywords"):
+        language = group.get(LANG)
+        if language and language not in languages:
+            continue
+        for word in group.findall("keyword"):
+            if word.text and (language or word.get(LANG) in languages):
+                words.add(fold(word.text))
+    return sorted(words)
+
+
+def desktop_apps(entries, folder, langs, blocked):
     apps = {}
-    for c in root:
+    keyword_languages = (None, *langs)
+    for c in entries:
         if c.get("type") not in ("desktop-application", "desktop"):
             continue
         app_id = (c.findtext("id") or "").strip()
@@ -283,7 +387,9 @@ def read_catalog(folder, langs, blocked=frozenset()):
             continue
         developer = c.find("developer")
         custom = {v.get("key"): (v.text or "") for v in c.iter("value")}
-        release = c.find("releases/release")
+        release = next((r for group in c.findall("releases") for r in group.findall("release")), None)
+        categories = c.findall("categories")
+        timestamp = release.get("timestamp", "") if release is not None else ""
         license_ = (c.findtext("project_license") or "").strip()
         apps[app_id] = {
             "id": app_id,
@@ -295,13 +401,12 @@ def read_catalog(folder, langs, blocked=frozenset()):
             "verified": custom.get("flathub::verification::verified") == "true",
             "license": license_,
             "free": bool(license_) and "LicenseRef-proprietary" not in license_,
-            "categories": [x.text for x in c.findall("categories/category") if x.text],
-            "keywords": sorted({fold(k.text) for group in c.findall("keywords") for k in group.findall("keyword")
-                                if k.text and (group.get(LANG) or k.get(LANG)) in (None, *langs)}),
+            "categories": [x.text for group in categories for x in group.findall("category") if x.text],
+            "keywords": catalog_keywords(c, keyword_languages),
             "icon": icon_of(c, folder),
             "screenshots": screenshots(c.find("screenshots"), langs),
             "version": release.get("version", "") if release is not None else "",
-            "released": int(release.get("timestamp") or 0) if release is not None and (release.get("timestamp") or "").isdigit() else 0,
+            "released": int(timestamp) if len(timestamp) <= 12 and timestamp.isdecimal() else 0,
             "homepage": next((u.text.strip() for u in c.findall("url") if u.get("type") == "homepage" and u.text), ""),
             "launch": next((x.text.strip() for x in c.findall("launchable") if x.get("type") == "desktop-id" and x.text),
                            f"{app_id}.desktop"),
@@ -313,43 +418,76 @@ def read_catalog(folder, langs, blocked=frozenset()):
 def catalog_identity(folder, langs, blocked):
     path = folder / 'appstream.xml'
     try:
-        info = path.stat()
+        source = path.resolve(strict=True)
+        # A Btrfs subvolume's device number can change at boot. Take both
+        # identifiers from one handle, even if Flatpak switches "active".
+        fd = os.open(source, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            try:
+                fsid = os.fstatvfs(fd).f_fsid
+            except (OSError, AttributeError):
+                fsid = 0
+        finally:
+            os.close(fd)
+        volume = f'fs:{fsid}' if fsid else info.st_dev
         return dict(schema=CATALOG_CACHE_SCHEMA, folder=str(folder.absolute()),
-            source=str(path.resolve()), identity=[info.st_dev, info.st_ino, info.st_size,
+            source=str(source), identity=[volume, info.st_ino, info.st_size,
             info.st_mtime_ns, info.st_ctime_ns], languages=list(langs), blocked=sorted(blocked))
-    except OSError:
+    except (OSError, RuntimeError):
         return None
 
 
-def valid_cached_apps(apps):
-    if not isinstance(apps, dict): return False
-    strings = {'id','name','summary','description','developer','license','icon','version','homepage','launch','ref'}
-    fields = strings | {'verified','free','categories','keywords','screenshots','released'}
+def valid_cached_apps(apps, blocked=frozenset()):
+    if not isinstance(apps, dict) or not apps or any(key in apps for key in blocked):
+        return False
+    strings = ('id', 'name', 'summary', 'description', 'developer', 'license',
+               'icon', 'version', 'homepage', 'launch', 'ref')
+    fields = set(strings) | {'verified', 'free', 'categories', 'keywords', 'screenshots', 'released'}
+    # This runs for every entry on every cache hit. Walk the fields directly
+    # instead of allocating several generators per app and per screenshot.
     for app_id, app in apps.items():
-        if (not APP_ID.fullmatch(app_id) or not isinstance(app, dict) or set(app) != fields
-                or any(not isinstance(app[key], str) for key in strings)
-                or app['id'] != app_id or not REF.fullmatch(app['ref']) or app['ref'].split('/')[1] != app_id
-                or any(type(app[key]) is not bool for key in ('verified','free'))
-                or type(app['released']) is not int or app['released'] < 0): return False
-        for key in ('categories','keywords'):
-            if not isinstance(app[key], list) or any(not isinstance(value, str) for value in app[key]): return False
-        if not isinstance(app['screenshots'], list): return False
+        if not isinstance(app, dict) or set(app) != fields:
+            return False
+        for key in strings:
+            if not isinstance(app[key], str):
+                return False
+        if (app['id'] != app_id or not APP_ID.fullmatch(app_id)
+                or not REF.fullmatch(app['ref']) or app['ref'].split('/')[1] != app_id
+                or type(app['verified']) is not bool or type(app['free']) is not bool
+                or type(app['released']) is not int or app['released'] < 0):
+            return False
+        for items in (app['categories'], app['keywords']):
+            if not isinstance(items, list):
+                return False
+            for value in items:
+                if not isinstance(value, str):
+                    return False
+        if not isinstance(app['screenshots'], list):
+            return False
         for shot in app['screenshots']:
-            if (not isinstance(shot, dict) or set(shot) != {'image','thumb','caption'}
-                    or any(not isinstance(value, str) for value in shot.values())): return False
+            if (not isinstance(shot, dict) or len(shot) != 3
+                    or not isinstance(shot.get('image'), str) or not isinstance(shot.get('thumb'), str)
+                    or not isinstance(shot.get('caption'), str)):
+                return False
     return True
 
 
-def save_catalog_cache(path, identity, apps):
+def read_cache_file(path, limit):
+    with regular_reader(path) as stream:
+        return stream.read(limit + 1)
+
+
+def write_cache_file(path, raw, *, current=None):
     temporary = None
     try:
-        folder = Path(identity['folder'])
-        if catalog_identity(folder, identity['languages'], identity['blocked']) != identity: return
-        raw = json.dumps(dict(identity=identity, apps=apps), ensure_ascii=True, separators=(',', ':')).encode()
-        if len(raw) > CATALOG_CACHE_LIMIT: return
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix='.catalog-', dir=path.parent)
         with os.fdopen(fd, 'wb') as stream: stream.write(raw)
+        if current is not None and not current():
+            return
         os.replace(temporary, path)
     except (OSError, ValueError):
         pass
@@ -359,40 +497,125 @@ def save_catalog_cache(path, identity, apps):
             except OSError: pass
 
 
+def save_catalog_cache(path, identity, apps):
+    folder = Path(identity['folder'])
+    def current():
+        return catalog_identity(folder, identity['languages'], identity['blocked']) == identity
+    if not current(): return
+    raw = json.dumps(dict(identity=identity, apps=apps), ensure_ascii=True, separators=(',', ':')).encode()
+    if len(raw) <= CATALOG_CACHE_LIMIT:
+        write_cache_file(path, raw, current=current)
+
+
 def cached_catalog(folder, langs, blocked=frozenset(), *, cache=None, refresh=False, note=None, deferred=None):
-    """Reuse parsed local metadata; keep language/filter/source changes exact.
+    """Return the exact source identity alongside its parsed apps.
 
     All I/O runs on the catalog worker. A missing, stale or damaged cache falls
     back to the source. Cache failures never hide apps or prevent opening Store.
     """
     identity = catalog_identity(folder, langs, blocked)
-    key = json.dumps([CATALOG_CACHE_SCHEMA, str(folder.absolute()), list(langs)], ensure_ascii=True)
+    if identity is None:
+        return None, {}
+    key = json.dumps([CATALOG_KEY_VERSION, str(folder.absolute()), list(langs)], ensure_ascii=True)
     directory = cache if cache is not None else CACHE / 'catalog'
     path = directory / (hashlib.sha256(key.encode()).hexdigest() + '.json')
-    if identity is not None and not refresh:
+    if not refresh:
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, 'rb') as stream:
-                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode): raise OSError('Non-regular catalog cache')
-                raw = stream.read(CATALOG_CACHE_LIMIT + 1)
+            raw = read_cache_file(path, CATALOG_CACHE_LIMIT)
             if len(raw) <= CATALOG_CACHE_LIMIT:
                 saved = json.loads(raw)
-                if (saved.get('identity') == identity and valid_cached_apps(saved.get('apps'))
+                if (saved.get('identity') == identity and valid_cached_apps(saved.get('apps'), blocked)
                         and catalog_identity(folder, langs, blocked) == identity):
                     if note: note('catalog-cache-hit')
-                    return saved['apps']
-        except (OSError, ValueError, AttributeError, TypeError):
+                    return identity, saved['apps']
+        except (OSError, ValueError, AttributeError, TypeError, RecursionError):
             pass
     if note: note('catalog-cache-miss')
-    apps = read_catalog(folder, langs, blocked)
-    # Capture-before/after prevents publishing a cache for a different revision
-    # when Flatpak switches its active catalog during a read.
-    if identity is None or catalog_identity(folder, langs, blocked) != identity:
-        return apps
+    # Flatpak may switch "active" while we parse. Don't display the old
+    # references with the new catalog's icons. Allow one retry, including
+    # when the switch interrupted a read and it returned no entries.
+    for attempt in range(2):
+        apps = read_catalog(folder, langs, blocked)
+        after = catalog_identity(folder, langs, blocked)
+        if after == identity:
+            break
+        if after is None or attempt:
+            return None, {}
+        identity = after
+        if note: note('catalog-replaced')
+    if not apps:
+        return None, {}
     if deferred is None:
         save_catalog_cache(path, identity, apps)
     else:
         deferred.append(lambda: save_catalog_cache(path, identity, apps))
+    return identity, apps
+
+
+def matching_catalogs(first, second, directory, refresh):
+    """Both Flatpak installations can have byte-identical Flathub metadata.
+
+    Compare once per pair of file revisions. Flatpak resets mtimes, so size
+    and timestamps alone cannot establish that the second copy is redundant.
+    """
+    if first['identity'][2] != second['identity'][2]:
+        return False
+    marker = directory / 'matching-sources'
+    pair = json.dumps([first, second], sort_keys=True).encode()
+    if not refresh:
+        try:
+            if read_cache_file(marker, len(pair)) == pair:
+                return True
+        except OSError:
+            pass
+    try:
+        with regular_reader(first['source']) as left, regular_reader(second['source']) as right:
+            while True:
+                chunk = left.read(1 << 20)
+                if chunk != right.read(1 << 20):
+                    return False
+                if not chunk:
+                    break
+    except OSError:
+        return False
+    write_cache_file(marker, pair)
+    return True
+
+
+def combined_catalog(folders, langs, blocked, *, cache=None, refresh=False, note=None, deferred=None):
+    """Keep system entries first, including their local icon paths."""
+    sources, first = [], None
+    directory = cache if cache is not None else CACHE / 'catalog'
+    def read(folder):
+        return cached_catalog(folder, langs, blocked, cache=directory, refresh=refresh, note=note, deferred=deferred)
+
+    for folder in folders:
+        current = catalog_identity(folder, langs, blocked)
+        if first and current and matching_catalogs(first, current, directory, refresh):
+            if note: note('catalog-duplicate')
+            # Keep the other source until the merge. Either installation
+            # may switch revisions between the comparison and publication.
+            sources.append((folder, current, None))
+            continue
+        current, found = read(folder)
+        if found:
+            if not sources:
+                first = current
+            sources.append((folder, current, found))
+
+    # A deferred write still owns each individual dictionary. Merge into a
+    # fresh one, and recheck earlier sources after comparing or parsing a peer.
+    apps = {}
+    for folder, identity, found in sources:
+        unchanged = catalog_identity(folder, langs, blocked) == identity
+        if found is None and first is not None and unchanged:
+            continue
+        if not unchanged or found is None:
+            if identity == first:
+                first = None
+            _, found = read(folder)
+        for app_id, app in found.items():
+            apps.setdefault(app_id, app)
     return apps
 
 
@@ -445,37 +668,50 @@ def picks(path=PICKS):
 NAME_PARTS = re.compile(r"[\s\-_.:]+")
 
 
+class SearchText:
+    """Prepared once on the catalog worker, including the fields used for ranking."""
+    __slots__ = ("name", "parts", "ident", "summary", "keywords", "combined")
+
+    def __init__(self, app):
+        self.name = fold(app["name"])
+        self.parts = NAME_PARTS.split(self.name)
+        self.ident = fold(app["id"])
+        self.summary = fold(app["summary"])
+        self.keywords = sorted(app["keywords"])
+        self.combined = "\n".join((self.name, self.ident, self.summary, *self.keywords))
+
+
 def search_texts(apps):
-    """A cheap first pass over the exact fields score() can match."""
-    return {
-        app_id: "\n".join((fold(app["name"]), fold(app_id), fold(app["summary"]), *app["keywords"]))
-        for app_id, app in apps.items()
-    }
+    return {i: SearchText(app) for i, app in apps.items()}
 
 
-def score(app, words, popular):
+def score(app, words, popular, *, text=None, phrase=None):
     """How well an app answers the words (all of them must be in it somewhere): its name
     first, then its keywords (GIMP's include "photoshop"), its id and its summary; then how
     many people use it. 0 when it doesn't."""
-    name, total = fold(app["name"]), 0.0
-    phrase = " ".join(words)
+    if text is None:
+        text = SearchText(app)
+    name, total = text.name, 0.0
+    if phrase is None:
+        phrase = " ".join(words)
     if name == phrase:
         total += 120
     for w in words:
         if name.startswith(w):
             total += 60
         elif w in name:
-            total += 45 if any(p.startswith(w) for p in NAME_PARTS.split(name)) else 25
-        elif w in app["keywords"]:
-            total += 40
-        elif any(k.startswith(w) for k in app["keywords"]):
-            total += 25
-        elif w in fold(app["id"]):
-            total += 15
-        elif w in fold(app["summary"]):
-            total += 8
+            total += 45 if any(p.startswith(w) for p in text.parts) else 25
         else:
-            return 0.0
+            # An exact match precedes any longer keyword with this prefix.
+            pos = bisect_left(text.keywords, w)
+            if pos < len(text.keywords) and text.keywords[pos].startswith(w):
+                total += 40 if text.keywords[pos] == w else 25
+            elif w in text.ident:
+                total += 15
+            elif w in text.summary:
+                total += 8
+            else:
+                return 0.0
     return total + 7 * math.log10(1 + popular.get(app["id"], 0)) + (5 if app["verified"] else 0)
 
 
@@ -483,12 +719,21 @@ def search(apps, query, popular, limit=60, *, texts=None):
     words = fold(query).split()
     if not words:
         return []
-    ids = apps
-    if texts is not None:
-        first, *rest = words
-        ids = (i for i, text in texts.items() if first in text and all(w in text for w in rest))
-    scored = ((score(apps[i], words, popular), i) for i in ids)
-    return [i for s, i in sorted((x for x in scored if x[0] > 0), key=lambda x: (-x[0], x[1]))[:limit]]
+    first, *rest = words
+    phrase = " ".join(words)
+    if texts is None:
+        texts = search_texts(apps)
+
+    def ranked():
+        for i, text in texts.items():
+            if first not in text.combined or (rest and not all(w in text.combined for w in rest)):
+                continue
+            value = score(apps[i], words, popular, text=text, phrase=phrase)
+            if value > 0:
+                yield -value, i
+
+    # Keep only the visible page, with the same deterministic ID tie break.
+    return [i for _, i in heapq.nsmallest(limit, ranked())]
 
 
 def instead(query, apps):
@@ -557,7 +802,22 @@ def installer_path(value):
     return Path(value)
 
 
+def local_review(value):
+    """Can this review be complete before the catalog arrives? No file I/O here."""
+    try:
+        path = installer_path(value)
+    except ValueError:
+        return False
+    suffix = path.suffix.lower()
+    if suffix in (".exe", ".msi"):
+        # A named Flathub alternative needs its real title and availability.
+        return windows_offer(path) in ("", "windows-usb", "protected-games", "fusion")
+    return suffix == ".flatpak"
+
+
 def flatpak_reference(path):
+    import configparser
+
     # Read a bounded regular file. Treat the ref as a pointer, never as
     # authority to add a remote, import keys, or change installation options.
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -590,7 +850,12 @@ def installer(value, apps):
             return {"kind": "invalid"}
         ext = path.suffix.lower()
         if ext == ".flatpakref":
-            app_id, branch, repo = flatpak_reference(path)
+            import configparser
+
+            try:
+                app_id, branch, repo = flatpak_reference(path)
+            except configparser.Error:
+                return {"kind": "invalid"}
             if repo in FLATHUB_REPOS:
                 ref = apps.get(app_id, {}).get("ref", "").split("/")
                 if len(ref) == 4 and ref[:2] == ["app", app_id] and ref[3] == branch:
@@ -611,7 +876,7 @@ def installer(value, apps):
             elif offer and offer in apps:
                 result.update(offer=offer, title=apps[offer]["name"])
             return result
-    except (OSError, ValueError, KeyError, configparser.Error):
+    except (OSError, ValueError, KeyError):
         pass
     return {"kind": "invalid"}
 
@@ -637,28 +902,62 @@ def of_kind(app, section, kind):
     return any(k == kind and categories & set(app["categories"]) for k, categories in KINDS.get(section, []))
 
 
-def kinds_in(apps, section, least=3):
+def kinds_in(apps, section, least=3, *, members=None):
     """The kinds of app a section has enough of to filter by: [(kind, how many)]."""
-    inside = [set(a["categories"]) for a in apps.values() if in_section(a, section)]
-    found = [(kind, sum(1 for c in inside if categories & c)) for kind, categories in KINDS.get(section, [])]
+    if members is None:
+        members = (i for i, app in apps.items() if in_section(app, section))
+    inside = [apps[i]["categories"] for i in members]
+    found = [(kind, sum(1 for c in inside if not categories.isdisjoint(c))) for kind, categories in KINDS.get(section, [])]
     return [(kind, n) for kind, n in found if n >= least]
 
 
-def shelf(apps, section, order="popular", kind="", checked=False, popular=None, installed=()):
+class CatalogSections:
+    """Prepared with search on the catalog worker. Installations and rankings stay live."""
+    def __init__(self, apps, folder=SYSTEM_APPS):
+        self.picks = picks() if apps else []
+        self.members = {s: [] for s in SECTIONS}
+        self.primary = {}
+        for i, app in apps.items():
+            for section, categories in SECTIONS.items():
+                if not categories.isdisjoint(app["categories"]):
+                    self.members[section].append(i)
+                    self.primary.setdefault(i, section)
+        self.counts = {s: len(ids) for s, ids in self.members.items()}
+        self.kinds = {s: kinds_in(apps, s, members=ids) for s, ids in self.members.items()}
+        # Monet's system launchers are part of the booted image. Read their
+        # directory once instead of probing every card on every status update.
+        self.builtins = set()
+        if apps:
+            try:
+                launchers = set(os.listdir(folder))
+            except OSError:
+                launchers = None
+            self.builtins = {i for i, app in apps.items()
+                             if app.get("launch") and (launchers is None or app["launch"] in launchers)
+                             and built_in(app, folder)}
+
+
+def shelf(apps, section, order="popular", kind="", checked=False, popular=None, installed=(),
+          *, sections=None, texts=None):
     """A section's apps, or "installed" (yours), of one kind or all, only the ones Flathub checked
     if asked, in an order (ORDERS): [ids]."""
     popular = popular or {}
     if section == "installed":
         ids = [i for i in installed if i in apps]
     else:
-        ids = [i for i, a in apps.items() if in_section(a, section) and (not kind or of_kind(a, section, kind))]
+        ids = (sections.members.get(section, []) if sections is not None
+               else [i for i, app in apps.items() if in_section(app, section)])
+        if kind:
+            ids = [i for i in ids if of_kind(apps[i], section, kind)]
     if checked:
         ids = [i for i in ids if apps[i]["verified"]]
+    def name(i):
+        return texts[i].name if texts is not None else fold(apps[i]["name"])
     if order == "name":
-        return sorted(ids, key=lambda i: (fold(apps[i]["name"]), i))
+        return sorted(ids, key=lambda i: (name(i), i))
     if order == "updated":
-        return sorted(ids, key=lambda i: (-apps[i]["released"], fold(apps[i]["name"])))
-    return sorted(ids, key=lambda i: (-popular.get(i, 0), fold(apps[i]["name"])))
+        return sorted(ids, key=lambda i: (-apps[i]["released"], name(i)))
+    return sorted(ids, key=lambda i: (-popular.get(i, 0), name(i)))
 
 
 def top(apps, popular, limit=10):
@@ -695,21 +994,82 @@ def similar(apps, app_id, popular, limit=6):
 
 # ---------------------------------------------------------------- what's on the PC
 
-def installed_apps(run=None, *, strict=False):
-    """{id: "system" | "user"} of the Flatpak apps installed."""
+def flatpak_roots():
+    data = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+    return {"user": Path(os.environ.get("FLATPAK_USER_DIR") or data / "flatpak"),
+            "system": Path(os.environ.get("FLATPAK_SYSTEM_DIR") or "/var/lib/flatpak")}
+
+
+def catalog_folders():
+    roots = flatpak_roots()
+    return tuple(roots[scope] / "appstream/flathub/x86_64/active" for scope in ("system", "user"))
+
+
+CATALOGS = catalog_folders()
+
+
+def flatpak_stamp():
+    """Cheap change detection on a worker, including creation of the user installation."""
+    stamp = []
+    for root in flatpak_roots().values():
+        try:
+            info = (root / ".changed").stat()
+            stamp.append((info.st_dev, info.st_ino, info.st_ctime_ns))
+        except FileNotFoundError:
+            stamp.append(None)
+        except OSError:
+            return None
+    return tuple(stamp)
+
+
+def installed_apps(run=None, *, strict=False, details=None):
+    """Return installation scopes. The Store can request local cards in the same pass."""
     import subprocess
     run = run or (lambda args: subprocess.run(args, capture_output=True, text=True, timeout=30, check=True).stdout)
+    columns = "application,installation"
+    if details is not None:
+        columns += ",ref,version,name,origin,active,description"
     try:
-        out = run(["flatpak", "list", "--app", "--columns=application,installation"])
+        out = run(["flatpak", "list", "--app", "--columns=" + columns])
     except (OSError, subprocess.SubprocessError):
         if strict:
             raise
         return {}
     found = {}
+    if details is not None:
+        try:
+            blocked = blocklist()
+        except UnicodeError:
+            # Keep the inventory usable but don't guess which apps to advertise.
+            blocked = None
+        roots = flatpak_roots()
     for line in out.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and APP_ID.fullmatch(parts[0]):
-            found[parts[0]] = parts[1]
+        parts = line.split("\t", 7) if details is not None else line.split()
+        if len(parts) < 2 or (details is None and len(parts) != 2) or not APP_ID.fullmatch(parts[0]):
+            continue
+        ident, scope = parts[:2]
+        if scope not in ("system", "user") or found.get(ident) == "user":
+            continue
+        found[ident] = scope
+        if details is None:
+            continue
+        details.pop(ident, None)
+        if len(parts) < 5 or blocked is None or ident in blocked:
+            continue
+        ref = "app/" + parts[2]
+        if not REF.fullmatch(ref) or ref.split("/")[1] != ident:
+            continue
+        # Only the exported desktop entry can be opened through the menu.
+        # No command, icon URL or launch target comes from a display field.
+        entry = ident + ".desktop"
+        if not (roots[scope] / "exports/share/applications" / entry).is_file():
+            continue
+        details[ident] = dict(id=ident, localOnly=True, launch=entry, ref=ref,
+                              name=parts[4].strip() or ident, version=parts[3],
+                              deployment="\t".join(parts[5:7]),
+                              summary=parts[7].strip() if len(parts) > 7 else "",
+                              verified=False, icon="", keywords=[], categories=[],
+                              screenshots=[], released=0)
     return found
 
 
@@ -718,15 +1078,46 @@ def built_in(app, folder=SYSTEM_APPS):
     return (folder / app["launch"]).is_file()
 
 
-def windows_apps(path=WINDOWS_APPS):
+def windows_apps(path=WINDOWS_APPS, *, strict=False):
     """[{id, name, icon}] of the apps in your Windows (monet-windows-drive lists them)."""
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > WINDOWS_APPS_LIMIT:
+            return []
+        stamp = info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size
+        return [app.copy() for app in windows_index(path, stamp)]
+    except FileNotFoundError:
         return []
-    return [{"id": a["id"], "name": str(a.get("name") or ""),
-             "icon": "monet-windows-app-" + a["id"][4:] if a.get("icon") is True else "monet-windows"}
-            for a in found if isinstance(a, dict) and re.fullmatch(r"app:[a-z0-9-]{1,64}", str(a.get("id")))]
+    except OSError:
+        if strict:
+            raise
+        return []  # Retry transient read errors on the next search.
+
+
+@functools.lru_cache(maxsize=1)
+def windows_index(path, stamp):
+    """Search runs on each edit. Parse a given version of the local list once."""
+    raw = read_cache_file(path, WINDOWS_APPS_LIMIT)
+    if len(raw) > WINDOWS_APPS_LIMIT:
+        return []
+    try:
+        found = json.loads(raw)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(found, list):
+        return []
+    apps = []
+    for item in found:
+        if not isinstance(item, dict):
+            continue
+        ident, name = item.get("id"), item.get("name")
+        if not isinstance(ident, str) or not re.fullmatch(r"app:[a-z0-9-]{1,64}", ident):
+            continue
+        if not isinstance(name, str) or not name.strip() or re.search(r"[\0\ud800-\udfff]", name):
+            continue
+        icon = "monet-windows-app-" + ident[4:] if item.get("icon") is True else "monet-windows"
+        apps.append({"id": ident, "name": name, "icon": icon})
+    return apps
 
 
 @functools.lru_cache(maxsize=1)
@@ -747,8 +1138,17 @@ def account_apps():
 
 def fusion_launcher():
     """Look up an existing Applications entry, never an installer or a Wine prefix."""
-    from gi.repository import GioUnix
     directory = account_apps()
+    # The generated shortcut has a fixed executable and visibility. Read
+    # it afresh even on Open, without loading every Bottles portal entry.
+    fusion = fusion_module()
+    try:
+        entry = fusion.small(directory / fusion.APP)
+        if (fusion.direct_entry(fusion.bottle(HOME), entry)
+                and all(os.access(path, os.X_OK) for path in ("/usr/bin/python3", "/usr/bin/flatpak"))):
+            return fusion.APP
+    except (OSError, ValueError):
+        pass
     # Bottles uses a hashed name for portal shortcuts and a readable name
     # for its fallback. Only check this account's Fusion and Bottles entries.
     try:
@@ -757,6 +1157,9 @@ def fusion_launcher():
             r"com\.usebottles\.bottles\.App_[0-9a-f]{40})\.desktop", name))
     except OSError:
         return ""
+    if not names:
+        return ""
+    from gi.repository import GioUnix
     for name in reversed(names):  # Prefer Monet's direct launcher over a Bottles fallback.
         path = directory / name
         try:
@@ -765,6 +1168,9 @@ def fusion_launcher():
             entry = GioUnix.DesktopAppInfo.new_from_filename(str(path))
             if not entry or not entry.should_show() or entry.get_is_hidden():
                 continue
+            if (name == "monet-autodesk-fusion.desktop" and entry.get_string("Name") == "Autodesk Fusion"
+                    and entry.get_commandline() == fusion_module().COMMAND):
+                return name
             args = shlex.split(entry.get_commandline() or "")
             if (entry.get_string("Name") in ("Autodesk Fusion", "Autodesk Fusion 360")
                     and entry.get_executable() in ("flatpak", "/usr/bin/flatpak")
@@ -777,17 +1183,41 @@ def fusion_launcher():
     return ""
 
 
+def local_windows():
+    return [(app, fold(app["name"])) for app in windows_apps(strict=True)]
+
+
+def local_fusion():
+    launcher = fusion_launcher()
+    options = fusion_module().options(HOME, account_apps())
+    return dict(fusionLauncher=launcher, fusionOptions=options, fusionSetup=options.get("fingerprint", ""))
+
+
+def saved_popularity(cache=CACHE / "popular.json", now=None):
+    """Return usable local rankings and whether they still cover today."""
+    now = time.time() if now is None else now
+    previous = {}
+    try:
+        kept = json.loads(read_cache_file(cache, 1 << 20))
+        counts = kept.get("installs")
+        if isinstance(counts, dict) and counts and all(type(n) is int and n >= 0 for n in counts.values()):
+            previous = counts
+            return previous, 0 <= now - kept["time"] < 86400
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, OverflowError, RecursionError):
+        pass
+    return previous, False
+
+
 def popular(cache=CACHE / "popular.json", fetch=None, now=None):
     """{id: installs last month}: Flathub's, kept a day."""
-    now = now or time.time()
-    try:
-        kept = json.loads(cache.read_text())
-        if now - kept.get("time", 0) < 86400 and isinstance(kept.get("installs"), dict):
-            return kept["installs"]
-    except (OSError, ValueError, AttributeError):
-        kept = {}
+    now = time.time() if now is None else now
+    previous, current = saved_popularity(cache, now)
+    if current:
+        return previous
 
     def get(url):
+        import urllib.request
+
         with urllib.request.urlopen(url, timeout=15) as answer:
             return json.loads(answer.read(4 << 20))
     fetch = fetch or get
@@ -795,15 +1225,13 @@ def popular(cache=CACHE / "popular.json", fetch=None, now=None):
     try:
         for page in range(1, POPULAR_PAGES + 1):
             for hit in fetch(POPULAR.format(page)).get("hits", []):
-                if isinstance(hit, dict) and isinstance(hit.get("installs_last_month"), int):
+                if isinstance(hit, dict) and type(hit.get("installs_last_month")) is int and hit["installs_last_month"] >= 0:
                     installs[str(hit.get("app_id"))] = hit["installs_last_month"]
     except Exception:  # offline: what was kept, however old
-        return kept.get("installs") if isinstance(kept.get("installs"), dict) else {}
-    try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"time": now, "installs": installs}))
-    except OSError:
-        pass
+        return previous
+    if not installs:
+        return previous
+    write_cache_file(cache, json.dumps({"time": now, "installs": installs}).encode())
     return installs
 
 
@@ -854,6 +1282,36 @@ def reach(metadata):
     return [r for r in order if r in found]
 
 
+def matching_metadata(meta, ref):
+    """Only show permissions for the application actually being reviewed."""
+    import configparser
+
+    data = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+    data.optionxform = str
+    try:
+        data.read_string(meta)
+    except configparser.Error:
+        return False
+    return (bool(REF.fullmatch(ref)) and not data.defaults()
+            and data.get("Application", "name", fallback=None) == ref.split("/")[1])
+
+
+def installed_facts(text, ref):
+    """Parse flatpak info without relying on translated field labels."""
+    from PySide6.QtCore import QLocale
+    result = {"reach": [], "known": False, "canRepair": False}
+    header, _, meta = text.partition("\n")
+    fields = header.split()
+    if (len(fields) != 3 or fields[0] != ref or not matching_metadata(meta, ref)
+            or not re.fullmatch(r"[0-9]{1,19}", fields[2])):
+        return result
+    size = int(fields[2])
+    if size >= 1 << 63:
+        return result
+    return dict(reach=reach(meta), known=True, canRepair=fields[1] == "flathub",
+                installed=QLocale().formattedDataSize(size, 1, QLocale.DataSizeSIFormat))
+
+
 # ---------------------------------------------------------------- one app in or out
 
 def transact(action, ref, progress=lambda value: None, cancelled=lambda: False, scope="system"):
@@ -881,6 +1339,8 @@ def install_app(ref, scope, progress, cancelled, command=None, idle=DOWNLOAD_IDL
     cancellation. Installing uses only what is already on the PC, so once it has
     started it runs to the end, and a late Cancel no longer interrupts it.
     """
+    import queue
+
     if cancelled():
         return {"cancelled": True}
     messages = queue.Queue()
@@ -1122,7 +1582,9 @@ def do(action, ref):
 
 def jobs_module():
     import importlib.util
-    loader = SourceFileLoader("monet_store_jobs", str(Path(__file__).with_name("monet-store-jobs")))
+    # A linked launcher may live outside its installation. Load the queue
+    # paired with the Store binary, just as start_worker does.
+    loader = SourceFileLoader("monet_store_jobs", str(Path(__file__).resolve().with_name("monet-store-jobs")))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module
@@ -1130,12 +1592,85 @@ def jobs_module():
 
 # ---------------------------------------------------------------- the window
 
+def read_installer(value, apps):
+    """Read only file metadata and a bounded reference, never start a program."""
+    return value, installer_revision(value), installer(value, apps)
+
+
+def file_read_type():
+    """One replaceable, time-limited lookup, delivered on the owning Qt thread."""
+    from PySide6.QtCore import QObject, QTimer, Qt, Signal, Slot
+    import weakref
+
+    class FileRead(QObject):
+        readDone = Signal(int, object)
+        READ_TIMEOUT_MS = 6000
+        # A detached filesystem may keep a system call asleep after Cancel.
+        # Bound those readers and let the window exit without waiting for them.
+        readers = threading.BoundedSemaphore(4)
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.serial = 0
+            self.pending_read = None
+            self.deadline = QTimer(self, singleShot=True)
+            self.deadline.timeout.connect(lambda: self.finish_read(self.serial, None))
+            self.readDone.connect(self.finish_read, Qt.QueuedConnection)
+
+        def start_read(self, operation, callback):
+            self.serial += 1
+            self.pending_read = callback
+            serial, readers = self.serial, self.readers
+            owner = weakref.ref(self)
+            if not readers.acquire(blocking=False):
+                self.readDone.emit(serial, None)
+                return
+
+            def work():
+                try:
+                    result = operation()
+                except (OSError, ValueError, RuntimeError, ImportError):
+                    result = None
+                finally:
+                    readers.release()
+                window = owner()
+                if window is not None:
+                    try:
+                        window.readDone.emit(serial, result)
+                    except RuntimeError:
+                        pass  # The window closed during the read.
+
+            self.deadline.start(self.READ_TIMEOUT_MS)
+            try:
+                threading.Thread(target=work, daemon=True, name="store-file-read").start()
+            except (RuntimeError, OSError):
+                readers.release()
+                self.readDone.emit(serial, None)
+
+        @Slot(int, object)
+        def finish_read(self, serial, result):
+            if serial != self.serial or self.pending_read is None:
+                return
+            self.deadline.stop()
+            callback, self.pending_read = self.pending_read, None
+            callback(result)
+
+        def cancel_read(self):
+            self.serial += 1
+            self.pending_read = None
+            self.deadline.stop()
+
+    return FileRead
+
+
 def review_type():
     """The same single-use review in the Store and the independent Files dialog."""
-    from PySide6.QtCore import QObject, QProcess, QTimer, Signal, Slot
+    from PySide6.QtCore import QProcess, QTimer, Signal, Slot
 
-    class Review(QObject):
+    class Review(file_read_type()):
         windowsChecked = Signal(str)
+        installerReady = Signal("QVariant")
+        installerFinished = Signal(str)
 
         def __init__(self):
             super().__init__()
@@ -1144,8 +1679,13 @@ def review_type():
             self.probe = None
             self.windows_status = ""
 
+        def read_file(self, value, callback):
+            apps = self.apps
+            self.start_read(lambda: read_installer(value, apps), callback)
+
         @Slot()
         def cancelWindowsCheck(self):
+            self.cancel_read()
             self.windows_status = ""
             if self.probe:
                 probe, self.probe = self.probe, None
@@ -1156,12 +1696,24 @@ def review_type():
             self.review = None
             self.cancelWindowsCheck()
 
-        @Slot(str, result="QVariant")
+        @Slot(str)
+        def prepareInstaller(self, value):
+            self.discardInstaller()
+            self.read_file(value, lambda result: self.installerReady.emit(self.describe(result)))
+
+        @Slot(str, result=bool)
+        def localReview(self, value):
+            return local_review(value)
+
         def reviewInstaller(self, value):
             self.discardInstaller()
-            revision = installer_revision(value)
-            request = installer(value, self.apps)
-            self.review = (value, revision, request)
+            return self.describe(read_installer(value, self.apps))
+
+        def describe(self, result):
+            self.review = result
+            if not result:
+                return {"kind": "timeout"}
+            value, _, request = result
             info = dict(request)
             if info["kind"] == "windows":
                 info["here"] = bool(shutil.which("umu-run"))
@@ -1169,23 +1721,27 @@ def review_type():
                 info["suggest"] = bool(windows_offer(installer_path(value)))
             return info
 
-        def reviewed(self):
-            if not self.review:
+        def reviewed(self, current):
+            if not current or current != self.review or not current[1]:
                 return None
-            value, revision, request = self.review
-            if not revision or revision != installer_revision(value) or request != installer(value, self.apps):
-                return None
+            value, revision, request = current
             return installer_path(value), ":".join(map(str, revision)), request
 
         @Slot()
         def checkWindows(self):
             """Ask about this download only. Closing the review invalidates late replies."""
-            if self.probe:
+            if self.probe or self.pending_read:
                 return
             self.windows_status = ""
-            checked = self.reviewed()
-            if not checked or checked[2]["kind"] != "windows" or checked[2].get("games") or checked[2].get("usb"):
+            if not self.review:
                 self.windowsChecked.emit("changed")
+                return
+            self.read_file(self.review[0], self.start_probe)
+
+        def start_probe(self, current):
+            checked = self.reviewed(current)
+            if not checked or checked[2]["kind"] != "windows" or checked[2].get("games") or checked[2].get("usb"):
+                self.windowsChecked.emit("changed" if current else "failed")
                 return
             path, revision, _ = checked
             self.probe = probe = QProcess(self)
@@ -1199,9 +1755,7 @@ def review_type():
                     return
                 self.probe = None
                 status = "failed"
-                if self.reviewed() != checked:
-                    status = "changed"
-                elif probe.exitStatus() == QProcess.NormalExit and probe.exitCode() == 0:
+                if probe.exitStatus() == QProcess.NormalExit and probe.exitCode() == 0:
                     try:
                         info = json.loads(bytes(probe.readAllStandardOutput()))
                         if isinstance(info, dict) and info.get("path") == str(path):
@@ -1209,18 +1763,45 @@ def review_type():
                                 status = info["windows"]
                     except ValueError:
                         pass
-                self.windows_status = status
-                self.windowsChecked.emit(status)
+
+                def publish(result):
+                    self.windows_status = ("failed" if not result else
+                                           status if self.reviewed(result) == checked else "changed")
+                    self.windowsChecked.emit(self.windows_status)
+
+                self.read_file(current[0], publish)
 
             probe.finished.connect(finish)
             probe.errorOccurred.connect(lambda error: finish() if error == QProcess.FailedToStart else None)
             timer.start(8000)
             probe.start(f"{LIBEXECDIR}/monet-quick", ["program-options", str(path), revision])
 
-        @Slot(result=bool)
-        @Slot(str, result=bool)
+        @Slot(str)
+        def submitInstaller(self, action):
+            if self.pending_read or self.probe:
+                return
+            if not self.review:
+                self.installerFinished.emit("changed")
+                return
+
+            def submit(result):
+                if self.reviewed(result):
+                    status = "started" if self.launch(action, result) else "failed"
+                else:
+                    self.discardInstaller()
+                    status = "timeout" if result is None else "changed"
+                self.installerFinished.emit(status)
+
+            self.read_file(self.review[0], submit)
+
         def continueInstaller(self, action="options"):
-            checked = self.reviewed()
+            current = read_installer(self.review[0], self.apps) if self.review else None
+            return self.launch(action, current)
+
+        def launch(self, action, current):
+            # The worker can only report what it read. Only a current,
+            # explicitly confirmed review reaches this point on the UI thread.
+            checked = self.reviewed(current)
             status = self.windows_status
             self.discardInstaller()
             if not checked:
@@ -1261,50 +1842,84 @@ def review_type():
 
 def shop_type(games):
     # Keep the catalog/worker entry points usable without importing Qt.
-    from PySide6.QtCore import QObject, Signal, Slot
+    from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Qt, Signal, Slot
+    FileRead = file_read_type()
 
     class Shop(review_type()):
         """The catalog, the PC's apps and Windows', for the window; and what the window asks of them."""
 
         loaded = Signal()
         installedChanged = Signal()
-        installedReady = Signal(int, object)
-        catalogReady = Signal(object, object, int, object)
+        installedReady = Signal(int, object, object, object)
+        catalogReady = Signal(object, object, object, object)
+        popularityReady = Signal(object)
         cacheFrame = Signal(object)
         facts = Signal(str, "QVariant")  # app, {reach: [...], download, installed}
         wanted = Signal(str)
         jobsChanged = Signal("QVariant")
         queueProblem = Signal(str)
+        requestDone = Signal(object, bool)
+        launchResult = Signal(str, str, int)
         fusionFinished = Signal(str)
+        localChanged = Signal()
 
         def __init__(self, helper):
             super().__init__()
             self.helper = helper
+            self.openings = {}
+            self.fact_key = self.fact_process = None
+            if helper is not None:
+                helper.done.connect(self.launch_result)
             self.setting_up_fusion = False
             self.fusionFinished.connect(self.fusion_done)
+            self.windows_read = FileRead(self)
+            self.windows_rows = []
+            self.windows_checked = None
+            self.fusion_read = FileRead(self)
+            self.fusion_open = FileRead(self)
+            self.fusion_details = None
+            self.fusion_stale = False
             self.apps, self.popular, self.installed, self.ready = {}, {}, {}, False
             self.search_texts = {}
+            self.local_apps = {}
+            self.with_local = None
+            self.sections = CatalogSections({})
+            self.last_home = None
             self.jobs = jobs_module()
             self.queue = self.jobs.Queue()
             self.downloads = []
+            self.requests = set()
+            self.requestDone.connect(self.request_done, Qt.QueuedConnection)
             self.loading = False
             self.installed_revision = 0
+            self.installed_stamp = None
             self.installed_running = False
+            # A search link can arrive before first paint, when we haven't
+            # even started listing installed apps. Don't offer a second setup.
+            self.inventory = "checking"
             self.installedReady.connect(self.installed_ready)
             self.catalogReady.connect(self.catalog_ready)
+            self.popularityReady.connect(self.popularity_ready)
+            self.refreshing_popularity = threading.Lock()
+            self.queue_opened = time.time()
             self.observer = self.jobs.watch_queue(self.queue, self)
             self.observer.changed.connect(self.jobs_changed)
             self.observer.problem.connect(self.queueProblem.emit)
 
         @Slot()
         def poll(self):
-            self.observer.poll()
+            self.observer.recheck()
 
         def jobs_changed(self, jobs):
             before = {j["token"]: j["state"] for j in self.downloads}
             self.downloads = jobs
+            # A local view can already be listing apps when the first queue
+            # snapshot arrives. Old history predates that listing. Keep every
+            # subsequent transition and any completion that raced startup.
+            since, self.queue_opened = self.queue_opened, None
             terminal = [j for j in jobs if j["state"] not in self.jobs.ACTIVE
-                        and before.get(j["token"]) != j["state"]]
+                        and before.get(j["token"]) != j["state"]
+                        and (since is None or not self.installed_revision or j.get("updated", since) >= since)]
             # A confirmed transaction is usable immediately, even if Flatpak's
             # next listing is slow. Historical jobs aren't proof of current state.
             for job in terminal:
@@ -1313,18 +1928,27 @@ def shop_type(games):
                         self.installed[job["id"]] = job["installation"]
                     elif self.installed.get(job["id"]) == job["installation"]:
                         self.installed.pop(job["id"], None)
+                        if self.local_apps.pop(job["id"], None):
+                            self.update_local_results()
             if terminal:
                 self.refresh_installed()
             self.jobsChanged.emit(jobs)
 
         @staticmethod
-        def read_installed():
+        def read_installed(details):
             import subprocess
             try:
-                return installed_apps(strict=True)
-            except (OSError, subprocess.SubprocessError):
+                return installed_apps(strict=True, details=details)
+            except (OSError, subprocess.SubprocessError, UnicodeError):
                 # Failure is different from an empty installation.
                 return None
+
+        @Slot()
+        def checkInstalled(self):
+            if self.inventory == "unavailable" and not self.installed_running:
+                self.inventory = "checking"
+                self.refresh_installed()
+                self.installedChanged.emit()
 
         def refresh_installed(self):
             self.installed_revision += 1
@@ -1336,38 +1960,93 @@ def shop_type(games):
             revision = self.installed_revision
 
             def read():
-                found = self.read_installed()
-                self.installedReady.emit(revision, found)
-            threading.Thread(target=read, daemon=True).start()
+                details = {}
+                stamp = flatpak_stamp()
+                found = self.read_installed(details)
+                self.installedReady.emit(revision, found, details, stamp)
+            try:
+                threading.Thread(target=read, daemon=True).start()
+            except (RuntimeError, OSError):
+                self.installed_ready(revision, None)
 
-        @Slot(int, object)
-        def installed_ready(self, revision, found):
+        @Slot(int, object, object, object)
+        def installed_ready(self, revision, found, details=None, stamp=None):
             self.installed_running = False
             if revision != self.installed_revision:
                 # Coalesce a burst of completed jobs into one latest query.
                 self.start_installed()
-            elif found is not None and found != self.installed:
+                return
+            previous = self.inventory
+            if found is not None:
+                self.installed_stamp = stamp
+            if previous:
+                self.inventory = "unavailable" if found is None else ""
+            details = details or {}
+            changed = found is not None and (found != self.installed or details != self.local_apps)
+            if changed:
                 self.installed = found
+                self.local_apps = details
+                self.update_local_results()
+            if changed or previous != self.inventory:
                 self.installedChanged.emit()
 
-        @Slot(object, object, int, object)
-        def catalog_ready(self, apps, texts, revision, installed):
-            self.apps, self.search_texts = apps, texts
-            if revision == self.installed_revision and installed is not None:
-                self.installed = installed
+        def update_local_results(self):
+            # Keep the catalog, cache and installer review strictly separate.
+            # Merge only on a new snapshot, never on a search keystroke.
+            extra = {i: app for i, app in self.local_apps.items()
+                     if i not in self.apps or self.apps[i]["ref"] != app["ref"]}
+            self.with_local = (self.apps | extra, self.search_texts | search_texts(extra)) if extra else None
+
+        def browse(self):
+            return self.with_local or (self.apps, self.search_texts)
+
+        @Slot(object, object, object, object)
+        def catalog_ready(self, apps, texts, sections, saved=None):
+            if apps is not None:
+                self.apps, self.search_texts, self.sections = apps, texts, sections
+                # Retry can overlap a previous ranking request. Keep any
+                # newer result already delivered to this window.
+                if saved and not self.popular:
+                    self.popular = saved
+                self.update_local_results()
             self.ready = True
             self.loading = False
             self.loaded.emit()
 
+        @Slot(object)
+        def popularity_ready(self, ranks):
+            if ranks and ranks != self.popular:
+                self.popular = ranks
+                self.loaded.emit()
+
         @Slot()
         def reload(self):
             if not self.loading:
-                self.loading = True
-                self.installed_revision += 1
-                threading.Thread(target=lambda: self.load(True), daemon=True).start()
+                self.refreshLocal()
+                self.start_catalog(refresh=True)
 
-        def load(self, refresh=False):
-            revision = self.installed_revision
+        def start_catalog(self, refresh=False):
+            # One listing in flight, shared with download completion checks.
+            # Even a timed-out Flatpak process must not delay local browsing.
+            self.loading = True
+            # A local view or a completed job may have started the first
+            # listing already. Keep its result, including a retryable failure.
+            if refresh or not self.installed_revision:
+                if not self.ready or self.inventory:
+                    self.inventory = "checking"
+                self.refresh_installed()
+            self.check_local_lists()
+            try:
+                threading.Thread(target=self.load, args=(refresh,), daemon=True).start()
+            except (RuntimeError, OSError):
+                self.catalog_failed()
+
+        def catalog_failed(self):
+            games.startup_event('store', 'catalog-read-failed', STARTUP_STARTED)
+            self.catalogReady.emit(None, None, None, None)
+            games.startup_event('store', 'catalog-cache-settled', STARTUP_STARTED)
+
+        def read_catalog_data(self, refresh, deferred):
             langs = languages()
             blocked = blocklist()
             # A new Monet may not have Flathub's catalog yet (Flatpak refreshes it with its updates).
@@ -1378,13 +2057,25 @@ def shop_type(games):
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
-            apps = {}
+            apps = combined_catalog(CATALOGS, langs, blocked, refresh=refresh,
+                note=lambda phase: games.startup_event('store', phase, STARTUP_STARTED), deferred=deferred)
+            return apps, search_texts(apps), CatalogSections(apps)
+
+        def load(self, refresh=False):
             deferred = []
-            for folder in CATALOGS:
-                for app_id, app in cached_catalog(folder, langs, blocked, refresh=refresh,
-                        note=lambda phase: games.startup_event('store', phase, STARTUP_STARTED), deferred=deferred).items():
-                    apps.setdefault(app_id, app)
-            self.catalogReady.emit(apps, search_texts(apps), revision, self.read_installed())
+            try:
+                apps, texts, sections = self.read_catalog_data(refresh, deferred)
+            except (OSError, ValueError, LookupError, OverflowError, RuntimeError, SyntaxError):
+                # ElementTree.ParseError is a SyntaxError. Import the XML
+                # parser only in read_catalog when a cache actually misses.
+                # Broken local metadata must release the loading state and
+                # allow Retry. Never publish or cache a partial result.
+                self.catalog_failed()
+                return
+            # Even expired counts give the first frame a stable order while
+            # offline. Never wait for Flathub to publish a usable catalog.
+            saved, current = saved_popularity() if apps else ({}, False)
+            self.catalogReady.emit(apps, texts, sections, saved)
             if deferred:
                 # Let the actual catalog frame through before serializing a
                 # rebuildable cache. Reuse this worker rather than add a daemon.
@@ -1394,52 +2085,134 @@ def shop_type(games):
                 games.startup_event('store', 'catalog-cache-write-start', STARTUP_STARTED)
                 for save in deferred: save()
             games.startup_event('store', 'catalog-cache-settled', STARTUP_STARTED)
-            self.popular = popular()
-            self.loaded.emit()
+            if apps and not current and self.refreshing_popularity.acquire(blocking=False):
+                try:
+                    ranks = popular()
+                    if ranks and ranks != saved:
+                        self.popularityReady.emit(ranks)
+                finally:
+                    self.refreshing_popularity.release()
 
         def card(self, app_id):
-            app = self.apps.get(app_id)
+            app = self.browse()[0].get(app_id)
             if app is None:
                 return None
             shots = app["screenshots"]
             return {"id": app_id, "name": app["name"], "summary": app["summary"], "icon": app["icon"],
                     "verified": app["verified"], "state": self.state(app_id), "released": app["released"],
+                    "installedIcon": app_id in self.local_apps,
                     "shot": shots[0]["thumb"] if shots else "", "picture": shots[0]["image"] if shots else "",
-                    "section": section_of(app)}
+                    "section": self.sections.primary.get(app_id, "tools")}
 
         def cards(self, ids):
             return [c for c in (self.card(i) for i in ids) if c]
 
         def state(self, app_id):
-            app = self.apps.get(app_id)
-            return ("working" if any(j["id"] == app_id and j["state"] in self.jobs.ACTIVE for j in self.downloads) else "installed" if app_id in self.installed
-                    else "built-in" if app and built_in(app) else "get")
+            if any(j["id"] == app_id and j["state"] in self.jobs.ACTIVE for j in self.downloads):
+                return "working"
+            if app_id in self.installed:
+                return "installed"
+            if app_id in self.sections.builtins:
+                return "built-in"
+            return self.inventory or "get"
 
-        @Slot(result="QVariant")
         def home(self):
             """Monet's picks by row, the pick for today, the most installed, and what's freshly updated."""
-            rows = picks()
+            rows = self.sections.picks
             pick = today(rows, self.apps, int(time.time() // 86400))
             return {"rows": [{"id": row, "apps": self.cards(ids)} for row, ids in rows],
                     "today": dict(self.card(pick), row=next(r for r, ids in rows if pick in ids)) if pick else None,
                     "top": self.cards(top(self.apps, self.popular)),
                     "fresh": self.cards(fresh(self.apps, self.popular, time.time()))}
 
+        @Slot(result="QVariant")
+        def updatedHome(self):
+            # Keep unrelated download changes out of the QML bindings. Each
+            # Store window owns one Shop and retains its last Home snapshot.
+            current = self.home()
+            if current == self.last_home:
+                return None
+            self.last_home = current
+            return current
+
         @Slot(str, str, str, bool, result="QVariant")
         def section(self, which, order, kind, checked):
             """A section's apps as asked (ORDERS, one kind or "", only checked ones), with its kinds."""
-            ids = shelf(self.apps, which, order, kind, checked, self.popular, self.installed)
-            return {"apps": self.cards(ids), "kinds": [list(k) for k in kinds_in(self.apps, which)]}
+            apps, texts = self.browse()
+            ids = shelf(apps, which, order, kind, checked, self.popular, self.installed,
+                        sections=self.sections, texts=texts)
+            return {"apps": self.cards(ids), "kinds": [list(k) for k in self.sections.kinds.get(which, ())],
+                    "inventory": self.inventory if which == "installed" and not ids else ""}
+
+        def check_local_lists(self):
+            # A stat on remote home storage can itself stall. Keep a ready,
+            # accent-folded snapshot throughout a burst of search edits.
+            if self.windows_read.pending_read:
+                return
+            if self.windows_checked is not None and time.monotonic() - self.windows_checked < 5:
+                return
+
+            # Share the existing background read. A new flatpak list is only
+            # needed if an installation changed outside the Store.
+            revision = self.installed_revision
+
+            def read():
+                stamp = flatpak_stamp()
+                try:
+                    return stamp, local_windows()
+                except (OSError, ValueError):
+                    return stamp, None
+
+            def loaded(result):
+                self.windows_checked = time.monotonic()
+                if result is None:
+                    return
+                stamp, rows = result
+                if (revision == self.installed_revision and not self.installed_running
+                        and self.installed_stamp is not None and stamp is not None and stamp != self.installed_stamp):
+                    self.refresh_installed()
+                if rows is not None and rows != self.windows_rows:
+                    self.windows_rows = rows
+                    self.localChanged.emit()
+
+            self.windows_read.start_read(read, loaded)
 
         @Slot(result="QVariant")
         def windows(self):
-            return windows_apps()
+            self.check_local_lists()
+            return [app.copy() for app, _ in self.windows_rows]
+
+        @Slot()
+        def refreshLocal(self):
+            self.windows_checked = None
+            self.check_local_lists()
+            # Keep verified controls in place on reactivation. Open and
+            # Finish still check the shortcut and reviewed files again.
+            previous = self.fusion_details or {}
+            if not (previous.get("fusionLauncher") or previous.get("fusionSetup")):
+                self.fusion_details = None
+            self.fusion_stale = True
+
+        @Slot()
+        def cancelFusionOpen(self):
+            self.fusion_open.cancel_read()
+
+        def fusion_ready(self, result):
+            self.fusion_details = result if result is not None else {"fusionError": True}
+            self.localChanged.emit()
+
+        def fusion_result(self):
+            if (self.fusion_details is None or self.fusion_stale) and not self.fusion_read.pending_read:
+                self.fusion_stale = False
+                self.fusion_read.start_read(local_fusion, self.fusion_ready)
+            return self.fusion_details or {"fusionChecking": True}
 
         @Slot(str, result="QVariant")
         def find(self, query):
             query = catalog_query(query)
             words = fold(query).split()
-            mine = [w for w in windows_apps() if words and all(x in fold(w["name"]) for x in words)]
+            self.check_local_lists()
+            mine = [app.copy() for app, name in self.windows_rows if words and all(x in name for x in words)]
             other = instead(query, self.apps)
             shown = set(other["apps"]) if other else set()
             if other:
@@ -1450,9 +2223,13 @@ def shop_type(games):
                     if bottles in self.apps:
                         other["bottles"] = self.state(bottles)
                     if bottles in self.installed:
-                        other["fusionLauncher"] = fusion_launcher()
-                        other["fusionSetup"] = fusion_module().inspect(HOME, account_apps())
-            return {"apps": [self.card(i) for i in search(self.apps, query, self.popular, texts=self.search_texts) if i not in shown],
+                        other.update(self.fusion_result())
+                    elif self.inventory == "checking":
+                        other["fusionChecking"] = True
+                    elif self.inventory == "unavailable":
+                        other["fusionError"] = True
+            apps, texts = self.browse()
+            return {"apps": [self.card(i) for i in search(apps, query, self.popular, texts=texts) if i not in shown],
                     "windows": mine, "instead": other}
 
         @Slot(str, result=str)
@@ -1462,15 +2239,23 @@ def shop_type(games):
 
         @Slot(str, result="QVariant")
         def app(self, app_id):
-            app = self.apps.get(app_id)
+            app = self.browse()[0].get(app_id)
             if app is None:
                 return None
-            return dict(app, state=self.state(app_id), section=section_of(app),
+            local = self.local_apps.get(app_id, {})
+            info = dict(app, state=self.state(app_id), installedScope=self.installed.get(app_id, ""),
+                        installedVersion=local.get("version", ""), deployment=local.get("deployment", ""))
+            if app.get("localOnly"):
+                return dict(info, installedIcon=True, section="tools", similar=[])
+            return dict(info, installedIcon=app_id in self.local_apps,
+                        section=self.sections.primary.get(app_id, "tools"),
                         similar=self.cards(similar(self.apps, app_id, self.popular)))
 
         @Slot(result="QVariant")
         def counts(self):
-            return {s: sum(1 for a in self.apps.values() if in_section(a, s)) for s in SECTIONS} | {"installed": len(self.installed)}
+            apps, _ = self.browse()
+            count = None if self.inventory else sum(i in apps for i in self.installed)
+            return self.sections.counts | {"installed": count}
 
         @Slot(str)
         def install(self, app_id):
@@ -1481,134 +2266,245 @@ def shop_type(games):
             self.work(app_id, "remove")
 
         def work(self, app_id, action):
-            app = self.apps.get(app_id)
-            if app is None:
+            app = self.browse()[0].get(app_id)
+            if app is None or app.get("localOnly") or (self.inventory and app_id not in self.installed):
                 return
-            try:
-                job = self.queue.submit(app, action, self.installed.get(app_id, "system"))
-                self.start(job)
-            except (OSError, ValueError):
-                self.queueProblem.emit("storage")
-            self.poll()
+            if any(j["id"] == app_id and j["state"] in self.jobs.ACTIVE for j in self.downloads):
+                return
+            self.request(app_id, action, dict(app), self.installed.get(app_id, "system"))
 
-        def start(self, job):
-            if not job:
+        def request(self, app_id, action, app=None, installation=None, token=None):
+            # Keep cancellation available while the service manager starts a worker.
+            key = (app_id, token)
+            if key in self.requests:
                 return
+            self.requests.add(key)
+            downloads = self.queue
+
+            def save():
+                try:
+                    if app is not None:
+                        job = downloads.submit(app, action, installation)
+                    else:
+                        job = downloads.change(app_id, action, token=token)
+                    if app is not None or action == "retry":
+                        downloads.launch(job, __file__)
+                    saved = True
+                except (OSError, ValueError):
+                    saved = False
+                try:
+                    self.requestDone.emit(key, saved)
+                except RuntimeError:
+                    pass  # The request outlived its window.
+
+            # Closing the Store must not lose a click between submission and dispatch.
             try:
-                self.jobs.start_worker(__file__)
-            except Exception:
-                # Leave an active worker alone if it already picked up this request.
-                with self.queue.lock():
-                    jobs = self.queue.read()
-                    for current in jobs:
-                        if current["token"] == job["token"] and current["state"] == "queued":
-                            current.update(state="failed", error="worker", updated=time.time())
-                    self.queue.write(jobs)
+                threading.Thread(target=save, daemon=False, name="store-request").start()
+            except (RuntimeError, OSError):
+                self.request_done(key, False)
+
+        @Slot(object, bool)
+        def request_done(self, key, saved):
+            self.requests.discard(key)
+            if not saved:
+                self.queueProblem.emit("storage")
+            self.observer.poll()
 
         @Slot(str, str)
         def downloadAction(self, app_id, command):
-            try:
-                job = self.queue.change(app_id, command)
-                if command == "retry":
-                    self.start(job)
-            except OSError:
-                self.queueProblem.emit("storage")
-            self.poll()
+            token = next((j["token"] for j in self.downloads if j["id"] == app_id), None)
+            if token and command in {"cancel", "retry", "dismiss"}:
+                self.request(app_id, command, token=token)
 
         @Slot(str)
         def open(self, app_id):
-            app = self.apps.get(app_id)
+            app = self.browse()[0].get(app_id)
             if app or APP_ID.fullmatch(app_id):
                 entry = app["launch"] if app else app_id + ".desktop"
-                self.helper.run(["helper", "launch", entry.encode().hex()])
+                name = app["name"] if app else next((job["name"] for job in self.downloads
+                                                     if job["id"] == app_id and job.get("name")), app_id)
+                self.open_entry(entry, name)
+
+        def open_entry(self, entry, name):
+            ticket = self.helper.run(["helper", "menu-app-open", entry.encode().hex()])
+            self.openings[ticket] = (entry, name)
+
+        @Slot(int, str, int, str)
+        def launch_result(self, ticket, output, code, error):
+            opening = self.openings.pop(ticket, None)
+            if opening is None:
+                return
+            entry, name = opening
+            self.launchResult.emit(entry, name, code)
+            if code == 1:
+                # The shortcut may have disappeared since the last listing.
+                self.refresh_installed()
+                if entry == (self.fusion_details or {}).get("fusionLauncher"):
+                    self.fusion_stale = True
+                    self.localChanged.emit()
 
         @Slot(str)
         def fusion_done(self, status):
             self.setting_up_fusion = False
+            self.fusion_read.cancel_read()
+            self.fusion_details = None
 
-        @Slot(str, bool)
-        def finishFusion(self, reviewed, browser):
+        @Slot(str, bool, int, int)
+        @Slot(str, bool, int, int, int)
+        def finishFusion(self, reviewed, browser, dpi, web, dedicated=-1):
             if self.setting_up_fusion:
                 return
             if not reviewed or "com.usebottles.bottles" not in self.installed:
                 self.fusionFinished.emit("changed")
                 return
             self.setting_up_fusion = True
+            self.cancelFusionOpen()
 
             def work():
                 try:
-                    result = fusion_module().finish(HOME, account_apps(), reviewed, browser)
+                    choice = {-1: None, 0: False, 1: True}
+                    gpu = "automatic" if dedicated == 2 else choice[dedicated]
+                    result = fusion_module().finish(HOME, account_apps(), reviewed, browser,
+                                                    dpi=dpi, web=choice[web], dedicated=gpu)
                 except Exception:
                     result = "failed"
                 self.fusionFinished.emit(result)
 
             # Closing the Store must let the profile and shortcut writes finish
             # (including rollback) before the interpreter exits.
-            threading.Thread(target=work, daemon=False).start()
+            try:
+                threading.Thread(target=work, daemon=False).start()
+            except (RuntimeError, OSError):
+                # The modal dialog disables Cancel until it gets a result.
+                self.fusionFinished.emit("failed")
 
         @Slot(str, result=bool)
-        def openFusion(self, entry):
-            # The shortcut may have been removed while the Store was open.
-            if not entry or "com.usebottles.bottles" not in self.installed or entry != fusion_launcher():
+        @Slot(str, bool, result=bool)
+        def openFusion(self, entry, second=False):
+            if (not entry or "com.usebottles.bottles" not in self.installed
+                    or entry != (self.fusion_details or {}).get("fusionLauncher")):
                 return False
-            self.helper.run(["helper", "launch", entry.encode().hex()])
+            if second and (entry != fusion_module().APP or self.setting_up_fusion):
+                return False
+
+            def checked(actual):
+                # Only launch the reviewed shortcut, still present on disk.
+                if actual == entry and "com.usebottles.bottles" in self.installed:
+                    if second:
+                        try:
+                            subprocess.Popen([sys.executable, "-I", fusion_module().__file__, "--new-window"],
+                                             stdin=subprocess.DEVNULL, start_new_session=True)
+                        except OSError:
+                            self.launchResult.emit(entry, "Autodesk Fusion", 1)
+                    else:
+                        self.open_entry(entry, "Autodesk Fusion")
+                else:
+                    self.fusion_details = {"fusionError": True} if actual is None else None
+                    self.localChanged.emit()
+
+            if not self.fusion_open.pending_read:
+                self.fusion_open.start_read(fusion_launcher, checked)
             return True
 
         @Slot(str)
         def openWindows(self, app_id):
             self.helper.run(["helper", "windows-app", app_id])
 
+        @Slot()
+        def cancelFacts(self):
+            # Only the read-only info command belongs to this page. Downloads
+            # and installer reviews have separate owners and lifetimes.
+            process, self.fact_process = self.fact_process, None
+            self.fact_key = None
+            if process is not None:
+                process.kill()
+
+        def read_facts(self, args, timeout, callback):
+            process = self.fact_process = QProcess(self)
+            if args[0] == "remote-info" and "--show-metadata" not in args:
+                # Remote sizes only appear in Flatpak's human-readable summary.
+                env = QProcessEnvironment.systemEnvironment()
+                env.insert("LC_ALL", "C.UTF-8")
+                env.insert("LANGUAGE", "C")
+                process.setProcessEnvironment(env)
+            timer = QTimer(process, singleShot=True)
+            timer.timeout.connect(process.kill)
+
+            def finish(code=-1, status=None):
+                timer.stop()
+                process.deleteLater()
+                if self.fact_process is not process:
+                    return
+                self.fact_process = None
+                text = ""
+                if code == 0 and status == QProcess.NormalExit:
+                    text = bytes(process.readAllStandardOutput()).decode("utf-8", "replace")
+                callback(text)
+
+            process.finished.connect(finish)
+            process.errorOccurred.connect(lambda error: finish() if error == QProcess.FailedToStart else None)
+            timer.start(timeout)
+            process.start("flatpak", args)
+
         @Slot(str)
         def learn(self, app_id):
-            """What an app can reach and how big it is, from Flatpak (for Flathub's, its remote's
-            summary): facts(id, {...}) once known."""
-            app = self.apps.get(app_id)
-            if app is None:
+            """Read the displayed Flatpak only. Superseded replies cannot enable Repair."""
+            app = self.browse()[0].get(app_id)
+            scope = self.installed.get(app_id)
+            if not app or not REF.fullmatch(app.get("ref", "")):
+                self.cancelFacts()
+                return
+            ref = app["ref"]
+            local = self.local_apps.get(app_id, {})
+            key = app_id, ref, scope, local.get("version"), local.get("deployment"), app.get("version")
+            if self.fact_process is not None and key == self.fact_key:
+                return
+            self.cancelFacts()
+            self.fact_key = key
+
+            def publish(result):
+                if self.fact_key == key and self.installed.get(app_id) == scope:
+                    self.facts.emit(app_id, result)
+
+            if scope in ("user", "system"):
+                # Flatpak emits one line of requested fields followed by the
+                # metadata. Use the exact ref and origin from this same read.
+                self.read_facts(["info", "--" + scope, ref, "--show-ref", "--show-origin",
+                                 "--show-size", "--show-metadata"], 10000,
+                                lambda text: publish(installed_facts(text, ref)))
                 return
 
-            def work():
-                import subprocess
-                scope = self.installed.get(app_id)
-                info = (["flatpak", "info", "--" + scope, app["ref"]] if scope in ("user", "system")
-                        else ["flatpak", "remote-info", "flathub", app["ref"]])
-                origin = ""
-                try:
-                    if scope in ("user", "system"):
-                        origin = subprocess.run(info + ["--show-origin"], capture_output=True, text=True, timeout=10).stdout.strip()
-                    meta = subprocess.run(info + ["--show-metadata"], capture_output=True, text=True, timeout=40).stdout
-                    sizes = subprocess.run(info, capture_output=True, text=True, timeout=40).stdout
-                except (OSError, subprocess.TimeoutExpired):
-                    meta = sizes = ""
-                found = {"reach": reach(meta), "known": bool(meta), "canRepair": origin == "flathub"}
-                for line in sizes.splitlines():
-                    key, _, value = line.strip().partition(":")
-                    if key.strip().lower() in ("download", "installed", "installed size", "download size"):
-                        found["installed" if "installed" in key.lower() else "download"] = value.strip()
-                self.facts.emit(app_id, found)
-            threading.Thread(target=work, daemon=True).start()
+            # Match work()'s destination for new apps. An unqualified remote
+            # prompts for a choice if the user also has a personal Flathub.
+            info = ["remote-info", "--system", "flathub", ref]
+            def metadata(meta):
+                if not matching_metadata(meta, ref):
+                    publish({"reach": [], "known": False, "canRepair": False})
+                    return
+                result = {"reach": reach(meta), "known": True, "canRepair": False}
+
+                def sizes(text):
+                    for line in text.splitlines():
+                        field, _, value = line.strip().partition(":")
+                        name = field.strip().lower()
+                        if name in ("download", "installed", "installed size", "download size"):
+                            result["installed" if "installed" in name else "download"] = value.strip()
+                    publish(result)
+                self.read_facts(info, 40000, sizes)
+            self.read_facts(info + ["--show-metadata"], 40000, metadata)
 
     return Shop
 
 
-def main(download=None, *, options=False):
+def main(download=None, *, options=False, instance=None):
     from PySide6.QtCore import QObject, QTimer, QUrl, Slot, Qt, QMetaObject
     from PySide6.QtGui import QGuiApplication, QIcon
-    from PySide6.QtNetwork import QLocalServer, QNetworkAccessManager, QNetworkDiskCache
-    from PySide6.QtQml import QQmlApplicationEngine, QQmlNetworkAccessManagerFactory
+    from PySide6.QtQml import QQmlApplicationEngine
 
     loader = SourceFileLoader("monet_games", f"{LIBEXECDIR}/monet-games")
     import importlib.util
     games = importlib.util.module_from_spec(importlib.util.spec_from_loader("monet_games", loader))
     loader.exec_module(games)
-
-    class KeptPictures(QQmlNetworkAccessManagerFactory):
-        def create(self, parent):
-            manager = QNetworkAccessManager(parent)
-            cache = QNetworkDiskCache(manager)
-            cache.setCacheDirectory(str(CACHE / "pictures"))
-            cache.setMaximumCacheSize(300 * 1024 * 1024)
-            manager.setCache(cache)
-            return manager
 
     asked = sys.argv[1] if len(sys.argv) > 1 else ""
     app = QGuiApplication(sys.argv if download is None else sys.argv[:1])
@@ -1625,28 +2521,26 @@ def main(download=None, *, options=False):
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextObject(words)
         engine.rootContext().setContextProperty("shop", review)
-        engine.rootContext().setContextProperty("downloadUrl", download.as_uri())
+        engine.rootContext().setContextProperty("downloadUrl", local_uri(download))
         engine.rootContext().setContextProperty("downloadOptions", options)
         engine.load(QUrl.fromLocalFile(f"{DATADIR}/monet/store-app/InstallerWindow.qml"))
         return app.exec() if engine.rootObjects() else 1
-    name = f"monet-store-{os.getuid()}"
-    if games.already_open(name, asked):
-        return 0
-    QLocalServer.removeServer(name)
-    server = QLocalServer()
-    server.setSocketOptions(QLocalServer.UserAccessOption)
-    server.listen(name)
     helper = games.Helper()
     area = games.WindowArea()
-    games.answer(server, helper)
+    activity = games.WindowActivity()
     shop = shop_type(games)(helper)
     helper.wanted.connect(shop.wanted)
+    if asked == "installed" or asked.startswith("search:"):
+        # Overlap the Flatpak listing with creation of the local view.
+        # Catalog parsing still waits for the first frame.
+        shop.refresh_installed()
     engine = QQmlApplicationEngine()
-    pictures = KeptPictures()
+    pictures = games.KeptPictures(str(CACHE / "pictures"), 300 * 1024 * 1024)
     engine.setNetworkAccessManagerFactory(pictures)
     engine.rootContext().setContextObject(words)
     engine.rootContext().setContextProperty("helper", helper)
     engine.rootContext().setContextProperty("windowArea", area)
+    engine.rootContext().setContextProperty("windowActivity", activity)
     engine.rootContext().setContextProperty("shop", shop)
     engine.rootContext().setContextProperty("firstPage", asked)
     engine.rootContext().setContextProperty("banners", QUrl.fromLocalFile(f"{DATADIR}/monet/store/").toString())
@@ -1658,6 +2552,7 @@ def main(download=None, *, options=False):
     if not engine.rootObjects():
         return 1
     area.watch(engine.rootObjects()[0])
+    activity.watch(engine.rootObjects()[0])
     startup = games.StartupTiming("store", engine.rootObjects()[0], STARTUP_STARTED)
     games.glaze(engine.rootObjects()[0], engine.rootContext())
     shop.loading = True
@@ -1668,22 +2563,44 @@ def main(download=None, *, options=False):
         def __init__(self):
             super().__init__(window)
             self.waiting = []
+            self.rendering = []
+            self.synchronized = False
+            window.catalogViewReadyChanged.connect(self.arm, Qt.QueuedConnection)
 
         @Slot(object)
         def request(self, event):
-            if not self.waiting: window.frameSwapped.connect(self.painted, Qt.QueuedConnection)
             self.waiting.append(event)
+            self.arm()
+
+        @Slot()
+        def arm(self):
+            # Home is populated on a later GUI turn. A swap already in
+            # flight can still be the loading screen. Only accept a swap
+            # after the scene graph has synchronized the populated view.
+            if not self.waiting or self.rendering or not window.property('catalogViewReady'):
+                return
+            self.rendering, self.waiting = self.waiting, []
+            once = Qt.ConnectionType(Qt.QueuedConnection.value | Qt.SingleShotConnection.value)
+            window.afterSynchronizing.connect(self.synced, once)
+            window.frameSwapped.connect(self.painted, Qt.QueuedConnection)
             # The engine may expose a QWindow wrapper when QtQuick's Python
             # bindings were not imported. Invoke the actual native slot.
             QMetaObject.invokeMethod(window, 'update', Qt.QueuedConnection)
 
         @Slot()
+        def synced(self):
+            self.synchronized = True
+
+        @Slot()
         def painted(self):
-            if not self.waiting: return
+            if not self.synchronized: return
             window.frameSwapped.disconnect(self.painted)
-            events, self.waiting = self.waiting, []
+            self.synchronized = False
+            events, self.rendering = self.rendering, []
             games.startup_event('store', 'catalog-data-frame', STARTUP_STARTED)
             for event in events: event.set()
+            # A reload requested during this frame needs its own sync.
+            self.arm()
 
     cache_frame = CatalogFrame()
     shop.cacheFrame.connect(cache_frame.request, Qt.QueuedConnection)
@@ -1692,20 +2609,18 @@ def main(download=None, *, options=False):
     catalog_timer.setSingleShot(True)
     catalog_timer.setInterval(0)
 
-    def load_catalog():
-        games.startup_event("store", "catalog-load-start", STARTUP_STARTED)
-        shop.load()
-
     def begin_catalog():
         nonlocal catalog_started
         if catalog_started:
             return
         catalog_started = True
         window.frameSwapped.disconnect(catalog_timer.start)
-        threading.Thread(target=load_catalog, daemon=True).start()
+        games.startup_event("store", "catalog-load-start", STARTUP_STARTED)
+        shop.start_catalog()
 
     catalog_timer.timeout.connect(begin_catalog)
     window.frameSwapped.connect(catalog_timer.start, Qt.QueuedConnection)
+    instance.listen(helper)
     return app.exec()
 
 
@@ -1728,4 +2643,4 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["--do"] and len(sys.argv) == 4:
         sys.exit(do(sys.argv[2], sys.argv[3]))
-    sys.exit(main())
+    sys.exit(main(instance=instance or open_store()))

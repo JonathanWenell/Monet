@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+# Most two-minute checks need no interpreter startup beyond this shell.
+# Only skip an unmistakably healthy reading. Half of RAM and 3 GiB
+# clear even the older-PC watch line (45% of RAM or 2.25 GiB).
+# Keep the actual memory policy and all recovery decisions in monet-rest.
+total= available=
+while read -r name value unit; do
+    case "$name" in
+        MemTotal:|MemAvailable:)
+            [[ $unit == kB && $value =~ ^[0-9]{1,16}$ ]] || break
+            if [[ $name == MemTotal: ]]; then
+                total=$((10#$value))
+            else
+                available=$((10#$value))
+            fi
+            if [[ $total && $available ]]; then
+                if (( available >= 3 * 1024 * 1024 && available <= total && 2 * available >= total )); then
+                    exit 0
+                fi
+                break
+            fi ;;
+    esac
+done < /proc/meminfo
+exec "${0%/*}/monet-rest"

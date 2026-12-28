@@ -1,4 +1,5 @@
 """Disk Usage never needs to scan or trash the tester's personal data."""
+import errno
 import os
 from pathlib import Path
 import sys
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get('MONET_FIND_TEST_SOURCE', str(ROOT / 'linux/share/monet')))
-from monet_files.usage import can_trash, scan
+from monet_files.usage import PREVIEW, can_trash, scan
 
 try:
     from PySide6.QtCore import Qt, QTimer
@@ -158,10 +159,10 @@ class DiskUsageTests(unittest.TestCase):
             QTimer.singleShot(5000, dialog, dialog.reject)
             return original(dialog)
 
-        with patch.object(QDialog, 'exec', capture), patch('monet_files.usage_window.subprocess.Popen') as start:
+        with patch.object(QDialog, 'exec', capture), patch('monet_files.usage_window.subprocess') as commands:
             QTest.keyClick(window.list, Qt.Key_Space)
             QTest.qWait(60)
-            start.assert_not_called()
+            commands.Popen.assert_not_called()
         self.assertEqual(seen, [(source.name, 'My old download')])
         self.assertEqual(source.read_text(), 'My old download')
         self.assertIs(window.focusWidget(), window.list)
@@ -308,17 +309,322 @@ class DiskUsageTests(unittest.TestCase):
             try:
                 window = self.show_folder(self.root)
                 self.assertTrue(entered.wait(1))
-                self.assertIsInstance(window.worker, Scan)
+                previous = window.worker
+                self.assertIsInstance(previous, Scan)
                 window.open(self.downloads)
                 self.wait_for_scan(window)
             finally:
                 release.set()
-            for worker in window.findChildren(Scan):
-                self.assertTrue(worker.wait(1000))
+            previous.join(1)
+            self.assertFalse(previous.is_alive())
             self.app.processEvents()
             self.assertEqual(window.report.folder, self.downloads)
             self.assertFalse(window.capacity.text())
             self.assertFalse(window.meter.isVisible())
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_quiet_drive_waits_for_a_result_without_polling(self):
+        release = threading.Event()
+        ticks = []
+
+        def delayed(*args, **kwargs):
+            release.wait(4)
+            return scan(*args, **kwargs)
+
+        with patch('monet_files.usage_window.scan', delayed):
+            window = self.show_folder(self.root)
+            try:
+                window.poll.timeout.connect(lambda: ticks.append(True))
+                QTest.qWait(170)
+                self.assertEqual(ticks, [])
+                self.assertTrue(window.poll.isActive())  # Still has a deadline.
+            finally:
+                release.set()
+            self.wait_for_scan(window)
+            self.assertEqual(ticks, [])
+            self.assertFalse(window.poll.isActive())
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_stalled_capacity_read_reaches_its_deadline(self):
+        from monet_files.usage_window import Scan
+        release = threading.Event()
+
+        def delayed(path):
+            release.wait(4)
+            raise OSError('removed')
+
+        with patch.object(Scan, 'timeout', .25), patch('monet_files.usage_window.os.statvfs', delayed):
+            window = self.show_folder(self.root)
+            worker = window.worker
+            try:
+                deadline = time.monotonic() + 2
+                while window.worker and time.monotonic() < deadline:
+                    QTest.qWait(10)
+                self.assertIsNone(window.worker)
+                self.assertTrue(window.reload.isVisible())
+                self.assertTrue(worker.stop.is_set())
+                self.assertFalse(window.poll.isActive())
+            finally:
+                release.set()
+                worker.join(1)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_stopping_after_selection_keeps_the_pending_trash_check(self):
+        from dataclasses import replace
+        release = threading.Event()
+        partial = replace(self.read(), complete=False)
+
+        def delayed(*args, progress, **kwargs):
+            progress(partial)
+            release.wait(5)
+
+        with patch('monet_files.usage_window.scan', delayed), patch(
+                'monet_files.usage_window.can_trash', return_value=True) as check:
+            window = self.show_folder(self.root)
+            worker = window.worker
+            try:
+                deadline = time.monotonic() + 2
+                while not window.report and time.monotonic() < deadline:
+                    QTest.qWait(10)
+                self.assertIs(window.report, partial)
+                window.list.setCurrentIndex(window.rows.index(1, 0))
+                window.interrupt()
+                deadline = time.monotonic() + 1
+                while window.check and time.monotonic() < deadline:
+                    QTest.qWait(10)
+                self.assertTrue(window.remove.isEnabled())
+                self.assertEqual(check.call_args.args[0], window.current())
+                self.assertFalse(window.poll.isActive())
+            finally:
+                release.set()
+                worker.join(1)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_retired_reader_wakes_the_latest_queued_refresh(self):
+        gates = [threading.Event(), threading.Event()]
+        entered = [threading.Event(), threading.Event()]
+        waiting = []
+
+        def delayed(*args, **kwargs):
+            index = len(waiting)
+            if index < 2:
+                waiting.append(threading.current_thread())
+                entered[index].set()
+                gates[index].wait(5)
+                raise OSError(errno.ENODEV, 'old scan')
+            return scan(*args, **kwargs)
+
+        with patch('monet_files.usage_window.scan', delayed):
+            window = self.show_folder(self.root)
+            try:
+                for signal in entered:
+                    self.assertTrue(signal.wait(1))
+                    window.refresh()
+                self.assertIsNone(window.worker.ident)
+                gates[0].set()
+                self.wait_for_scan(window)
+                self.assertTrue(waiting[1].is_alive())
+            finally:
+                for gate in gates:
+                    gate.set()
+                for task in waiting:
+                    task.join(1)
+            self.app.processEvents()
+            self.assertEqual(window.report, self.read())
+            self.assertFalse(window.poll.isActive())
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_close_does_not_wait_for_a_stalled_mount(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def delayed(path):
+            entered.set()
+            release.wait(3)
+            raise OSError('removed')
+
+        with patch('monet_files.usage_window.os.statvfs', delayed):
+            window = self.show_folder(self.root)
+            worker = window.worker
+            try:
+                self.assertTrue(entered.wait(1))
+                window.close()
+                self.assertTrue(worker.stop.is_set())
+                self.assertTrue(worker.is_alive())
+                self.assertFalse(window.poll.isActive())
+            finally:
+                release.set()
+                worker.join(1)
+            self.assertFalse(worker.is_alive())
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_refresh_on_stalled_drive_leaves_room_to_go_back(self):
+        entered, release = threading.Event(), threading.Event()
+        waiting = []
+
+        def delayed(folder, *args, **kwargs):
+            if folder == self.downloads:
+                waiting.append(threading.current_thread())
+                entered.set()
+                release.wait(4)
+                raise OSError(errno.ENODEV, 'disconnected')
+            return scan(folder, *args, **kwargs)
+
+        with patch('monet_files.usage_window.scan', delayed):
+            window = self.show_folder(self.root)
+            self.wait_for_scan(window)
+            try:
+                window.open(self.downloads)
+                self.assertTrue(entered.wait(1))
+                for _ in range(25):
+                    window.refresh()
+                window.stop.click()
+                self.assertIsNone(window.worker)
+                self.assertTrue(window.reload.isVisible())
+                window.previous()
+                window.refresh()
+                self.wait_for_scan(window)
+                self.assertTrue(0 < len(waiting) <= 2)
+                self.assertTrue(all(task.is_alive() for task in waiting))
+            finally:
+                release.set()
+                for worker in waiting:
+                    worker.join(1)
+            QTest.qWait(60)
+            self.assertEqual(window.report.folder, self.root)
+            self.assertTrue(window.report.complete)
+            self.assertFalse(window.poll.isActive())
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_one_transient_error_recovers_and_disconnect_clears_partial_results(self):
+        from monet_files.usage_window import tr
+        report = self.read()
+        with patch('monet_files.usage_window.scan', side_effect=[OSError(errno.EIO, 'busy'), report]) as read:
+            window = self.show_folder(self.root)
+            self.wait_for_scan(window)
+            self.assertEqual(read.call_count, 2)
+
+        release = threading.Event()
+
+        def disconnected(*args, progress, **kwargs):
+            from dataclasses import replace
+            progress(replace(report, complete=False))
+            release.wait(3)
+            raise OSError(errno.ENODEV, 'unplugged')
+
+        with patch('monet_files.usage_window.scan', disconnected):
+            window.refresh()
+            try:
+                deadline = time.monotonic() + 1
+                while not window.report and time.monotonic() < deadline:
+                    QTest.qWait(20)
+                self.assertTrue(window.rows.rowCount())
+                window.list.setCurrentIndex(window.rows.index(0, 0))
+            finally:
+                release.set()
+            window.worker.join(1)
+            window.check_workers()
+            self.assertIsNone(window.worker)
+            self.assertFalse(window.rows.rowCount())
+            self.assertFalse(window.remove.isEnabled())
+            self.assertFalse(window.meter.isVisible())
+            self.assertEqual(window.status.text(), tr('The drive is unavailable. Reconnect it and try again.'))
+        window.reload.click()
+        self.wait_for_scan(window)
+        self.assertEqual(window.report, report)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_timeout_and_refresh_ignore_the_old_scan(self):
+        entered, release = threading.Event(), threading.Event()
+        stale = self.read()
+
+        def stalled(*args, **kwargs):
+            entered.set()
+            release.wait(3)
+            return stale
+
+        with patch('monet_files.usage_window.scan', stalled):
+            window = self.show_folder(self.root)
+            self.assertTrue(entered.wait(1))
+            worker = window.worker
+            worker.active -= worker.timeout + 1
+            window.check_workers()
+        try:
+            self.assertTrue(window.reload.isVisible())
+            self.assertTrue(worker.stop.is_set())
+            (self.root / 'New').touch()
+            window.reload.click()
+            self.wait_for_scan(window)
+        finally:
+            release.set()
+            worker.join(1)
+        self.app.processEvents()
+        self.assertEqual(window.rows.rowCount(), len(stale.items) + 1)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_stalled_trash_check_cannot_enable_trash_for_the_next_selection(self):
+        entered, release = threading.Event(), threading.Event()
+        window = self.show_folder(self.root)
+        self.wait_for_scan(window)
+        first = window.rows.rows[0]
+
+        def check(item, *args):
+            if item == first:
+                entered.set()
+                release.wait(3)
+                return True
+            return False
+
+        with patch('monet_files.usage_window.can_trash', check):
+            window.list.setCurrentIndex(window.rows.index(0, 0))
+            window.check_workers()
+            worker = window.check
+            try:
+                self.assertTrue(entered.wait(1))
+                window.list.setCurrentIndex(window.rows.index(1, 0))
+                self.assertFalse(window.remove.isEnabled())
+                self.assertTrue(worker.is_alive())
+            finally:
+                release.set()
+                worker.join(1)
+            QTest.qWait(120)
+            self.assertIsNone(window.check)
+            self.assertFalse(window.remove.isEnabled())
+            self.assertFalse(window.poll.isActive())
+
+    def test_large_folder_bounds_progress_but_keeps_all_bytes_and_final_rows(self):
+        for i in range(1600):
+            (self.downloads / f'File {i:04}').write_bytes(b'x')
+        size = (self.downloads / 'File 0000').stat().st_blocks * 512
+        reports = []
+        with patch('monet_files.usage.time.monotonic', side_effect=range(100)):
+            result = scan(self.downloads, self.downloads, self.cache, self.trash, progress=reports.append)
+        self.assertTrue(any(r.visited > PREVIEW for r in reports))
+        for report in reports:
+            self.assertLessEqual(len(report.items), PREVIEW)
+            self.assertEqual(report.size, (report.visited - 1) * size)
+            self.assertFalse(report.complete)
+        self.assertEqual(result.size, 1600 * size)
+        self.assertEqual(len(result.items), 1600)
+        self.assertEqual(result.items[-1].path.name, 'File 1599')
+
+    def test_replaced_directory_is_skipped_before_descent(self):
+        original = os.open
+        saved = self.root / 'saved'
+        folder = self.downloads / 'directory'
+        folder.mkdir()
+
+        def swap(path, flags, *args, **kwargs):
+            if str(path) == str(folder):
+                folder.rename(saved)
+                folder.mkdir()
+                (folder / 'replacement').write_bytes(b'new')
+            return original(path, flags, *args, **kwargs)
+
+        with patch('monet_files.usage.os.open', swap):
+            result = scan(self.downloads, self.downloads, self.cache, self.trash)
+        self.assertEqual(result.skipped, 1)
+        self.assertTrue(result.items[0].partial)
+        self.assertFalse(result.largest)
 
     def test_sizes_are_allocated_not_apparent_and_links_never_double_count(self):
         folder = self.root / 'Videos'
@@ -348,6 +654,21 @@ class DiskUsageTests(unittest.TestCase):
         self.assertEqual([item.path for item in result.suggestions], [old])
         self.assertTrue(old.exists())
         self.assertEqual(result.suggestions[0].reason, 'old')
+
+    def test_cleanup_rechecks_nested_trash_and_similar_folder_names(self):
+        nested = self.downloads / 'old'
+        trash = nested / 'Trash'
+        sibling = self.root / 'Downloads archive'
+        for folder in (nested, trash, sibling):
+            folder.mkdir()
+            path = folder / 'download'
+            path.write_bytes(b'old')
+            os.utime(path, (1, 1))
+        for start in (self.root, self.downloads, nested, trash, sibling):
+            with self.subTest(start=start):
+                result = scan(start, self.downloads, self.cache, trash)
+                expected = [] if start in (trash, sibling) else [nested / 'download']
+                self.assertEqual([item.path for item in result.suggestions], expected)
 
     def test_cleanup_excludes_linked_and_unfinished_downloads(self):
         for name in ('shared', 'image.iso.part', 'Movie.CRDOWNLOAD', 'Media.!qB', 'App.download'):

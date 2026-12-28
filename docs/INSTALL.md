@@ -55,7 +55,46 @@ On Windows
    reads the boot files again in smaller blocks before reporting success.
    Wait until it says the stick is ready before ejecting it.
 
-On Monet, Linux or macOS
+On Monet with the new Storage controls
+
+1. Connect the stick and open **Settings → Storage → Disks and partitions**.
+   Find it by model and capacity. If it already says **Monet Setup USB**,
+   start with **Check & repair**. This keeps the partition and all other
+   files. Close open files on the stick before continuing.
+2. For a new stick, choose **Make Setup USB**. Check the drive, leave
+   **Monet Setup · FAT32** selected and confirm **Erase and create**.
+   This erases the entire stick. Monet checks the published Setup download
+   before erasing. It can reuse a matching ISO in Downloads. On supported
+   filesystems, Monet shares the ISO's data to avoid making another large
+   copy. Allow up to 4 GB of free space on the PC for a fresh download
+   and setup files.
+3. Keep the stick connected until Monet says you can unplug it. The
+   percentage shows progress on the current file. Monet reopens
+   the drive, verifies all seven files and reads the boot files a second
+   time in small blocks. If you close Settings, reopen Storage to see an
+   operation in progress.
+
+If the download stops, reconnect to the internet and select the stick again
+in **Storage**. Choose **Check & repair** on a Monet Setup stick. On a
+new stick, review **Make Setup USB** again before confirming erasure.
+Monet keeps the partial download on this PC. It resumes when the same
+image is available and the server supports it. A changed image or a
+failed resume can require a fresh download. Monet always checks the
+complete image before changing the stick.
+
+If Monet runs out of space while preparing a verified download, free the
+amount shown and try again. Monet can check the saved download again
+without fetching it twice. Temporary boot files on the PC are released
+when the worker exits, even if preparation stops unexpectedly.
+
+If copying stops after the stick has been formatted, reconnect it and
+choose **Check & repair** beside **Monet Setup USB**. Monet checks the
+unfinished copy against the verified installer and resumes matching
+large files. Leave the stick connected through verification. If you see
+**Make Setup USB** instead, check the selected drive before continuing.
+That option erases the entire stick.
+
+On earlier Monet builds, other Linux systems or macOS
 
 1. Start with one FAT32 volume named `MONETLIVE`. On Monet you can use
    **Settings → Storage → Disks and partitions → Show details → Reset USB
@@ -81,13 +120,16 @@ while you still need the installer.
 In Monet, open **Settings → Storage → Disks and partitions**. Refresh the
 list, check the USB model and capacity, then choose **Show details → Reset
 USB stick**. This **permanently deletes everything on the stick**. Select
-**Everyday storage** for a single exFAT volume or **Monet Setup** for an
-empty FAT32 volume named `MONETLIVE`. The latter still needs the three folders.
+**Everyday storage** for a single exFAT volume. If you plan to copy the
+three folders yourself, select **Blank MONETLIVE · FAT32** where available.
 
 ### If the stick stops before Setup opens
 
-If verification fails, don’t boot from that stick. Try a port directly
-on the PC and check the selected drive before writing again.
+If verification fails, don’t boot from that stick. Reconnect it directly
+to the PC and choose **Settings → Storage → Check & repair** beside the
+stick. Monet compares the files with the latest Setup for your release
+and replaces missing or different files. If the check fails again, use
+another stick. **Reset USB stick** is a separate action that erases it.
 If the firmware shows **X64 Exception Type** or **Invalid Opcode**, take
 a photo of the error. Try starting from a direct USB port with other
 installer sticks disconnected. If the error returns, try another verified
@@ -379,7 +421,10 @@ only after you review the new layout. No existing partition is resized.
 If the setup area is already fixed, choose a smaller Windows 11 ISO.
 
 **Make a Windows installer stick.** In **Play on Windows**, choose **Create
-USB image**. Allow 38 GiB of working space. When the image is ready, choose
+USB image**. Allow 28 GiB of working space with the current Windows download.
+If Downloads is on another drive, keep 10 GiB free there for the image.
+If creation stops, choose **Try again**. Monet checks the saved Windows
+download and clears its abandoned working files. When the image is ready, choose
 **Open USB writer** and check the destination model and capacity in Disks.
 Restoring the image erases the selected drive. Use a blank stick of at least
 16 GB. This opens standard Windows Setup when booted. It does not configure

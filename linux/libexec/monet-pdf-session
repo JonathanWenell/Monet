@@ -280,30 +280,52 @@ def launching(receipt):
     return False
 
 
-def discover(receipt):
+def process_sessions(pid):
+    """Keep only Monet session tokens, never other applications' arguments."""
+    if type(pid) is not int or pid <= 0:
+        return ()
+    try:
+        if Path(f"/proc/{pid}").stat().st_uid != os.getuid():
+            return ()
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        if Path(os.fsdecode(args[0])).name != "okular":
+            return ()
+        return {token for i, token in enumerate(args) if i and args[i-1] == b"--session"
+                and re.fullmatch(rb"monet-[0-9a-f]{32}", token)}
+    except OSError:
+        return ()
+
+
+def session_pids():
+    sessions = {}
+    for process in Path("/proc").iterdir():
+        if process.name.isdigit():
+            pid = int(process.name)
+            for token in process_sessions(pid):
+                sessions.setdefault(token, set()).add(pid)
+    return sessions
+
+
+def discover(receipt, *, scan=None):
     """Recover the native PID even if the controller stopped before recording it."""
-    if session_path(receipt) is None:
+    path = session_path(receipt)
+    if path is None:
         return None
-    found = [int(p.name) for p in Path("/proc").iterdir() if p.name.isdigit() and alive(dict(receipt, pid=int(p.name)))]
+    token = path.name[len("okular_"):-1].encode("ascii")
+    found = (scan or session_pids)().get(token)
+    if not found:
+        return None
     if len(found) > 1:
         raise OSError("Ambiguous private PDF session")
-    return found[0] if found else None
+    pid = next(iter(found))
+    # A previous window's native probe can be slow. Never rely on a shared
+    # PID alone if its process has closed or changed since that scan.
+    return pid if scan is None or token in process_sessions(pid) else None
 
 
 def alive(receipt):
     path = session_path(receipt)
-    pid = receipt.get("pid") if isinstance(receipt, dict) else None
-    if path is None or type(pid) is not int or pid <= 0:
-        return False
-    try:
-        if Path(f"/proc/{pid}").stat().st_uid != os.getuid():
-            return False
-        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        token = path.name[len("okular_"):-1].encode("ascii")
-        return (Path(os.fsdecode(args[0])).name == "okular"
-                and any(args[i:i+2] == [b"--session", token] for i in range(len(args)-1)))
-    except OSError:
-        return False
+    return path is not None and path.name[len("okular_"):-1].encode("ascii") in process_sessions(receipt.get("pid"))
 
 
 def cleanup(receipt):

@@ -1,0 +1,15 @@
+#!/usr/bin/python3
+"""Use the checked Store cache even when only forwarding a second click."""
+import os
+from importlib.machinery import SourceFileLoader
+
+# Preserve the public executable as __file__ for worker relaunches and
+# paths relative to Store, including when started through a symlink.
+_source = os.path.join(os.path.dirname(os.path.realpath(__file__)), "monet_store.py")
+_loader = SourceFileLoader(__name__, _source)
+try:
+    _code = _loader.get_code(__name__)
+except (EOFError, ImportError, ValueError):
+    # A truncated cache can have a valid header. Fall back to the source.
+    _code = compile(_loader.get_data(_source), _source, "exec")
+exec(_code, globals())

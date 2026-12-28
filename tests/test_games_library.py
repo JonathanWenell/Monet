@@ -85,6 +85,54 @@ class Fixture(unittest.TestCase):
                                                      "tried": fetched or int(time.time()), "games": games})
 
 
+class WindowsStatus(Fixture):
+    def test_windows_and_updates_request_only_their_own_status(self):
+        q = self.q
+        with mock.patch.object(q, "installed_build", return_value={"beta": 4}) as build, \
+                mock.patch.object(q, "automatic_updates", side_effect=AssertionError), \
+                mock.patch.object(q, "about_graphics", side_effect=AssertionError), \
+                mock.patch.object(q, "read_text", return_value=""), \
+                mock.patch.object(q, "run") as run:
+            run.side_effect = ["Monet 0.9.9-5\n  Windows   Not found\n", "monet 0.9.9-5"]
+            self.assertEqual(q.about("windows"), {"windows": "Not found", "notice": "", "setup": ""})
+            run.assert_called_once_with(q.STATUS_PROGRAM)
+            build.assert_not_called()
+            run.reset_mock()
+            self.assertEqual(q.about("updates"), {"monet": "0.9.9-5", "beta": 4, "localBuild": False, "build": ""})
+            run.assert_called_once_with(f"{q.BINDIR}/monet", "version")
+            build.assert_called_once_with()
+
+    def test_about_reads_the_status_line_and_reuses_the_version(self):
+        q = self.q
+        with mock.patch.object(q, "STATUS_PROGRAM", f"{q.BINDIR}/monet"), \
+                mock.patch.object(q, "installed_build", return_value={}), \
+                mock.patch.object(q, "automatic_updates", return_value="on"), \
+                mock.patch.object(q, "about_graphics", return_value="Intel Iris Xe Graphics"), \
+                mock.patch.object(q, "run") as run:
+            run.side_effect = ["Monet 0.9.9-5\n\n  Windows   Ready\n  Games     5 Windows games, updated today\n"]
+            info = q.about()
+            self.assertEqual(info["windows"], "Ready")
+            self.assertEqual(info["monet"], "0.9.9-5")
+            self.assertEqual(info["graphics"], "Intel Iris Xe Graphics")
+            run.assert_called_once_with(q.STATUS_PROGRAM)
+            run.side_effect = ["  Games     5 Windows games, updated today\n", "monet 0.9.9-5"]
+            info = q.about()
+            self.assertEqual(info["windows"], "")
+            self.assertEqual(info["monet"], "0.9.9-5")
+
+    def test_preview_reads_windows_from_the_preview_and_version_from_the_booted_os(self):
+        q = self.q
+        with mock.patch.object(q, "STATUS_PROGRAM", "/preview/monet"), \
+                mock.patch.object(q, "installed_build", return_value={}), \
+                mock.patch.object(q, "automatic_updates", return_value="on"), \
+                mock.patch.object(q, "about_graphics", return_value=""), \
+                mock.patch.object(q, "run", side_effect=["Monet 0.9.9-5\n  Windows   Ready\n", "monet 0.9.9-3"]) as run:
+            info = q.about()
+            self.assertEqual(info["windows"], "Ready")
+            self.assertEqual(info["monet"], "0.9.9-3")
+            self.assertEqual(run.call_args_list, [mock.call(q.STATUS_PROGRAM), mock.call(f"{q.BINDIR}/monet", "version")])
+
+
 class SteamAccounts(Fixture):
     def test_the_account_signed_in_last(self):
         login_users(self.steam, (ANNA, "Anna", False, 1700000000), (BEN, "Ben", True, 1600000000))
@@ -258,6 +306,8 @@ class OwnedOnSteam(Fixture):
                                 (urllib.error.HTTPError("u", 500, "Oops", {}, None), "offline")):
                 with mock.patch("urllib.request.urlopen", failing(error)):
                     self.assertEqual(fetch(KEY, BEN), (said, None))
+                if isinstance(error, urllib.error.HTTPError):
+                    self.assertTrue(error.closed)
 
             class Answer(io.BytesIO):
                 def __enter__(self):
@@ -272,6 +322,35 @@ class OwnedOnSteam(Fixture):
                     json.dumps({"response": {"game_count": 1, "games": [{"appid": 620, "name": "Portal 2"}]}}).encode())):
                 self.assertEqual(fetch(KEY, BEN)[1][0]["name"], "Portal 2")
         self.assertEqual(errors.getvalue(), "")                 # never printed, the key least of all
+
+    def test_interrupted_replies_leave_library_and_compatibility_data_available(self):
+        import http.client
+        import urllib.error
+
+        class CutShort(io.BytesIO):
+            def read(self, *args):
+                raise http.client.IncompleteRead(b'{"response":')
+
+        for fetch, expected in ((lambda: self.q.steam_owned_fetch(KEY, BEN), ("offline", None)),
+                                (lambda: self.q.protondb_summary("620"), None)):
+            reply = CutShort()
+            with mock.patch("urllib.request.urlopen", return_value=reply):
+                self.assertEqual(fetch(), expected)
+            self.assertTrue(reply.closed)
+        for code, expected in ((404, {}), (503, None)):
+            error = urllib.error.HTTPError("u", code, "Unavailable", {}, io.BytesIO())
+            with mock.patch("urllib.request.urlopen", side_effect=error):
+                self.assertEqual(self.q.protondb_summary("620"), expected)
+            self.assertTrue(error.closed)
+
+        kept = self.tmp / "anticheat.json"
+        put(kept, {"42": "windows"})
+        error = urllib.error.HTTPError("u", 503, "Unavailable", {}, io.BytesIO())
+        with mock.patch.object(self.q, "ANTICHEAT", kept), mock.patch.object(self.q, "anticheat_due", return_value=True), \
+                mock.patch("urllib.request.urlopen", side_effect=error):
+            self.assertFalse(self.q.anticheat_refresh())
+        self.assertTrue(error.closed)
+        self.assertEqual(json.loads(kept.read_text()), {"42": "windows"})
 
 
 class SteamDownloads(Fixture):
@@ -346,6 +425,51 @@ class TheWholeLibrary(Fixture):
     def library(self):
         with mock.patch("urllib.request.urlopen", side_effect=AssertionError("the library never waits on the network")):
             return {g["id"]: g for g in self.q.library(lasts={}, minutes={}, now=1700000100)}
+
+    def test_settings_keeps_gallery_order_without_scanning_bottles_or_steam_covers(self):
+        q = self.q
+        rows = [{"id": "steam:620", "name": "Portal 2"}, {"id": "steam:730", "name": "CS2"}]
+        rows.extend({"id": f"custom:{i}", "name": f"Title {i}"} for i in range(20))
+        put(q.WINDOWS_GAMES[0], {"v": 1, "games": rows, "updated": 200, "games_updated": 100})
+        stats = q.played(limit=100000, artwork=False)
+        games = q.library(lasts={g["key"]: g["last"] for g in stats})
+        expected = [dict(id=g["windows"], name=g["name"], art=g["art"], here=g["plays"] == "monet")
+                    for g in games if g["windows"]][:8]
+        self.assertEqual(len(expected), 8)
+        self.assertTrue(any(g["here"] for g in expected))
+        with mock.patch.object(q, "steam_pictures", side_effect=AssertionError), \
+                mock.patch.object(q, "steam_cached", side_effect=AssertionError), \
+                mock.patch.object(q, "local_windows_games", side_effect=AssertionError), \
+                mock.patch.object(q.subprocess, "Popen", side_effect=AssertionError), \
+                mock.patch.object(q, "emit") as emit:
+            q.main(["windows-library"])
+            emit.assert_called_once_with({"games": expected, "updated": 100})
+
+    def test_settings_distinguishes_a_missing_bridge_list_from_an_unreadable_one(self):
+        q = self.q
+        cache = q.WINDOWS_GAMES[0]
+        cache.unlink(missing_ok=True)
+        self.assertEqual(q.windows_library(), {"games": [], "updated": 0})
+        for data in [None, {"v": 1, "games": False}, {"v": 2, "games": []}]:
+            put(cache, data)
+            self.assertEqual(q.main(["windows-library"]), 1)
+            self.assertEqual(q.windows_games((cache,)), [])
+        put(cache, {"v": 1, "games": [], "games_updated": True})
+        self.assertEqual(q.windows_library(), {"games": [], "updated": 0})
+
+    def test_windows_tiles_keep_new_shared_games_and_use_one_snapshot_for_recent_plays(self):
+        q = self.q
+        manifest(q.SHARED, 730, "Counter-Strike 2")
+        games = [{"id": "custom:later", "name": "Zebra"}, {"id": "steam:620", "name": "Portal 2"}]
+        put(q.WINDOWS_GAMES[0], {"v": 1, "games": games})
+        history = self.tmp / "windows-history.json"
+        put(history, {"custom:later": int(time.time())})
+        with mock.patch.object(q, "PLAYED_WINDOWS", history), \
+                mock.patch.object(q, "windows_games", wraps=q.windows_games) as reads:
+            result = q.windows_library()
+        reads.assert_called_once()
+        self.assertEqual([g["id"] for g in result["games"]], ["custom:later", "steam:730", "steam:620"])
+        self.assertEqual([g["here"] for g in result["games"]], [False, True, True])
 
     def test_rob_run_defaults_to_windows_and_follows_the_shared_manifest(self):
         def find(**options):
@@ -459,6 +583,137 @@ class TheWholeLibrary(Fixture):
         game = found[stand_alone]
         self.assertEqual((game["here"], game["plays"], game["state"]), (stand_alone, "monet", "ready"))
         self.assertEqual((game["last"], game["minutes"]), (12345, 6))
+
+
+class SteamDiscovery(Fixture):
+    def refresh(self):
+        q = self.q
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(q, "RUNTIME", self.tmp), \
+                mock.patch.object(q, "local_windows_games", return_value={}), \
+                mock.patch.object(q, "protondb_stale", return_value=[]), \
+                mock.patch.object(q, "shared_here", return_value=False), \
+                mock.patch.object(q.subprocess, "Popen", side_effect=AssertionError("unexpected process")):
+            q.main(["library"])
+        return {row["id"]: row for row in json.loads(out.getvalue())}
+
+    def test_one_snapshot_per_refresh_even_with_an_alias_and_a_second_client(self):
+        q = self.q
+        alias, other = self.tmp / "alias", self.tmp / "other"
+        alias.symlink_to(self.steam)
+        q.STEAM_ROOTS = self.steam, alias, other
+        login_users(self.steam, (BEN, "Ben", True, 1700000000))
+        self.owned_list(BEN, [{"appid": "620", "name": "Portal 2"}])
+        manifest(self.steam, 730, "Counter-Strike 2", "1026", BytesDownloaded=31, BytesToDownload=100)
+        manifest(other, 570, "Dota 2", LastPlayed=1710000000)
+        config = self.steam / "userdata/1/config/localconfig.vdf"
+        config.parent.mkdir(parents=True)
+        config.write_text('"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { '
+                          '"730" { "LastPlayed" "1720000000" } "620" { "Playtime" "17" } } } } } }')
+        with mock.patch.object(q, "steam_section", wraps=q.steam_section) as read, \
+                mock.patch.object(q, "steam_cover", side_effect=AssertionError("redundant artwork search")):
+            games = self.refresh()
+        paths = [call.args[0].resolve() for call in read.call_args_list]
+        self.assertEqual(len(paths), len(set(paths)), paths)
+        self.assertEqual(set(games), {"steam:620", "steam:730", "steam:570"})
+        self.assertEqual(games["steam:620"]["minutes"], 17)
+        self.assertEqual(games["steam:730"]["progress"], 31)
+        self.assertEqual(games["steam:730"]["last"], 1720000000)
+        self.assertEqual(games["steam:570"]["last"], 1710000000)
+        manifest(self.steam, 730, "Counter-Strike 2", "4")
+        login_users(self.steam, (ANNA, "Anna", True, 1700000001))
+        games = self.refresh()
+        self.assertEqual(games["steam:730"]["state"], "ready")
+        self.assertNotIn("steam:620", games)
+
+    def test_bad_sections_and_counters_do_not_hide_other_games(self):
+        steam = self.steam
+        (steam / "config").mkdir()
+        (steam / "config/loginusers.vdf").write_text('"users" "partial"')
+        (steam / "steamapps/libraryfolders.vdf").write_text('"libraryfolders" "partial"')
+        (steam / "steamapps/appmanifest_570.acf").write_text('"AppState" "partial"')
+        config = steam / "userdata/1/config/localconfig.vdf"
+        config.parent.mkdir(parents=True)
+        config.write_text('"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" "partial" } } } }')
+        manifest(steam, 730, "Counter-Strike 2", "²", LastPlayed="²", SizeOnDisk="9" * 5000)
+        manifest(steam, 620, "Portal 2", "1026", BytesDownloaded="²", BytesToDownload="100")
+        games = self.refresh()
+        self.assertEqual(set(games), {"steam:730", "steam:620"})
+        self.assertEqual(games["steam:730"]["size"], 0)
+        self.assertEqual(games["steam:620"]["progress"], 0)
+        manifest(steam, 570, "Dota 2")
+        self.assertIn("steam:570", self.refresh())
+
+    def test_fifos_and_oversize_metadata_are_skipped_before_reading(self):
+        folder = self.steam / "steamapps"
+        os.mkfifo(folder / "appmanifest_570.acf")
+        with (folder / "appmanifest_620.acf").open("wb") as stream:
+            stream.truncate(100 * 1024 * 1024)
+        original = os.open
+        def guarded(path, flags):
+            self.assertTrue(flags & os.O_NONBLOCK)
+            return original(path, flags)
+        with mock.patch.object(os, "open", guarded):
+            self.assertEqual(list(self.q.steam_games()), [])
+
+    def test_only_requested_covers_are_looked_up_and_flat_files_still_win(self):
+        q = self.q
+        cache = self.steam / "appcache/librarycache"
+        for appid in ("620", "730", "570"):
+            (cache / appid / "hash").mkdir(parents=True)
+            for name in ("library_hero.jpg", "library_600x900.jpg", "icon.png"):
+                (cache / appid / "hash" / name).touch()
+        (cache / "730_library_hero.jpg").touch()
+        manifest(self.steam, 730, "Counter-Strike 2", LastPlayed=1700000001)
+        manifest(self.steam, 620, "Portal 2", LastPlayed=1700000000)
+        with mock.patch.object(os, "scandir", wraps=os.scandir) as scan:
+            games = self.refresh()
+        visits = [str(call.args[0]) for call in scan.call_args_list]
+        self.assertNotIn(str(cache / "570"), visits)
+        self.assertEqual(visits.count(str(cache / "620")), 1)
+        self.assertEqual(games["steam:730"]["hero"], (cache / "730_library_hero.jpg").as_uri())
+        self.assertEqual(games["steam:620"]["tall"], (cache / "620/hash/library_600x900.jpg").as_uri())
+        with mock.patch.object(q, "steam_cover", wraps=q.steam_cover) as cover:
+            recent = q.played(limit=1, windows_played={})
+        cover.assert_called_once_with(self.steam, "730")
+        self.assertNotIn("steam_root", recent[0])
+        self.assertEqual(recent[0]["art"], (cache / "730/hash/library_600x900.jpg").as_uri())
+
+    def test_banners_use_the_same_snapshot_and_keep_an_online_fallback(self):
+        q = self.q
+        login_users(self.steam, (BEN, "Ben", True, 1700000000))
+        self.owned_list(BEN, [{"appid": "620", "name": "Portal 2"}])
+        manifest(self.steam, 730, "Counter-Strike 2")
+        cache = self.steam / "appcache/librarycache"
+        flat = cache / "730_header.jpg"
+        nested = cache / "620/Steam #1 – 100%/header.jpg"
+        nested.parent.mkdir(parents=True)
+        flat.write_bytes(b"jpg")
+        nested.write_bytes(b"jpg")
+        with mock.patch.object(q, "steam_pictures", wraps=q.steam_pictures) as pictures:
+            games = self.refresh()
+        pictures.assert_called_once()
+        for appid, path in (("730", flat), ("620", nested)):
+            self.assertEqual(games["steam:" + appid]["localArt"], path.as_uri())
+            self.assertEqual(games["steam:" + appid]["art"], q.STEAM_ART.format(appid))
+        flat.unlink()
+        nested.unlink()
+        flat.symlink_to(self.steam / "config/loginusers.vdf")
+        os.mkfifo(nested)
+        for row in self.refresh().values():
+            self.assertNotIn("localArt", row)
+            self.assertTrue(row["art"].startswith("https://"))
+
+    def test_checking_windows_folder_skips_local_game_sizes(self):
+        q = self.q
+        (self.tmp / "Games").mkdir()
+        (self.steam / "steamapps/libraryfolders.vdf").write_text(
+            '"libraryfolders" { "0" { "path" "' + str(q.SHARED) + '" "apps" { "730" "123" } } }')
+        with mock.patch.object(q, "HOME", self.tmp), mock.patch.object(q, "DATA_HOME", self.tmp), \
+                mock.patch.object(q, "shared_state", return_value={"state": "open"}), \
+                mock.patch.object(q, "du", side_effect=AssertionError("unrelated directory scan")):
+            found = q.shared_info()
+        self.assertEqual((found["steam"], found["games"], found["size"]), (True, 1, 123))
 
 
 class SteamGraphics(Fixture):
@@ -896,7 +1151,7 @@ class TheWindow(unittest.TestCase):
         games = GAMES.read_text(encoding="utf-8")
         self.assertIn('readonly property bool watching: visible && visibility !== Window.Minimized\n'
                       '        && (typeof windowActivity === "undefined" || windowActivity.active)', games)
-        self.assertIn("running: root.watching && root.games.some(g => typeof g.progress === \"number\" || root.busy(g))", games)
+        self.assertIn("running: root.watching && root.trackDownloads && !root.libraryBusy && !root.libraryProblem", games)
         host = (ROOT / "linux/libexec/monet-games").read_text(encoding="utf-8")
         self.assertIn('engine.rootContext().setContextProperty("windowActivity", activity)', host)
         self.assertIn("activity.watch(engine.rootObjects()[0])", host)
@@ -940,9 +1195,11 @@ if QT:
         done = Signal(int, str, int, str)
         wanted = Signal(str)
 
-        def __init__(self, owned):
+        def __init__(self, owned, hold_windows=False):
             super().__init__()
             self.ticket, self.calls, self.fed, self.owned = 0, [], [], owned
+            self.hold_windows = hold_windows
+            self.probes = []
 
         @Slot("QVariantList", result=int)
         def run(self, command):
@@ -953,12 +1210,18 @@ if QT:
             self.ticket += 1
             ticket = self.ticket
             self.calls.append(list(command))
+            if command == ["monet"]:
+                self.probes.append(ticket)
+                if not self.hold_windows:
+                    QTimer.singleShot(1, lambda: self.done.emit(ticket, "Windows   Not found\n", 0, ""))
+                return ticket
             if text is not None:
                 self.fed.append(text)
             verb = command[1] if len(command) > 1 else ""
             out = {"library": LIBRARY, "owned-refresh": self.owned, "shared": {},
                    "steam-key": dict(self.owned, key=True, state="ok", count=4, saved=True)}.get(verb, {})
-            QTimer.singleShot(1, lambda: self.done.emit(ticket, json.dumps(out), 0, ""))
+            code = getattr(self, "open_result", 0) if verb == "menu-app-open" else 0
+            QTimer.singleShot(1, lambda: self.done.emit(ticket, json.dumps(out), code, ""))
             return ticket
 
 
@@ -978,10 +1241,10 @@ class TheWindowItself(unittest.TestCase):
         cls.games = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(cls.games)
 
-    def open(self, owned):
+    def open(self, owned, hold_windows=False):
         self.engine, self.errors = QQmlApplicationEngine(), []
         self.engine.warnings.connect(lambda values: self.errors.extend(v.toString() for v in values))
-        self.helper, self.words = FakeHelper(owned), self.games.Words()
+        self.helper, self.words = FakeHelper(owned, hold_windows), self.games.Words()
         context = self.engine.rootContext()
         context.setContextObject(self.words)
         for name, value in {"helper": self.helper, "blurBehind": False,
@@ -1017,6 +1280,16 @@ class TheWindowItself(unittest.TestCase):
 
     def shown(self):
         return [g["id"] for g in self.window.property("shown").toVariant()]
+
+    def test_open_steam_reports_a_lost_reply_without_launching_again(self):
+        self.open({"steam": True, "key": True, "state": "ok"})
+        self.helper.open_result = 2
+        self.window.openSteam()
+        QTest.qWait(70)
+        self.assertEqual(self.helper.calls.count(["helper", "menu-app-open", b"steam.desktop".hex()]), 1)
+        notice = next(i for i in self.items() if i.objectName() == "launchNotice")
+        self.assertTrue(notice.isVisible())
+        self.assertIn("Steam", notice.property("message"))
 
     def test_fortnite_uses_the_linux_setup_even_with_an_old_windows_only_mark(self):
         self.open({"steam": True, "key": True, "state": "ok"})
@@ -1165,6 +1438,70 @@ class TheWindowItself(unittest.TestCase):
         self.assertTrue(self.window.property("owned").toVariant()["key"])
         self.assertEqual(self.errors, [])
 
+    def test_windows_probe_is_shared_and_failed_refresh_keeps_the_last_answer(self):
+        self.open({"steam": False}, hold_windows=True)
+        button = next(i for i in self.items() if i.objectName() == "gamesWindows")
+        self.assertEqual(button.property("text"), "Checking…")
+        self.assertFalse(button.isEnabled())
+        self.window.play(game("steam:4262460", "ROB RUN", "owned", plays="windows"))
+        self.window.go()
+        self.assertTrue(self.window.property("sheetOpen"))
+        self.assertNotIn(["helper", "open", "windows"], self.helper.calls)
+        for _ in range(10):
+            self.window.checkWindows(False)
+        self.assertEqual(len(self.helper.probes), 1)
+        self.helper.done.emit(self.helper.probes[0], "Monet beta\n  Windows   Ready\n", 0, "")
+        self.assertEqual(button.property("text"), "Open Windows")
+        self.window.checkWindows(False)
+        self.assertEqual(len(self.helper.probes), 1)
+        self.window.checkWindows(True)
+        self.helper.done.emit(self.helper.probes[1], "  Windows   Not found\n", 1, "failed")
+        self.assertEqual(button.property("text"), "Open Windows")
+        QTest.qWait(1700)
+        self.assertEqual(len(self.helper.probes), 3)
+        self.helper.done.emit(self.helper.probes[2], "Windows   Unavailable\n", 0, "")
+        self.assertFalse(self.window.property("windowsChecking"))
+        self.assertTrue(self.window.property("windowsHere"))
+        self.window.checkWindows(True)
+        self.helper.done.emit(self.helper.probes[3], "Windows   Not found\n", 0, "")
+        self.assertEqual(button.property("text"), "Install Windows…")
+        self.assertEqual(self.errors, [])
+
+    def test_first_probe_retries_once_then_offers_a_manual_check(self):
+        self.open({"steam": False}, hold_windows=True)
+        button = next(i for i in self.items() if i.objectName() == "gamesWindows")
+        self.helper.done.emit(self.helper.probes[0], "", 1, "timeout")
+        self.assertEqual(button.property("text"), "Checking…")
+        QTest.qWait(1700)
+        self.helper.done.emit(self.helper.probes[1], "incomplete", 0, "")
+        self.assertTrue(button.isEnabled())
+        self.assertEqual(button.property("text"), "Check again")
+        button.clicked.emit()
+        self.assertEqual(len(self.helper.probes), 3)
+        self.helper.done.emit(self.helper.probes[2], "Windows   Ready\n", 0, "")
+        self.assertEqual(button.property("text"), "Open Windows")
+        self.assertEqual(self.errors, [])
+
+    def test_only_read_only_windows_probe_times_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp) / 'stand-in'
+            program.write_text('#!/bin/sh\nexec /usr/bin/sleep 0.3\n')
+            program.chmod(0o700)
+            results = []
+            with mock.patch.dict(self.games.PROGRAMS, {"monet": str(program)}), \
+                    mock.patch.object(self.games, "STATUS_PROGRAM", str(program)), \
+                    mock.patch.object(self.games, "STATUS_TIMEOUT_MS", 60):
+                helper = self.games.Helper()
+                helper.done.connect(lambda ticket, out, code, err: results.append((ticket, code)))
+                check = helper.run(["monet"])
+                action = helper.run(["monet", "windows"])
+                deadline = time.monotonic() + 3
+                while len(results) < 2 and time.monotonic() < deadline:
+                    QTest.qWait(10)
+                self.assertEqual(len(results), 2)
+                self.assertNotEqual(dict(results)[check], 0)
+                self.assertEqual(dict(results)[action], 0)
+
     def test_the_helper_hands_it_over_on_stdin(self):
         said = []
         with mock.patch.dict(self.games.PROGRAMS, {"helper": "/bin/cat"}):
@@ -1191,6 +1528,87 @@ class TheWindowItself(unittest.TestCase):
         self.helper.wanted.emit("")
         QTest.qWait(30)
         self.assertEqual(self.window.visibility(), QQuickWindow.Maximized)
+
+    def test_download_poll_reuses_the_same_library_on_exposure_and_unchanged_replies(self):
+        self.open({"steam": False, "hint": False})
+        self.window.requestActivate()
+        QTest.qWait(200)  # Separate the exposure below from the initial focus event.
+        poll = self.window.findChild(QObject, "downloadPoll")
+        self.assertTrue(poll.property("running"))
+        # Count inspections of an idle game before the one downloading. A poll
+        # still asks the helper for updates, but needn't scan unchanged rows.
+        counter = self.engine.evaluate("""(game => {
+            const state = game.state
+            let reads = 0
+            Object.defineProperty(game, 'state', { get: () => { ++reads; return state } })
+            return () => reads
+        })""").call([self.window.property("games").property(0)])
+        self.assertTrue(counter.isCallable())
+        self.helper.calls.clear()
+        self.window.watchingChanged.emit()
+        self.assertFalse(poll.property("running"))
+        QTest.qWait(50)
+        self.assertEqual(self.helper.calls.count(["helper", "library"]), 1)
+        self.assertTrue(poll.property("running"))
+        self.assertEqual(counter.call().toInt(), 0)
+
+    def test_download_poll_tracks_progress_and_queue_changes(self):
+        self.open({"steam": False, "hint": False})
+        poll = self.window.findChild(QObject, "downloadPoll")
+        for state, progress, running, interval in (("ready", None, False, 30000),
+                                                   ("ready", 0, True, 30000),
+                                                   ("waiting", None, True, 30000),
+                                                   ("downloading", None, True, 5000),
+                                                   ("paused", 38, True, 30000),
+                                                   ("ready", None, False, 30000)):
+            with self.subTest(state=state, progress=progress):
+                self.window.setProperty("games", [dict(LIBRARY[1], state=state, progress=progress)])
+                self.assertEqual(poll.property("running"), running)
+                self.assertEqual(poll.property("interval"), interval)
+        self.assertEqual(self.errors, [])
+
+    def test_returning_to_a_download_shares_one_scan_in_either_event_order(self):
+        self.open({"steam": False, "hint": False})
+        self.window.requestActivate()
+        QTest.qWait(50)
+        self.assertTrue(self.window.isActive() and self.window.property("watching"))
+        for first, second in (("watchingChanged", "activeChanged"), ("activeChanged", "watchingChanged")):
+            with self.subTest(first=first):
+                self.helper.calls.clear()
+                getattr(self.window, first).emit()
+                getattr(self.window, second).emit()
+                QTest.qWait(50)
+                for command in ("library", "shared", "owned-refresh"):
+                    self.assertEqual(self.helper.calls.count(["helper", command]), 1, self.helper.calls)
+                # Another focus change is independent, even when it follows immediately.
+                self.window.activeChanged.emit()
+                QTest.qWait(50)
+                self.assertEqual(self.helper.calls.count(["helper", "library"]), 2)
+
+    def test_returning_during_a_download_keeps_an_explicit_follow_up_refresh(self):
+        self.open({"steam": False, "hint": False})
+        self.window.requestActivate()
+        QTest.qWait(50)
+        self.helper.calls.clear()
+        self.window.watchingChanged.emit()
+        self.window.activeChanged.emit()
+        self.window.refresh()
+        QTest.qWait(50)
+        self.assertEqual(self.helper.calls.count(["helper", "library"]), 2)
+
+    def test_fast_open_with_a_download_does_not_repeat_the_initial_scan_on_exposure(self):
+        self.open({"steam": False, "hint": False})
+        self.window.requestActivate()
+        QTest.qWait(50)
+        opening = self.window.findChild(QObject, "libraryOpening")
+        for first, second in (("activeChanged", "watchingChanged"), ("watchingChanged", "activeChanged")):
+            with self.subTest(first=first):
+                opening.start()  # The library reply arrived before the first activation.
+                self.helper.calls.clear()
+                getattr(self.window, first).emit()
+                getattr(self.window, second).emit()
+                self.assertFalse(opening.property("running"))
+                self.assertEqual(self.helper.calls, [])
 
 
 if __name__ == "__main__":

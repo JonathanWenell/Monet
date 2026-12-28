@@ -154,6 +154,64 @@ def check_drives(child, find, custom):
     go('alt+Up', 'mounts-only.txt')
 
 
+def check_preview(home, find, window):
+    """Run through Dolphin's real window shortcuts, including Selection Mode."""
+    folder = home / 'Preview'
+    folder.mkdir()
+    item = folder / 'Preview-check.txt'
+    item.write_text('Read only')
+
+    def key(*args):
+        subprocess.run(['xdotool', *args], check=True, timeout=5)
+
+    def preview_windows():
+        return subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Preview-check[.]txt'],
+                              capture_output=True, text=True, timeout=5).stdout.splitlines()
+
+    key('windowfocus', '--sync', window)
+    key('key', 'ctrl+l')
+    key('type', str(folder))
+    key('key', 'Return')
+    wait(lambda: find(item.name))
+    key('key', 'Home', 'ctrl+a', 'space')
+    windows = wait(preview_windows)
+    assert len(windows) == 1
+    key('windowfocus', '--sync', windows[0])
+    key('key', 'space')
+    wait(lambda: not preview_windows())
+    key('windowfocus', '--sync', window)
+    key('key', 'F2')
+    # The inline editor does not expose a named AT-SPI text node.
+    time.sleep(.4)
+    key('type', 'With spaces')
+    key('key', 'Return')
+    renamed = folder / 'With spaces.txt'
+    wait(renamed.is_file)
+    assert renamed.read_text() == 'Read only' and not preview_windows()
+
+    # A folder preview must show its contents, not just open a dialog.
+    # Keep one selected folder so the test doesn't depend on sort order.
+    outer = home / 'Folder check'
+    child = outer / 'Preview folder'
+    child.mkdir(parents=True)
+    sample = child / 'Inside preview.txt'
+    sample.write_text('Read only')
+    key('key', 'ctrl+l')
+    key('type', str(outer))
+    key('key', 'Return')
+    wait(lambda: find(child.name))
+    assert not find(sample.name)
+    key('key', 'Home', 'ctrl+a', 'space')
+    wait(lambda: find(sample.name))
+    windows = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Preview folder'],
+                             capture_output=True, text=True, check=True, timeout=5).stdout.splitlines()
+    assert len(windows) == 1
+    key('windowfocus', '--sync', windows[0])
+    key('key', 'Escape')
+    wait(lambda: not find(sample.name))
+    assert sample.read_text() == 'Read only'
+
+
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
     with private_session() as env, patch.dict(os.environ, env, clear=True), desktop():
@@ -236,8 +294,10 @@ def main(output):
                     check_toolbar(home, bookmark, find, windows[0])
                 if child:
                     check_drives(child, find, custom)
+                if '--preview' in sys.argv:
+                    check_preview(home, find, windows[0])
                 result = dict(all_passed=True, downloads_clicks=1, desktop_unchanged=True, columns=columns, toolbar=toolbar,
-                    drives=bool(child), custom_toolbar=custom,
+                    drives=bool(child), custom_toolbar=custom, preview='--preview' in sys.argv,
                     scope='Actual Dolphin, private X server and accessibility bus, disposable profile')
                 (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
                 print(json.dumps(result))

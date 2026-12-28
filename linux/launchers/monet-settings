@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+"""Open Settings through the checked cache, including on repeat clicks."""
+import os
+from importlib.machinery import SourceFileLoader
+
+# The desktop, keyboard and editor shortcuts can all be symlinks.
+_source = os.path.join(os.path.dirname(os.path.realpath(__file__)), "monet_settings.py")
+_loader = SourceFileLoader(__name__, _source)
+try:
+    _code = _loader.get_code(__name__)
+except (EOFError, ImportError, ValueError):
+    # A truncated cache can have a valid header. Never retry application code.
+    _code = compile(_loader.get_data(_source), _source, "exec")
+exec(_code, globals())

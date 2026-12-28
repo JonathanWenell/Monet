@@ -35,6 +35,26 @@ class DownloadQueue(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.queue = jobs.Queue(Path(self.temp.name))
 
+    def test_linked_store_uses_its_own_queue_helper(self):
+        shortcut = Path(self.temp.name) / "monet-store"
+        shortcut.symlink_to(ROOT / "linux/libexec/monet-store")
+        linked = module("linked_store", shortcut.name, shortcut.parent)
+        helper = linked.jobs_module()
+        self.assertEqual(Path(helper.__file__), ROOT / "linux/libexec/monet-store-jobs")
+        self.assertEqual(helper.Queue(shortcut.parent).path, self.queue.path)
+
+    def test_read_only_history_skips_boot_probe_and_can_still_queue_afterwards(self):
+        with patch.dict(sys.modules, {"uuid": None, "tempfile": None}):
+            reader = module("history_reader", "monet-store-jobs").Queue(self.queue.folder)
+            self.assertEqual(reader.recover(), [])
+        job = self.queue.submit(APP, "install")
+        self.queue.update(job["token"], state="done", progress=1)
+        with patch.dict(sys.modules, {"uuid": None, "tempfile": None}):
+            self.assertEqual(reader.recover()[0]["state"], "done")
+        next_job = reader.submit(APP, "remove")
+        self.assertEqual(next_job["boot"], self.queue.boot)
+        self.assertNotEqual(next_job["token"], job["token"])
+
     def test_saved_request_and_duplicate_clicks(self):
         first = self.queue.submit(APP, "install")
         self.assertIsNone(self.queue.submit(APP, "install"))
@@ -102,6 +122,61 @@ class DownloadQueue(unittest.TestCase):
                 self.queue.submit(APP, "install")
             self.assertEqual(self.queue.path.read_text(), raw)
 
+    def test_special_files_and_invalid_numbers_do_not_block_or_replace_downloads(self):
+        os.mkfifo(self.queue.path)
+        with patch.object(jobs.os, "open", wraps=os.open) as opened:
+            with self.assertRaises(OSError):
+                self.queue.read()
+            self.assertTrue(opened.call_args.args[1] & os.O_NONBLOCK)
+        self.assertTrue(self.queue.path.is_fifo())
+        self.queue.path.unlink()
+        other = self.queue.folder / "other"
+        other.write_text('{"jobs":[],"version":1}')
+        self.queue.path.symlink_to(other)
+        with self.assertRaises(OSError):
+            self.queue.submit(APP, "install")
+        self.assertTrue(self.queue.path.is_symlink())
+        self.queue.path.unlink()
+        job = self.queue.submit(APP, "install")
+        for bad in ([dict(job, updated=10**400)], [job, dict(job, id="org.example.Other", ref="app/org.example.Other/x86_64/stable")]):
+            self.queue.write(bad)
+            before = self.queue.path.read_bytes()
+            with self.assertRaises(OSError):
+                self.queue.recover()
+            self.assertEqual(self.queue.path.read_bytes(), before)
+
+    def test_contention_reads_the_saved_list_without_changing_it_or_delaying_a_click(self):
+        job = self.queue.submit(APP, "install")
+        self.queue.update(job["token"], state="running")
+        with self.queue.lock(), patch.object(jobs, "REQUEST_WAIT", .05):
+            self.assertEqual(self.queue.recover()[0]["state"], "running")
+            with self.assertRaises(TimeoutError):
+                self.queue.change(APP["id"], "cancel", token=job["token"])
+        self.assertEqual(self.queue.read()[0]["state"], "running")
+        self.assertEqual(self.queue.recover()[0]["state"], "interrupted")
+
+    def test_old_transfer_controls_cannot_cancel_or_retry_a_new_attempt(self):
+        old = self.queue.submit(APP, "install")
+        self.queue.change(None, "cancel", token=old["token"])
+        retry = self.queue.change(APP["id"], "retry", token=old["token"])
+        self.assertIsNone(self.queue.change(None, "cancel", token=old["token"]))
+        self.assertEqual(self.queue.read(), [retry])
+        self.queue.update(retry["token"], state="failed")
+        self.assertIsNone(self.queue.change(APP["id"], "retry", token=old["token"]))
+        self.assertEqual(self.queue.read()[0]["state"], "failed")
+
+    def test_start_timeout_only_marks_the_original_unclaimed_job(self):
+        job = self.queue.submit(APP, "install")
+        with patch.object(jobs, "start_worker", side_effect=subprocess.TimeoutExpired("systemd-run", 10)):
+            self.queue.launch(job, "store")
+            self.assertEqual(self.queue.read()[0]["error"], "worker")
+            retry = self.queue.change(APP["id"], "retry")
+            self.queue.launch(job, "store")
+            self.assertEqual(self.queue.read(), [retry])
+            self.queue.update(retry["token"], state="running")
+            self.queue.launch(retry, "store")
+            self.assertEqual(self.queue.read()[0]["state"], "running")
+
     def test_live_worker_lock_prevents_recovery_and_stale_worker_becomes_interrupted(self):
         job = self.queue.submit(APP, "install")
         self.queue.update(job["token"], state="running")
@@ -146,6 +221,51 @@ m.Queue(sys.argv[2]).run(lambda *_: time.sleep(60))
         self.queue.update(job["token"], state="cancelling")
         self.queue.recover()
         self.assertEqual(self.queue.read()[0]["state"], "cancelled")
+
+    def test_new_install_cannot_replay_a_previous_boot_removal_before_window_refresh(self):
+        self.queue.boot = "1" * 32
+        removal = self.queue.submit(APP, "remove", "user")
+        # The wall clock can read the same time even across a restart.
+        reopened = jobs.Queue(self.queue.folder)
+        reopened.boot = "2" * 32
+        other = dict(APP, id="org.example.Other", ref="app/org.example.Other/x86_64/stable")
+        install = reopened.submit(other, "install")
+        executed = []
+        def execute(job, *_):
+            executed.append((job["token"], job["action"], job["installation"]))
+            return {"ok": True}
+        reopened.run(execute)
+        self.assertEqual(executed, [(install["token"], "install", "system")])
+        self.assertEqual([j["state"] for j in reopened.read()], ["interrupted", "done"])
+        retry = reopened.change(None, "retry", token=removal["token"])
+        self.assertEqual(retry["boot"], reopened.boot)
+        reopened.run(execute)
+        self.assertEqual(executed[1:], [(retry["token"], "remove", "user")])
+
+    def test_legacy_queue_with_clock_rollback_needs_an_explicit_retry(self):
+        job = self.queue.submit(APP, "remove")
+        del job["boot"]
+        self.queue.write([dict(job, updated=time.time() + 3600)])
+        calls = []
+        self.queue.run(lambda j, *_: calls.append(j))
+        self.assertFalse(calls)
+        self.assertEqual(self.queue.read()[0]["state"], "interrupted")
+
+    def test_running_worker_still_drains_its_own_queue_after_a_long_install(self):
+        first = self.queue.submit(APP, "install")
+        other = dict(APP, id="org.example.Other", ref="app/org.example.Other/x86_64/stable")
+        second = self.queue.submit(other, "install")
+        now = time.time()
+        calls = []
+        def execute(job, *_):
+            calls.append(job["token"])
+            if len(calls) == 1:
+                clock.return_value += 60
+                self.assertEqual(self.queue.recover()[1]["state"], "queued")
+            return {"ok": True}
+        with patch.object(jobs.time, "time", return_value=now) as clock:
+            self.queue.run(execute)
+        self.assertEqual(calls, [first["token"], second["token"]])
 
     def test_two_workers_do_not_install_the_same_request_twice(self):
         self.queue.submit(APP, "install")
@@ -434,14 +554,18 @@ except ImportError:
 
 if QT:
     class FakeShop(QObject):
+        launchResult = Signal(str, str, int)
         loaded = Signal(); changed = Signal(str, bool, str); progress = Signal(str, float)
         installedChanged = Signal()
+        localChanged = Signal()
+        @Slot()
+        def refreshLocal(self): pass
         facts = Signal(str, "QVariant"); wanted = Signal(str)
         jobsChanged = Signal("QVariant"); queueProblem = Signal(str)
         def __init__(self):
             super().__init__(); self.actions = []
         @Slot(result="QVariant")
-        def home(self): return {"rows": [], "today": None, "top": [], "fresh": []}
+        def updatedHome(self): return {"rows": [], "today": None, "top": [], "fresh": []}
         @Slot(result="QVariant")
         def counts(self): return {}
         @Slot(result="QVariant")
@@ -541,6 +665,113 @@ class DownloadKeys(unittest.TestCase):
 
     def downloads(self):
         QMetaObject.invokeMethod(self.window, "chooseSection", Q_ARG("QVariant", "downloads")); QTest.qWait(60)
+
+    def test_hidden_downloads_wait_for_the_latest_jobs_and_keep_existing_rows(self):
+        first, second = self.job(0), self.job(1)
+        name = "download-" + first["id"]
+        self.jobs(first, second)
+        self.assertIsNone(visual_item(self.window, name))
+        self.jobs(dict(first, state="done", progress=1))
+        self.downloads()
+        card = self.item(name)
+        self.assertTrue(self.item("open-" + first["id"]).isVisible())
+        self.assertIsNone(visual_item(self.window, "download-" + second["id"]))
+        QMetaObject.invokeMethod(self.window, "chooseSection", Q_ARG("QVariant", "tools"))
+        self.jobs(second, first)
+        self.assertIsNone(visual_item(self.window, "download-" + second["id"]))
+        self.downloads()
+        self.assertEqual(self.item(name), card)
+        self.assertTrue(self.item("cancel-" + first["id"]).isVisible())
+        self.assertTrue(self.item("cancel-" + second["id"]).isVisible())
+
+    def test_minimized_downloads_resume_only_the_latest_snapshot_and_keep_announcements(self):
+        first = self.job(0, state="running", progress=.2)
+        second = self.job(1)
+        self.jobs(first, second)
+        self.downloads()
+        meter = self.item("progress-" + first["id"])
+        self.window.showMinimized()
+        self.wait_for(lambda: not self.activity.active)
+        changes = QSignalSpy(meter.valueChanged)
+        said = QSignalSpy(self.window, SIGNAL("announced(QString,bool)"))
+        self.jobs(dict(first, progress=.5), second)
+        self.jobs(dict(first, progress=.7), dict(second, state="failed", error="offline"))
+        self.assertEqual(changes.count(), 0)
+        self.assertEqual(said.count(), 1)
+        self.assertTrue(said.at(0)[1])
+        self.window.showNormal()
+        self.wait_for(lambda: changes.count() == 1)
+        self.assertAlmostEqual(meter.property("value"), .7)
+        self.assertTrue(self.item("retry-" + second["id"]).isVisible())
+        self.assertEqual(said.count(), 1)
+
+    def test_download_history_stops_building_while_the_window_is_hidden(self):
+        jobs = [self.job(0, id=f"org.example.Item{i}", state="done", progress=1) for i in range(40)]
+        tail = "download-" + jobs[-1]["id"]
+        self.jobs(*jobs)
+        QMetaObject.invokeMethod(self.window, "chooseSection", Q_ARG("QVariant", "downloads"))
+        self.assertTrue(self.item("open-" + jobs[0]["id"]).isVisible())
+        self.window.hide()
+        QTest.qWait(500)
+        self.assertIsNone(visual_item(self.window, tail))
+        self.window.showNormal()
+        self.wait_for(lambda: visual_item(self.window, tail) is not None)
+
+    def test_external_exposure_change_pauses_downloads_without_navigating(self):
+        from PySide6.QtCore import QEvent
+        job = self.job(0, state="running", progress=.2)
+        self.jobs(job)
+        self.downloads()
+        meter = self.item("progress-" + job["id"])
+        changes = QSignalSpy(meter.valueChanged)
+        # A compositor may withdraw exposure without setting Window.Minimized.
+        with patch.object(self.window, "isExposed", return_value=False):
+            self.activity.eventFilter(self.window, QEvent(QEvent.Expose))
+            self.wait_for(lambda: not self.activity.active)
+            self.jobs(dict(job, progress=.8))
+            self.assertEqual(changes.count(), 0)
+        self.activity.eventFilter(self.window, QEvent(QEvent.Expose))
+        self.wait_for(lambda: changes.count() == 1)
+        self.assertAlmostEqual(meter.property("value"), .8)
+        self.assertEqual(self.window.property("section"), "downloads")
+
+    def test_long_history_fills_in_batches_and_stops_when_hidden(self):
+        jobs = [self.job(0, id=f"org.example.Item{i}", name=f"Item {i}", state="done", progress=1)
+                for i in range(100)]
+        tail = "download-" + jobs[-1]["id"]
+        self.jobs(*jobs)
+        QMetaObject.invokeMethod(self.window, "chooseSection", Q_ARG("QVariant", "downloads"))
+        first = self.item("open-" + jobs[0]["id"])
+        self.assertTrue(first.isVisible())
+        self.assertIsNone(visual_item(self.window, tail))
+        first.forceActiveFocus(Qt.TabFocusReason)
+        # A progress update replaces the second row and moves the one with focus.
+        revised = [jobs[2], jobs[0], *jobs[3:-1], dict(jobs[-1], state="failed", error="offline")]
+        self.jobs(*revised)
+        self.assertEqual(self.window.activeFocusItem(), first)
+        self.assertIsNone(visual_item(self.window, "download-" + jobs[1]["id"]))
+        QMetaObject.invokeMethod(self.window, "chooseSection", Q_ARG("QVariant", "tools"))
+        QTest.qWait(900)
+        self.assertIsNone(visual_item(self.window, tail))
+        self.downloads()
+        view = self.item("storeDownloads")
+        view.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_End)
+        self.wait_for(lambda: visual_item(self.window, tail) is not None)
+        self.wait_for(lambda: view.property("atYEnd"))
+        self.assertTrue(self.item("retry-" + jobs[-1]["id"]).isVisible())
+        self.assertEqual(self.item(first.objectName()), first)
+
+    def test_scrolling_back_during_loading_cancels_the_jump_to_the_end(self):
+        jobs = [self.job(0, id=f"org.example.Item{i}", state="done", progress=1) for i in range(40)]
+        self.jobs(*jobs)
+        self.downloads()
+        view = self.item("storeDownloads")
+        view.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_End)
+        QTest.keyClick(self.window, Qt.Key_Home)
+        self.wait_for(lambda: visual_item(self.window, "download-" + jobs[-1]["id"]) is not None)
+        self.assertTrue(view.property("atYBeginning"))
 
     def test_each_download_says_which_app_and_how_it_is_going(self):
         offline = self.job(2, state="failed", progress=.2, error="offline")
@@ -655,6 +886,30 @@ class DownloadKeys(unittest.TestCase):
         self.jobs(dict(paint, state="done", progress=1))
         self.wait_for_focus("appOpen")
         self.assertEqual(self.said(self.window.activeFocusItem()), ("Open", "Installed"))
+
+    def test_waiting_meter_pauses_when_minimized_or_scrolled_out_and_resumes(self):
+        self.window.setProperty("speed", 1.0)
+        self.shop.apps[0]["description"] = "Long description.\n" * 100
+        self.open_app()
+        self.jobs(self.job(0))
+        page = self.item("storeAppPage")
+        bar = self.item("appMeterBar")
+        sweep = bar.findChild(QObject, "appMeterSweep")
+        self.wait_for(lambda: sweep.property("running"))
+        self.window.showMinimized()
+        self.wait_for(lambda: not sweep.property("running"))
+        self.window.showNormal()
+        self.wait_for(lambda: sweep.property("running"))
+        page.setProperty("contentY", page.property("contentHeight") - page.height())
+        self.wait_for(lambda: not sweep.property("running"))
+        page.setProperty("contentY", page.property("originY"))
+        self.wait_for(lambda: sweep.property("running"))
+        self.window.hide()
+        self.jobs(self.job(0, state="running", progress=.6))
+        self.window.showNormal()
+        self.wait_for(lambda: self.activity.active)
+        self.assertFalse(sweep.property("running"))
+        self.assertAlmostEqual(bar.width(), bar.parentItem().width() * .6, delta=1)
 
     def test_a_waiting_meter_stands_still_with_reduced_motion(self):
         # Animations off, set on the Store itself: reaching into Kirigami's Units brought KDE's

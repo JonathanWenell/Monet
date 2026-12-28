@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import re
+import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -334,9 +336,53 @@ class Watching(Fixture):
         use.drm_clients(self.proc, users, cache=cache)
         self.assertEqual(users, {105})
 
+    def test_large_changing_tables_check_new_and_known_handles_and_rotate_replacements(self):
+        task = self.process(102, "server", ["server"], "app")
+        folder = task / "fd"
+        for n in range(600):
+            (folder / str(n)).symlink_to("/private/document")
+        cache = {}
+        stat = os.fstat
+
+        def scan(group):
+            users = set()
+            # Use procfs counts even on filesystems reporting a fixed directory size.
+            with mock.patch.object(use.os, "readlink", wraps=os.readlink) as link, \
+                    mock.patch.object(use.os, "fstat", side_effect=lambda fd: SimpleNamespace(
+                        st_ino=stat(fd).st_ino, st_size=len(os.listdir(fd)))):
+                use.drm_clients(self.proc, users, cache=cache, refresh=group)
+            return users, {call.args[0] for call in link.call_args_list}
+
+        users, checked = scan(0)
+        self.assertFalse(users)
+        self.assertEqual(len(checked), 600)
+        self.assertNotIn("document", repr(cache))
+        (folder / "601").symlink_to("/dev/nvidia0")
+        (folder / "3").unlink()
+        (folder / "3").symlink_to("/dev/nvidia1")
+        users, checked = scan(1)
+        self.assertEqual(users, {102})
+        self.assertLess(len(checked), 210)
+        self.assertNotIn("3", checked)
+        (folder / "601").unlink()
+        (folder / "601").symlink_to("/private/document")
+        users, checked = scan(2)
+        self.assertIn("601", checked)
+        self.assertFalse(users)
+        (folder / "602").symlink_to("/private/document")
+        self.assertEqual(scan(0)[0], {102})
+        # A stable table must also revisit every slot, even when its
+        # process always falls in a different refresh group.
+        (folder / "5").unlink()
+        (folder / "5").symlink_to("/dev/nvidia0")
+        self.assertNotIn("5", scan(1)[1])
+        self.assertIn("5", scan(2)[1])
+        self.assertIn("5", scan(0)[1])
+
     def test_nvidia_stream_keeps_each_programs_newest_share(self):
         now = [100.0]
-        stream = use.NvidiaStream(command=('/nonexistent/nvidia-smi',), clock=lambda: now[0])
+        with mock.patch.object(use.shutil, 'which', return_value=None):
+            stream = use.NvidiaStream(clock=lambda: now[0])
         self.assertIsNone(stream.process)  # no NVIDIA driver: nothing started
         stream.read(iter(OLD_PMON.splitlines(True)))
         self.assertEqual(stream.use(), {1201: 6.0})
@@ -349,11 +395,81 @@ class Watching(Fixture):
         stream.stop()
 
     def test_idle_reading_replaces_busy_immediately_on_that_card_only(self):
-        stream = use.NvidiaStream(command=('/nonexistent/nvidia-smi',))
+        with mock.patch.object(use.shutil, 'which', return_value=None):
+            stream = use.NvidiaStream()
         stream.read(NEW_PMON.splitlines())
         stream.read(['# gpu pid sm', '0 3300 -', '0 1201 0'])
         self.assertEqual(stream.use(), {3300: 12.0})
         self.assertEqual(set(stream.latest), {('1', 3300)})
+
+    def test_driver_dies_even_when_task_manager_kills_the_reader(self):
+        # A driver sitting idle need never notice its broken output pipe.
+        driver = Path(self.temp.name) / "nvidia-smi"
+        driver.write_text(f"""#!{sys.executable}
+import os, sys, time
+assert sys.argv[1:] == ['pmon', '-s', 'u', '-d', '2']
+print('# gpu pid sm', flush=True)
+print('0', os.getpid(), 41, flush=True)
+time.sleep(15)
+""")
+        driver.chmod(0o755)
+        code = """
+import runpy, sys, time
+stream = runpy.run_path(sys.argv[1])['NvidiaStream']()
+while not stream.use():
+    time.sleep(.01)
+print(next(iter(stream.use())), flush=True)
+time.sleep(15)
+"""
+        with subprocess.Popen([sys.executable, "-c", code, use.__file__], stdout=subprocess.PIPE,
+                              env=dict(os.environ, PATH=self.temp.name)) as reader:
+            try:
+                self.assertTrue(select.select([reader.stdout], [], [], 5)[0])
+                pid = int(reader.stdout.readline())
+                fd = os.pidfd_open(pid)
+                try:
+                    reader.kill()  # The plugin uses QProcess.kill(), bypassing finally.
+                    reader.wait(timeout=2)
+                    if not select.select([fd], [], [], 2)[0]:
+                        signal.pidfd_send_signal(fd, signal.SIGKILL)
+                        self.fail("nvidia-smi outlived the graphics column")
+                finally:
+                    os.close(fd)
+            finally:
+                reader.kill()
+
+    def test_idle_driver_is_healthy_but_silence_or_exit_is_detected(self):
+        now = [0]
+        with mock.patch.object(use.shutil, 'which', return_value=None):
+            stream = use.NvidiaStream(clock=lambda: now[0])
+        self.assertFalse(stream.failed())  # No driver is not a reason to keep probing.
+        stream.process = mock.Mock()
+        stream.process.poll.return_value = None
+        now[0] = 6
+        stream.read(['# gpu pid sm', '0 - -'])
+        now[0] = 10
+        self.assertFalse(stream.failed())
+        now[0] = 16
+        self.assertTrue(stream.failed())
+        stream.read(NEW_PMON.splitlines())
+        stream.process.poll.return_value = 1
+        self.assertTrue(stream.failed())
+
+    def test_failed_reader_retries_once_and_drops_old_shares(self):
+        original, retry = mock.Mock(), mock.Mock()
+        original.failed.side_effect = [False, False, True]
+        original.use.return_value = {101: 40}
+        retry.failed.return_value = True
+        retry.use.return_value = {}
+        results = []
+        with mock.patch.object(use, 'NvidiaStream', return_value=retry) as start:
+            use.watch(lambda line: results.append(json.loads(line)), self.proc, original,
+                      wait=lambda _: None, rounds=6)
+            start.assert_called_once_with()
+        original.stop.assert_called_once()
+        retry.stop.assert_called_once()
+        self.assertEqual([r['pids'] for r in results], [{'101': 40}, {}, {}, {}, {}, {}])
+        self.assertFalse(results[-1]['ok'])
 
     def test_open_laptop_handle_does_not_start_reader_on_sleeping_gpu(self):
         self.process(102, "game", ["game"], "steam", fds=[("/dev/nvidia0", "")])
@@ -367,6 +483,7 @@ class Watching(Fixture):
                 mock.patch.object(use, 'nvidia_awake', lambda: awake(gpu.parent)), \
                 mock.patch.object(use, 'NvidiaStream') as monitor:
             results = []
+            monitor.return_value.failed.return_value = False
             monitor.return_value.use.return_value = {102: 70, 999: 40}
             def wait(_):
                 monitor.assert_not_called()
@@ -384,6 +501,7 @@ class Watching(Fixture):
         class Stream:
             process = True
             def __init__(self): events.append('start')
+            def failed(self): return False
             def use(self): return {102: 90}
             def stop(self): events.append('stop')
         def wait(_):
@@ -412,6 +530,7 @@ class Watching(Fixture):
 
         class Stream:
             process, stopped = True, False
+            def failed(self): return False
             def use(self):
                 return {3300: 41.0, 4400: 0.01}  # too small to show
             def stop(self):

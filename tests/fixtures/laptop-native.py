@@ -69,7 +69,10 @@ def action():
     panel = Panel(); applet = Applet()
     marker = CONFIG / "called"
     helper = CONFIG / "monet-quick"
-    helper.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "' + str(marker) + '"\n')
+    release = CONFIG / "release"
+    helper.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "' + str(marker) + '"\n'
+                      'n=0\nwhile [ ! -e "' + str(release) + '" ] && [ "$n" -lt 100 ]; do\n'
+                      '  sleep 0.02\n  n=$((n + 1))\ndone\n')
     helper.chmod(0o700)
     source = (ROOT / "linux/share/monet/widgets/TaskManagerAction.qml").read_text()
     source = source.replace("@LIBEXECDIR@", str(CONFIG))
@@ -88,14 +91,65 @@ def action():
     applet.contextualActionsAboutToShow.emit()
     assert not item.property("showInAppletMenu")
     # The System and Network widgets can still trigger this action directly.
+    assert engine.newQObject(item).property("runner").isNull()
+    assert QMetaObject.invokeMethod(item, "trigger")
     assert QMetaObject.invokeMethod(item, "trigger")
     for _ in range(100):
         if marker.exists(): break
         QTest.qWait(20)
+    # A click during a slow launch must not queue another fallback.
+    assert marker.exists() and not engine.newQObject(item).property("runner").isNull()
+    assert QMetaObject.invokeMethod(item, "trigger")
+    assert not engine.newQObject(item).property("activateLater").toQObject().property("running")
+    release.touch()
+    for _ in range(50):
+        if engine.newQObject(item).property("runner").isNull(): break
+        QTest.qWait(20)
     assert marker.read_text() == "search-open\nsystem-monitor\n"
+    assert engine.newQObject(item).property("runner").isNull()
     panel.task_manager = None
     applet.contextualActionsAboutToShow.emit()
     assert item.property("showInAppletMenu")
+    item.deleteLater(); QTest.qWait(10)
+
+    # Keep the action and signals intact, with controlled task metadata.
+    # A long deadline makes the test independent of the host's scheduling.
+    marker.unlink()
+    source = source.replace("TaskManager.TasksModel {", "QtObject {").replace(
+        "groupMode: TaskManager.TasksModel.GroupDisabled", """
+            signal dataChanged()
+            signal rowsInserted()
+            signal modelReset()
+            property bool ready: false
+            property int activations: 0
+            function rowCount() { return 2 }
+            function index(row, column) { return row }
+            function data(row, role) {
+                if (role === TaskManager.AbstractTasksModel.IsWindow) return row === 1
+                return row === 0 || ready ? "plasma-systemmonitor" : "another-app"
+            }
+            function requestActivate(row) { activations += row === 1 ? 1 : 100 }
+        """)
+    component.setData(source.encode(), QUrl.fromLocalFile(str(CONFIG / "ModelAction.qml")))
+    item = component.create()
+    assert item is not None, [e.toString() for e in component.errors()]
+    deadline = engine.newQObject(item).property("activateLater").toQObject()
+    assert deadline.setProperty("interval", 5000)
+    assert QMetaObject.invokeMethod(item, "trigger")
+    QTest.qWait(35)
+    tasks = engine.newQObject(item).property("tasks").toQObject()
+    assert tasks.property("activations") == 0
+    tasks.setProperty("ready", True)
+    for signal in ("dataChanged", "modelReset", "rowsInserted"):
+        assert QMetaObject.invokeMethod(tasks, signal)
+    QTest.qWait(50)
+    assert tasks.property("activations") == 1
+    assert not deadline.property("running")
+    assert QMetaObject.invokeMethod(item, "trigger")
+    QTest.qWait(50)
+    assert tasks.property("activations") == 2
+    assert not deadline.property("running")
+    assert not marker.exists() and engine.newQObject(item).property("runner").isNull()
     item.deleteLater(); QTest.qWait(10)
 
 

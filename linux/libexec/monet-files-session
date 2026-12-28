@@ -133,14 +133,26 @@ def valid_windows(states):
 
 
 def capture_ready(pid, *, windows=False):
-    # A busy compositor/app may miss one read; the capture child still has ten seconds total.
-    for _ in range(3):
+    # Dolphin returns null while a folder is loading. Three immediate reads
+    # can all miss the same window and make sign-in open a duplicate.
+    # Space out quick misses only, within the child's existing ten-second cap.
+    started = time.monotonic()
+    for retry_at in (0.06, 0.15, None):
         try:
-            result = capture_native(pid, windows=True)[1] if windows else capture_tree(pid)
-            if result is not None:
-                return result
+            if windows:
+                supported, result = capture_native(pid, windows=True)
+                if not supported:
+                    continue
+            else:
+                result = capture_tree(pid)
         except Exception:
-            pass
+            continue
+        if result is not None:
+            return result
+        if retry_at is not None:
+            remaining = started + retry_at - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
     return None
 
 
@@ -154,11 +166,18 @@ def capture_windows(pid, frames):
     return {}
 
 
-def native_paths(pid, connection, Gio, GLib):
-    reply = connection.call_sync(f"org.kde.dolphin-{pid}", "/dolphin",
-                                 "org.freedesktop.DBus.Introspectable", "Introspect", None,
-                                 GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 800, None)
-    text = reply.unpack()[0]
+def native_text(connection, pid, path, interface, method, *, owner=None, timeout=0.8):
+    """Keep GLib and AT-SPI out of the short-lived reader on native builds."""
+    import dbus
+    result = connection.call_blocking(owner or f"org.kde.dolphin-{pid}", path, interface, method, "", (), timeout=timeout)
+    if type(result) is not dbus.String or result.variant_level:
+        raise ValueError("Invalid Files response")
+    return result
+
+
+def native_paths(pid, connection, *, owner=None, timeout=0.8):
+    text = native_text(connection, pid, "/dolphin", "org.freedesktop.DBus.Introspectable", "Introspect",
+                       owner=owner, timeout=timeout)
     if len(text) > 65536:
         raise ValueError("Files object list is too large")
     paths = ["/dolphin/" + n.get("name") for n in ET.fromstring(text).findall("node")
@@ -168,22 +187,62 @@ def native_paths(pid, connection, Gio, GLib):
     return paths
 
 
+def settling_folder(pid, saved):
+    """Wait cooperatively only when a single Dolphin window already has our folder."""
+    if type(pid) is not int or pid <= 0 or not valid(saved):
+        return False
+    try:
+        import dbus
+    except ImportError:
+        return False
+    try:
+        connection = dbus.SessionBus()
+        # Pin the unique bus owner and check the compositor PID before sending
+        # any saved path. A well-known name alone is not a trusted identity.
+        bus = "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus"
+        owner = connection.call_blocking(*bus, "GetNameOwner", "s", (f"org.kde.dolphin-{pid}",), timeout=0.1)
+        if type(owner) is not dbus.String or owner.variant_level or not owner.startswith(":"):
+            return False
+        actual = connection.call_blocking(*bus, "GetConnectionUnixProcessID", "s", (owner,), timeout=0.1)
+        if type(actual) is not dbus.UInt32 or actual.variant_level or actual != pid:
+            return False
+        paths = native_paths(pid, connection, owner=owner, timeout=0.1)
+        if len(paths) != 1:
+            return False
+        interface = "org.kde.dolphin.MainWindow"
+        tab = saved["tabs"][saved["active"]]
+        uri = Path(tab["folders"][tab["active"]]).as_uri()
+        opened = connection.call_blocking(owner, paths[0], interface, "isUrlOpen", "s", (uri,), timeout=0.1)
+        if type(opened) is not dbus.Boolean or opened.variant_level or not opened:
+            return False
+        # isUrlOpen can see a loading tab, but never proves the whole layout.
+        # Only native null merits another round. An invalid reply or a different
+        # layout immediately leaves the normal restore path in charge.
+        deadline = time.monotonic() + 6
+        for attempt in range(16):
+            text = native_text(connection, pid, paths[0], interface, "monetFilesState", owner=owner, timeout=0.1)
+            if text != "null":
+                return len(text.encode("utf-8")) <= 600000 and same_layout(saved, json.loads(text))
+            if attempt == 15 or time.monotonic() >= deadline:
+                return False
+            yield
+    except (dbus.DBusException, ET.ParseError, OSError, ValueError, RecursionError):
+        return False
+
+
 def capture_native(pid, *, windows=False):
-    import gi
-    from gi.repository import Gio, GLib
-    connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    paths = native_paths(pid, connection, Gio, GLib)
+    import dbus
+    connection = dbus.SessionBus()
+    paths = native_paths(pid, connection)
     if not windows and len(paths) != 1:
         return True, None
     try:
-        reply = connection.call_sync(f"org.kde.dolphin-{pid}", paths[0],
-                                     "org.kde.dolphin.MainWindow", "monetFilesWindows" if windows else "monetFilesState", None,
-                                     GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 800, None)
-    except GLib.Error as error:
-        if Gio.DBusError.get_remote_error(error) == "org.freedesktop.DBus.Error.UnknownMethod":
+        text = native_text(connection, pid, paths[0], "org.kde.dolphin.MainWindow",
+                           "monetFilesWindows" if windows else "monetFilesState")
+    except dbus.DBusException as error:
+        if error.get_dbus_name() == "org.freedesktop.DBus.Error.UnknownMethod":
             return False, None
         raise
-    text = reply.unpack()[0]
     state = json.loads(text) if len(text.encode("utf-8")) <= (2 * 1024 * 1024 if windows else 600000) else None
     return True, state if (valid_windows(state) if windows else valid(state)) else None
 
@@ -192,9 +251,10 @@ def capture_tree(pid):
     supported, state = capture_native(pid)
     if supported:
         return state
+    import dbus
     import gi
     gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi, Gio, GLib
+    from gi.repository import Atspi
     from PySide6.QtCore import QLocale, Qt, QUrl
     Atspi.set_timeout(600, 800)
     deadline = time.monotonic() + 8
@@ -239,7 +299,7 @@ def capture_tree(pid):
         tabs = [n for n in children(bars[0]) if n.get_role() == Atspi.Role.PAGE_TAB]
         return [(n.get_description(), n.get_state_set().contains(Atspi.StateType.SELECTED)) for n in tabs]
 
-    connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    connection = dbus.SessionBus()
     verified = set()
 
     def folder(node):
@@ -256,14 +316,13 @@ def capture_tree(pid):
             raise ValueError("Only unambiguous local folders are supported")
         encoded = url.toString(QUrl.FullyEncoded)
         if encoded not in verified:
-            paths = native_paths(pid, connection, Gio, GLib)
+            paths = native_paths(pid, connection)
             if len(paths) != 1:
                 raise ValueError("Files has more than one window")
-            reply = connection.call_sync(f"org.kde.dolphin-{pid}", paths[0],
-                                         "org.kde.dolphin.MainWindow", "isUrlOpen",
-                                         GLib.Variant("(s)", (encoded,)), GLib.VariantType("(b)"),
-                                         Gio.DBusCallFlags.NONE, 600, None)
-            if not reply.unpack()[0]:
+            reply = connection.call_blocking(f"org.kde.dolphin-{pid}", paths[0],
+                                              "org.kde.dolphin.MainWindow", "isUrlOpen",
+                                              "s", (encoded,), timeout=0.6)
+            if type(reply) is not dbus.Boolean or reply.variant_level or not reply:
                 raise ValueError("Files no longer has this folder open")
             verified.add(encoded)
         return path
@@ -341,7 +400,7 @@ def session_text(state):
         raise ValueError("Invalid Files checkpoint")
     lines = ["[1]", f"Active Tab Index={state['active']}", f"Tab Count={len(state['tabs'])}"]
     for i, tab in enumerate(state["tabs"]):
-        escaped = "".join(f"\\x{b:02x}" for b in tab_bytes(tab))
+        escaped = "\\x" + tab_bytes(tab).hex(" ").replace(" ", "\\x")
         lines.append(f"Tab Data {i}={escaped}")
     return "\n".join(lines) + "\n\n[Number]\nNumberOfWindows=1\n\n[WindowProperties1]\nClassName=DolphinMainWindow\nObjectName=Dolphin#1\n"
 
@@ -393,6 +452,14 @@ def alive(receipt):
     try:
         args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         token = path.name[len("dolphin_"):-1].encode("ascii")
+        # Both launchers exec Dolphin in place. During a cold start or Retry,
+        # keep its private tabs file until Dolphin has had a chance to read it.
+        # Only the exact command from start() counts as a pending handoff.
+        tail = [b"--new-window", b"--session", token, b""]
+        if args == [b"/usr/libexec/monet-restore-launch", b"--exec", b"dolphin", *tail]:
+            return True
+        if args[0] == b"/usr/bin/python3" and args[1:] == [os.fsencode(Path.home() / ".local/bin/dolphin"), *tail]:
+            return True
         return (Path(os.fsdecode(args[0])).name == "dolphin"
                 and any(args[i:i+2] == [b"--session", token] for i in range(len(args)-1)))
     except OSError:

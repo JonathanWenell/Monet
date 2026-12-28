@@ -178,6 +178,16 @@ Window {
         self.assertEqual(len([b for b in self.buttons() if b.objectName() == "hideLocalTransfer"]), 11)
         self.assertEqual(len(self.root.property("localJobs")), 12)
 
+    def test_only_latest_failed_attempt_offers_retry(self):
+        original = dict(self.jobs[2], retried=True)
+        latest = dict(self.jobs[6], retryOf=original["token"], state="running")
+        self.root.setProperty("localJobs", [latest, original]); QTest.qWait(50)
+        self.assertFalse(any(b.objectName() == "retryLocalTransfer" for b in self.buttons()))
+        self.root.setProperty("localJobs", [dict(latest, state="failed"), original]); QTest.qWait(50)
+        retry, = [b for b in self.buttons() if b.objectName() == "retryLocalTransfer"]
+        retry.forceActiveFocus(Qt.TabFocusReason); QTest.keyClick(self.window, Qt.Key_Space)
+        self.assertEqual(self.actions(), ["retry:" + latest["token"]])
+
     def test_hide_native_job_does_not_kill_it_and_empty_list_is_visible(self):
         self.root.setProperty("localJobs", []); QTest.qWait(50)
         button = next(item for item in self.buttons() if item.objectName() == "hideNativeTransfer")

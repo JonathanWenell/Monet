@@ -44,11 +44,8 @@ Item {
         tableFocus.createObject(found.view, {view: found.view})
         return true
     }
-    // Names for the apps KDE couldn't name (a Steam game started before Monet made its entry).
-    function lookNow() {
-        appNames.look([])
-    }
     function refresh() {
+        if (!active || !table) return
         const names = {}, nameColumn = grouping.enabledAttributes.indexOf("appName")
         const menuColumn = grouping.enabledAttributes.indexOf("menuId")
         if (nameColumn < 0) return
@@ -78,6 +75,8 @@ Item {
         id: appNames
         model: grouping
         active: processes.active && processes.table !== null
+        // Read the new overrides after KDE applies them, without waiting for the next sample.
+        onFoundChanged: Qt.callLater(processes.refresh)
     }
     Timer {
         interval: 2000
@@ -86,16 +85,6 @@ Item {
         triggeredOnStart: true
         onTriggered: processes.refresh()
     }
-    Connections {
-        target: grouping
-        function onRowsInserted() { lookLater.restart() }
-    }
-    Timer {
-        id: lookLater
-        interval: 3000
-        onTriggered: processes.lookNow()
-    }
-    onActiveChanged: if (active) lookLater.restart()
 
     Component {
         id: chooserComponent

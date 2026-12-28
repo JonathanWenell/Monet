@@ -28,9 +28,11 @@ of each local entry at listing time and leaves extra files visible under
 Other. This grouping applies only to This PC, which has its own icon view.
 A saved view choice survives reopening.
 
-The paired build also supplies Monet's everyday Files actions: Space previews
-the selected/current local item, without taking spaces away from inline rename;
-Tools offers Quick preview and Transfers. The preview launches through KIO so
+Space previews the selected or current local item in the file view.
+Selection Mode stays available in the menu. Its former window shortcut
+would intercept Space before the view could handle it. Inline rename and
+the location field keep ordinary spaces. Tools offers Quick preview and
+Transfers. The preview launches through KIO so
 Wayland activation is preserved. A process-level filter adds **Keep both** to
 KIO's existing conflict dialog, retaining its previews, sizes, dates and native
 unused-name/copy checks. Resume-only dialogs remain unchanged.

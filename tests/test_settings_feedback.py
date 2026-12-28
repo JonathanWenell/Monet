@@ -168,6 +168,37 @@ class LookFeedback(unittest.TestCase):
             QTest.qWait(10)
         self.assertTrue(condition(), 'The asynchronous reply did not arrive')
 
+    def test_reset_waits_for_a_confirmed_state_and_ignores_earlier_replies(self):
+        self.helper.held_commands.update(("reset-state", "reset"))
+        select_settings_page(self.window, "updates")
+        self.wait_for(lambda: self.helper.pending_commands)
+        early = self.helper.pending_commands.pop()
+        reset, cancel = self.item("resetPc"), self.item("cancelResetPc")
+        reset.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.assertFalse(self.helper.pending_commands)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.helper.pending_commands)
+        self.assertEqual(self.helper.commands[-1], ["helper", "reset", "on"])
+        self.assertFalse(reset.isEnabled())
+        self.helper.complete(self.helper.pending_commands.pop(), '{"pending":true}')
+        self.wait_for(cancel.isVisible)
+        self.helper.complete(early, '{"pending":false}')
+        self.assertTrue(cancel.isVisible())
+        cancel.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.helper.pending_commands)
+        self.assertEqual(self.helper.commands[-1], ["helper", "reset", "off"])
+        self.assertFalse(cancel.isEnabled())
+        self.helper.complete(self.helper.pending_commands.pop(), '{"pending":"false"}')
+        self.wait_for(lambda: self.helper.pending_commands)
+        self.assertTrue(cancel.isVisible())
+        self.assertEqual(self.helper.commands[-1], ["helper", "reset-state"])
+        self.helper.complete(self.helper.pending_commands.pop(), '{"pending":false}')
+        self.wait_for(reset.isVisible)
+        self.assertTrue(reset.isEnabled())
+        self.assertEqual(sum(cmd[1] == "reset" for cmd in self.helper.commands), 2)
+
     def test_automatic_update_choice_waits_for_confirmation_and_ignores_old_status(self):
         history = dict(ok=True, items=[], state="idle", automatic="on")
         self.helper.replies["update-history"] = json.dumps(history)
@@ -1831,6 +1862,102 @@ class LookFeedback(unittest.TestCase):
             output = Path(os.environ['MONET_SCALE_CAPTURE']); output.mkdir(parents=True, exist_ok=True)
             self.assertTrue(self.window.grabWindow().save(str(output / 'keep-awake.png')))
 
+    def test_direct_start_loads_only_the_requested_page(self):
+        # Record the asynchronous Loader's actual requests. Checking just the
+        # final page misses a default page started and immediately discarded.
+        folder = ROOT / "linux/share/monet/settings-app"
+        source = (folder / "MonetSettings.qml").read_text().replace(
+            "id: pageLoader", """id: pageLoader
+                    property var requests: []
+                    onSourceChanged: if (source.toString())
+                        requests.push(source.toString().split("/").pop())""")
+        for requested, page in (("wifi", "wifi"), ("power#reopen", "power"), ("about", "about"),
+                                ("privacy#passwords", "passwords"), ("missing#page", "light")):
+            with self.subTest(requested=requested):
+                engine = QQmlApplicationEngine()
+                helper = FakeHelper()
+                context = engine.rootContext()
+                context.setContextObject(self.words)
+                for key in ("windowActivity", "bootClock", "pictures", "brush", "blurBehind"):
+                    context.setContextProperty(key, self.engine.rootContext().contextProperty(key))
+                context.setContextProperty("firstPage", requested)
+                context.setContextProperty("helper", helper)
+                engine.loadData(source.encode(), QUrl.fromLocalFile(str(folder / "DirectLaunch.qml")))
+                self.assertTrue(engine.rootObjects())
+                window = engine.rootObjects()[0]
+                try:
+                    self.assertEqual(window.property("page"), page)
+                    select_settings_page(window, page)
+                    QTest.qWait(50)
+                    # The Loader can notify for the same URL on completion.
+                    loader = window.findChild(QObject, "settingsPageLoader")
+                    pages = loader.property("requests").toVariant()
+                    self.assertEqual(set(pages), {"Settings" + page.capitalize() + ".qml"})
+                    if page == "about":
+                        nav = visual_item(window, "settingsNavigation")
+                        self.assertGreater(nav.property("contentY"), 0)
+                        image = visual_item(window, "settingsSwatch-about")
+                        self.assertIsNotNone(image)
+                        self.assertEqual(image.property("source").fileName(), "swatch-about.png")
+                        self.assertIsNone(visual_item(window, "settingsSwatch-light"))
+                    if page == "wifi":
+                        reads = [c for c in helper.commands if c[1] == "wifi-list"]
+                        self.assertTrue(reads)
+                        self.assertEqual(reads[0], ["helper", "wifi-list", "cached"])
+                finally:
+                    window.close()
+                    engine.deleteLater()
+                    QTest.qWait(10)
+
+    def test_slow_initial_preferences_keep_new_choices_and_load_other_fields(self):
+        self.helper.held_commands.update({"prefs", "glass", "series"})
+        self.window.load()
+        read = self.helper.pending_commands.pop()
+        self.window.chooseGlass("matte")
+        self.window.chooseSeries("lilies")
+        self.helper.complete(read, '{"glass":"clear","series":"hours","snap":false}')
+        prefs = self.window.property("prefs").toVariant()
+        self.assertEqual((prefs["glass"], prefs["series"], prefs["snap"]), ("matte", "lilies", False))
+        # A second read can start while those changes are being saved.
+        self.window.load()
+        read = self.helper.pending_commands.pop()
+        for ticket in self.helper.pending_commands:
+            self.helper.complete(ticket, '{}')
+        self.helper.complete(read, '{"glass":"clear","series":"hours","snap":true}')
+        prefs = self.window.property("prefs").toVariant()
+        self.assertEqual((prefs["glass"], prefs["series"], prefs["snap"]), ("matte", "lilies", True))
+        self.window.load()
+        self.helper.complete(self.helper.pending_commands.pop(), '{"glass":"frosted","series":"magpie"}')
+        self.assertEqual(self.window.property("prefs").toVariant()["glass"], "frosted")
+
+    def test_delayed_light_status_cannot_undo_a_choice_while_saving(self):
+        self.helper.hold_status = True
+        self.helper.held_commands.add("light")
+        self.window.refresh()
+        self.assertEqual(len(self.helper.pending_status), 1)
+        self.window.chooseLight("smoke")
+        self.helper.complete(self.helper.pending_status.pop(), '{"light":"mist"}')
+        self.assertEqual(self.window.property("info").toVariant()["light"], "smoke")
+        self.assertFalse(self.helper.pending_status)
+        self.helper.complete(self.helper.pending_commands.pop(), '{}')
+        self.assertEqual(len(self.helper.pending_status), 1)
+        self.helper.complete(self.helper.pending_status.pop(), '{"light":"smoke"}')
+        self.assertEqual(self.window.property("info").toVariant()["light"], "smoke")
+
+    def test_old_paint_status_cannot_stop_new_wallpaper_progress(self):
+        self.helper.held_commands.update({"paint-state", "paint-photo"})
+        self.window.loadPhotoState()
+        read = self.helper.pending_commands.pop()
+        self.window.paintPhoto("file:///tmp/fixture.jpg")
+        submit = self.helper.pending_commands.pop()
+        self.helper.complete(submit, '{"ok":true,"state":"painting","percent":24}')
+        self.helper.complete(read, '{"state":"ready","preview":"old"}')
+        self.assertEqual(self.window.property("photoInfo").toVariant()["state"], "painting")
+        self.window.loadPhotoState()
+        self.helper.complete(self.helper.pending_commands.pop(), '{"state":"ready"}')
+        self.assertEqual(self.window.property("photoInfo").toVariant()["state"], "ready")
+        self.assertFalse(self.window.property("photoLoading"))
+
     def test_open_loads_each_page_snapshot_once(self):
         self.helper.commands.clear()
         QMetaObject.invokeMethod(self.window, 'open', Q_ARG('QVariant', 'power'))
@@ -1998,6 +2125,76 @@ class LookFeedback(unittest.TestCase):
         self.assertFalse(problem.property("visible"))
         self.assertEqual([o["id"] for o in self.window.property("outputs").toVariant() if o["default"]], [91])
 
+    def test_sound_device_reads_do_not_undo_a_confirmed_switch(self):
+        for devices, change in (("outputs", "output"), ("microphones", "input")):
+            with self.subTest(devices=devices):
+                label = "USB " + change
+                old = [dict(id=10, name="Built in", default=True, none=False),
+                       dict(id=14, name=label, default=False, none=False)]
+                self.helper.replies.update(microphones="[]", outputs="[]")
+                self.helper.replies[devices] = json.dumps(old)
+                select_settings_page(self.window, "sound")
+                self.wait_for(lambda: self.sound_row(label) is not None)
+                select_settings_page(self.window, "about")
+                self.helper.held_commands = {devices, change}
+                select_settings_page(self.window, "sound")
+                self.wait_for(lambda: bool(self.helper.pending_commands))
+                read = self.helper.pending_commands.pop(0)
+                QMetaObject.invokeMethod(self.sound_row(label), "tapped")
+                self.assertEqual(self.helper.commands[-1][1], change)
+                new = [dict(old[0], default=False), dict(old[1], default=True)]
+                self.helper.complete(self.helper.pending_commands.pop(), json.dumps(
+                    dict(ok=True, outputs=new, sound=dict(inputs=new))))
+                self.helper.complete(read, json.dumps(old))
+                self.assertEqual(self.window.property(devices).toVariant(), new)
+                self.assertEqual(self.helper.pending_commands, [])
+                self.helper.held_commands.clear()
+                select_settings_page(self.window, "about")
+
+    def test_sound_loads_devices_once_and_refreshes_their_names_after_renaming(self):
+        self.helper.commands.clear()
+        speaker = dict(id=14, key="757362", default=True, name="USB speaker", none=False)
+        self.helper.replies.update(microphones="[]", outputs=json.dumps([speaker]))
+        select_settings_page(self.window, "sound")
+        self.wait_for(lambda: self.sound_row("USB speaker") is not None)
+        QTest.qWait(200)
+        for command in ("outputs", "microphones"):
+            self.assertEqual(self.helper.commands.count(["helper", command]), 1, self.helper.commands)
+        if self.window.findChild(QObject, "appMixerModel"):
+            self.assertNotIn(["helper", "apps-sound"], self.helper.commands)
+        QMetaObject.invokeMethod(self.item("renameOutput-14"), "clicked")
+        self.item("audioDeviceName").setProperty("text", "Desk")
+        self.helper.replies["audio-name"] = json.dumps(dict(ok=True))
+        self.helper.replies["outputs"] = json.dumps([dict(speaker, name="Desk")])
+        QMetaObject.invokeMethod(self.item("saveAudioDeviceName"), "clicked")
+        self.wait_for(lambda: self.sound_row("Desk") is not None)
+        self.assertIn(["helper", "audio-name", speaker["key"], b"Desk".hex()], self.helper.commands)
+
+    def test_sound_coalesces_device_changes_and_keeps_last_good_list_on_error(self):
+        self.helper.held_commands = {"outputs"}
+        self.helper.replies["microphones"] = "[]"
+        select_settings_page(self.window, "sound")
+        self.wait_for(lambda: bool(self.helper.pending_commands))
+        speaker = dict(id=14, default=True, name="Desk", none=False)
+        def request(changed):
+            QMetaObject.invokeMethod(self.window, "loadOutputs", Q_ARG("QVariant", changed))
+
+        # A regular poll racing a slow request must still allow it to finish.
+        request(False)
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps([speaker]))
+        self.assertEqual(self.window.property("outputs").toVariant(), [speaker])
+        self.assertFalse(self.helper.pending_commands)
+        # An actual device change should supersede the list being read.
+        for _ in range(6):
+            request(True)
+        self.assertEqual(len(self.helper.pending_commands), 1)
+        self.helper.complete(self.helper.pending_commands.pop(), "[]")
+        self.assertEqual(self.window.property("outputs").toVariant(), [speaker])
+        self.assertEqual(len(self.helper.pending_commands), 1)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"error":true}')
+        self.assertEqual(self.window.property("outputs").toVariant(), [speaker])
+        self.assertFalse(self.helper.pending_commands)
+
     def test_microphone_choice_says_when_it_has_gone_and_keeps_try_again(self):
         built_in = dict(id=57, name="Built-in Microphone", default=True, key="6d6963")
         scarlett = dict(id=74, name="Focusrite Scarlett 2i2 USB · Input 1", default=False, key="736331")
@@ -2063,6 +2260,111 @@ class LookFeedback(unittest.TestCase):
         self.wait_for(lambda: not self.window.property("storageBusy"))
         self.assertTrue(self.window.property("storageProblem"))  # malformed worker response is retryable
 
+    def open_setup_drive(self):
+        drive = dict(name="Test stick", path="/dev/demo", sequence="17", size=16 << 30,
+                     token="d" * 64, table="gpt", format="", mounts=[], partitions=[], gaps=[],
+                     system=False, locked=False, removable=True, usb=True, setupUsb=True)
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive]))
+        select_settings_page(self.window, "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        self.helper.commands.clear()
+        return drive
+
+    def test_storage_routes_a_protected_drive_to_backups_instead_of_erase(self):
+        drive = self.open_setup_drive()
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[
+            dict(drive, backup=True, locked=True, setupUsb=False, token="e" * 64)]))
+        QMetaObject.invokeMethod(self.window, "loadDisks")
+        self.wait_for(lambda: not self.window.property("disksLoading"))
+        self.assertFalse(self.item("setupUsb-/dev/demo").isVisible())
+        self.assertFalse(self.item("resetUsb-/dev/demo").isVisible())
+        button = self.item("manageBackup-/dev/demo")
+        self.assertTrue(button.isVisible())
+        QMetaObject.invokeMethod(button, "clicked")
+        self.wait_for(lambda: self.window.property("page") == "backups")
+        self.assertFalse(any(c[:2] == ["helper", "setup-usb"] for c in self.helper.commands))
+
+    def test_storage_inventory_retries_once_keeps_review_and_never_resends_a_write(self):
+        drive = self.open_setup_drive()
+        self.window.resize(768, 720)
+        QMetaObject.invokeMethod(self.item("setupUsb-/dev/demo"), "clicked")
+        dialog = self.window.findChild(QObject, "diskChangeDialog")
+        self.wait_for(lambda: dialog.property("opened"))
+        confirm = self.item("confirmDiskChange")
+        cancel = self.item("cancelDiskChange")
+        self.assertEqual(cancel.property("text"), self.words.i18n("Cancel"))
+        start = cancel.mapToScene(QPointF())
+        self.helper.held_commands.add("storage-disks")
+        QMetaObject.invokeMethod(self.window, "loadDisks")
+        self.helper.complete(self.helper.pending_commands.pop(), "{}", 1)
+        self.assertTrue(self.window.property("disksLoading"))
+        self.assertFalse(confirm.isEnabled())
+        self.assertEqual(dialog.property("title"), self.words.i18n("Checking connected drives…"))
+        self.assertEqual(self.window.property("disks").toVariant(), [drive])
+        self.wait_for(lambda: self.helper.pending_commands)
+        self.assertEqual(cancel.mapToScene(QPointF()), start)
+        other = dict(drive, path="/dev/other", sequence="20", token="a" * 64)
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps(dict(ok=True, disks=[other, drive])))
+        self.assertTrue(confirm.isEnabled())
+        self.assertTrue(dialog.property("visible"))
+        self.assertFalse(self.window.property("diskReadFailed"))
+        QMetaObject.invokeMethod(dialog, "reject")
+        self.assertEqual([cmd[1:] for cmd in self.helper.commands if cmd[1] in ("setup-usb", "storage-disks")],
+                         [["storage-disks"], ["storage-disks"]])
+
+    def test_storage_persistent_failure_unlocks_refresh_and_success_clears_the_error(self):
+        drive = self.open_setup_drive()
+        self.window.resize(768, 720)
+        original = self.helper.replies["storage-disks"]
+        refresh = self.item("refreshDisks")
+        self.helper.replies["storage-disks"] = '{"ok":true,"disks":[null]}'
+        QMetaObject.invokeMethod(refresh, "clicked")
+        self.wait_for(lambda: self.window.property("diskReadFailed"))
+        self.assertFalse(self.window.property("disksLoaded"))
+        self.assertTrue(refresh.isEnabled())
+        self.assertEqual(self.helper.commands.count(["helper", "storage-disks"]), 2)
+        self.assertEqual(self.item("diskStatus").property("detail"),
+                         self.words.i18n("Couldn't read the drives. Try refreshing."))
+        capacity = self.item("storageFreeSpace")
+        self.assertLessEqual(capacity.mapToScene(QPointF(capacity.property("paintedWidth"), 0)).x(),
+                             self.window.width())
+        self.helper.replies["storage-disks"] = original
+        QMetaObject.invokeMethod(refresh, "clicked")
+        self.wait_for(lambda: self.window.property("disksReady"))
+        self.assertFalse(self.window.property("diskReadFailed"))
+        self.assertEqual(self.item("diskStatus").property("detail"), "")
+        self.assertEqual(self.window.property("disks").toVariant(), [drive])
+        self.assertEqual(self.helper.commands.count(["helper", "storage-disks"]), 3)
+
+    def test_storage_replacement_dismisses_review_and_cannot_inherit_confirmation(self):
+        drive = self.open_setup_drive()
+        QMetaObject.invokeMethod(self.item("setupUsb-/dev/demo"), "clicked")
+        dialog = self.window.findChild(QObject, "diskChangeDialog")
+        self.wait_for(lambda: dialog.property("opened"))
+        confirm = self.item("confirmDiskChange")
+        self.helper.held_commands.add("storage-disks")
+        QMetaObject.invokeMethod(self.window, "loadDisks")
+        self.window.setProperty("diskRefreshPending", True)
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps(dict(
+            ok=True, disks=[drive], setupJob=dict(state="done", sequence="17", message="Ready"))))
+        self.assertFalse(confirm.isEnabled())
+        self.assertEqual(self.window.property("setupUsbMessage"), "")
+        self.window.setProperty("diskRefreshPending", False)
+        QMetaObject.invokeMethod(self.window, "loadDisks")
+        replacement = dict(drive, name="New stick", sequence="18", token="e" * 64, setupUsb=False)
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps(dict(ok=True, disks=[replacement])))
+        # A queued activation during the exit animation must also be harmless.
+        QMetaObject.invokeMethod(dialog, "accept")
+        self.wait_for(lambda: not dialog.property("visible"))
+        self.assertEqual(self.item("diskStatus").property("detail"),
+                         self.words.i18n("The drive changed. Choose it again to continue."))
+        self.assertFalse(any(c[1] == "setup-usb" or (c[1] == "storage-disks" and len(c) > 2)
+                             for c in self.helper.commands))
+        QMetaObject.invokeMethod(self.item("setupUsb-/dev/demo"), "clicked")
+        self.assertEqual(dialog.property("action"), "reset-usb")
+        self.assertEqual(dialog.property("drive")["token"], replacement["token"])
+        QMetaObject.invokeMethod(dialog, "reject")
+
     def test_installer_usb_reset_needs_its_own_confirmation(self):
         drive = dict(name="Test stick", path="/dev/demo", size=16 << 30, token="d" * 64, table="gpt",
                      format="iso9660", mounts=[], partitions=[], gaps=[], system=False, locked=False,
@@ -2074,17 +2376,147 @@ class LookFeedback(unittest.TestCase):
         reset = self.item("resetUsb-/dev/demo")
         self.assertTrue(reset.isVisible())
         dialog = self.window.findChild(QObject, "diskChangeDialog")
-        command = ["helper", "storage-disks", "reset-usb", drive["token"]]
+        command = ["helper", "setup-usb", "make", drive["token"]]
         QMetaObject.invokeMethod(reset, "clicked")
         self.assertTrue(dialog.property("visible"))
         purpose = self.item("usbPurpose")
+        self.assertTrue(purpose.isEnabled())
+        self.assertFalse(reset.isEnabled())
         self.assertEqual(purpose.property("currentIndex"), 1)
         purpose.setProperty("currentIndex", 0)
-        QMetaObject.invokeMethod(dialog, "reject")
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(lambda: not dialog.property("visible"))
+        self.assertTrue(reset.isEnabled())
         self.assertFalse(any(c[:4] == command for c in self.helper.commands))
+        self.assertFalse(any(c[:3] == ["helper", "storage-disks", "reset-usb"] for c in self.helper.commands))
         QMetaObject.invokeMethod(reset, "clicked")
         QMetaObject.invokeMethod(dialog, "accept")
-        self.assertTrue(any(c[:6] == command + ["-", "vfat"] for c in self.helper.commands))
+        self.assertIn(command, self.helper.commands)
+        self.assertFalse(any(c[:3] == ["helper", "storage-disks", "reset-usb"] for c in self.helper.commands))
+
+    def test_setup_usb_repair_never_sends_an_erase_and_displays_verification_result(self):
+        drive = dict(name="Test stick", path="/dev/demo", sequence="17", size=16 << 30, token="d" * 64, table="gpt",
+                     format="", mounts=[], partitions=[], gaps=[], system=False, locked=False,
+                     removable=True, usb=True, installer=False, setupUsb=True)
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive]))
+        self.helper.replies["setup-usb"] = json.dumps(dict(ok=True, state="running", message="Checking files"))
+        select_settings_page(self.window, "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        button = self.item("setupUsb-/dev/demo")
+        self.assertTrue(button.isVisible())
+        dialog = self.window.findChild(QObject, "diskChangeDialog")
+        QMetaObject.invokeMethod(button, "clicked")
+        self.assertEqual(dialog.property("action"), "repair-usb")
+        QMetaObject.invokeMethod(dialog, "reject")
+        self.assertFalse(any(c[1] == "setup-usb" for c in self.helper.commands))
+        QMetaObject.invokeMethod(button, "clicked")
+        QMetaObject.invokeMethod(dialog, "accept")
+        self.wait_for(lambda: self.window.property("setupUsbMessage") == "Checking files")
+        self.assertFalse(button.property("enabledPill"))
+        self.assertIn(["helper", "setup-usb", "repair", drive["token"]], self.helper.commands)
+        self.helper.replies["setup-usb"] = "incomplete status"
+        self.wait_for(lambda: self.window.property("setupUsbMisses") == 1)
+        self.assertTrue(self.window.property("diskBusy"))
+        self.assertFalse(button.property("enabledPill"))
+        job = dict(ok=True, state="done", sequence="17", message="All seven files verified.")
+        self.helper.replies["setup-usb"] = json.dumps(job)
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive], setupJob=job))
+        self.wait_for(lambda: not self.window.property("diskBusy"))
+        self.wait_for(lambda: not self.window.property("disksLoading"))
+        self.assertEqual(self.window.property("setupUsbMessage"), "All seven files verified.")
+        self.assertEqual([cmd[2] for cmd in self.helper.commands if cmd[1] == "setup-usb"],
+                         ["repair", "status", "status"])
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[dict(drive, sequence="18")]))
+        QMetaObject.invokeMethod(self.window, "loadDisks")
+        self.wait_for(lambda: not self.window.property("disksLoading"))
+        self.assertEqual(self.window.property("setupUsbMessage"), "")
+        self.assertFalse(any(c[1] == "storage-disks" and len(c) > 2 for c in self.helper.commands))
+
+    def test_setup_usb_reopens_on_verified_result_then_drops_it_after_changes(self):
+        drive = dict(name="Test stick", path="/dev/demo", sequence="17", size=16 << 30, token="d" * 64, table="gpt",
+                     format="", mounts=[], partitions=[], gaps=[], system=False, locked=False,
+                     removable=True, usb=True, installer=False, setupUsb=True)
+        job = dict(ok=True, state="done", sequence="17", message="All seven files verified.")
+        def answer(result):
+            self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive], setupJob=result))
+        answer(job)
+        select_settings_page(self.window, "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        self.assertEqual(self.window.property("setupUsbMessage"), job["message"])
+        for result, message in [(dict(state="idle"), ""),
+                                (dict(job, sequence="18"), ""),
+                                (dict(job, state="failed", message="Try repair"), "Try repair"),
+                                (dict(job, state="interrupted", message="Interrupted"), "Interrupted")]:
+            answer(result)
+            QMetaObject.invokeMethod(self.window, "loadDisks")
+            self.wait_for(lambda: not self.window.property("disksLoading"))
+            self.assertEqual(self.window.property("setupUsbMessage"), message)
+            self.assertFalse(self.window.property("diskBusy"))
+        self.assertFalse(any(c[1] == "setup-usb" for c in self.helper.commands))
+
+    def test_setup_usb_failure_cannot_follow_a_replacement_at_the_same_path(self):
+        drive = dict(name="Test stick", path="/dev/demo", sequence="17", size=16 << 30, token="d" * 64, table="gpt",
+                     format="", mounts=[], partitions=[], gaps=[], system=False, locked=False,
+                     removable=True, usb=True, installer=False, setupUsb=True)
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive]))
+        select_settings_page(self.window, "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        QMetaObject.invokeMethod(self.item("setupUsb-/dev/demo"), "clicked")
+        job = dict(ok=True, state="failed", sequence="17", message="Retry this download")
+        replacement = dict(drive, sequence="18", token="e" * 64, setupUsb=False)
+        self.helper.replies["setup-usb"] = json.dumps(job)
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[replacement], setupJob=dict(state="idle")))
+        QMetaObject.invokeMethod(self.window.findChild(QObject, "diskChangeDialog"), "accept")
+        self.wait_for(lambda: not self.window.property("diskBusy") and not self.window.property("disksLoading"))
+        self.assertEqual(self.window.property("setupUsbMessage"), "")
+        self.assertEqual([cmd[2] for cmd in self.helper.commands if cmd[1] == "setup-usb"], ["repair"])
+
+    def test_setup_usb_retry_message_identifies_the_right_stick_and_requires_review(self):
+        drive = dict(name="Test stick", path="/dev/demo", sequence="17", size=16 << 30, token="d" * 64, table="gpt",
+                     format="", mounts=[], partitions=[], gaps=[], system=False, locked=False,
+                     removable=True, usb=True, installer=False, setupUsb=True)
+        other = dict(drive, path="/dev/other", sequence="18", token="e" * 64)
+        job = dict(ok=True, state="failed", sequence="17", message="Download interrupted at 75%. Try again to resume.")
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[other, drive], setupJob=job))
+        select_settings_page(self.window, "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        self.assertEqual(self.item("setupInfo-/dev/demo").property("detail"), job["message"])
+        self.assertNotEqual(self.item("setupInfo-/dev/other").property("detail"), job["message"])
+        QMetaObject.invokeMethod(self.item("setupUsb-/dev/demo"), "clicked")
+        dialog = self.window.findChild(QObject, "diskChangeDialog")
+        self.assertEqual(dialog.property("action"), "repair-usb")
+        QMetaObject.invokeMethod(dialog, "reject")
+        self.assertFalse(any(c[1] == "setup-usb" for c in self.helper.commands))
+
+    def test_setup_usb_missing_progress_keeps_controls_locked_while_worker_owns_drive(self):
+        drive = dict(name="Test stick", path="/dev/demo", sequence="17", size=16 << 30, token="d" * 64, table="gpt",
+                     format="", mounts=[], partitions=[], gaps=[], system=False, locked=False,
+                     removable=True, usb=True, installer=False, setupUsb=True)
+        job = dict(ok=True, state="running")
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive], setupJob=job))
+        self.helper.replies["setup-usb"] = json.dumps(job)
+        select_settings_page(self.window, "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        self.wait_for(lambda: ["helper", "setup-usb", "status"] in self.helper.commands)
+        self.assertTrue(self.window.property("diskBusy"))
+        self.assertTrue(self.window.property("setupUsbMessage"))
+        self.assertFalse(self.item("setupUsb-/dev/demo").property("enabledPill"))
+        self.assertFalse(any(c[1] == "setup-usb" and c[2] != "status" for c in self.helper.commands))
+
+    def test_setup_usb_without_drive_counters_only_shows_live_verification_once(self):
+        drive = dict(name="Test stick", path="/dev/demo", sequence="17", size=16 << 30, token="d" * 64, table="gpt",
+                     format="", mounts=[], partitions=[dict(mounts=[], busy=False, path="/dev/demo1", size=15 << 30)],
+                     gaps=[], system=False, locked=False, removable=True, usb=True, setupUsb=True, setupReady=True)
+        self.helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive], setupJob=dict(state="idle")))
+        self.helper.replies["setup-usb"] = json.dumps(dict(state="done", sequence="17", message="Verified now"))
+        select_settings_page(self.window, "storage")
+        self.wait_for(lambda: self.window.property("disksLoaded"))
+        QMetaObject.invokeMethod(self.item("setupUsb-/dev/demo"), "clicked")
+        QMetaObject.invokeMethod(self.window.findChild(QObject, "diskChangeDialog"), "accept")
+        self.wait_for(lambda: self.window.property("setupUsbMessage") == "Verified now")
+        QMetaObject.invokeMethod(self.window, "loadDisks")
+        self.wait_for(lambda: not self.window.property("disksLoading"))
+        self.assertEqual(self.window.property("setupUsbMessage"), "")
 
     def test_storage_shows_drives_and_requires_confirmation_before_resetting_gpt(self):
         drive = dict(name="Test drive", path="/dev/fixture", size=4 * 1024**3, token="a" * 64,
@@ -2107,6 +2539,190 @@ class LookFeedback(unittest.TestCase):
         self.assertTrue(any(cmd[:4] == ["helper", "storage-disks", "erase", drive["token"]]
                             for cmd in self.helper.commands))
 
+    def open_wifi_network(self):
+        self.helper.replies.update(status='{"wifi":true}', lan='{"available":true,"devices":[]}')
+        self.helper.replies["wifi-list"] = json.dumps([
+            dict(name="Studio", active=False, secure=True, known=False, enterprise=False, signal=80)])
+        select_settings_page(self.window, "wifi")
+        self.wait_for(lambda: self.window.property("netsLoaded") and not self.window.property("statusBusy"))
+        return self.item("wifiNetwork-" + b"Studio".hex())
+
+    def test_preference_events_wait_for_busy_reads_and_keep_quick_error_recovery(self):
+        timer = self.window.findChild(QObject, "settingsStatusRefresh")
+        self.window.setProperty("preferenceEvents", True)
+        self.helper.hold_status = True
+        QMetaObject.invokeMethod(self.window, "refresh")
+        self.wait_for(lambda: bool(self.helper.pending_status))
+        for _ in range(3):
+            self.window.setProperty("preferencePending", True)
+        self.helper.complete(self.helper.pending_status.pop(), '{"light":"mist"}')
+        self.assertEqual(timer.property("interval"), 30000)
+        self.wait_for(lambda: bool(self.helper.pending_status))
+        self.helper.complete(self.helper.pending_status.pop(), "bad reply", 1)
+        self.assertEqual(timer.property("interval"), 4000)
+        self.assertEqual(self.window.property("info").toVariant()["light"], "mist")
+
+        self.helper.held_commands.add("notify")
+        select_settings_page(self.window, "notifications")
+        self.wait_for(lambda: bool(self.helper.pending_commands))
+        for _ in range(3):
+            self.window.setProperty("preferencePending", True)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"apps":[],"quiet":false}')
+        self.assertEqual(timer.property("interval"), 30000)
+        self.wait_for(lambda: bool(self.helper.pending_commands))
+        self.assertEqual(self.helper.commands.count(["helper", "notify"]), 2)
+        timed = json.dumps(dict(apps=[], quiet=True, quietUntil=time.time()+180))
+        self.helper.complete(self.helper.pending_commands.pop(), timed)
+        self.assertEqual(timer.property("interval"), 4000)
+        self.window.setVisibility(QWindow.Minimized)
+        self.wait_for(lambda: not timer.property("running"))
+        self.window.showNormal()
+        self.wait_for(lambda: bool(self.helper.pending_commands))
+        # A read started before hiding can miss a change while unwatched.
+        self.window.setVisibility(QWindow.Minimized)
+        self.wait_for(lambda: not timer.property("running"))
+        self.window.showNormal()
+        self.wait_for(lambda: self.window.property("preferencePending"))
+        self.helper.complete(self.helper.pending_commands.pop(), timed)
+        self.wait_for(lambda: bool(self.helper.pending_commands))
+        self.helper.complete(self.helper.pending_commands.pop(), '{"apps":[],"quiet":false}')
+        self.assertEqual(timer.property("interval"), 30000)
+        self.window.setProperty("preferenceEvents", False)
+        self.assertEqual(timer.property("interval"), 4000)
+
+    def test_wifi_cached_list_appears_before_refresh_and_empty_cache_is_not_final(self):
+        self.helper.held_commands.add("wifi-list")
+        self.helper.replies["status"] = '{"wifi":true}'
+        select_settings_page(self.window, "wifi")
+        self.wait_for(lambda: bool(self.helper.pending_commands))
+        self.assertIn(["helper", "wifi-list", "cached"], self.helper.commands)
+        self.helper.complete(self.helper.pending_commands.pop(), "[]")
+        self.assertFalse(self.window.property("netsLoaded"))
+        self.wait_for(lambda: bool(self.helper.pending_commands))
+        self.assertIn(["helper", "wifi-list"], self.helper.commands)
+        self.helper.complete(self.helper.pending_commands.pop(), "[]")
+        self.assertTrue(self.window.property("netsLoaded"))
+        self.assertFalse(self.window.property("netsFailed"))
+
+    def test_bluetooth_exposure_coalesces_but_a_device_change_rechecks_after_loading(self):
+        self.helper.hold_status = True
+        self.helper.commands.clear()
+        select_settings_page(self.window, "bluetooth")
+        self.wait_for(lambda: bool(self.helper.pending_status))
+        for _ in range(3):
+            QMetaObject.invokeMethod(self.window, "refreshExposedConnections")
+        self.assertFalse(self.window.property("connectionPending"))
+        for _ in range(3):
+            QMetaObject.invokeMethod(self.window, "refreshConnections")
+        self.assertTrue(self.window.property("connectionPending"))
+        self.helper.complete(self.helper.pending_status.pop(), '{"bluetooth":false,"devices":[]}')
+        self.wait_for(lambda: bool(self.helper.pending_status))
+        self.helper.complete(self.helper.pending_status.pop(), '{"bluetooth":true,"devices":[]}')
+        self.assertTrue(self.item("bluetoothPower").property("checked"))
+        self.assertEqual(self.helper.commands.count(["helper", "status", "bluetooth"]), 2)
+
+    def test_wifi_late_scan_keeps_the_password_editor_and_join_is_single_flight(self):
+        row = self.open_wifi_network()
+        self.helper.held_commands.update(["wifi-list", "wifi-join"])
+        QMetaObject.invokeMethod(self.window, "loadNetworks")
+        for _ in range(5):
+            QMetaObject.invokeMethod(self.window, "loadNetworks")
+        self.assertEqual(len(self.helper.pending_commands), 1)
+        row.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+        field = self.item("wifiPassword-" + b"Studio".hex())
+        self.wait_for(field.hasActiveFocus)
+        for letter in "sample":
+            QTest.keyClick(self.window, letter)
+        self.helper.complete(self.helper.pending_commands.pop(), "[]")
+        QTest.qWait(20)
+        self.assertEqual(field.property("text"), "sample")
+        self.assertTrue(field.hasActiveFocus())
+        self.assertFalse(self.helper.pending_commands)
+        for _ in range(2):
+            QMetaObject.invokeMethod(field, "accepted")
+        self.assertEqual(len(self.helper.pending_commands), 1)
+        self.assertEqual(self.helper.commands[-1][1], "wifi-join")
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":false}')
+        self.wait_for(lambda: self.window.property("joinState") == "failed")
+        self.assertEqual(field.property("text"), "")
+        self.assertTrue(field.hasActiveFocus())
+        self.assertFalse(self.helper.pending_commands)
+        for letter in "retry":
+            QTest.keyClick(self.window, letter)
+        QMetaObject.invokeMethod(field, "accepted")
+        self.helper.held_commands.clear()
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":true}')
+        self.wait_for(lambda: not self.window.property("joining"))
+        self.assertEqual(field.property("text"), "")
+
+    def test_wifi_scan_failure_keeps_rows_and_retry_recovers(self):
+        row = self.open_wifi_network()
+        self.helper.held_commands.add("wifi-list")
+        QMetaObject.invokeMethod(self.window, "loadNetworks")
+        self.helper.complete(self.helper.pending_commands.pop(), "", 1)
+        self.assertTrue(row.isVisible())
+        retry = self.item("wifiScanStatus")
+        self.assertTrue(retry.property("tappable"))
+        self.helper.held_commands.clear()
+        QMetaObject.invokeMethod(retry, "tapped")
+        self.wait_for(lambda: not self.window.property("netsFailed"))
+        self.assertFalse(retry.isVisible())
+        self.assertTrue(row.isVisible())
+
+    def test_bluetooth_one_snapshot_ignores_stale_status_and_recovers_after_failure(self):
+        address = "AA:BB:CC:DD:EE:FF"
+        device = dict(name="Headphones", connected=False, address=address, icon="audio-headset")
+        snapshot = json.dumps(dict(bluetooth=True, devices=[device]))
+        self.helper.replies.update(status=snapshot)
+        select_settings_page(self.window, "bluetooth")
+        self.wait_for(lambda: self.window.property("info").toVariant().get("bluetooth") is True)
+        self.assertFalse(any(c[1] == "bt-list" for c in self.helper.commands))
+        button = self.item("bluetoothConnect-" + address)
+        self.helper.hold_status = True
+        QMetaObject.invokeMethod(self.window, "refresh")
+        self.helper.held_commands.add("quick-options")
+        for _ in range(2):
+            QMetaObject.invokeMethod(button, "clicked")
+        self.assertEqual(len(self.helper.pending_commands), 1)
+        self.assertEqual(self.helper.commands[-1][2:], ["bluetooth-device", "connect", address])
+        self.helper.complete(self.helper.pending_status.pop(), '{"bluetooth":false,"devices":[]}')
+        self.assertTrue(button.isVisible())
+        self.assertFalse(button.property("enabledPill"))
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":false}', 1)
+        self.assertEqual(self.window.property("deviceFailed"), address)
+        self.helper.complete(self.helper.pending_status.pop(), '{}', 1)
+        self.assertTrue(self.window.property("connectionUnavailable"))
+        self.assertTrue(button.isVisible())
+        power = self.item("bluetoothPower")
+        QMetaObject.invokeMethod(power, "tapped")
+        self.helper.complete(self.helper.pending_status.pop(), snapshot)
+        self.assertFalse(self.window.property("connectionUnavailable"))
+        self.assertTrue(button.property("enabledPill"))
+        QMetaObject.invokeMethod(button, "clicked")
+        self.helper.complete(self.helper.pending_commands.pop(), json.dumps(dict(ok=True, devices=[dict(device, connected=True)])))
+        self.assertEqual(self.window.property("deviceFailed"), "")
+        self.assertTrue(self.window.property("devices").toVariant()[0]["connected"])
+
+    def test_wifi_switch_waits_for_verified_state_and_drops_stale_scans(self):
+        self.open_wifi_network()
+        self.helper.held_commands.update(("quick-options", "wifi-list"))
+        QMetaObject.invokeMethod(self.window, "loadNetworks")
+        power = self.item("wifiPower")
+        QMetaObject.invokeMethod(power, "tapped")
+        self.assertTrue(power.property("checked"))
+        self.assertFalse(power.property("tappable"))
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":false,"enabled":true}', 1)
+        self.assertTrue(power.property("checked"))
+        self.assertEqual(self.window.property("radioFailed"), "wifi")
+        self.helper.complete(self.helper.pending_commands.pop(0), "[]")
+        self.assertTrue(self.item("wifiNetwork-" + b"Studio".hex()).isVisible())
+        QMetaObject.invokeMethod(power, "tapped")
+        self.helper.replies["status"] = '{"wifi":false}'
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":true,"enabled":false}')
+        self.wait_for(lambda: not power.property("checked"))
+        self.assertEqual(self.window.property("radioFailed"), "")
+
     def test_internet_shows_wired_details_and_keeps_wifi_controls(self):
         self.helper.replies["status"] = json.dumps(dict(wifi=True, network="Office Wi-Fi", lanConnected=True))
         self.helper.replies["lan"] = json.dumps(dict(available=True, devices=[
@@ -2123,8 +2739,9 @@ class LookFeedback(unittest.TestCase):
         content = self.window.contentItem()
         self.wait_for(lambda: "2001:db8::2/64" in texts(content) and "Office Wi-Fi" in texts(content))
         labels = texts(content)
-        for label in ("Internet", "LAN (Ethernet)", "Connected to LAN", "Office Ethernet", "Cable unplugged",
-                      "192.0.2.53", "Manage wired connections…", "Wi-Fi", "Office Wi-Fi"):
+        tr = self.words.i18n
+        for label in (tr("Internet"), tr("LAN (Ethernet)"), tr("Connected to LAN"), "Office Ethernet", tr("Cable unplugged"),
+                      "192.0.2.53", tr("Manage wired connections…"), tr("Wi-Fi"), "Office Wi-Fi"):
             self.assertIn(label, labels)
         self.assertEqual(self.window.property("page"), "wifi")
         self.assertIn(["helper", "lan"], self.helper.commands)
@@ -2132,13 +2749,13 @@ class LookFeedback(unittest.TestCase):
         self.helper.replies["lan"] = json.dumps(dict(available=True, devices=[
             dict(device="enp1s0", profile="", state="unplugged")]))
         QMetaObject.invokeMethod(self.window, "loadWiredNetwork")
-        self.wait_for(lambda: "Connected to Office Wi-Fi" in texts(content))
+        self.wait_for(lambda: tr("Connected to %1", "Office Wi-Fi") in texts(content))
         self.assertNotIn("192.0.2.53", texts(content))
         # A failed look says so rather than "no adapter".
         self.helper.replies["lan"] = "not json"
         QMetaObject.invokeMethod(self.window, "loadWiredNetwork")
-        self.wait_for(lambda: "Wired connection details unavailable" in texts(content))
-        self.assertNotIn("No Ethernet adapter detected", texts(content))
+        self.wait_for(lambda: tr("Wired connection details unavailable") in texts(content))
+        self.assertNotIn(tr("No Ethernet adapter detected"), texts(content))
 
     def test_wallet_policy_waits_for_confirmation_and_does_not_poll(self):
         state = dict(enabled=True, policy="session", unlocked=True, manager=True, automaticLogin=True)
@@ -2277,6 +2894,125 @@ class LookFeedback(unittest.TestCase):
             QTest.qWait(20)
             self.assertEqual(self.window.property("updateHistory").toVariant()["ok"], expected)
 
+    def test_backups_confirm_snapshot_deletion_and_read_back_after_denial(self):
+        state = dict(ok=True, drives=[], drive="ABCD-1234", label="Travel", versions=True, kept=8)
+        self.helper.replies["backup"] = json.dumps(state)
+        self.helper.held_commands.add("keep")
+        select_settings_page(self.window, "backups")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("versions"))
+        row = self.item("keepVersions")
+        dialog = self.window.findChild(QObject, "stopVersionsDialog")
+        QMetaObject.invokeMethod(row, "tapped")
+        self.wait_for(lambda: dialog.property("opened"))
+        self.assertTrue(self.item("cancelStopVersions").hasActiveFocus())
+        self.assertEqual(self.item("confirmStopVersions").property("text"), self.words.i18n("Turn off and delete"))
+        QTest.keyClick(self.window, Qt.Key_Space)
+        self.wait_for(lambda: not dialog.property("visible"))
+        self.assertFalse(self.helper.pending_commands)
+        self.assertTrue(row.property("checked"))
+        QMetaObject.invokeMethod(row, "tapped")
+        self.wait_for(lambda: dialog.property("opened"))
+        QMetaObject.invokeMethod(dialog, "accept")
+        self.wait_for(lambda: self.helper.pending_commands)
+        self.assertTrue(row.property("checked"))
+        self.assertFalse(row.property("tappable"))
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":false,"versions":true,"kept":8}')
+        self.wait_for(lambda: self.window.property("keepMessage"))
+        self.assertTrue(row.property("checked"))
+        self.assertTrue(row.property("tappable"))
+        self.assertEqual(self.window.property("backup").toVariant()["drive"], "ABCD-1234")
+        self.assertEqual(self.helper.commands.count(["helper", "keep", "off"]), 1)
+
+    def test_backups_local_versions_remain_available_when_drive_scan_fails(self):
+        self.helper.replies["backup"] = '{"ok":false,"versions":false,"kept":0,"lookBack":{}}'
+        select_settings_page(self.window, "backups")
+        self.wait_for(lambda: self.window.property("backupProblem"))
+        row = self.item("keepVersions")
+        self.assertTrue(row.property("tappable"))
+        self.assertFalse(row.property("checked"))
+        self.helper.replies["keep"] = '{"ok":true,"versions":true,"kept":1,"lookBack":{}}'
+        QMetaObject.invokeMethod(row, "tapped")
+        self.wait_for(lambda: row.property("checked"))
+        self.assertTrue(self.window.property("backupProblem"))
+        self.assertEqual(self.helper.commands.count(["helper", "keep", "on"]), 1)
+
+    def test_backups_open_uses_reviewed_drive_and_reports_a_failed_launch(self):
+        self.helper.replies["backup"] = json.dumps(dict(ok=True, drives=[], drive="ABCD-1234", plugged=True))
+        self.helper.held_commands.add("backup-open-drive")
+        select_settings_page(self.window, "backups")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("plugged"))
+        for _ in range(3):
+            QMetaObject.invokeMethod(self.item("backupOpen"), "clicked")
+        self.assertEqual(self.helper.commands.count(["helper", "backup-open-drive", "ABCD-1234"]), 1)
+        self.helper.complete(self.helper.pending_commands.pop(), '{"ok":false}')
+        self.wait_for(lambda: self.window.property("backupMessage"))
+        self.assertTrue(self.item("backupOpen").property("enabledPill"))
+
+    def test_backups_retry_only_inventory_and_keep_existing_drive_on_failure(self):
+        state = dict(ok=True, drives=[], drive="ABCD-1234", label="Travel", copying=False, plugged=True)
+        self.helper.replies["backup"] = json.dumps(state)
+        select_settings_page(self.window, "backups")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("plugged"))
+        self.helper.commands.clear()
+        self.helper.replies["backup"] = "broken"
+        QMetaObject.invokeMethod(self.window, "loadBackup")
+        self.wait_for(lambda: self.window.property("backupProblem"))
+        self.assertEqual(self.window.property("backup").toVariant(), state)
+        self.assertFalse(self.item("backupCopy").property("enabledPill"))
+        self.assertTrue(self.item("backupRefresh").isVisible())
+        self.helper.replies["backup"] = json.dumps(state)
+        self.wait_for(lambda: not self.window.property("backupProblem"))
+        self.assertEqual([cmd for cmd in self.helper.commands if cmd[1].startswith("backup")],
+                         [["helper", "backup"]] * 2)
+        self.window.setProperty("diskRefreshPending", True)
+        self.assertFalse(self.item("backupCopy").property("enabledPill"))
+        self.window.setProperty("diskRefreshPending", False)
+        self.assertTrue(self.item("backupCopy").property("enabledPill"))
+
+    def test_backups_report_failed_launch_and_do_not_repeat_it(self):
+        self.helper.replies.update({"backup": json.dumps(dict(drive="ABCD-1234", drives=[], plugged=True)),
+                                    "backup-now": '{"ok":false}'})
+        select_settings_page(self.window, "backups")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("plugged"))
+        for _ in range(3):
+            QMetaObject.invokeMethod(self.window, "copyBackup")
+        self.wait_for(lambda: self.window.property("backupMessage"))
+        self.assertFalse(self.window.property("backup").toVariant().get("copying"))
+        self.assertTrue(self.item("backupCopy").property("enabledPill"))
+        self.assertEqual(self.helper.commands.count(["helper", "backup-now", "ABCD-1234"]), 1)
+
+    def test_backups_poll_only_progress_until_completion(self):
+        state = dict(ok=True, drives=[], drive="ABCD-1234", label="Travel", copying=True, plugged=True)
+        self.helper.replies["backup"] = json.dumps(state)
+        self.helper.replies["backup-progress"] = json.dumps(dict(state, percent=35))
+        select_settings_page(self.window, "backups")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("copying"))
+        self.assertFalse(self.item("backupStop").property("enabledPill"))
+        self.helper.commands.clear()
+        QMetaObject.invokeMethod(self.window, "backupProgress")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("percent") == 35)
+        self.assertNotIn(["helper", "backup"], self.helper.commands)
+        self.helper.replies["backup-progress"] = '{"copying":false}'
+        self.helper.replies["backup"] = json.dumps(dict(state, copying=False, last=1234))
+        QMetaObject.invokeMethod(self.window, "backupProgress")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("last") == 1234)
+        self.assertTrue(self.item("backupStop").property("enabledPill"))
+        self.assertEqual(self.helper.commands.count(["helper", "backup"]), 1)
+
+    def test_backups_explain_why_connected_media_are_unavailable(self):
+        self.helper.replies["backup"] = '{"ok":true,"drives":[],"issues":["setup"]}'
+        select_settings_page(self.window, "backups")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("ok"))
+        hint = self.item("backupDriveHint")
+        self.assertTrue(hint.isVisible())
+        self.assertIn("Windows", hint.property("detail"))
+        self.helper.replies["backup"] = json.dumps(
+            dict(ok=True, drives=[dict(uuid="AAAA-AAAA", label="Backup", size=2**32)]))
+        QMetaObject.invokeMethod(self.window, "loadBackup")
+        self.wait_for(lambda: not self.window.property("backupLoading"))
+        self.assertFalse(hint.isVisible())
+        self.assertTrue(self.item("backupChoose-AAAA-AAAA").property("enabledPill"))
+
     def test_detail_reads_coalesce_until_the_previous_reply_finishes(self):
         select_settings_page(self.window, "about"); QTest.qWait(20)
         for method, command, response in (("loadAppsSound", "apps-sound", "[]"),
@@ -2297,19 +3033,23 @@ class LookFeedback(unittest.TestCase):
         self.helper.replies.update({"phones": "[]", "apps-sound": "[]",
             "backup": '{"copying":true,"drives":[]}', "paint-state": '{"state":"painting"}',
             "return-status": '{"items":[],"busy":false,"available":false}'})
-        # The native volume mixer receives stream events. Microphone discovery is
-        # the sound-page timer shared by the native and fallback mixer paths.
+        # A connecting audio service has a 240 ms grace period. Wait for
+        # the initial read, with a deadline below the 3 s periodic fallback.
+        def expect_refresh(command):
+            self.wait_for(lambda: ["helper", command] in self.helper.commands)
+
         for page, command in (("sound", "microphones"), ("phone", "phones"),
                                ("windows", "return-status"), ("light", "paint-state"), ("backups", "backup")):
             with self.subTest(page=page):
-                select_settings_page(self.window, page); QTest.qWait(100)
-                self.assertIn(["helper", command], self.helper.commands)
+                self.helper.commands.clear()
+                select_settings_page(self.window, page)
+                expect_refresh(command)
                 self.window.setVisibility(QWindow.Minimized); QTest.qWait(20)
                 self.helper.commands.clear()
                 QTest.qWait(4200)  # Beyond the longest detail refresh interval.
                 self.assertEqual(self.helper.commands, [])
-                self.window.showNormal(); QTest.qWait(100)
-                self.assertIn(["helper", command], self.helper.commands)
+                self.window.showNormal()
+                expect_refresh(command)
         # A painting can continue in the background without polling its progress
         # from unrelated Settings pages.
         select_settings_page(self.window, "about"); QTest.qWait(50)

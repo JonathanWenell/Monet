@@ -99,6 +99,7 @@ def apply():
         for name in ('SettingsPower.qml', 'MonetSettings.qml'):
             put(settings/name, (ROOT/'linux/share/monet/settings-app'/name).read_bytes(), backup, records)
         code = (ROOT/'linux/libexec/monet-quick').read_text().replace('@LIBEXECDIR@', '/usr/libexec').replace('@DATADIR@', '/usr/share').replace('@BINDIR@', '/usr/bin')
+        put(preview/'monet_settings_reads.py', (ROOT/'linux/share/monet/monet_runtime/settings_reads.py').read_bytes(), backup, records)
         put(preview/'monet-quick', code.encode(), backup, records, 0o755)
     (backup/'receipt.json').write_text(json.dumps(records, indent=2) + '\n')
     print('Installed. Backups and receipt: ' + str(backup), flush=True)

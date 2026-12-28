@@ -1,5 +1,4 @@
 """Consistent Downloads bookmarks and a readable native Files layout."""
-import html
 import os
 from pathlib import Path
 import re
@@ -11,6 +10,9 @@ import xml.etree.ElementTree as ET
 
 def downloads_bookmarks(text, target):
     """Change only KDE's built-in download bookmark; retain labels and metadata."""
+    # The resident This PC watcher reads Places without editing their markup.
+    import html
+
     try:
         root = ET.fromstring(text)
     except ET.ParseError as error:

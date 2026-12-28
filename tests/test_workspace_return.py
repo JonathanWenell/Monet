@@ -10,6 +10,13 @@ from tests.test_resume import r
 
 
 class WindowIdentity(unittest.TestCase):
+    def test_running_fusion_never_maps_a_shared_runner_to_an_unrelated_menu_entry(self):
+        frames = [{"app": "", "windowClass": "STEAM_PROTON"}, {"app": "steam_proton.desktop"},
+                  {"app": "", "windowClass": "Wine"}, {"app": "monet-autodesk-fusion.desktop"}]
+        with patch.object(r, "kwin_script", return_value=frames), patch.object(
+                r, "window_class_launchers", side_effect=AssertionError):
+            self.assertEqual(r.window_snapshot(), [{"app": "monet-autodesk-fusion.desktop"}])
+
     def test_class_only_window_uses_only_known_unique_launcher(self):
         frames = [{"app": "", "windowClass": "Chatgpt", "id": "portable"},
                   {"app": "", "windowClass": "unknown", "id": "other"},
@@ -78,8 +85,11 @@ class ConcurrentReturn(unittest.TestCase):
             def snapshot():
                 return [{"app": app, "id": app} for app in launches]
             with patch.object(r, "boot_id", return_value="new"), patch.object(r.time, "time", return_value=110), \
-                    patch.object(r.time, "sleep"), patch.object(r, "window_snapshot", side_effect=snapshot):
+                    patch.object(r.time, "sleep"), patch.object(r, "window_snapshot", side_effect=snapshot) as poll, \
+                    patch.object(r, "save_return", wraps=r.save_return) as save:
                 self.assertEqual(r.restore(path, path.with_name("off"), lambda: [], lambda _: True, launches.append), apps)
+            self.assertEqual(poll.call_count, 2)  # Initial desktop and one shared check.
+            self.assertEqual(save.call_count, 1 + 2 * len(apps))  # Initial, opening and confirmed.
             self.assertEqual(launches, apps)
             report = r.read_state(r.return_path(path))
             self.assertTrue(r.valid_return(report))
@@ -207,6 +217,42 @@ class DesktopPlacement(unittest.TestCase):
         self.assertEqual(self.value("frames[0].desktops.map(d=>d.id)"), ["play"])
         self.assertTrue(self.value("frames[0].keepAbove"))
         self.assertEqual(self.value("frames[0].frameGeometry"), old["rect"])
+
+    def test_only_returning_window_stays_visible_when_its_minimized_sibling_was_saved_first(self):
+        area = {"x": 0, "y": 0, "width": 1920, "height": 1080}
+        main = dict(app="app0.desktop", id="main", role="", area=area, minimized=False,
+                    desktops=[{"id": "work"}], rect=dict(x=100, y=120, width=900, height=780))
+        hidden = dict(main, id="hidden", minimized=True, desktops=[{"id": "play"}], rect=dict(main["rect"], x=450))
+        live = [dict(main, id="existing"), dict(main, id="one")]
+        with patch.object(r, "kwin_script", side_effect=self.script):
+            mappings = r.place_windows([hidden, main], live, {"existing"})
+        self.assertFalse(self.value("frames[0].minimized"))
+        self.assertEqual(self.value("frames[0].desktops.map(d=>d.id)"), ["work"])
+        self.assertEqual(self.value("frames[0].frameGeometry"), main["rect"])
+        self.assertEqual(mappings, [{"app": main["app"], "old": "main", "new": "one"}])
+
+    def test_placement_reserves_roles_before_fallback_and_honors_explicit_identity(self):
+        area = {"x": 0, "y": 0, "width": 1920, "height": 1080}
+        extra = dict(app="app0.desktop", id="extra", role="tools", rect=area, area=area)
+        main = dict(extra, id="main", role="main")
+        live = [dict(main, id="one"), dict(main, id="two", role="other")]
+        def assigned(saved, current, identities=None):
+            with patch.object(r, "kwin_script", return_value=["one", "two"]):
+                matches = r.place_windows(saved, current, set(), identities)
+            return {m["old"]: m["new"] for m in matches}
+        self.assertEqual(assigned([extra, main], live), {"main": "one", "extra": "two"})
+        self.assertEqual(assigned([extra, main], live[:1]), {"main": "one"})
+        self.assertEqual(assigned([extra, main], live, {"extra": "one"}), {"extra": "one"})
+        self.assertEqual(assigned([extra, main], live, {}), {})
+        self.assertEqual(assigned([extra, dict(main, active=True)], live[1:]), {"main": "two"})
+        self.assertEqual(assigned([extra, dict(main, minimized=True)], live[:1]), {"main": "one"})
+        # A complete set still respects the unnamed window, and keeps
+        # checkpoint order when two windows are indistinguishable.
+        unnamed = dict(extra, role="", minimized=True)
+        self.assertEqual(assigned([unnamed, main], [dict(live[0], role="new"), dict(live[1], role="")]),
+                         {"extra": "two", "main": "one"})
+        self.assertEqual(assigned([unnamed, dict(main, role="", active=True)], [dict(w, role="") for w in live]),
+                         {"extra": "one", "main": "two"})
 
     def test_return_restores_desktop_stacking_and_active_window(self):
         self.evaluate("frames[0].desktops=[desks[1]];")

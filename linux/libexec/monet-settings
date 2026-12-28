@@ -8,17 +8,25 @@ The window (DATADIR/monet/settings-app/MonetSettings.qml) draws the settings; `m
 does the work, as it did when Settings was a sheet of the bar. Monet Games' side of things
 (its words, its helper runner and its one-window rule) serves this one too.
 """
-import importlib.util
-import os
 import sys
 import time
-from importlib.machinery import SourceFileLoader
 
 STARTUP_STARTED = time.monotonic()
 
-from PySide6.QtCore import QUrl, Qt
+if __name__ == "__main__":
+    from monet_window import claim
+    instance = claim("settings", sys.argv[1] if len(sys.argv) > 1 else "")
+    if instance is None:
+        sys.exit(0)
+
+import importlib.util
+import json
+import os
+import subprocess
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from PySide6.QtCore import QFileSystemWatcher, QProcess, QThreadPool, QTimer, QUrl, Qt, Signal, Slot, SLOT
 from PySide6.QtGui import QGuiApplication, QIcon
-from PySide6.QtNetwork import QLocalServer
 from PySide6.QtQml import QQmlApplicationEngine
 
 LIBEXECDIR = "@LIBEXECDIR@"
@@ -29,7 +37,465 @@ games = importlib.util.module_from_spec(importlib.util.spec_from_loader("monet_g
 _loader.exec_module(games)
 
 
-def main():
+class DriveRefresh(QTimer):
+    """Wait for a burst of block, partition and mount events to settle."""
+    SERVICE = "org.freedesktop.UDisks2"
+    WATCHED = {
+        SERVICE + ".Filesystem": {"MountPoints"},
+        SERVICE + ".Block": {"Device", "Drive", "IdType", "IdLabel", "IdVersion", "IdUUID",
+                             "ReadOnly", "Size", "HintSystem"},
+        SERVICE + ".PartitionTable": {"Partitions", "Type"},
+        SERVICE + ".Partition": {"Offset", "Size", "UUID", "Name", "IsContainer", "IsContained"},
+        SERVICE + ".Drive": {"MediaAvailable", "Removable", "ConnectionBus"},
+        SERVICE + ".Swapspace": {"Active"},
+    }
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setSingleShot(True)
+        self.observing = False
+        self.subscriptions = []
+        self.timeout.connect(self.refresh)
+
+    def observe(self, active):
+        if active == self.observing:
+            return
+        self.observing = active
+        if not active:
+            self.stop()
+            self.parent().setProperty("diskRefreshPending", False)
+            for bus, args in self.subscriptions:
+                bus.disconnect(*args)
+            self.subscriptions.clear()
+            return
+        from PySide6.QtDBus import QDBusConnection
+        bus = QDBusConnection.systemBus()
+        for interface, signal, slot in (
+                ("Properties", "PropertiesChanged", "changed(QString,QVariantMap,QStringList)"),
+                ("ObjectManager", "InterfacesAdded", "topology(QDBusObjectPath)"),
+                ("ObjectManager", "InterfacesRemoved", "topology(QDBusObjectPath)")):
+            args = (self.SERVICE, "", "org.freedesktop.DBus." + interface, signal, self, SLOT(slot))
+            if bus.connect(*args):
+                self.subscriptions.append((bus, args))
+
+    @Slot("QDBusObjectPath")
+    def topology(self, path):
+        if path.path().startswith(("/org/freedesktop/UDisks2/block_devices/", "/org/freedesktop/UDisks2/drives/")):
+            self.schedule()
+
+    @Slot(str, "QVariantMap", "QStringList")
+    def changed(self, interface, properties, invalidated):
+        fields = self.WATCHED.get(interface)
+        if fields and (fields.intersection(properties) or fields.intersection(invalidated)):
+            self.schedule()
+
+    def storage_exposure(self):
+        # Keep listening while hidden so hotplug immediately invalidates the
+        # old rows. Only an actual change warrants reading the disks again.
+        window = self.parent()
+        if window.property("pollingActive") is False:
+            self.stop()
+        elif self.observing and window.property("diskRefreshPending"):
+            self.start(300)
+
+    @Slot()
+    def schedule(self):
+        window = self.parent()
+        if not self.observing or (window.property("page") != "backups" and window.property("diskBusy")):
+            return  # A write always does its own inventory at the end.
+        window.setProperty("diskRefreshPending", True)
+        if window.property("page") != "backups" and window.property("setupUsbResultSequence"):
+            window.setProperty("setupUsbMessage", "")
+        if window.property("page") == "storage":
+            self.storage_exposure()
+        else:
+            self.start(300)
+
+    def refresh(self):
+        window = self.parent()
+        # Both the debounce timer and the current read must finish. The
+        # last one to finish starts a single fresh read, without polling.
+        backups = window.property("page") == "backups"
+        if not backups and window.property("pollingActive") is False:
+            return
+        if self.isActive() or window.property("backupLoading" if backups else "disksLoading") or not window.property("diskRefreshPending"):
+            return
+        window.setProperty("diskRefreshPending", False)
+        if backups:
+            window.loadBackup()
+        elif window.property("page") == "storage" and not window.property("diskBusy"):
+            window.loadDisks()
+
+
+class PreferenceEvents(QFileSystemWatcher):
+    """Follow just the visible page's config file, including atomic replacements."""
+
+    FILES = {"light": "monet/light", "display": "kwinrc", "notifications": "plasmanotifyrc"}
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        self.target = None
+        self.fileChanged.connect(self.changed)
+        self.directoryChanged.connect(self.changed)
+
+    def observe(self):
+        window = self.parent()
+        name = self.FILES.get(window.property("page")) if window.property("pollingActive") else None
+        target = self.config / name if name else None
+        if self.target == target:
+            return
+        self.target = target
+        self.track()
+
+    def track(self):
+        # A first launch may have no file yet. Watch its directory until
+        # creation. Do not monitor unrelated config writes after that.
+        path = self.target
+        if path and not path.exists():
+            path = path.parent if path.parent.exists() else self.config
+        watched = self.files() + self.directories()
+        stale = [item for item in watched if item != str(path)]
+        if stale:
+            self.removePaths(stale)
+        active = path is not None and (str(path) in watched or self.addPath(str(path)))
+        self.parent().setProperty("preferenceEvents", active)
+
+    def changed(self, path):
+        if self.target is None:
+            return
+        if path == str(self.target) or self.target.exists():
+            self.parent().setProperty("preferencePending", True)
+        self.track()
+
+
+class ConnectionEvents(QTimer):
+    """Wake the visible page for connection or charger changes, not live telemetry."""
+    NETWORK = "org.freedesktop.NetworkManager"
+    BLUEZ = "org.bluez"
+    POWER = "org.freedesktop.UPower"
+    WATCHED = {
+        NETWORK: {"WirelessEnabled", "WirelessHardwareEnabled", "ActiveConnections", "Devices"},
+        NETWORK + ".Device": {"State", "ActiveConnection", "Ip4Config", "Ip6Config"},
+        NETWORK + ".Device.Wired": {"Carrier"},
+        NETWORK + ".Device.Wireless": {"ActiveAccessPoint"},
+        NETWORK + ".IP4Config": {"AddressData", "Gateway", "NameserverData"},
+        NETWORK + ".IP6Config": {"AddressData", "Gateway", "Nameservers"},
+        BLUEZ + ".Adapter1": {"Powered"},
+        BLUEZ + ".Device1": {"Connected", "Paired", "Alias", "Name", "Icon"},
+        POWER: {"OnBattery"},
+        POWER + ".Device": {"Online", "State", "IsPresent", "WarningLevel"},
+    }
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setSingleShot(True)
+        self.setInterval(300)
+        self.timeout.connect(window.refreshConnections)
+        self.service = ""
+        self.subscriptions = []
+
+    def observe(self):
+        window = self.parent()
+        service = {"wifi": self.NETWORK, "bluetooth": self.BLUEZ, "power": self.POWER}.get(window.property("page"), "")
+        if not window.property("pollingActive"):
+            service = ""
+        if self.service == service:
+            return
+        self.stop()
+        for bus, args in self.subscriptions:
+            bus.disconnect(*args)
+        self.subscriptions.clear()
+        self.service = service
+        window.setProperty("connectionEvents", False)
+        if not service:
+            return
+        from PySide6.QtDBus import QDBusConnection
+        bus = QDBusConnection.systemBus()
+        signals = [("org.freedesktop.DBus.Properties", "PropertiesChanged",
+                    "changed(QString,QVariantMap,QStringList)")]
+        if service == self.BLUEZ:
+            signals.extend(("org.freedesktop.DBus.ObjectManager", name, "schedule()")
+                           for name in ("InterfacesAdded", "InterfacesRemoved"))
+        for interface, signal, slot in signals:
+            args = (service, "", interface, signal, self, SLOT(slot))
+            if bus.connect(*args):
+                self.subscriptions.append((bus, args))
+        window.setProperty("connectionEvents", len(self.subscriptions) == len(signals))
+
+    @Slot(str, "QVariantMap", "QStringList")
+    def changed(self, interface, properties, invalidated):
+        if self.service and interface.startswith(self.service):
+            watched = self.WATCHED.get(interface, set())
+            if watched.intersection(properties) or watched.intersection(invalidated):
+                self.schedule()
+
+    @Slot()
+    def schedule(self):
+        if self.service and not self.isActive():
+            self.start()
+
+
+def windows_setup_progress(runtime=Path("/run/monet")):
+    """Only sample an ongoing preparation. Full checks decide every transition."""
+    import fcntl
+    try:
+        with (runtime / "windows-progress").open(encoding="utf-8") as stream:
+            line = stream.read(4096)
+        if not line.endswith("\n") or line.count("\n") != 1:
+            return None
+        percent, text, *values = line[:-1].split("\t")
+        if not text or not percent.isdecimal() or not 0 < int(percent) < 100:
+            return None
+        # A progress file can outlive a stopped installer. Only use its
+        # contents while the preparer holds the exclusive setup lock.
+        with (runtime / "windows-setup.lock").open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {"status": "preparing", "active": True, "percent": int(percent),
+                        "message": games.fill(games.WORDS.gettext(text), values)}
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def appearance_query(*command, timeout=10):
+    """Match monet-quick's optional KWin and paint service probes."""
+    try:
+        return subprocess.check_output(command, stderr=subprocess.DEVNULL, text=True, timeout=timeout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+class SettingsHelper(games.Helper):
+    """Keep the usual ticket ordering without a process per local read."""
+    statusRead = Signal(int, str, int, str)
+    STORAGE_READ_SECONDS = 6
+    STORAGE_SECTIONS = ("storage-capacity", "shared-files", "onedrive")
+    OVERVIEW_READ_SECONDS = 34  # rclone listremotes and about allow 10s and 20s.
+    DISK_READ_SECONDS = 10  # Allow the eight-second UDisks query to return first.
+    POWER_READ_SECONDS = 30  # Includes the fallback KConfig and power-service reads.
+    POWER_SECTIONS = ("power", "keep-awake-status", "program-graphics", "return-status")
+    UPDATE_READ_SECONDS = 60  # Deployment, service, journal and personal app checks.
+    UPDATE_SECTIONS = {("update-history",): "update-history", ("whats-new",): "whats-new",
+                       ("went-back",): "went-back", ("reset-state",): "reset-state",
+                       ("about", "updates"): "about-updates"}
+    APPEARANCE_READS = (["status", "light"], ["prefs"], ["paint-state"])
+
+    def __init__(self, *, defer_start=False):
+        super().__init__(defer_start=defer_start)
+        self.statusRead.connect(self.done, Qt.QueuedConnection)
+        self.section_reads = {}
+
+    def start_queued_appearance_reads(self):
+        """Only overlap local appearance reads. Keep later requests deferred."""
+        if not self._pending or any(
+                launch or text is not None or program != games.PROGRAMS["helper"]
+                or args not in self.APPEARANCE_READS
+                for _, program, args, text, launch in self._pending):
+            return False
+        pending, self._pending = self._pending, []
+        for ticket, _, args, _, _ in pending:
+            self.read_local(ticket, args)
+        return True
+
+    def start_queued_power_reads(self):
+        """Overlap the Power command with page construction after the first frame."""
+        reads, deferred = [], []
+        for request in self._pending or ():
+            ticket, program, args, text, launch = request
+            # A second instance may already have requested a different page.
+            # Never jump the queue past a launch, write or unrelated command.
+            if launch or text is not None or program != games.PROGRAMS["helper"]:
+                return False
+            if len(args) == 1 and args[0] in self.POWER_SECTIONS:
+                reads.append((args[0], ticket))
+            elif args in (["status", "power"], ["ready"], ["battery-care"]):
+                deferred.append(request)
+            else:
+                return False
+        if len(reads) < 2:
+            return False
+        self._pending = deferred
+        for section, ticket in reads:
+            self.queue_section("power-overview", section, ticket)
+        return True
+
+    def start_queued_storage_reads(self):
+        """Start the independent inventory and space reads while Storage loads."""
+        # storage-disks with arguments can modify a drive. Inspect the entire
+        # queue before releasing anything, including the independent checks.
+        if not self._pending or any(
+                launch or text is not None or program != games.PROGRAMS["helper"]
+                or len(args) != 1 or args[0] not in (*self.STORAGE_SECTIONS, "storage-disks")
+                for _, program, args, text, launch in self._pending):
+            return False
+        pending, self._pending = self._pending, []
+        for ticket, program, args, _, _ in pending:
+            if args == ["storage-disks"]:
+                self.start_disk_read(ticket, program, args)
+            else:
+                self.queue_section("storage-overview", args[0], ticket)
+        return True
+
+    def start_queued_update_reads(self):
+        """Only overlap a pure Updates queue with page construction."""
+        if len(self._pending or ()) < 2 or any(
+                launch or text is not None or program != games.PROGRAMS["helper"]
+                or tuple(args) not in self.UPDATE_SECTIONS
+                for _, program, args, text, launch in self._pending):
+            return False
+        pending, self._pending = self._pending, []
+        for ticket, _, args, _, _ in pending:
+            self.queue_section("updates-overview", self.UPDATE_SECTIONS[tuple(args)], ticket)
+        return True
+
+    def queue_section(self, group, section, ticket):
+        if group not in self.section_reads:
+            self.section_reads[group] = {}
+            QTimer.singleShot(0, self, lambda: self.read_sections(group))
+        self.section_reads[group].setdefault(section, []).append(ticket)
+
+    def read_sections(self, group):
+        # Share startup across all the checks requested in this event turn.
+        # Each line resolves just its own tickets, even if a later check hangs.
+        pending = self.section_reads.pop(group)
+        seconds = self.STORAGE_READ_SECONDS
+        if group == "storage-overview" and "onedrive" in pending:
+            seconds = self.OVERVIEW_READ_SECONDS
+        elif group in ("power-overview", "updates-overview"):
+            # Keep single refreshes on their original path. Never batch writes.
+            if len(pending) == 1:
+                section, tickets = next(iter(pending.items()))
+                if len(tickets) == 1:
+                    args = ["about", "updates"] if section == "about-updates" else [section]
+                    return super().start(tickets[0], games.PROGRAMS["helper"], args)
+            seconds = self.POWER_READ_SECONDS if group == "power-overview" else self.UPDATE_READ_SECONDS
+        process = QProcess(self)
+
+        def drain():
+            while process.canReadLine():
+                line = bytes(process.readLine()).decode("utf-8", "replace")
+                try:
+                    record = json.loads(line)
+                    tickets = pending.pop(record["section"], ())
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if group == "updates-overview" and tickets:
+                    # Preserve the original payload, especially an empty went-back reply.
+                    record.pop("section")
+                    line = json.dumps(record)
+                for ticket in tickets:
+                    if record.get("failed") is True:
+                        self.statusRead.emit(ticket, "", 1, "")
+                    else:
+                        self.statusRead.emit(ticket, line, 0, "")
+
+        def finish():
+            if not games.isValid(self) or not games.isValid(process):
+                return
+            drain()
+            for tickets in pending.values():
+                for ticket in tickets:
+                    self.statusRead.emit(ticket, "", 1, "")
+            pending.clear()
+            process.deleteLater()
+
+        process.readyReadStandardOutput.connect(drain)
+        process.finished.connect(finish)
+        process.errorOccurred.connect(lambda error: finish() if error == QProcess.FailedToStart else None)
+        # Bound only these read-only checks, including any subprocesses such
+        # as du. Cleanup transactions always use the normal helper below.
+        process.start("/usr/bin/timeout", ["--signal=KILL", str(seconds),
+                                           games.PROGRAMS["helper"], group, *pending])
+
+    def start_disk_read(self, ticket, program, args):
+        # Only the read-only inventory. Never interrupt a write or an authorization prompt.
+        self._start_now(ticket, "/usr/bin/timeout",
+                        ["--signal=KILL", str(self.DISK_READ_SECONDS), program, *args])
+
+    def start(self, ticket, program, args, text=None, launch=False):
+        # resume() replays the full request, including the desktop fallback
+        # flag. Let the shared helper keep that launch's original deadline.
+        if launch:
+            return super().start(ticket, program, args, text, launch=True)
+        if self._pending is not None or program != games.PROGRAMS["helper"] or text is not None:
+            return super().start(ticket, program, args, text)
+        if args in (["storage-disks"], ["backup"], ["windows-usb-status"], ["windows-library"],
+                    ["windows-setup-status"], ["about", "windows"]):
+            return self.start_disk_read(ticket, program, args)
+        if (len(args) == 2 and args[0] == "storage-details"
+                and args[1] in ("index", "apps", "cache", "downloads")):
+            return self.queue_section("storage-details", args[1], ticket)
+        if len(args) == 1 and args[0] in self.STORAGE_SECTIONS:
+            return self.queue_section("storage-overview", args[0], ticket)
+        if len(args) == 1 and args[0] in self.POWER_SECTIONS:
+            return self.queue_section("power-overview", args[0], ticket)
+        if tuple(args) in self.UPDATE_SECTIONS:
+            return self.queue_section("updates-overview", self.UPDATE_SECTIONS[tuple(args)], ticket)
+        if args == ["storage"]:
+            # du has its own 8s budget, plus two 2s filesystem probes.
+            return super().start(ticket, "/usr/bin/timeout", ["--signal=KILL", "16", program, *args])
+        if args not in (*self.APPEARANCE_READS, ["status", "power"], ["ready"], ["battery-care"],
+                        ["setup-usb", "status"], ["backup-progress"], ["windows-usb-progress"],
+                        ["windows-setup-status", "--progress"]):
+            return super().start(ticket, program, args, text)
+        self.read_local(ticket, args)
+
+    def read_local(self, ticket, args):
+        def read_status():
+            try:
+                if args == ["status", "light"]:
+                    from monet_runtime.settings_reads import light_state
+                    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+                    result = json.dumps({"light": light_state(config)}), 0, ""
+                elif args == ["prefs"]:
+                    from monet_runtime.settings_reads import preferences, drawn_by_processor
+                    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+                    prefs = preferences(config / "monet/prefs.json", lambda: drawn_by_processor(appearance_query))
+                    result = json.dumps(prefs), 0, ""
+                elif args == ["paint-state"]:
+                    from monet_runtime.settings_reads import paint_state
+                    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+                    result = json.dumps(paint_state(data / "monet/paintings", appearance_query)), 0, ""
+                elif args == ["status", "power"]:
+                    from monet_runtime.settings_reads import power_snapshot
+                    result = json.dumps(power_snapshot()), 0, ""
+                elif args == ["ready"]:
+                    import pwd
+                    from monet_runtime.settings_reads import ready_state
+                    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+                    state = ready_state(Path("/var/lib/monet/ready-user"), config / "monet/trip-apps-off",
+                                        lambda: pwd.getpwuid(os.getuid()).pw_name)
+                    result = json.dumps(state), 0, ""
+                elif args == ["battery-care"]:
+                    from monet_runtime.settings_reads import battery_care
+                    result = json.dumps(battery_care()), 0, ""
+                elif args == ["windows-setup-status", "--progress"]:
+                    result = json.dumps(windows_setup_progress()), 0, ""
+                elif args == ["windows-usb-progress"]:
+                    # Check the job without loading monet-quick or touching
+                    # Downloads until the writer has finished.
+                    from monet_runtime import windows_usb
+                    result = json.dumps(windows_usb.job(windows_usb.work_dir())), 0, ""
+                elif args == ["backup-progress"]:
+                    from monet_runtime.backup_status import progress
+                    result = json.dumps(progress()), 0, ""
+                else:
+                    from monet_runtime.control_jobs import Jobs
+                    result = json.dumps(Jobs("setup-usb").status()), 0, ""
+            except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+                result = "", 1, ""
+            try:
+                self.statusRead.emit(ticket, *result)
+            except RuntimeError:
+                pass  # The Settings window closed while reading.
+
+        QThreadPool.globalInstance().start(read_status)
+
+
+def main(instance):
     page = sys.argv[1] if len(sys.argv) > 1 else ""
     app = QGuiApplication(sys.argv[:1])
     # Monet's menu entry: its name, its icon, its place in the taskbar.
@@ -39,18 +505,10 @@ def main():
     words = games.Words()
     app.setApplicationDisplayName(words.i18n("Settings"))
     app.setWindowIcon(QIcon.fromTheme("monet-settings"))
-    name = f"monet-settings-{os.getuid()}"
-    if games.already_open(name, page):
-        return 0
-    QLocalServer.removeServer(name)
-    server = QLocalServer()
-    server.setSocketOptions(QLocalServer.UserAccessOption)
-    server.listen(name)
-    helper = games.Helper(defer_start=True)
+    helper = SettingsHelper(defer_start=True)
     activity = games.WindowActivity()
     area = games.WindowArea()
     clock = games.BootClock()
-    games.answer(server, helper)
     sys.path.insert(0, f"{DATADIR}/monet")
     from monet_runtime.display_power import DisplayPower
     power = DisplayPower(app)
@@ -71,6 +529,42 @@ def main():
     if not engine.rootObjects():
         return 1
     window = engine.rootObjects()[0]
+    # Coalesce the disk and partition events from a single insertion. No
+    # periodic disk scans, and never replace the model mid-operation.
+    drives = QFileSystemWatcher(window)
+    refresh = DriveRefresh(window)
+    def watch_drives(*_, exposure=False):
+        page = window.property("page")
+        active = page == "storage" or (page == "backups" and window.property("pollingActive"))
+        refresh.observe(active)
+        if active:
+            if page == "storage" and exposure:
+                refresh.storage_exposure()
+            elif page == "storage" and window.property("disksLoading"):
+                # The request predates this visit and could have missed
+                # changes while another page was open.
+                refresh.schedule()
+            paths = [path for path in ("/dev/disk/by-id", "/dev/disk/by-diskseq")
+                     if os.path.isdir(path) and path not in drives.directories()]
+            if paths:
+                drives.addPaths(paths)
+        else:
+            if drives.directories():
+                drives.removePaths(drives.directories())
+    drives.directoryChanged.connect(refresh.schedule)
+    window.disksLoadingChanged.connect(refresh.refresh)
+    window.backupLoadingChanged.connect(refresh.refresh)
+    window.pageChanged.connect(watch_drives)
+    window.pollingActiveChanged.connect(lambda: watch_drives(exposure=True))
+    watch_drives()
+    connections = ConnectionEvents(window)
+    window.pageChanged.connect(connections.observe)
+    window.pollingActiveChanged.connect(connections.observe)
+    connections.observe()
+    preferences = PreferenceEvents(window)
+    window.pageChanged.connect(preferences.observe)
+    window.pollingActiveChanged.connect(preferences.observe)
+    preferences.observe()
     startup = games.StartupTiming("settings", window, STARTUP_STARTED)
     if os.environ.get("MONET_STARTUP_TIMING") == "1":
         def page_ready():
@@ -79,8 +573,8 @@ def main():
                 games.startup_event("settings", "initial-page-ready", STARTUP_STARTED)
         window.pageReadyChanged.connect(page_ready)
         page_ready()
-    # Construct the initial page and draw a frame before hardware/data helpers
-    # compete for CPU. Keep each ticket and stdin payload, including second-instance requests.
+    # Show the window first. Only the selected page's read-only checks
+    # can overlap its construction.
     painted = False
     released = False
 
@@ -99,6 +593,16 @@ def main():
             return
         window.frameSwapped.disconnect(first_frame)
         painted = True
+        if not window.property("pageReady"):
+            page = window.property("page")
+            if page == "power" and helper.start_queued_power_reads():
+                games.startup_event("settings", "power-overview-queued", STARTUP_STARTED)
+            elif page == "storage" and helper.start_queued_storage_reads():
+                games.startup_event("settings", "storage-overview-queued", STARTUP_STARTED)
+            elif page == "updates" and helper.start_queued_update_reads():
+                games.startup_event("settings", "updates-overview-queued", STARTUP_STARTED)
+            elif page == "light" and helper.start_queued_appearance_reads():
+                games.startup_event("settings", "appearance-queued", STARTUP_STARTED)
         start_requests()
 
     window.pageReadyChanged.connect(start_requests)
@@ -106,8 +610,9 @@ def main():
     activity.watch(engine.rootObjects()[0])
     area.watch(engine.rootObjects()[0])
     games.glaze(engine.rootObjects()[0], engine.rootContext())
+    instance.listen(helper)
     return app.exec()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(instance))

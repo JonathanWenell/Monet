@@ -2395,7 +2395,7 @@ def main():
         for f in files:
             out = THEME / f.split("/")[0] / "scalable" / f"{f.split('/')[1]}.svg"
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(text)
+            out.write_text(text, encoding="utf-8")
         print("painted", name)
     settings_marks()
     ink_actions()

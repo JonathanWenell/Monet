@@ -12,6 +12,10 @@ DESKTOP = "/org/freedesktop/portal/desktop"
 CAST = "org.freedesktop.portal.ScreenCast"
 
 class WindowStream:
+    # image() returns a private snapshot. The preview can keep it as its
+    # comparison frame without copying every moving frame a second time.
+    detached_frames = True
+
     def __init__(self, error):
         self.error = error
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
@@ -118,6 +122,7 @@ class WindowStream:
         try:
             if stride < width * 4 or offset + (height - 1) * stride + width * 4 > info.size:
                 return None
+            # Detach while mapped. GStreamer can reuse the storage after unmap.
             return QImage(memoryview(info.data)[offset:], width, height, stride, QImage.Format_RGBA8888).copy()
         finally:
             buffer.unmap(info)

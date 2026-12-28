@@ -87,6 +87,7 @@ Item {
         id: appNames
         model: apps.table ? apps.table.sourceModel : null
         active: apps.active
+        windows: Performance.MonitorWindows.windows
     }
     Accounting {
         id: accounting
@@ -94,28 +95,13 @@ Item {
         names: appNames
         active: apps.active && apps.table !== null
     }
-    // New rows (a game just started) and new windows, a moment after they settle.
-    Connections {
-        target: apps.table ? apps.table.sourceModel : null
-        function onRowsInserted() { lookLater.restart() }
-        function onModelReset() { lookLater.restart() }
-    }
     Connections {
         target: Performance.MonitorWindows
         function onWindowsChanged() {
-            lookLater.restart()
             if (apps.rowFilter && apps.active) apps.rowFilter.invalidateFilter()
         }
     }
-    Timer {
-        id: lookLater
-        interval: 3000
-        onTriggered: appNames.look(Performance.MonitorWindows.windows)
-    }
-    onActiveChanged: if (active) {
-        lookLater.restart()
-        if (rowFilter) rowFilter.invalidateFilter()
-    }
+    onActiveChanged: if (active && rowFilter) rowFilter.invalidateFilter()
 
     Component {
         id: backgroundSwitch

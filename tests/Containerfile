@@ -4,7 +4,7 @@ ARG FEDORA_RELEASE=45
 # Fedora's published container source: https://fedoraproject.org/misc/
 FROM quay.io/fedora/fedora:${FEDORA_RELEASE} AS desktop-runtime
 RUN dnf -y install python3 python3-pyside6 python3-gobject python3-dbus python3-pynacl python3-koji \
-    python3-numpy python3-pillow python3-evdev grub2-tools gtk3 gtk4 nodejs nodejs-npm dbus-daemon dbus-tools \
+    python3-numpy python3-pillow python3-evdev grub2-tools gtk3 gtk4 nodejs nodejs-npm dbus-daemon dbus-tools systemd ibus \
     plasma-workspace plasma-desktop plasma-systemmonitor plasma-pa plasma-nm kwin-wayland \
     kf6-kirigami kf6-kconfig plasma-integration kvantum rsms-inter-fonts \
     pipewire pipewire-pulseaudio pipewire-utils pulseaudio-utils wireplumber python3-pulsectl \
@@ -13,7 +13,7 @@ RUN dnf -y install python3 python3-pyside6 python3-gobject python3-dbus python3-
     NetworkManager-openvpn cups cups-client cups-ipptool cups-printerapp wireguard-tools sane-backends sane-backends-drivers-scanners sane-airscan \
     hunspell-en-US hunspell-en-GB hunspell-en-CA hunspell-en-AU kf6-sonnet-hunspell \
     gstreamer1-plugins-good gstreamer1-plugins-bad-free \
-    xorg-x11-server-Xvfb mesa-dri-drivers libglvnd-glx libXtst fontconfig \
+    xorg-x11-server-Xvfb python3-xlib python3-cairo mesa-dri-drivers libglvnd-glx libXtst fontconfig \
  && dnf clean all
 # Match the shipped desktop's encoders, including H.264 export. Fedora's
 # codec-limited libraries cannot exercise the actual recording/media tools.
@@ -66,6 +66,9 @@ RUN MONET_LAUNCHER_TESTING=1 sh /src/launcher/build.sh /out
 FROM desktop-runtime AS panel-editor
 COPY image/panel-editor /src/panel-editor
 RUN MONET_PANEL_EDITOR_TESTING=ON sh /src/panel-editor/build.sh /out
+COPY image/settings-read /src/settings-read
+RUN cmake -S /src/settings-read -B /build/settings-read -DCMAKE_BUILD_TYPE=Release -DCMAKE_SKIP_RPATH=ON \
+ && cmake --build /build/settings-read --parallel 2
 
 FROM desktop-runtime AS graphics
 COPY image/graphics /src/graphics
@@ -125,6 +128,8 @@ RUN python3 /tmp/monet-launcher/bundle.py install /tmp/monet-launcher \
  && rm -rf /tmp/monet-launcher
 ENV MONET_LAUNCHER_FIXTURE=/opt/monet-test-launcher/launcher-test
 COPY --from=panel-editor /out /tmp/monet-panel-editor
+COPY --from=panel-editor /build/settings-read/monet-power-read /opt/monet-test-power/monet-power-read
+ENV MONET_POWER_READER_FIXTURE=/opt/monet-test-power/monet-power-read
 RUN python3 /tmp/monet-panel-editor/bundle.py install /tmp/monet-panel-editor \
  && mkdir -p /opt/monet-test-panel-editor \
  && cp -a /tmp/monet-panel-editor/. /opt/monet-test-panel-editor/ \
@@ -157,4 +162,7 @@ RUN python3 /tmp/monet-task-manager/bundle.py install /tmp/monet-task-manager \
 ENV MONET_TASK_MANAGER_NATIVE=1
 # Match the bytecode compiler to the native Qt runtime, without shipping headers.
 COPY --from=dock /usr/lib64/qt6/libexec/qmlcachegen /usr/local/bin/monet-test-qmlcachegen
+# IBus prefers Fedora's prebuilt registry to the isolated one prepared by
+# the input portal test. Keep automatic cache loading enabled for that test.
+RUN rm -f /var/cache/ibus/bus/registry
 CMD ["python3", "tools/test.py", "--require-desktop"]

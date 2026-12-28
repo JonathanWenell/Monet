@@ -13,6 +13,12 @@ Item {
         backend.open(String(id), source || null, !!newWindow);
         return true; // Handled, including a failure with native retry feedback.
     }
+    // Same outcomes as fromModel. Only plain desktop IDs from the installed
+    // app list qualify. Never turn a URL or a path into a launch request.
+    function openInstalled(id, source) {
+        if (!id || /[:/\\]/.test(id) || key(id) !== id) return 0
+        return backend.open(id, source || null, false) ? 1 : 2
+    }
     function fromModel(model, row, source) { return nativeReady ? backend.openModel(model, row, source || null) : 0; }
     function retry(id, source) { return nativeReady && backend.retry(id, source || null); }
     function dismiss(id) { if (nativeReady) backend.dismiss(id); }

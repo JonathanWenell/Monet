@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 from datetime import datetime
 from types import SimpleNamespace
@@ -72,6 +73,76 @@ class HourlySnapshots(unittest.TestCase):
         run.assert_not_called()
 
 
+class BackupInventory(unittest.TestCase):
+    def setUp(self):
+        self.q = quick_helper()
+        self.volume = dict(type="part", uuid="1234-ABCD", fstype="vfat", size=2**32, label="Travel")
+
+    def disk(self, *volumes, **options):
+        return dict(type="disk", tran="usb", children=list(volumes or (self.volume,)), **options)
+
+    def test_setup_media_and_system_drives_are_excluded_as_a_whole(self):
+        for label in ("MONETLIVE", "Monet-0.8.4", "MONETEFI", "MONETSETUP", "WIN11", "monetlive "):
+            issues = set()
+            device = self.disk(self.volume, dict(self.volume, uuid="FFFF-0000", label=label))
+            self.assertEqual(self.q.backup_drives([device], issues=issues), [])
+            self.assertIn("setup", issues)
+        for other in ({"mountpoints": ["/boot"]}, {"fstype": "iso9660"}, {"partlabel": "MONETEFI"}):
+            self.assertEqual(self.q.backup_drives([self.disk(self.volume, other)]), [])
+
+    def test_readonly_and_ambiguous_destinations_are_skipped(self):
+        for device in (self.disk(ro=True), self.disk(dict(self.volume, ro="1"))):
+            issues = set()
+            self.assertEqual(self.q.backup_drives([device], issues=issues), [])
+            self.assertIn("readonly", issues)
+        clone = dict(self.volume, uuid="1234-abcd")
+        for listing in ([self.disk(), self.disk(clone)], [self.disk(), clone],
+                        [self.disk(dict(self.volume, mountpoints=["/mnt/a", "/mnt/b"]))]):
+            issues = set()
+            self.assertEqual(self.q.backup_drives(listing, issues=issues), [])
+            self.assertIn("ambiguous", issues)
+        self.assertEqual(self.q.backup_drives([self.disk()])[0]["uuid"], self.volume["uuid"])
+
+    def test_inventory_errors_do_not_report_an_empty_list_as_success(self):
+        for raw in (None, "bad", "{}", '{"blockdevices": null}', '{"blockdevices":[null]}'):
+            with patch.object(self.q, "run", return_value=raw) as query:
+                state = self.q.backup_state()
+                self.assertFalse(state["ok"])
+                self.assertIsInstance(state["versions"], bool)
+                self.assertNotIn("drives", state)
+                self.assertIn("--tree", query.call_args.args)
+                self.assertIn("RO", query.call_args.args[-1].split(","))
+
+
+class ScheduledCopies(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('systemd-analyze') and shutil.which('dbus-daemon'), 'requires user systemd')
+    def test_timer_checks_the_current_account_config_on_every_tick(self):
+        from tools.test import private_session
+        source = Path(__file__).resolve().parents[1] / 'linux/systemd/user/monet-backup.service'
+        with private_session() as env:
+            home = Path(env['HOME'])
+            env['SYSTEMD_UNIT_PATH'] = str(home)
+            unit = home / source.name
+            unit.write_text(source.read_text().replace('@LIBEXECDIR@', '/usr/libexec'))
+            for custom in (False, True):
+                with self.subTest(custom=custom):
+                    config = home / ('custom settings' if custom else '.config')
+                    if custom:
+                        env['XDG_CONFIG_HOME'] = str(config)
+                    else:
+                        env.pop('XDG_CONFIG_HOME', None)
+                    prefs = config / 'monet/backup.json'
+                    prefs.parent.mkdir(parents=True)
+                    for selected in (False, True, False):
+                        if selected:
+                            prefs.write_text('{"drive":"disconnected"}')
+                        else:
+                            prefs.unlink(missing_ok=True)
+                        result = subprocess.run(['systemd-analyze', '--user', 'condition', '--unit=' + unit.name],
+                                                env=env, timeout=5, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0 if selected else 1, result.stderr)
+
+
 class ExternalCopies(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
@@ -112,6 +183,45 @@ class ExternalCopies(unittest.TestCase):
         self.assertEqual(state['error'], '')
         self.assertFalse(self.old.exists())
 
+    def test_future_copy_retries_after_clock_correction_and_preserves_history(self):
+        q = self.q
+        future = int(q.time.time()) + 60 * 86400
+        q.save_backup(last=future)
+        failed = SimpleNamespace(stdout=io.StringIO(''), wait=lambda: 23)
+        complete = SimpleNamespace(stdout=io.StringIO('100%\n'), wait=lambda: 0)
+        with patch.object(q.subprocess, 'Popen', side_effect=[failed, complete]) as copy:
+            self.assertFalse(q.backup_auto())
+            self.assertEqual(q.backup_prefs()['last'], future)
+            self.assertTrue(q.backup_auto())
+            self.assertLess(q.backup_prefs()['last'], future)
+            self.assertEqual((self.old / 'saved').read_text(), 'precious earlier copy')
+            self.assertTrue(q.backup_auto())
+            self.assertEqual(copy.call_count, 2)
+
+    def test_large_clock_jump_during_copy_does_not_expire_recent_versions(self):
+        q = self.q
+        now = int(q.time.time())
+        recent = self.old.parent / datetime.fromtimestamp(now - 86400).strftime('%Y-%m-%d')
+        recent.mkdir()
+        def finish():
+            clock.return_value += 180 * 86400
+            return 0
+        proc = SimpleNamespace(stdout=io.StringIO(''), wait=finish)
+        with patch.object(q.time, 'time', return_value=now) as clock, patch.object(q.subprocess, 'Popen', return_value=proc):
+            self.assertTrue(q.backup_run())
+        self.assertTrue(recent.exists())
+
+    def test_reminder_in_the_future_does_not_silence_a_missing_drive_or_repeat(self):
+        q = self.q
+        now = int(q.time.time())
+        q.save_backup(last=now - 8 * 86400, reminded=now + 30 * 86400)
+        with patch.object(q, 'backup_drives', return_value=[]), patch.object(q.shutil, 'which', return_value='notify-send'), \
+                patch.object(q, 'run') as notify:
+            self.assertTrue(q.backup_auto())
+            self.assertTrue(q.backup_auto())
+            notify.assert_called_once()
+            self.assertEqual(notify.call_args.args[0], 'notify-send')
+
     def test_backup_inventory_retains_app_source_branch_and_architecture(self):
         def run(*args, **kwargs):
             if args[:2] == ('flatpak', 'list'):
@@ -129,6 +239,150 @@ class ExternalCopies(unittest.TestCase):
             self.assertFalse(self.q.backup_run())
         self.assertEqual(self.q.backup_prefs()['last'], 1234)
         self.assertTrue(self.old.exists())
+
+    def test_open_drive_before_and_after_first_copy_checks_the_selection(self):
+        q = self.q
+        folder = self.drive / "Monet Backup/person"
+        with patch.object(q, "show_in_files") as show:
+            self.assertFalse(q.open_backup_drive("previous"))
+            show.assert_not_called()
+            self.assertTrue(q.open_backup_drive("fixture"))
+            show.assert_called_once_with(self.drive)
+            folder.mkdir()
+            self.assertTrue(q.open_backup_drive("fixture"))
+            show.assert_called_with(folder)
+            folder.rmdir()
+            folder.symlink_to(self.home, target_is_directory=True)
+            self.assertFalse(q.open_backup_drive("fixture"))
+            with patch.object(q, "mounted_backup", side_effect=[{"mount": ""}, None]):
+                self.assertFalse(q.open_backup_drive("fixture"))
+            self.assertEqual(show.call_count, 2)
+
+    def test_keep_reads_back_the_setting_even_if_authorization_or_cleanup_failed(self):
+        q = self.q
+        q.KEEP_OFF = self.root / "keep-off"
+        with patch.object(q, "ok") as authorize, patch.object(q, "emit") as emit, \
+                patch.object(q, "snapshot_names", return_value=[]), \
+                patch.object(q, "backup_drives", side_effect=AssertionError("unexpected drive scan")):
+            for enabled, success in ((True, False), (True, True), (False, False), (False, True)):
+                if not enabled:
+                    q.KEEP_OFF.touch()
+                authorize.return_value = success
+                q.main(["keep", "off"])
+                state = emit.call_args.args[0]
+                self.assertEqual(state["versions"], enabled)
+                self.assertEqual(state["ok"], success and not enabled)
+
+    def test_destination_cannot_change_during_a_copy_or_if_the_chosen_drive_disappeared(self):
+        q = self.q
+        before = q.BACKUP.read_bytes()
+        self.assertFalse(q.choose_backup_drive("FFFF-EEEE"))
+        with q.backup_status_module().writer(q.BACKUP):
+            self.assertTrue(q.backup_state()["copying"])
+            self.assertFalse(q.choose_backup_drive("none"))
+            with patch.object(q.subprocess, "Popen") as launch:
+                self.assertTrue(q.backup_run())
+                self.assertTrue(q.backup_auto())
+                launch.assert_not_called()
+        self.assertEqual(q.BACKUP.read_bytes(), before)
+        self.assertFalse(q.backup_state()["copying"])
+        self.assertTrue(q.choose_backup_drive("none"))
+        self.assertIsNone(q.backup_prefs()["drive"])
+
+    def test_reused_pid_is_interrupted_and_progress_does_no_drive_scan(self):
+        q = self.q
+        q.save_backup(pid=os.getpid(), percent=72)
+        with patch.object(q, "backup_drives", side_effect=AssertionError("unexpected drive read")):
+            status = q.backup_status_module().progress(q.BACKUP)
+        self.assertFalse(status["copying"])
+        self.assertTrue(status["interrupted"])
+        self.assertTrue(self.copy_result(0))
+        self.assertFalse(q.backup_state()["interrupted"])
+
+    def test_changes_during_mount_and_linked_destinations_never_start_rsync(self):
+        q = self.q
+        before = q.backup_drives()
+        with patch.object(q, "backup_drives", side_effect=[before, []]), patch.object(q.subprocess, "Popen") as run:
+            self.assertFalse(q.backup_run())
+            run.assert_not_called()
+        outside = self.root / "unrelated"
+        outside.mkdir()
+        for name in ("Monet Backup/person", "Monet Backup/person earlier/" + datetime.now().strftime("%Y-%m-%d")):
+            folder = self.drive / name
+            folder.symlink_to(outside, target_is_directory=True)
+            with patch.object(q.subprocess, "Popen") as run:
+                self.assertFalse(q.backup_run())
+                run.assert_not_called()
+            folder.unlink()
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual(q.backup_prefs()["last"], 1234)
+        self.assertTrue(self.old.exists())
+
+    def test_localized_mount_reply_reads_the_confirmed_mountpoint_and_unmounts_on_error(self):
+        q = self.q
+        after = q.backup_drives()
+        before = [dict(after[0], mount="")]
+        with patch.object(q, "backup_drives", side_effect=[before, after, after, after]), \
+                patch.object(q, "run", side_effect=["Enheten monterades.", None, ""]) as run, \
+                patch.object(q.subprocess, "Popen", side_effect=OSError("test")):
+            self.assertFalse(q.backup_run())
+        self.assertEqual([call.args[:2] for call in run.call_args_list],
+                         [("udisksctl", "mount"), ("flatpak", "list"), ("udisksctl", "unmount")])
+        self.assertFalse(q.backup_state()["copying"])
+        self.assertFalse(q.backup_state()["interrupted"])
+
+    def test_rounded_current_timestamp_does_not_reread_every_identical_snapshot(self):
+        source = self.home / "note"
+        source.write_text("unchanged")
+        stamp = 1780000000000000000
+        os.utime(source, ns=(stamp, stamp + 500000000))
+        snapshots = self.root / "snapshots"
+        for hour in range(12):
+            copy = snapshots / f"2026-10-23 {hour:02}.00/person/note"
+            copy.parent.mkdir(parents=True)
+            copy.write_text("unchanged")
+            os.utime(copy, ns=(stamp, stamp))
+        with patch.object(self.q.os, "open", wraps=os.open) as opened:
+            self.assertEqual(self.q.versions(source, snapshots, self.root), [])
+            self.assertEqual(opened.call_count, 2)
+
+    @unittest.skipUnless(shutil.which("rsync"), "requires rsync")
+    def test_equal_size_edit_in_same_second_is_copied_and_visible_in_earlier_versions(self):
+        source = self.home / "note"
+        older = self.drive / "Monet Backup/person/note"
+        previous = self.root / "snapshots/2026-10-23 13.00/person/note"
+        stamp = 1780000000000000000
+        for path, data, when in ((source, "new", stamp + 500000000), (older, "old", stamp), (previous, "old", stamp)):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+            os.utime(path, ns=(when, when))
+        versions = self.q.versions(source, self.root / "snapshots", self.root)
+        self.assertEqual([v["path"] for v in versions], [str(previous)])
+        self.assertTrue(self.q.backup_run())
+        self.assertEqual(older.read_text(), "new")
+        self.assertEqual(older.stat().st_mtime_ns, source.stat().st_mtime_ns)
+
+    @unittest.skipUnless(shutil.which("rsync"), "requires rsync")
+    def test_rsync_keeps_the_open_directories_when_the_mount_path_changes(self):
+        q = self.q
+        dest = self.drive / "Monet Backup/person"
+        dest.mkdir()
+        (dest / "document").write_text("previous contents")
+        (self.home / "document").write_text("new")
+        moved = self.root / "original"
+        launch = q.subprocess.Popen
+        def swap(*args, **kwargs):
+            self.drive.rename(moved)
+            dest.mkdir(parents=True)
+            (dest / "untouched").write_text("keep")
+            return launch(*args, **kwargs)
+        with patch.object(q.subprocess, "Popen", side_effect=swap):
+            self.assertTrue(q.backup_run())
+        self.assertEqual([p.name for p in dest.iterdir()], ["untouched"])
+        top = moved / "Monet Backup"
+        self.assertEqual((top / "person/document").read_text(), "new")
+        self.assertEqual((top / "person earlier" / datetime.now().strftime("%Y-%m-%d") / "document").read_text(),
+                         "previous contents")
 
     def test_command_exit_status_reports_failed_manual_and_automatic_copies(self):
         for cmd in ('backup-run', 'backup-auto'):
@@ -162,6 +416,16 @@ class ExternalCopies(unittest.TestCase):
         for value in ([], None, True, 3, 'broken'):
             self.q.BACKUP.write_text(json.dumps(value))
             self.assertEqual(self.q.backup_prefs(), {})
+        self.q.BACKUP.write_text(json.dumps(dict(drive=[], error={}, pid="1", last="today", percent=False)))
+        self.assertEqual(self.q.backup_prefs(), {})
+        self.assertTrue(self.q.backup_auto())
+
+    def test_not_due_skips_discovery_and_an_outdated_start_cannot_copy_to_the_new_selection(self):
+        q = self.q
+        q.save_backup(last=int(q.time.time()))
+        with patch.object(q, "backup_drives", side_effect=AssertionError("unexpected drive read")):
+            self.assertTrue(q.backup_auto())
+            self.assertFalse(q.backup_run(expected="1234-ABCD"))
 
     @unittest.skipUnless(shutil.which('rsync') and os.geteuid() != 0, 'requires unprivileged rsync')
     def test_real_rsync_partial_copy_can_be_retried_without_losing_old_files(self):

@@ -254,8 +254,9 @@ def gather():
     for module in ("computer.py", "controls.py", "find_window.py", "office.py", "preview.py", "usage_window.py"):
         source = ROOT / "linux/share/monet/monet_files" / module
         scan(source.read_text(encoding="utf-8"), PYTHON_CALLS, python_string, rel(source), add)
-    source = ROOT / "linux/share/monet/monet_runtime/disk_recovery.py"
-    scan(source.read_text(encoding="utf-8"), PYTHON_CALLS, python_string, rel(source), add)
+    for module in ("disk_recovery.py", "setup_usb.py"):
+        source = ROOT / "linux/share/monet/monet_runtime" / module
+        scan(source.read_text(encoding="utf-8"), PYTHON_CALLS, python_string, rel(source), add)
     for p in sorted((ROOT / "linux/share/monet/passwords").glob("*.py")):
         calls = {**PYTHON_CALLS, "self.tr": "s", "VaultError": "s", "BrowserError": "s"}
         if p.name in ('browser_setup.py', 'app_support.py'): calls['ValueError'] = 's'

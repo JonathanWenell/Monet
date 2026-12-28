@@ -20,6 +20,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 import time
@@ -29,6 +30,7 @@ from urllib.parse import unquote, urlsplit, quote
 APP_ID = re.compile(r"[\w.+-]+\.desktop\Z")
 LIMIT = 2 * 1024 * 1024
 MAX_APPS = 64
+RESTORE_POLL = 0.4
 EDITORS = {"org.kde.kate.desktop": "kate", "org.kde.kwrite.desktop": "kwrite"}
 FILES = "org.kde.dolphin.desktop"
 BROWSER = "app.zen_browser.zen.desktop"
@@ -36,44 +38,34 @@ PDF = "org.kde.okular.desktop"
 TRIP_RETURN = Path(os.environ.get("MONET_STATE_DIR") or "/var/lib/monet") / "trip-return.json"
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=4)
+def session_reader(name):
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    loader = SourceFileLoader(name.replace("-", "_"), str(Path(__file__).with_name(name)))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    try:
+        code = loader.get_code(loader.name)
+    except (EOFError, ImportError, ValueError):
+        code = loader.source_to_code(loader.get_data(loader.path), loader.path)
+    exec(code, module.__dict__)
+    return module
+
+
 def files_helper():
-    from importlib.machinery import SourceFileLoader
-    from importlib.util import module_from_spec, spec_from_loader
-    loader = SourceFileLoader("monet_files_session", str(Path(__file__).with_name("monet-files-session")))
-    module = module_from_spec(spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    return module
+    return session_reader("monet-files-session")
 
 
-@lru_cache(maxsize=1)
 def browser_helper():
-    from importlib.machinery import SourceFileLoader
-    from importlib.util import module_from_spec, spec_from_loader
-    loader = SourceFileLoader("monet_browser_session", str(Path(__file__).with_name("monet-browser-session")))
-    module = module_from_spec(spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    return module
+    return session_reader("monet-browser-session")
 
 
-@lru_cache(maxsize=1)
 def editor_helper():
-    from importlib.machinery import SourceFileLoader
-    from importlib.util import module_from_spec, spec_from_loader
-    loader = SourceFileLoader("monet_editor_session", str(Path(__file__).with_name("monet-editor-session")))
-    module = module_from_spec(spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    return module
+    return session_reader("monet-editor-session")
 
 
-@lru_cache(maxsize=1)
 def pdf_helper():
-    from importlib.machinery import SourceFileLoader
-    from importlib.util import module_from_spec, spec_from_loader
-    loader = SourceFileLoader("monet_pdf_session", str(Path(__file__).with_name("monet-pdf-session")))
-    module = module_from_spec(spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    return module
+    return session_reader("monet-pdf-session")
 
 
 def boot_id():
@@ -85,6 +77,8 @@ def boot_id():
 
 def atomic_write(path, value):
     """Private, crash-safe replacement: never truncate the last good checkpoint."""
+    if isinstance(value, dict) and not checkpoint_depth_ok(value):
+        raise OSError("Work checkpoint exceeds the readable nesting limit")
     text = json.dumps(value, ensure_ascii=False) + "\n"
     if len(text) > LIMIT:
         raise OSError("Work checkpoint exceeds the readable size limit")
@@ -100,13 +94,27 @@ def atomic_write(path, value):
         Path(name).unlink(missing_ok=True)
 
 
+def checkpoint_depth_ok(value, remaining=64):
+    # Some JSON readers accept deeper trees than we can copy or compare.
+    if not remaining:
+        return False
+    children = value.values() if isinstance(value, dict) else value
+    return all(checkpoint_depth_ok(child, remaining - 1) for child in children if isinstance(child, (dict, list)))
+
+
 def read_state(path):
+    # Startup must never wait for a writer on a damaged checkpoint path.
+    def open_record(name, flags):
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+
     try:
-        with path.open(encoding="utf-8") as stream:
+        with open(path, encoding="utf-8", opener=open_record) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return {}
             text = stream.read(LIMIT + 1)
         value = json.loads(text) if len(text) <= LIMIT else None
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
+        return value if isinstance(value, dict) and checkpoint_depth_ok(value) else {}
+    except (OSError, ValueError, RecursionError):
         return {}
 
 
@@ -209,15 +217,19 @@ def kwin_script(body):
 
     receiver = Receiver()
     bus = QDBusConnection.sessionBus()
+    # A dead worker can leave a script in KWin until logout. A late reply
+    # from an earlier request must not reach this request's receiver either.
+    token = uuid.uuid4().hex
     name = f"org.monet.Resume.p{os.getpid()}"
-    script_name = f"monet-resume-{os.getpid()}"
+    route = f"/Resume/{token}"
+    script_name = f"monet-resume-{os.getpid()}-{token}"
     if not bus.registerService(name):
         raise RuntimeError("Cannot receive KWin checkpoint")
-    if not bus.registerObject("/Resume", receiver, QDBusConnection.ExportAllSlots):
+    if not bus.registerObject(route, receiver, QDBusConnection.ExportAllSlots):
         bus.unregisterService(name)
         raise RuntimeError("Cannot receive KWin checkpoint")
-    source = WINDOWS_JS + "\nfunction reply(value) { callDBus(" + json.dumps(name) + "," \
-        '"/Resume", "org.monet.Resume", "captured", JSON.stringify(value)); }\n' + body
+    source = (WINDOWS_JS + "\nfunction reply(value) { callDBus(" + json.dumps(name) + "," + json.dumps(route)
+              + ', "org.monet.Resume", "captured", JSON.stringify(value)); }\n' + body)
     try:
         with tempfile.TemporaryDirectory(prefix="monet-resume-") as folder:
             script = Path(folder) / "main.js"
@@ -242,7 +254,7 @@ def kwin_script(body):
             finally:
                 dbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", script_name)
     finally:
-        bus.unregisterObject("/Resume")
+        bus.unregisterObject(route)
         bus.unregisterService(name)
 
 
@@ -267,10 +279,14 @@ def window_class_launchers(interval):
 
 def resolve_window_classes(frames):
     """Only class-only windows need a menu lookup. Never infer an app from the window title."""
-    resolved = {}
-    if any(w.get("windowClass") and not w.get("app") for w in frames):
-        resolved = window_class_launchers(int(time.monotonic() // 10))
+    resolved = None
     for frame in frames:
+        # A single matching shortcut still cannot identify a shared Wine
+        # runner. Also avoid scanning the app menu just for these windows.
+        if (frame.get("app") or "").casefold() == "steam_proton.desktop":
+            frame["app"] = ""
+        if (frame.get("windowClass") or "").casefold() in ("wine", "steam_proton"):
+            frame.pop("windowClass")
         title = frame.pop("browserTitle", "")
         if frame.get("app") == BROWSER and isinstance(title, str) and title:
             # Keep only an opaque match key, never the active tab's title or URL.
@@ -278,6 +294,8 @@ def resolve_window_classes(frames):
         if not frame.get("windowClass"):
             frame.pop("windowClass", None)
         elif not frame.get("app"):
+            if resolved is None:
+                resolved = window_class_launchers(int(time.monotonic() // 10))
             frame["app"] = resolved.get(frame["windowClass"].casefold(), "")
     return frames
 
@@ -1112,6 +1130,14 @@ def maximize_mode(saved):
     return 3 if saved.get("maximized") is True else 0
 
 
+def placement_shape(windows):
+    """Compare surfaces by ID, ignoring enumeration order and focus changes."""
+    # A panel or a native maximize request can change the target work area
+    # before the compositor reports a different frame rectangle.
+    return {w["id"]: (w.get("role"), w.get("screen"), w.get("area"), w.get("rect"),
+                      maximize_mode(w), bool(w.get("fullscreen"))) for w in windows}
+
+
 def placed_rect(saved, area):
     """Logical pixels; preserve offsets on the same screen, clamp after unplug/scaling."""
     old = saved.get("area", area)
@@ -1161,6 +1187,9 @@ def matching_output(saved, outputs):
         found = [o for o in outputs if same(o, ("maker", "model", "serial"))]
         if len(found) == 1:
             return found[0]
+        # A known different monitor must not match by model or connector.
+        outputs = [o for o in outputs if not isinstance(o.get("display"), dict)
+                   or not o["display"].get("serial") or o["display"]["serial"] == want["serial"]]
     if want.get("model"):
         found = [o for o in outputs if same(o, ("maker", "model"))]
         # Two of the same monitor without serials: the port tells them apart.
@@ -1175,18 +1204,44 @@ def matching_output(saved, outputs):
     return named[0] if len(named) == 1 else {}
 
 
+def placement_pairs(saved, current, initial_ids, identities):
+    """Reserve matching surfaces before assigning any fallback placements."""
+    available = {w["id"]: w for w in current if isinstance(w.get("id"), str) and w["id"] not in initial_ids}
+    if identities is not None:
+        # Only the verified window may receive a browser or document's frame.
+        for previous in saved:
+            ident = identities.get(previous["id"]) if isinstance(previous.get("id"), str) else None
+            if isinstance(ident, str) and ident in available and available[ident].get("app") == previous.get("app"):
+                yield previous, available.pop(ident)
+        return
+
+    by_app = {}
+    for previous in saved:
+        if isinstance(previous.get("app"), str):
+            by_app.setdefault(previous["app"], []).append(previous)
+    for app, frames in by_app.items():
+        fresh = [w for w in available.values() if w.get("app") == app]
+        partial = len(fresh) < len(frames)
+        if partial:
+            # Some apps reopen only their main window. An unidentified
+            # minimized sibling must not hide the only returning surface.
+            frames.sort(key=lambda w: (bool(w.get("minimized")), not w.get("active")))
+        fallback = []
+        for previous in frames:
+            role = previous.get("role")
+            window = next((w for w in fresh if (role or not partial) and w.get("role") == role), None)
+            if window is None:
+                fallback.append(previous)
+            else:
+                fresh.remove(window)
+                yield previous, window
+        yield from zip(fallback, fresh)
+
+
 def place_windows(saved, current, initial_ids, identities=None):
     """Only touch newly launched windows; never move ones the user already had open."""
     placements = []
-    used = set(initial_ids)
-    for previous in saved:
-        candidates = [w for w in current if w.get("app") == previous.get("app") and w.get("id") not in used]
-        if identities is not None:
-            candidates = [w for w in candidates if w.get("id") == identities.get(previous.get("id"))]
-        if not candidates:
-            continue
-        window = next((w for w in candidates if w.get("role") == previous.get("role")), candidates[0])
-        used.add(window["id"])
+    for previous, window in placement_pairs(saved, current, initial_ids, identities):
         geometry = previous
         preferred = previous.get("preferredPlacement")
         if isinstance(preferred, dict) and placed_rect(preferred, preferred.get("area", {})) is not None:
@@ -1318,10 +1373,10 @@ def start_app(app, saved, launch):
             subprocess.Popen([*_RESTORE_PREFIX.get(), *command, "--", *paths], start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
-    launch(app)
+    return launch(app)
 
 
-def restore_files(path, saved, off, before, checkpoint=None):
+def restore_files(path, saved, off, before, checkpoint=None, poll=None):
     """A Files process, confirmed by all its windows/tabs; slow launches are reused."""
     helper = files_helper()
     receipt = saved.get("files_launch", {})
@@ -1341,7 +1396,9 @@ def restore_files(path, saved, off, before, checkpoint=None):
         yield  # Start every app before waiting for any one of their windows.
         if off.exists() or time.monotonic() > deadline:
             return False
-        current = window_snapshot()
+        current = poll.windows() if poll is not None else window_snapshot()
+        if current is None:
+            continue
         fresh = [w for w in current if w.get("app") == FILES and w.get("pid") == receipt["pid"] and w["id"] not in initial]
         if len(fresh) == 1 and helper.restored(saved["files"], helper.capture(receipt["pid"])):
             if off.exists():
@@ -1349,6 +1406,9 @@ def restore_files(path, saved, off, before, checkpoint=None):
             frames = saved.get("windows", [])
             frames = frames if isinstance(frames, list) else []
             remember_placement(saved, [w for w in frames if isinstance(w, dict) and w.get("app") == FILES], fresh, initial)
+            if checkpoint is not None:
+                # Another window can remain pending even after this launch is confirmed.
+                saved["files_owner"] = {"boot": receipt["boot"], "pid": receipt["pid"], "id": fresh[0]["id"]}
             helper.cleanup(receipt)
             saved.pop("files_launch", None)
             return True
@@ -1359,33 +1419,54 @@ def restore_files(path, saved, off, before, checkpoint=None):
     return False
 
 
-def browser_window_matches(frames, current, normal_count):
+def browser_placement_frames(saved):
+    """Leave uncertain normal/private geometry to Zen, even on a plain launch."""
+    groups = saved.get("groups")
+    profiles = groups.get(BROWSER) if isinstance(groups, dict) else None
+    if saved.get("ambiguous_browser_windows") or (isinstance(profiles, list) and any(
+            isinstance(g, dict) and g.get("ambiguous_browser_windows") for g in profiles)):
+        return []
+    frames = saved.get("windows")
+    return [w for w in frames if isinstance(w, dict) and w.get("app") == BROWSER] if isinstance(frames, list) else []
+
+
+def browser_window_targets(frames):
+    """Only unique saved captions with bounds can be used for placement."""
+    counts = Counter(w["browserIdentity"] for w in frames if isinstance(w.get("browserIdentity"), str))
+    return {w["browserIdentity"]: w.get("id") for w in frames
+            if w.get("rect") and isinstance(w.get("browserIdentity"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", w["browserIdentity"]) and counts[w["browserIdentity"]] == 1}
+
+
+def browser_window_matches(frames, current, normal_count, *, targets=None):
     if len(frames) != normal_count or len(current) != normal_count or not frames:
         return {}
     if len(frames) == 1:
         return {frames[0].get("id"): current[0].get("id")} if frames[0].get("rect") else {}
     matches = {}
-    for previous in frames:
-        key = previous.get("browserIdentity")
-        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key) or not previous.get("rect"):
-            continue
-        if sum(w.get("browserIdentity") == key for w in frames) != 1:
-            continue
+    if targets is None:
+        targets = browser_window_targets(frames)
+    for key, ident in targets.items():
         candidates = [w for w in current if w.get("browserIdentity") == key]
         if len(candidates) == 1:
-            matches[previous.get("id")] = candidates[0].get("id")
+            matches[ident] = candidates[0].get("id")
     return matches
 
 
-def restore_browser(path, saved, off, checkpoint=None):
+def restore_browser(path, saved, off, checkpoint=None, poll=None, *, continuing=False):
     """Native Zen session in its original profile; return None when no longer saved."""
     helper = browser_helper()
     state = saved["browser"]
     receipt = saved.get("browser_launch", {})
     receipt = receipt if isinstance(receipt, dict) else {}
-    continuing = receipt.get("boot") == boot_id() and helper.launching(state, receipt)
+    # Reuse a live receipt from dispatch until the first yield. A miss still
+    # needs a second check before starting another instance.
+    if not continuing and receipt.get("boot") == boot_id():
+        continuing = helper.launching(state, receipt)
     if not continuing:
         expected = helper.prepare(state)
+        if off.exists():
+            return False
         if not expected:
             return None
         started = time.time()
@@ -1397,7 +1478,19 @@ def restore_browser(path, saved, off, checkpoint=None):
                    "process_start": helper.process_start(pid), "expected": expected}
         saved["browser_launch"] = receipt
         atomic_write(path, checkpoint if checkpoint is not None else saved)
+    # A damaged receipt must leave this app retryable without interrupting
+    # the other launches. Older receipts can omit the expected window count.
+    expected = receipt.get("expected")
+    if not isinstance(expected, dict):
+        return False
+    minimum = 1 if expected.get("restore") is False else state.get("windows", 1)
+    expected_windows = expected.get("windows", minimum)
+    if type(minimum) is not int or type(expected_windows) is not int or not 1 <= minimum <= expected_windows <= 32:
+        return False
     deadline = time.monotonic() + 25
+    checks = helper.readiness(state, receipt)
+    frames = browser_placement_frames(saved)
+    targets = browser_window_targets(frames)
     previous_shape = None
     match_wait = 0
     # The cooperative scheduler advances every 0.4 s. Allow the full deadline,
@@ -1406,45 +1499,177 @@ def restore_browser(path, saved, off, checkpoint=None):
         yield
         if off.exists() or time.monotonic() > deadline:
             return False
-        pid = helper.ready(state, receipt)
-        current = window_snapshot() if pid else []
+        result = next(checks)
+        if not result:
+            previous_shape = None
+            continue
+        pid, tabs_verified = result
+        current = poll.windows() if poll is not None else window_snapshot()
+        if off.exists():
+            return False
+        if current is None:
+            previous_shape = None
+            continue
         fresh = [w for w in current if w.get("app") == BROWSER and w.get("pid") == pid]
-        expected_windows = receipt.get("expected", {}).get("windows", 1)
-        if fresh and len(fresh) >= expected_windows:
+        # A user can disable native restore after dispatch or before Retry.
+        # Only a verified tab restore needs all the previous windows.
+        if fresh and (not tabs_verified or len(fresh) >= expected_windows):
             # Zen restores its own window grouping/geometry. Generic placement could
             # otherwise assign a private window's frame to a normal browser window.
-            profile = helper.profile_path(state.get("profile"))
-            saved["browser_tabs_restored"] = bool(profile and helper.native_enabled(profile)
-                                                  and receipt.get("expected", {}).get("restore") is not False)
-            frames = saved.get("windows", [])
-            frames = [w for w in frames if isinstance(w, dict) and w.get("app") == BROWSER] if isinstance(frames, list) else []
+            # A preference read after KWin replies cannot prove which tabs
+            # this poll actually checked, or authorize placing unchecked ones.
+            saved["browser_tabs_restored"] = tabs_verified and bool(helper.profile_path(state.get("profile")))
             # Count equality excludes mixed normal/private sessions. Match unique
             # active-tab fingerprints instead of assuming compositor creation order.
             # Old single-window checkpoints remain unambiguous without a match key.
-            identities = browser_window_matches(frames, fresh, state.get("windows"))
+            identities = browser_window_matches(frames, fresh, state.get("windows"), targets=targets)
+            # Confirmed tabs must not time out waiting for an optional caption.
+            # Reserve one poll to settle the mapping and one for the compositor.
+            remaining = deadline - time.monotonic()
             if (saved["browser_tabs_restored"] and len(frames) == len(fresh) == state.get("windows")
-                    and len(frames) > 1 and len(identities) < len(frames) and match_wait < 12):
-                # The native windows appear before their restored tabs update the
-                # captions. Give those identities a bounded opportunity to settle.
+                    and len(frames) > 1 and len(identities) < len(targets) and match_wait < 12
+                    and remaining >= 3 * RESTORE_POLL):
+                # Live captions may settle after the windows appear. Waiting
+                # cannot resolve missing or duplicate captions in the checkpoint.
                 match_wait += 1
+                previous_shape = None
                 continue
             if saved["browser_tabs_restored"] and identities:
-                shape = sorted((w["id"], json.dumps(w.get("rect"), sort_keys=True),
-                                w.get("maximizeMode", 0), bool(w.get("fullscreen"))) for w in fresh)
-                if shape != previous_shape:
+                # Tabs can move between equally sized windows during startup.
+                # Require the mapping and the bounds to settle together.
+                shape = identities, placement_shape(fresh)
+                if shape != previous_shape and remaining >= 2 * RESTORE_POLL:
                     previous_shape = shape
                     continue
-                if len(frames) == len(fresh) == 1:
-                    remember_placement(saved, frames, fresh, set())
-                else:
-                    remember_placement(saved, frames, fresh, set(), identities)
-                yield  # Let the compositor acknowledge the saved frames.
+                if shape == previous_shape:
+                    if len(frames) == len(fresh) == 1:
+                        remember_placement(saved, frames, fresh, set())
+                    else:
+                        remember_placement(saved, frames, fresh, set(), identities)
+                    yield  # Let the compositor acknowledge the saved frames.
             saved.pop("browser_launch", None)
             return True
+        # A missing window or owner breaks the two consecutive observations.
+        previous_shape = None
     return False
 
 
-def restore_groups(path, saved, app, off, before):
+def confirm_browser_return(path, off, ident, session, wait=150):
+    """Recheck a late Zen save in the notification worker, after sign-in has finished.
+
+    Never launch, place or focus windows here. Don't hold a checkpoint lock
+    while waiting, and give any manual retry or dismissal precedence.
+    """
+    def generation():
+        try:
+            info = path.stat()
+            return info.st_ino, info.st_ctime_ns
+        except OSError:
+            return None
+
+    initial = generation()
+    saved = read_state(path)
+    boot = boot_id()
+    if (not initial or off.exists() or not saved or trip_id(saved) != ident
+            or not usable(saved, time.time(), boot, 12 * 3600)
+            or not isinstance(saved.get("done"), list) or BROWSER in saved["done"]
+            or BROWSER not in saved["apps"]):
+        return
+    restart = saved.get("version") == 4
+    if restart and saved["handed"]["session"] != session:
+        return
+    report = read_return(path, saved)
+    if report.get("items", {}).get(BROWSER, {}).get("status") not in ("unconfirmed", "partly-restored"):
+        return
+    groups = saved.get("groups", {})
+    if not isinstance(groups, dict):
+        return
+    profiles = groups.get(BROWSER, [saved])
+    if not isinstance(profiles, list) or not 1 <= len(profiles) <= MAX_APPS:
+        return
+    helper = browser_helper()
+    pending = []
+    for group in profiles:
+        if not isinstance(group, dict):
+            return
+        if group is not saved and group.get("status") in ("browser-opened", "browser-restored", "already-running"):
+            continue
+        receipt = group.get("browser_launch")
+        if (group is not saved and group.get("status") != "unconfirmed"
+                or not isinstance(receipt, dict) or receipt.get("boot") != boot):
+            return
+        pending.append((group, helper.late_save(group.get("browser"), receipt)))
+    if not pending:
+        return
+
+    deadline = time.monotonic() + wait
+    confirmed, recheck = {}, set()
+    while pending:
+        if off.exists() or generation() != initial:
+            return
+        for group, check in pending[:]:
+            try:
+                match = next(check)
+            except StopIteration:
+                return
+            if match:
+                pid, count = match
+                if pid in confirmed:
+                    return
+                confirmed[pid] = (group, count, helper.process_start(pid))
+                pending.remove((group, check))
+        if pending:
+            # A profile already matched may change while another is still saving.
+            recheck.update(confirmed)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(3, remaining))
+
+    # Zen can write both windows before KWin has reported the second one.
+    # Allow two brief retries for that gap or a missed reply, never a relaunch.
+    for attempt in range(3):
+        if attempt:
+            if time.monotonic() + RESTORE_POLL > deadline:
+                return
+            time.sleep(RESTORE_POLL)
+            if off.exists() or generation() != initial:
+                return
+        try:
+            windows = Counter(w.get("pid") for w in window_snapshot() if w.get("app") == BROWSER)
+        except OSError:
+            continue
+        if any(not windows[pid] for pid in confirmed):
+            return  # The original profile has no windows left.
+        if all(windows[pid] >= count for pid, (_, count, _) in confirmed.items()):
+            break
+    else:
+        return
+    for pid, (group, count, born) in confirmed.items():
+        if not born or helper.process_start(pid) != born or helper.profile_for_pid(pid) != group["browser"]["profile"]:
+            return
+        # A delayed profile or window cannot confirm tabs from an older save.
+        if (attempt or pid in recheck) and next(helper.late_save(group["browser"], group["browser_launch"]), None) != (pid, count):
+            return
+    with restore_lock(path):
+        if off.exists() or generation() != initial or read_state(path) != saved:
+            return
+        for group, _, _ in confirmed.values():
+            group.pop("browser_launch", None)
+            group["browser_tabs_restored"] = True
+            if group is not saved:
+                group["status"] = "browser-restored"
+        normal = any(g.get("status") == "browser-opened" for g in profiles)
+        report["items"][BROWSER]["status"] = "browser-opened" if normal else "browser-restored"
+        saved["done"].append(BROWSER)
+        save_return(path, saved, report)
+        if all(app in saved["done"] for app in saved["apps"]):
+            discard(path, saved)
+            if restart:
+                return_path(path).unlink(missing_ok=True)
+
+
+def restore_groups(path, saved, app, off, before, poll):
     """Recover independent profiles/processes without replaying a completed sibling."""
     groups = saved["groups"][app]
     if (not isinstance(groups, list) or not 1 <= len(groups) <= MAX_APPS
@@ -1453,12 +1678,12 @@ def restore_groups(path, saved, app, off, before):
     jobs = []
     used = set()
     existing_files = {}
+    completed_files = []
     surviving = {}
     if app == FILES:
-        for pid in {w.get("pid") for w in before if w.get("app") == FILES}:
-            own = [w for w in before if w.get("app") == FILES and w.get("pid") == pid]
-            existing_files.update(files_helper().capture_windows(pid, own))
-        if saved.get("boot") == boot_id():
+        boot = boot_id()
+        file_pids = {w["id"]: w.get("pid") for w in before if w.get("app") == FILES}
+        if saved.get("boot") == boot:
             # Cancellation preserves live window IDs even if the person changed tabs.
             for index, group in enumerate(groups):
                 frames = group.get("windows", [])
@@ -1471,14 +1696,33 @@ def restore_groups(path, saved, app, off, before):
         # A slow recovery window belongs to its receipt before any sibling can match it.
         for group in groups:
             receipt = group.get("files_launch", {})
-            if isinstance(receipt, dict) and receipt.get("boot") == boot_id() and files_helper().alive(receipt):
+            if isinstance(receipt, dict) and receipt.get("boot") == boot and files_helper().alive(receipt):
                 used.update(w["id"] for w in before if w.get("app") == FILES and w.get("pid") == receipt["pid"])
 
-    def missing_files(state):
-        match = next((wid for wid, live in existing_files.items() if wid not in used and files_helper().same_layout(state, live)), None)
-        if match is not None:
-            used.add(match)
-        return match is None
+    def claim_files(group):
+        # A tab probe can block for ten seconds. Follow the compositor's window
+        # order and stop at the first unclaimed match. Keep each process's full
+        # reply for later groups, including misses and ambiguous native IDs.
+        for wid, pid in file_pids.items():
+            if wid in used:
+                continue
+            if pid not in existing_files:
+                if off.exists():
+                    return False
+                own = [w for w in before if w.get("app") == FILES and w.get("pid") == pid]
+                existing_files[pid] = files_helper().capture_windows(pid, own)
+            if files_helper().same_layout(group.get("files"), existing_files[pid].get(wid)):
+                used.add(wid)
+                group["files_owner"] = {"boot": boot, "pid": pid, "id": wid}
+                return True
+        return False
+
+    def missing_files(group):
+        # Legacy completions get first claim only when a layout lookup is needed.
+        for completed in completed_files:
+            claim_files(completed)
+        completed_files.clear()
+        return not claim_files(group)
 
     def finish(group, result):
         if result:
@@ -1514,7 +1758,16 @@ def restore_groups(path, saved, app, off, before):
             if isinstance(state, dict) and isinstance(state.get("profile"), str):
                 used.add(state["profile"])
         elif index not in surviving:
-            missing_files(group.get("files"))
+            # A confirmed window may have changed tabs. Reserve its surface,
+            # never another window with its old layout if it has since closed.
+            owner = group.get("files_owner")
+            if (isinstance(owner, dict) and isinstance(owner.get("boot"), str) and owner["boot"]
+                    and isinstance(owner.get("id"), str) and owner["id"]
+                    and type(owner.get("pid")) is int and owner["pid"] > 0):
+                if owner["boot"] == boot and file_pids.get(owner["id"]) == owner["pid"]:
+                    used.add(owner["id"])
+            else:
+                completed_files.append(group)  # Older checkpoints only have tab layouts.
     for index, group in enumerate(groups):
         if off.exists():
             return False
@@ -1532,10 +1785,10 @@ def restore_groups(path, saved, app, off, before):
             else:
                 used.add(state["profile"])
                 continuing = isinstance(receipt, dict) and receipt.get("boot") == boot_id() and helper.launching(state, receipt)
-                if helper.owner(state["profile"]) and not continuing:
+                if not continuing and helper.owner(state["profile"]):
                     group["status"] = "already-running"
                 else:
-                    job = restore_browser(path, group, off, checkpoint=saved)
+                    job = restore_browser(path, group, off, checkpoint=saved, poll=poll, continuing=continuing)
         else:
             helper = files_helper()
             state = group.get("files")
@@ -1543,14 +1796,32 @@ def restore_groups(path, saved, app, off, before):
             if not helper.valid(state):
                 group["status"] = "unconfirmed"
             else:
-                continuing = isinstance(receipt, dict) and receipt.get("boot") == boot_id() and helper.alive(receipt)
-                missing = index not in surviving and (continuing or missing_files(state))
+                continuing = isinstance(receipt, dict) and receipt.get("boot") == boot and helper.alive(receipt)
+                missing = index not in surviving and (continuing or missing_files(group))
+                # Dolphin can publish a window before it finishes loading its
+                # tabs. Never delay other launches, guess between siblings or
+                # mark success if that surface disappeared during the wait.
+                if missing and not continuing and len(groups) == len(file_pids) == 1 and not off.exists():
+                    wid, pid = next(iter(file_pids.items()))
+                    if existing_files.get(pid, {}).get(wid) is None and (yield from helper.settling_folder(pid, state)):
+                        current = poll.windows()
+                        if current is None:
+                            yield
+                            current = poll.windows()
+                        if [w["id"] for w in current if w.get("app") == FILES and w.get("pid") == pid] == [wid]:
+                            missing = False
+                            group["files_owner"] = {"boot": boot, "pid": pid, "id": wid}
+                if off.exists():
+                    return False
                 if not missing and not continuing:
+                    if index in surviving:
+                        wid = surviving[index]
+                        group["files_owner"] = {"boot": boot, "pid": file_pids[wid], "id": wid}
                     group["status"] = "already-running"
                     helper.cleanup(receipt)
                     group.pop("files_launch", None)
                 else:
-                    job = restore_files(path, group, off, before, checkpoint=saved)
+                    job = restore_files(path, group, off, before, checkpoint=saved, poll=poll)
         if job is not None and advance(group, job):
             jobs.append((group, job))
         atomic_write(path, saved)
@@ -1579,7 +1850,7 @@ def pdf_counts(groups):
             "missing": [Path(p).name[:1024] for p in missing[:20]]}
 
 
-def restore_pdf_window(path, saved, group, off, before, live, used, launch, manual):
+def restore_pdf_window(path, saved, group, off, before, match_window, used, launch, manual, poll, scan):
     helper, boot = pdf_helper(), boot_id()
     state, frames = group.get("pdf"), group.get("windows", [])
     if (not isinstance(frames, list) or len(frames) != 1 or not isinstance(frames[0], dict)
@@ -1644,10 +1915,9 @@ def restore_pdf_window(path, saved, group, off, before, live, used, launch, manu
     owned = next((w for w in before if owner.get("boot") == boot and w.get("app") == PDF
                   and w.get("id") == owner.get("id") and w.get("pid") == owner.get("pid")), None)
     if not owned and not receipt and retry is None and (not group.get("attempted") or manual):
-        expected = helper.available(state, pending)
-        match = next((w for w in before if w.get("app") == PDF and w["id"] not in used and
-                      (helper.same_documents(state, live.get(w["id"])) or
-                       (expected["tabs"] and helper.same_documents(expected, live.get(w["id"]))))), None)
+        match = match_window(state, pending)
+        if off.exists():
+            return False
         if match:
             owned = match
             owner = group["pdf_owner"] = {"boot": boot, "pid": match["pid"], "id": match["id"]}
@@ -1663,6 +1933,8 @@ def restore_pdf_window(path, saved, group, off, before, live, used, launch, manu
                 return False
             retry = group.get("pdf_retry")
             current = helper.capture_windows(owned["pid"], [w for w in window_snapshot() if w.get("app") == PDF and w.get("pid") == owned["pid"]]).get(owned["id"])
+            if off.exists():
+                return False
             if not helper.valid(current):
                 group["status"] = "unconfirmed"
                 return False
@@ -1724,6 +1996,7 @@ def restore_pdf_window(path, saved, group, off, before, live, used, launch, manu
         except OSError:
             helper.cleanup(receipt)
             raise
+    # This check can authorize a launch. Always use a fresh process list.
     pid = helper.discover(receipt)
     existing_launch = pid is not None and any(w.get("app") == PDF and w.get("pid") == pid for w in before)
     if pid is None and not helper.launching(receipt):
@@ -1734,6 +2007,8 @@ def restore_pdf_window(path, saved, group, off, before, live, used, launch, manu
             group["status"] = "documents-missing"
             atomic_write(path, saved)
             return False
+        if off.exists():
+            return False
         receipt["started"] = True
         atomic_write(path, saved)
         session_start(helper.start, receipt)
@@ -1742,10 +2017,20 @@ def restore_pdf_window(path, saved, group, off, before, live, used, launch, manu
         yield
         if off.exists() or time.monotonic() > deadline:
             return False
-        pid = helper.discover(receipt)
-        current = window_snapshot() if pid else []
+        pid = helper.discover(receipt, scan=scan)
+        if not pid:
+            continue
+        # Each private session still needs its own live PID, exact window
+        # identity and native tab/page check.
+        current = poll.windows()
+        if current is None:
+            continue
+        if off.exists():
+            return False
         windows = [w for w in current if w.get("app") == PDF and w.get("pid") == pid]
         states = helper.capture_windows(pid, windows) if len(windows) == 1 else {}
+        if off.exists():
+            return False
         if len(windows) == 1 and (helper.restored(receipt["expected"], states.get(windows[0]["id"]))
                 or (existing_launch and helper.same_documents(receipt["expected"], states.get(windows[0]["id"])))):
             window = windows[0]
@@ -1764,22 +2049,47 @@ def restore_pdf_window(path, saved, group, off, before, live, used, launch, manu
     return False
 
 
-def restore_pdfs(path, saved, off, before, launch, manual):
+def restore_pdfs(path, saved, off, before, launch, manual, poll):
     groups, helper = saved["groups"][PDF], pdf_helper()
     if not isinstance(groups, list) or not 1 <= len(groups) <= MAX_APPS or any(not isinstance(g, dict) for g in groups):
         return False
-    live, used = {}, set()
-    for pid in {w.get("pid") for w in before if w.get("app") == PDF}:
-        live.update(helper.capture_windows(pid, [w for w in before if w.get("app") == PDF and w.get("pid") == pid]))
+    candidates = [w for w in before if w.get("app") == PDF]
+    live, used, boot = {}, set(), boot_id()
+    scan = lru_cache(maxsize=1)(helper.session_pids)
+
+    def match_window(state, pending):
+        # A tab probe can wait six seconds. Read only unclaimed candidates,
+        # sharing each process's window IDs for matching, never verification.
+        expected = None
+        for window in candidates:
+            if window["id"] in used:
+                continue
+            pid = window.get("pid")
+            if pid not in live:
+                if off.exists():
+                    return None
+                own = [w for w in candidates if w.get("pid") == pid]
+                live[pid] = helper.capture_windows(pid, own)
+            current = live[pid].get(window["id"])
+            if current is None:
+                continue
+            if helper.same_documents(state, current):
+                return window
+            if expected is None:
+                expected = helper.available(state, pending)
+            if expected["tabs"] and helper.same_documents(expected, current):
+                return window
+        return None
+
     for group in groups:
         owner = group.get("pdf_owner", {})
-        if isinstance(owner, dict) and owner.get("boot") == boot_id():
+        if isinstance(owner, dict) and owner.get("boot") == boot:
             used.add(owner.get("id"))
         receipt = group.get("pdf_launch", {})
-        if isinstance(receipt, dict) and receipt.get("boot") == boot_id():
-            pid = helper.discover(receipt)
-            used.update(w["id"] for w in before if w.get("app") == PDF and w.get("pid") == pid)
-        if saved.get("boot") == boot_id():
+        if candidates and isinstance(receipt, dict) and receipt.get("boot") == boot:
+            pid = helper.discover(receipt, scan=scan)
+            used.update(w["id"] for w in candidates if w.get("pid") == pid)
+        if saved.get("boot") == boot:
             frames = group.get("windows", [])
             if isinstance(frames, list):
                 used.update(w.get("id") for w in frames if isinstance(w, dict))
@@ -1797,13 +2107,14 @@ def restore_pdfs(path, saved, off, before, launch, manual):
     for group in groups:
         if off.exists():
             return False
-        job = restore_pdf_window(path, saved, group, off, before, live, used, launch, manual)
+        job = restore_pdf_window(path, saved, group, off, before, match_window, used, launch, manual, poll, scan)
         if advance(group, job):
             jobs.append((group, job))
     while jobs:
         yield
         if off.exists():
             return False
+        scan.cache_clear()
         jobs = [(g, job) for g, job in jobs if advance(g, job)]
     return all(g.get("status") in ("documents-opened", "already-running", "opened") for g in groups)
 
@@ -1898,7 +2209,10 @@ def restore_editor_replacements(path, saved, app, group, off, before, owned, man
                 focus = None
             current = helper.capture(pid, windows=True)
             target = next((w for w in current if w["id"] == ident), None) if helper.valid_windows(current) else None
-            if target is None or not set(helper.paths(request["editor"])).issubset(helper.paths(target["editor"])):
+            if target is None:
+                continue
+            present = set(helper.paths(target["editor"]))
+            if not present.issuperset(helper.paths(request["editor"])):
                 continue
             fresh = [w for w in window_snapshot() if w.get("app") == app and w.get("pid") == pid]
             if not any(w["id"] == ident for w in fresh):
@@ -1913,13 +2227,21 @@ def restore_editor_replacements(path, saved, app, group, off, before, owned, man
                     return
                 remember_placement(saved, group["windows"], fresh, {w["id"] for w in before}, {key: ident})
             owners[key] = owned[key] = {"boot": boot, "pid": pid, "id": ident}
-            pending[key] = [p for p in pending[key] if p not in helper.paths(target["editor"])]
+            pending[key] = [p for p in pending[key] if p not in present]
             replacements.pop(key)
             atomic_write(path, saved)
             break
 
 
-def restore_editor_windows(path, saved, app, group, off, before, used, manual):
+def editor_frames(app, pid, poll):
+    """Wait for the right process before starting a document probe."""
+    windows = poll.windows() if poll is not None else window_snapshot()
+    if windows is None:
+        return None  # Missed reply, not evidence of a closed editor.
+    return [w for w in windows if w.get("app") == app and w.get("pid") == pid]
+
+
+def restore_editor_windows(path, saved, app, group, off, before, used, manual, poll):
     helper = editor_helper()
     states = group.get("editor_windows")
     if not helper.valid_windows(states):
@@ -1998,17 +2320,14 @@ def restore_editor_windows(path, saved, app, group, off, before, used, manual):
             window = next((w for w in current if w["id"] == owner["id"]), None) if helper.valid_windows(current) else None
             if window is None:
                 continue
-            pending[key] = [p for p in pending[key] if p not in helper.paths(window["editor"])]
+            present = set(helper.paths(window["editor"]))
+            pending[key] = [p for p in pending[key] if p not in present]
             available = [p for p in pending[key] if Path(p).is_file()]
             if available:
                 if off.exists():
                     return False
                 state = next(w["editor"] for w in states if w["id"] == key)
-                reopen_editor(app, owner["pid"], owner["id"], available,
-                              [helper.document_cursor(state, p) for p in available],
-                              [helper.document_scroll(state, p) for p in available],
-                              [helper.document_selection(state, p) for p in available],
-                              [helper.document_folding(state, p) for p in available])
+                reopen_editor(app, owner["pid"], owner["id"], available, *helper.document_positions(state, available))
                 for _ in range(30):
                     yield
                     if off.exists():
@@ -2017,7 +2336,8 @@ def restore_editor_windows(path, saved, app, group, off, before, used, manual):
                     window = next((w for w in current if w["id"] == owner["id"]), None) if helper.valid_windows(current) else None
                     if window is None:
                         break
-                    pending[key] = [p for p in pending[key] if p not in helper.paths(window["editor"])]
+                    present = set(helper.paths(window["editor"]))
+                    pending[key] = [p for p in pending[key] if p not in present]
                     if not any(p in pending[key] for p in available):
                         break
         yield from restore_editor_replacements(path, saved, app, group, off, before, owned, manual)
@@ -2045,8 +2365,12 @@ def restore_editor_windows(path, saved, app, group, off, before, used, manual):
             yield
             if off.exists() or time.monotonic() > deadline:
                 break
-            current = helper.capture(pid, windows=True)
-            fresh = [w for w in window_snapshot() if w.get("app") == app and w.get("pid") == pid]
+            fresh = editor_frames(app, pid, poll)
+            if fresh is None:
+                continue
+            if off.exists():
+                return False
+            current = helper.capture(pid, windows=True) if len(fresh) == len(expected) else None
             if (helper.valid_windows(current) and len(current) == len(expected) == len(fresh)
                     and {w["id"] for w in current} == {w.get("id") for w in fresh}
                     and all((a["editor"] is None and b["editor"] is None) or helper.same_layout(a["editor"], b["editor"])
@@ -2063,7 +2387,8 @@ def restore_editor_windows(path, saved, app, group, off, before, used, manual):
                 for old, now in zip(expected, current):
                     owners[old["id"]] = {"boot": boot, "pid": pid, "id": now["id"]}
                     replacements.pop(old["id"], None)
-                    pending[old["id"]] = [p for p in pending[old["id"]] if p not in helper.paths(now["editor"])]
+                    present = set(helper.paths(now["editor"]))
+                    pending[old["id"]] = [p for p in pending[old["id"]] if p not in present]
                 helper.cleanup(receipt)
                 group.pop("editor_launch", None)
                 used.add(pid)
@@ -2077,46 +2402,62 @@ def restore_editor_windows(path, saved, app, group, off, before, used, manual):
     return confirmed
 
 
-def restore_editors(path, saved, app, off, before, launch, manual):
+def restore_editors(path, saved, app, off, before, launch, manual, poll=None):
     """Each editor window owns its receipt; late files only reopen on explicit Retry."""
     groups, helper = saved["groups"][app], editor_helper()
     if not isinstance(groups, list) or not 1 <= len(groups) <= MAX_APPS or any(not isinstance(g, dict) for g in groups):
         return False
     used, confirmed = set(), True
-    live = ({pid: helper.capture(pid) for pid in {w.get("pid") for w in before if w.get("app") == app}}
-            if any("editor_windows" not in g for g in groups) else {})
+    boot = boot_id()
+    existing = {w["id"]: w.get("pid") for w in before if w.get("app") == app}
+    pids = set(existing.values())
+
+    @lru_cache(maxsize=MAX_APPS)
+    def initial_editor(pid):
+        # A tab probe can wait ten seconds. Only inspect candidates needed
+        # for matching, and never cache post-launch verification reads.
+        return None if off.exists() else helper.capture(pid)
+
     for group in groups:
+        # Reserve surviving windows and in-flight launches before another
+        # group with identical documents can count them as its own.
+        frames = group.get("windows")
+        if saved.get("boot") == boot and isinstance(frames, list):
+            used.update(existing[w["id"]] for w in frames if isinstance(w, dict)
+                        and isinstance(w.get("id"), str) and w["id"] in existing)
+        receipt = group.get("editor_launch")
+        if (isinstance(receipt, dict) and receipt.get("boot") == boot and type(receipt.get("pid")) is int
+                and receipt["pid"] in pids and helper.alive(receipt)):
+            used.add(receipt["pid"])
         replacements = group.get("editor_replacements", {})
         for receipt in replacements.values() if isinstance(replacements, dict) else []:
-            if (isinstance(receipt, dict) and type(receipt.get("pid")) is int and receipt.get("boot") == boot_id()
+            if (isinstance(receipt, dict) and type(receipt.get("pid")) is int and receipt.get("boot") == boot
                     and any(w.get("app") == app and w.get("pid") == receipt["pid"] for w in before)):
                 used.add(receipt["pid"])
         owners = group.get("editor_owners", {})
         if isinstance(owners, dict):
-            used.update(o["pid"] for o in owners.values() if isinstance(o, dict) and type(o.get("pid")) is int and o.get("boot") == boot_id()
+            used.update(o["pid"] for o in owners.values() if isinstance(o, dict) and type(o.get("pid")) is int and o.get("boot") == boot
                         and any(w.get("app") == app and w.get("id") == o.get("id") and w.get("pid") == o.get("pid") for w in before))
         owner = group.get("editor_owner", {})
-        if isinstance(owner, dict) and owner.get("boot") == boot_id() and any(
+        if isinstance(owner, dict) and owner.get("boot") == boot and any(
                 w.get("id") == owner.get("id") and w.get("pid") == owner.get("pid") and w.get("app") == app for w in before):
             used.add(owner["pid"])
     for group in groups:
         if off.exists():
             return False
         if "editor_windows" in group:
-            result = yield from restore_editor_windows(path, saved, app, group, off, before, used, manual)
+            result = yield from restore_editor_windows(path, saved, app, group, off, before, used, manual, poll)
             confirmed = confirmed and result
             continue
         state = group.get("editor")
         if group.get("status") in ("documents-opened", "already-running", "opened"):
-            owner = group.get("editor_owner", {})
-            if isinstance(owner, dict) and owner.get("boot") == boot_id():
-                used.add(owner.get("pid"))
+            # Live owners were reserved above. A closed owner's PID may now belong to another window.
             continue
         frames = group.get("windows", [])
         ids = {w.get("id") for w in frames if isinstance(w, dict)} if isinstance(frames, list) else set()
         survivor = next((w for w in before if w.get("app") == app and w.get("id") in ids), None)
-        if saved.get("boot") == boot_id() and survivor:
-            group.update(status="already-running", pending=[], editor_owner={"boot": boot_id(), "pid": survivor["pid"], "id": survivor["id"]})
+        if saved.get("boot") == boot and survivor:
+            group.update(status="already-running", pending=[], editor_owner={"boot": boot, "pid": survivor["pid"], "id": survivor["id"]})
             used.add(survivor["pid"])
             atomic_write(path, saved)
             continue
@@ -2125,7 +2466,7 @@ def restore_editors(path, saved, app, off, before, launch, manual):
             if any(w.get("app") == app for w in before):
                 group["status"] = "already-running"
             else:
-                result = yield from restore_regular(app, group, off, launch, {w["id"] for w in before})
+                result = yield from restore_regular(app, group, off, launch, {w["id"] for w in before}, poll=poll)
                 group["status"] = "opened" if result else "unconfirmed"
             atomic_write(path, saved)
             continue
@@ -2134,25 +2475,51 @@ def restore_editors(path, saved, app, off, before, launch, manual):
         if not isinstance(pending, list) or any(p not in original for p in pending) or len(set(pending)) != len(pending):
             return False
         receipt = group.get("editor_launch", {})
-        continuing = isinstance(receipt, dict) and receipt.get("boot") == boot_id() and helper.alive(receipt)
+        continuing = isinstance(receipt, dict) and receipt.get("boot") == boot and helper.alive(receipt)
+        retry = group.get("attempted") and not continuing
+        if retry and not manual:
+            continue
         owner = group.get("editor_owner", {})
         owner = owner if isinstance(owner, dict) else {}
-        owned = next((w for w in before if owner.get("boot") == boot_id() and w.get("id") == owner.get("id")
+        owned = next((w for w in before if owner.get("boot") == boot and w.get("id") == owner.get("id")
                       and w.get("pid") == owner.get("pid") and w.get("app") == app), None)
-        if not continuing and not owned and not group.get("attempted"):
-            match = next((pid for pid, current in live.items() if pid not in used and helper.paths(current) == original), None)
+        target = pending if retry else original
+        if not continuing and not owned and target:
+            # Prefer the exact saved tabs. On Retry, extra or reordered tabs
+            # still count as one reopened window, never as two.
+            match = None
+            needed = set(target) if retry else None
+            for pid in pids - used:
+                documents = helper.paths(initial_editor(pid))
+                if documents == target:
+                    match = pid
+                    break
+                if needed and match is None and needed.issubset(documents):
+                    match = pid
+            if off.exists():
+                return False
             if match is not None:
                 used.add(match)
                 window = next(w for w in before if w.get("app") == app and w.get("pid") == match)
-                group.update(status="already-running", pending=[], editor_owner={"boot": boot_id(), "pid": match, "id": window["id"]})
+                group.update(status="documents-opened" if retry else "already-running", pending=[],
+                             editor_owner={"boot": boot, "pid": match, "id": window["id"]})
                 atomic_write(path, saved)
                 continue
-        if group.get("attempted") and not manual and not continuing:
-            continue
-        if group.get("attempted") and manual and not continuing:
-            opened = {p for pid, current in live.items() if pid not in used or (owned and pid == owned["pid"])
-                      for p in helper.paths(current)}
-            pending = group["pending"] = [p for p in pending if p not in opened]
+        if retry:
+            # The owner may already have every late file. Avoid waiting on unrelated editors.
+            missing = set(pending)
+            if owned:
+                missing.difference_update(helper.paths(initial_editor(owned["pid"])))
+            for pid in pids - used:
+                if not missing:
+                    break
+                documents = helper.paths(initial_editor(pid))
+                if not missing.isdisjoint(documents):
+                    used.add(pid)
+                    missing.difference_update(documents)
+            if off.exists():
+                return False
+            pending = group["pending"] = [p for p in pending if p in missing]
             if not pending:
                 group["status"] = "documents-opened"
                 atomic_write(path, saved)
@@ -2165,21 +2532,24 @@ def restore_editors(path, saved, app, off, before, launch, manual):
             continue
         if owned and not continuing:
             # Native openUrl reuses an existing document, including tabs the person reopened themselves.
-            current = live.get(owned["pid"])
+            current = initial_editor(owned["pid"])
+            if off.exists():
+                return False
             if current is None:
                 group["status"] = "unconfirmed"
                 continue
-            documents = [p for p in helper.paths(expected) if p not in helper.paths(current) and Path(p).is_file()]
+            present = set(helper.paths(current))
+            documents = [p for p in helper.paths(expected) if p not in present and Path(p).is_file()]
             exact = helper.capture(owned["pid"], windows=True)
+            if off.exists():
+                return False
             targeted = None
             if helper.valid_windows(exact) and documents:
-                targeted = reopen_editor(app, owned["pid"], owned["id"], documents,
-                                         [helper.document_cursor(state, p) for p in documents],
-                                         [helper.document_scroll(state, p) for p in documents],
-                                         [helper.document_selection(state, p) for p in documents],
-                                         [helper.document_folding(state, p) for p in documents])
+                targeted = reopen_editor(app, owned["pid"], owned["id"], documents, *helper.document_positions(state, documents))
             for document in documents if targeted is None else []:
                 if Path(document).is_file():
+                    if off.exists():
+                        return False
                     try:
                         dbus(f"org.kde.{EDITORS[app]}-{owned['pid']}", "/MainApplication",
                              "org.kde.Kate.Application", "openUrl", Path(document).as_uri(), "")
@@ -2189,7 +2559,7 @@ def restore_editors(path, saved, app, off, before, launch, manual):
         else:
             if not continuing:
                 helper.cleanup(receipt)
-                receipt = dict(session_start(helper.start, app, expected), boot=boot_id(), expected=expected)
+                receipt = dict(session_start(helper.start, app, expected), boot=boot, expected=expected)
                 group["editor_launch"] = receipt
                 atomic_write(path, saved)
             pid = receipt["pid"]
@@ -2198,9 +2568,16 @@ def restore_editors(path, saved, app, off, before, launch, manual):
             yield
             if off.exists() or time.monotonic() > deadline:
                 break
-            current = helper.capture(pid)
-            fresh = [w for w in window_snapshot() if w.get("app") == app and w.get("pid") == pid]
-            verified = all(p in helper.paths(current) for p in helper.paths(expected)) if owned else helper.same_layout(current, expected)
+            fresh = editor_frames(app, pid, poll)
+            if fresh is None:
+                continue
+            if off.exists():
+                return False
+            current = helper.capture(pid) if len(fresh) == 1 else None
+            # paths() validates all panes and their metadata. Do that once
+            # per snapshot, never once for every pending file.
+            present = set(helper.paths(current))
+            verified = present.issuperset(helper.paths(expected)) if owned else helper.same_layout(current, expected)
             if current and len(fresh) == 1 and verified:
                 if off.exists():
                     return False
@@ -2208,9 +2585,11 @@ def restore_editors(path, saved, app, off, before, launch, manual):
                     # Only the newly launched window gets its saved cursor and frame.
                     if not helper.capture(pid, expected):
                         continue
+                    if off.exists():
+                        return False
                     remember_placement(saved, frames, fresh, {w["id"] for w in before if w.get("pid") != pid})
-                group["pending"] = [p for p in pending if p not in helper.paths(current)]
-                group["editor_owner"] = {"boot": boot_id(), "pid": pid, "id": fresh[0]["id"]}
+                group["pending"] = [p for p in pending if p not in present]
+                group["editor_owner"] = {"boot": boot, "pid": pid, "id": fresh[0]["id"]}
                 helper.cleanup(receipt)
                 group.pop("editor_launch", None)
                 used.add(pid)
@@ -2223,33 +2602,76 @@ def restore_editors(path, saved, app, off, before, launch, manual):
     return confirmed and all(g.get("status") in ("documents-opened", "already-running", "opened") for g in groups)
 
 
-def restore_regular(app, saved, off, launch, initial_ids, wait=8):
-    start_app(app, saved, launch)
+class WindowPoll:
+    """Share one KWin snapshot across launches in each polling round."""
+    def __init__(self):
+        self.current = None
+        self.failed = False
+        self.retrying = False
+        self.ready = []
+
+    def windows(self):
+        # Share even a failed query so a busy compositor gets time to recover.
+        if self.current is None and not self.failed:
+            try:
+                self.current = window_snapshot()
+            except OSError:
+                self.failed = True
+        # A missed reply isn't an empty desktop. Give KWin one more round
+        # within the original deadline, without relaunching any app.
+        if self.failed and self.retrying:
+            raise OSError("Missed two consecutive window checks")
+        return self.current
+
+    def finish(self, saved, initial_ids):
+        if self.ready:
+            remember_placement(saved, self.ready, self.current, initial_ids)
+        self.ready = []
+        self.current = None
+        self.retrying = self.failed
+        self.failed = False
+
+
+def restore_regular(app, saved, off, launch, initial_ids, wait=8, poll=None):
+    # Only explicit rejection ends the attempt. Fire-and-forget launchers
+    # return None and still need window confirmation.
+    if off.exists() or start_app(app, saved, launch) is False:
+        return False
     deadline = time.monotonic() + wait
     frames = saved.get("windows", [])
     frames = [w for w in frames if isinstance(w, dict) and w.get("app") == app] if isinstance(frames, list) else []
+    place = any(w.get("rect") for w in frames)
     previous_shape = None
     # Each app gets its own deadline; one failed launcher cannot hold up the others.
     for _ in range(round(wait * 2.5)):
         yield
         if off.exists() or time.monotonic() > deadline:
             return False
-        current = window_snapshot()
+        current = poll.windows() if poll is not None else window_snapshot()
+        if current is None:
+            previous_shape = None
+            continue
+        if off.exists():
+            return False
         fresh = [w for w in current if w["app"] == app and w["id"] not in initial_ids]
         if fresh:
-            if any(w.get("rect") for w in frames):
+            if place:
                 # First paint can precede the app's own startup resize. Two stable
                 # observations keep that late configure from undoing our placement.
-                shape = [(w["id"], w.get("rect")) for w in fresh]
+                shape = placement_shape(fresh)
                 if shape != previous_shape:
                     previous_shape = shape
                     continue
-            remember_placement(saved, frames, current, initial_ids)
+                if poll is None:
+                    remember_placement(saved, frames, current, initial_ids)
+                else:
+                    poll.ready.extend(frames)
             if app in EDITORS and len(fresh) == 1 and type(fresh[0].get("pid")) is int:
                 saved.setdefault("editor_owners", {})[app] = {"boot": boot_id(), "pid": fresh[0]["pid"], "id": fresh[0]["id"]}
-            if any(w.get("rect") for w in frames):
+            if place:
                 yield  # Wayland applies size requests asynchronously.
             return True
+        previous_shape = None
     return False
 
 
@@ -2342,12 +2764,28 @@ def restore_locked(path, off, running, entry, launch, freshness, selected, reque
         return []
     if saved.get("version") == 3:
         atomic_write(path, saved)
+    # The automatic sign-in pass has already been claimed. Allow one
+    # missed reply here too, before launching anything or deciding ownership.
     initial_scene = None
-    try:
-        before = window_snapshot()
-        if selected is None and not saved.get("scene_finished") and isinstance(saved.get("scene"), dict):
-            initial_scene = desktop_snapshot().get("scene")
-    except OSError:
+    for attempt in range(2):
+        if attempt:
+            time.sleep(RESTORE_POLL)
+            if off.exists():
+                discard(path, saved)
+                return_path(path).unlink(missing_ok=True)
+                return []
+        try:
+            if selected is None and not saved.get("scene_finished") and isinstance(saved.get("scene"), dict):
+                # Use the same instant for both existing windows and the focus guard.
+                desktop = desktop_snapshot()
+                before = desktop["windows"]
+                initial_scene = desktop.get("scene")
+            else:
+                before = window_snapshot()
+            break
+        except OSError:
+            continue
+    else:
         # An unavailable compositor is not evidence that existing work has closed.
         report = read_return(path, saved) or initial_return(saved)
         for app, item in report["items"].items():
@@ -2376,6 +2814,8 @@ def restore_locked(path, off, running, entry, launch, freshness, selected, reque
     jobs = {}
     # Right after a start, disks are cold and apps open slowly: wait longer for their windows.
     wait = 40 if saved.get("version") == 4 else 8
+
+    poll = WindowPoll()
 
     def completed(app, kind, result):
         item = report["items"][app]
@@ -2462,9 +2902,10 @@ def restore_locked(path, off, running, entry, launch, freshness, selected, reque
         job = None
         kind = "regular"
         if app in EDITORS and isinstance(saved.get("groups"), dict) and app in saved["groups"]:
-            kind, job = "editors", restore_editors(path, saved, app, off, before, launch, request is not None or selected is not None)
+            kind, job = "editors", restore_editors(path, saved, app, off, before, launch,
+                                                   request is not None or selected is not None, poll)
         elif app == PDF and isinstance(saved.get("groups"), dict) and app in saved["groups"]:
-            kind, job = "pdf", restore_pdfs(path, saved, off, before, launch, request is not None or selected is not None)
+            kind, job = "pdf", restore_pdfs(path, saved, off, before, launch, request is not None or selected is not None, poll)
         elif app in (FILES, BROWSER) and isinstance(saved.get("groups"), dict) and app in saved["groups"] \
                 and not (app == BROWSER and plain_browser(saved)):
             if app == FILES and files_window_only(saved):
@@ -2472,9 +2913,9 @@ def restore_locked(path, off, running, entry, launch, freshness, selected, reque
                     item["status"] = "already-running"
                     done.add(app)
                 else:
-                    kind, job = "files-window", restore_regular(app, saved, off, launch, initial_ids, wait)
+                    kind, job = "files-window", restore_regular(app, saved, off, launch, initial_ids, wait, poll)
             else:
-                kind, job = "groups", restore_groups(path, saved, app, off, before)
+                kind, job = "groups", restore_groups(path, saved, app, off, before, poll)
         elif browser:
             helper = browser_helper()
             state = saved["browser"]
@@ -2484,11 +2925,11 @@ def restore_locked(path, off, running, entry, launch, freshness, selected, reque
             if state.get("mode") != "native" or not helper.valid(state):
                 item["status"] = "browser-skipped"
                 done.add(app)
-            elif helper.owner(state.get("profile")) and not continuing:
+            elif not continuing and helper.owner(state.get("profile")):
                 item["status"] = "already-running"
                 done.add(app)
             else:
-                kind, job = "browser", restore_browser(path, saved, off)
+                kind, job = "browser", restore_browser(path, saved, off, poll=poll, continuing=continuing)
         else:
             files = app == FILES and files_helper().valid(saved.get("files"))
             pending = saved.get("files_launch", {}) if files else {}
@@ -2503,27 +2944,31 @@ def restore_locked(path, off, running, entry, launch, freshness, selected, reque
                     files_helper().cleanup(pending)
                     saved.pop("files_launch", None)
             elif files:
-                kind, job = "files", restore_files(path, saved, off, before)
-            elif app == BROWSER and saved.get("version") == 4 and isinstance(saved_windows, list) \
-                    and sum(isinstance(w, dict) and w.get("app") == BROWSER for w in saved_windows) > 1:
-                # Several browser windows opened as from the menu: the browser places its own,
-                # rather than one window taking another's frame.
-                job = restore_regular(app, {"windows": []}, off, launch, initial_ids, wait)
+                kind, job = "files", restore_files(path, saved, off, before, poll=poll)
+            elif app == BROWSER and saved.get("version") == 4:
+                # A plain launch can place a single unambiguous window only.
+                placement = saved if len(browser_placement_frames(saved)) == 1 else {"windows": []}
+                job = restore_regular(app, placement, off, launch, initial_ids, wait, poll)
             else:
                 item.update(document_counts(app, saved) if app in EDITORS else {})
-                job = restore_regular(app, saved, off, launch, initial_ids, wait)
+                job = restore_regular(app, saved, off, launch, initial_ids, wait, poll)
+        needs_save = job is None  # Immediate status changes like "already-running".
         if job is not None and advance(app, kind, job):
             jobs[app] = (kind, job)
-        saved["done"] = sorted(done)
+            # "opening" was committed before launch. Only document counts
+            # and native session receipts can have changed on the first step.
+            needs_save = kind not in ("regular", "files-window") or app in EDITORS
         if off.exists():
             discard(path, saved)
             return_path(path).unlink(missing_ok=True)
             return started
-        save_return(path, saved, report)
+        if needs_save:
+            saved["done"] = sorted(done)
+            save_return(path, saved, report)
     # Cooperative polling keeps KWin/Qt on this thread while launches overlap.
     # A browser's native session write never delays opening the user's editor.
     while jobs:
-        time.sleep(0.4)
+        time.sleep(RESTORE_POLL)
         for app, (kind, job) in list(jobs.items()):
             if off.exists():
                 discard(path, saved)
@@ -2535,6 +2980,7 @@ def restore_locked(path, off, running, entry, launch, freshness, selected, reque
             discard(path, saved)
             return_path(path).unlink(missing_ok=True)
             return started
+        poll.finish(saved, initial_ids)
     if initial_scene is not None:
         finish_desktop(saved, before, initial_scene)
         saved["scene_finished"] = True
@@ -2569,10 +3015,24 @@ def plain_browser(saved):
     if saved.get("version") != 4 or not isinstance(groups, list) or not groups:
         return False
     states = [g.get("browser") for g in groups if isinstance(g, dict)]
-    if any(isinstance(s, dict) and s.get("private") is True for s in states):
+    # When the last normal profile was explicitly closed, a remaining
+    # skipped profile (possibly private) must not launch the default one.
+    if (not any(isinstance(s, dict) and s.get("mode") == "native" for s in states)
+            or any(isinstance(s, dict) and s.get("private") is True for s in states)):
         return False
     helper = browser_helper()
     try:
+        # A running Zen can already have consumed sessionstore.jsonlz4.
+        # Retry its existing receipt instead of treating its first window
+        # as proof that all the saved profiles and tabs are back.
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            receipt = group.get("browser_launch")
+            state = group.get("browser")
+            if (isinstance(receipt, dict) and receipt.get("boot") == boot_id()
+                    and helper.valid(state) and helper.launching(state, receipt)):
+                return False
         return not any(helper.valid(s) and helper.prepare(s) is not None for s in states)
     except (OSError, ValueError):
         return True
@@ -2623,6 +3083,15 @@ def trim_closed(saved, closed):
                 continue
             if len(left) != len(frames):
                 group["windows"] = left
+                browser = group.get("browser")
+                if app == BROWSER and isinstance(browser, dict) and browser.get("mode") == "native":
+                    # A confirmed close reduces the minimum Zen must restore.
+                    # A mismatch can include private windows. Even if a later
+                    # close makes the counts equal, their identities are unknown.
+                    if type(browser.get("windows")) is not int or browser["windows"] != len(frames) or len(frames) > 32:
+                        group["ambiguous_browser_windows"] = True
+                    elif not group.get("ambiguous_browser_windows"):
+                        browser["windows"] = len(left)
                 if isinstance(group.get("editor_windows"), list):
                     group["editor_windows"] = [e for e in group["editor_windows"]
                                                if not (isinstance(e, dict) and e.get("id") in closed)]
@@ -2651,20 +3120,45 @@ def same_work(a, b):
     return isinstance(a, dict) and isinstance(b, dict) and strip(a) == strip(b)
 
 
+def interrupted_handoff(saved, session):
+    """Only untouched work handed to a boot that has ended can move again."""
+    handed = saved.get("handed")
+    previous = handed.get("session") if isinstance(handed, dict) else None
+    if not isinstance(previous, str) or not isinstance(session, str):
+        return False
+    old_boot, new_boot = previous.rpartition(":")[0], session.rpartition(":")[0]
+    return (bool(old_boot and new_boot) and old_boot != new_boot
+            and saved.get("version") == 4 and saved.get("kind") == "work"
+            and isinstance(saved.get("session"), str) and saved["session"] not in ("", session)
+            and isinstance(saved.get("apps"), list) and bool(saved["apps"])
+            and saved.get("done") == [] and "automatic" not in saved and "return" not in saved)
+
+
 def hand_over(live, path, session):
     """A new sign-in takes the last one's work to reopen, once. The earlier return list goes."""
     with restore_lock(live), restore_lock(path):
         saved = read_state(live)
+        if not saved and not os.path.lexists(live):
+            # A boot can end after the handoff but before the desktop is
+            # ready. Never displace a newer picture or a manual retry.
+            pending = read_state(path)
+            if not interrupted_handoff(pending, session) or os.path.lexists(return_path(path)):
+                return False
+            pending["handed"] = {"session": session, "time": time.time()}
+            atomic_write(path, pending)
+            return True
         if (saved.get("version") != 4 or not isinstance(saved.get("session"), str)
                 or not session or saved["session"] == session):
             return False
+        # Stage the handoff before retiring the earlier return. The final
+        # rename publishes and consumes in one step, never leaving two copies.
+        saved["handed"] = {"session": session, "time": time.time()}
+        atomic_write(live, saved)
         previous = read_state(path)
         if previous:
             discard(path, previous)
         return_path(path).unlink(missing_ok=True)
-        saved["handed"] = {"session": session, "time": time.time()}
-        atomic_write(path, saved)
-        live.unlink(missing_ok=True)
+        os.replace(live, path)
         return True
 
 

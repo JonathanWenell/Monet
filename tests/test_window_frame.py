@@ -8,11 +8,12 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 try:
     from PySide6.QtCore import QObject, QPoint, QMetaObject, QUrl, Qt
-    from PySide6.QtGui import QGuiApplication, QWheelEvent
+    from PySide6.QtGui import QGuiApplication, QWheelEvent, QWindow
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtQuick import QQuickWindow  # Register the wrapper used by grabWindow/contentItem.
     from PySide6.QtTest import QTest, QSignalSpy
@@ -89,6 +90,64 @@ class WindowFrame(unittest.TestCase):
                 pending.extend(candidate.childItems())
         self.assertIsNotNone(item, name)
         return item
+
+    def test_blur_is_ready_after_one_frame_even_if_several_frames_queue(self):
+        context = self.engine.rootContext()
+        kde = mock.Mock()
+        available = kde._ZN14KWindowEffects17isEffectAvailableENS_6EffectE
+        available.side_effect = [False, True]
+        with mock.patch("ctypes.CDLL", return_value=kde):
+            self.games.glaze(self.window, context)
+        self.assertEqual(available.call_count, 1)
+        self.assertFalse(context.contextProperty("blurBehind"))
+        self.window.frameSwapped.emit()
+        self.window.frameSwapped.emit()
+        self.assertFalse(context.contextProperty("blurBehind"))
+        self.app.processEvents()
+        self.assertTrue(context.contextProperty("blurBehind"))
+        self.assertEqual(available.call_count, 2)
+
+    def test_unavailable_blur_keeps_paper_and_stops_at_the_retry_limit(self):
+        context = self.engine.rootContext()
+        kde = mock.Mock()
+        available = kde._ZN14KWindowEffects17isEffectAvailableENS_6EffectE
+        available.return_value = False
+        with mock.patch("ctypes.CDLL", return_value=kde):
+            self.games.glaze(self.window, context, tries=1)
+        self.window.frameSwapped.emit()
+        self.app.processEvents()
+        QTest.qWait(900)
+        self.assertEqual(available.call_count, 3)
+        self.assertFalse(context.contextProperty("blurBehind"))
+
+    def test_widget_window_still_gets_glass_without_a_frame_signal(self):
+        context = self.engine.rootContext()
+        handle = QWindow()
+        handle.update = mock.Mock()
+        kde = mock.Mock()
+        with mock.patch("ctypes.CDLL", return_value=kde):
+            self.games.glaze(handle, context)
+        self.assertFalse(context.contextProperty("blurBehind"))
+        QTest.qWait(300)
+        self.assertTrue(context.contextProperty("blurBehind"))
+        self.assertTrue(handle.update.called)
+        handle.close()
+
+    def test_closing_the_window_before_blur_is_ready_cancels_the_retry(self):
+        context = self.engine.rootContext()
+        window = QQuickWindow()
+        kde = mock.Mock()
+        available = kde._ZN14KWindowEffects17isEffectAvailableENS_6EffectE
+        available.side_effect = [False, False, True]
+        with mock.patch("ctypes.CDLL", return_value=kde):
+            self.games.glaze(window, context)
+        window.frameSwapped.emit()
+        self.app.processEvents()
+        self.assertEqual(available.call_count, 2)
+        window.deleteLater()
+        QTest.qWait(500)
+        self.assertEqual(available.call_count, 2)
+        self.assertFalse(context.contextProperty("blurBehind"))
 
     def test_body_starts_below_title_and_keeps_available_height_on_resize(self):
         self.assertTrue(self.window.flags() & Qt.FramelessWindowHint)

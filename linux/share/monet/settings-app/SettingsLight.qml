@@ -1,14 +1,8 @@
 // Loaded by the Settings page loader; shares its window context.
-import QtCore
 import QtQuick
-import QtQuick.Controls as QQC2
-import QtQuick.Dialogs
-import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Templates as T
-import QtQuick.Window
 import org.kde.kirigami as Kirigami
-import "../games" as Shared
 import "FocusNavigation.js" as FocusNavigation
 
 
@@ -59,7 +53,10 @@ ColumnLayout {
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.round(width * 236 / 480)
                         Layout.bottomMargin: 7
-                        source: sheet.art + "light-" + modelData[0] + ".png"
+                        // The Hours strip is also shown in the painting grid.
+                        // Use the same URL so both cards share one decode.
+                        source: sheet.art + (modelData[0] === "hours" ? "series-hours" : "light-" + modelData[0]) + ".png"
+                        asynchronous: true
                         smooth: true
                         mipmap: true
                     }
@@ -147,6 +144,9 @@ ColumnLayout {
                         Layout.bottomMargin: 7
                         source: modelData[0] !== "photo" ? sheet.art + "series-" + modelData[0] + ".png"
                             : sheet.photoInfo.preview || ""
+                        // Build this row while Qt decodes the first three thumbnails.
+                        // A personal photo can be much larger than the built-in strips.
+                        asynchronous: modelData[0] === "photo"
                         smooth: true
                         mipmap: true
                         // No photo painted yet (or one on the way): an empty frame to fill.

@@ -17,6 +17,7 @@ ColumnLayout {
     spacing: 20
     readonly property var power: typeof displayPower !== "undefined" ? displayPower : null
     readonly property bool watching: visible && sheet.pollingActive
+    readonly property bool liveBrightness: watching && brightnessRows.count > 0
     onWatchingChanged: if (power) power.observe(watching)
     Component.onCompleted: if (power) power.observe(watching)
     Component.onDestruction: if (power) power.observe(false)

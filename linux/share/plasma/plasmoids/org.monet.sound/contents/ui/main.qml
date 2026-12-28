@@ -23,7 +23,7 @@ PlasmoidItem {
         id: activity; viewVisible: root.visible
         onActiveChanged: if (active) Qt.callLater(() => {
             root.refresh();
-            if (root.expanded || !audioLevel.nativeReady) root.look();
+            if (root.expanded || !audioLevel.nativeReady) deviceRefresh.requested = true;
         })
     }
 
@@ -36,6 +36,10 @@ PlasmoidItem {
     property bool muted: false
     // Where it can play and the apps playing (monet-quick sound): while open, and now and then.
     property var sound: ({ outputs: [], apps: [], inputs: [], microphone: null })
+    readonly property bool wantMixer: expanded && activity.active && Plasmoid.configuration.showApps !== false
+    // Only the visible fallback mixer needs a snapshot of every playing app.
+    readonly property bool readApps: wantMixer && !fullRepresentationItem?.nativeMixer
+    onReadAppsChanged: if (readApps) deviceRefresh.requested = true
     readonly property var microphone: sound.microphone || null
     // A change underway is its request; one at a time, and the panel's own reading waits for it.
     // What was asked for stays, so Try again asks for the same device even if PipeWire renumbered it.
@@ -49,6 +53,7 @@ PlasmoidItem {
     property var outputWanted: null
     property string outputMessage: ""
     property bool soundKnown: false
+    property bool readFailed: false
     // While a slider is held, don't let a refresh move it.
     property bool dragging: false
     // Nowhere to play: PipeWire's stand-in only (monet-quick leaves it out).
@@ -98,6 +103,8 @@ PlasmoidItem {
                 if (root.outputBusy || root.microphoneBusy) return
                 try {
                     const next = JSON.parse(out)
+                    if (data["exit code"] !== 0 || !Array.isArray(next.outputs))
+                        throw new Error()
                     if (!root.dragging) {
                         const before = root.microphone || {}
                         const after = next.microphone || {}
@@ -106,9 +113,11 @@ PlasmoidItem {
                             root.microphoneFailed = false
                         }
                         root.sound = next
-                    }
+                    } else deviceRefresh.requested = true
                     root.soundKnown = true
+                    root.readFailed = false
                 } catch (e) {
+                    root.readFailed = true
                 }
             } else if (command.startsWith(root.helper + " output ")) {
                 if (source !== root.outputRequest) return
@@ -156,9 +165,10 @@ PlasmoidItem {
     }
     function look() {
         if (!activity.active || soundRequest || outputBusy || microphoneBusy) return
+        deviceRefresh.requested = false
         // Keep the identity before connecting: a cached source may reply during
         // connectSource, and activity can change while the widget is created.
-        soundRequest = helper + (root.fullRepresentationItem?.nativeMixer ? " sound devices" : " sound") + " # monet-sound-" + (++requestSerial)
+        soundRequest = helper + (root.readApps ? " sound" : " sound devices") + " # monet-sound-" + (++requestSerial)
         runner.connectSource(soundRequest)
     }
     // Arguments are fixed words or numbers, never anyone's text.
@@ -230,16 +240,39 @@ PlasmoidItem {
         runner.connectSource(microphoneRequest)
     }
 
-    // The native reader keeps the closed icon current. Probe the app/output list
-    // while it is open, or occasionally on older hosts using the fallback.
+    // Keep hotplug and default changes live without polling the app list.
+    // A device can change while a previous command or slider drag is pending.
+    Loader {
+        id: deviceWatch
+        active: root.expanded && activity.active && audioLevel.nativeReady && !root.readApps
+        source: "NativeDeviceWatch.qml"
+        onLoaded: {
+            item.watchOutputs = Qt.binding(() => !root.wantMixer)
+            deviceRefresh.requested = true
+        }
+    }
+    Connections {
+        target: deviceWatch.item
+        function onDevicesChanged() { deviceRefresh.requested = true }
+    }
     Timer {
-        interval: root.expanded ? 3000 : 60000
+        id: deviceRefresh
+        property bool requested: false
+        interval: 60
+        running: requested && (root.expanded || !audioLevel.nativeReady) && activity.active && !root.dragging
+            && !root.soundRequest && !root.outputBusy && !root.microphoneBusy
+        onTriggered: root.look()
+    }
+    // Keep a slower check for WirePlumber-only changes such as device aliases.
+    // Legacy hosts, disconnected services and read errors retain the fast retry.
+    Timer {
+        interval: !root.expanded ? 60000 : deviceWatch.status === Loader.Ready && !root.readFailed ? 12000 : 3000
         repeat: true
         running: activity.active && (root.expanded || !audioLevel.nativeReady)
         triggeredOnStart: true
-        onTriggered: if (!root.dragging) root.look()
+        onTriggered: if (!root.dragging) deviceRefresh.requested = true
     }
-    onExpandedChanged: if (root.expanded) Qt.callLater(look)
+    onExpandedChanged: if (root.expanded) deviceRefresh.requested = true
     // Nothing to set up: no KDE settings window from its menu.
     Component.onCompleted: {
         try {
@@ -591,8 +624,8 @@ PlasmoidItem {
 
             Loader {
                 id: mixerLoader
-                active: root.expanded
-                visible: Plasmoid.configuration.showApps !== false && !!item && item.appCount > 0 && !root.silent
+                active: root.wantMixer
+                visible: !!item && item.appCount > 0 && !root.silent
                 Layout.fillWidth: true
                 Layout.preferredHeight: item && visible ? Math.min(275, item.contentHeight) : 0
                 source: "VolumeMixer.qml"
@@ -601,18 +634,23 @@ PlasmoidItem {
                     item.outputNames = Qt.binding(() => root.sound.outputs)
                 }
             }
+            Connections {
+                target: mixerLoader.item
+                enabled: deviceWatch.status === Loader.Ready
+                function onOutputsChangedWhileOpen() { deviceRefresh.requested = true }
+            }
             // The wpctl mixer remains available on hosts without the native audio controls.
             PlasmaComponents.Label {
                 Layout.leftMargin: 2
-                visible: Plasmoid.configuration.showApps !== false && mixerLoader.status !== Loader.Ready && root.sound.apps.length > 0 && !root.silent
+                visible: root.readApps && root.sound.apps.length > 0 && !root.silent
                 opacity: 0.66
                 font: Kirigami.Theme.smallFont
                 text: i18n("Apps playing sound")
             }
             Pane {
-                visible: Plasmoid.configuration.showApps !== false && mixerLoader.status !== Loader.Ready && root.sound.apps.length > 0 && !root.silent
+                visible: root.readApps && root.sound.apps.length > 0 && !root.silent
                 Repeater {
-                    model: root.sound.apps
+                    model: root.readApps ? root.sound.apps : []
                     RowLayout {
                         required property var modelData
                         Layout.fillWidth: true

@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+"""Use the checked Games module for Apps, Games and embedded window helpers."""
+import os
+from importlib.machinery import SourceFileLoader
+
+# Preserve the caller's module name. Only a direct launch should claim a window.
+_source = os.path.join(os.path.dirname(os.path.realpath(__file__)), "monet_games.py")
+_loader = SourceFileLoader(__name__, _source)
+try:
+    _code = _loader.get_code(__name__)
+except (EOFError, ImportError, ValueError):
+    # A truncated cache may still have the correct header.
+    _code = compile(_loader.get_data(_source), _source, "exec")
+exec(_code, globals())

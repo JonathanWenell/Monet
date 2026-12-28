@@ -22,11 +22,13 @@ Alt+Tab, every trip out of the game and back would hitch a few seconds later. Ch
 a picture due, and it's taken once the game has quit, or every five minutes at most, so a crash
 in a long session still finds a recent one. Windows closed meanwhile are taken out of the last
 picture straight away (only a file is written, KWin isn't asked), so they stay closed whatever
-happens next. Whether a game runs is monet-rest's test, the one that keeps games from resting.
+happens next. A Bottles application like Fusion can keep running while Monet saves the desktop.
 """
 import getpass
+from functools import partial
 import importlib.machinery
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import time
@@ -34,12 +36,94 @@ import time
 QUIET = 3        # seconds without changes before a picture
 LONGEST = 30     # at most this long while changes keep coming
 REFRESH = 300    # documents and tabs change inside apps: a fresh picture this often while one is open
+ZEN_SETTLE = 16  # Zen normally writes its native session up to 15 seconds after a change
 GAMING = 300     # while a game runs: a picture at most this often
 GAME_LOOK = 15   # and whether it has quit, this often
 THAW = 30        # after a cancelled restart or sign-out
 SETTLE = 180     # at most this long waiting for the last sign-in's work to reopen
 DOCUMENT_APPS = {"org.kde.kate.desktop", "org.kde.kwrite.desktop", "org.kde.dolphin.desktop", "org.kde.okular.desktop"}
 NAME, PATH = "org.monet.Work", "/org/monet/Work"
+FUSION_HELPER = "@DATADIR@/monet/store-app/fusion.py"
+
+
+def possible_fusion(pid, proc=Path("/proc")):
+    """Cheap filter for a newly mapped Wine window. Never inspect its arguments."""
+    if not (0 < len(pid) <= 10 and pid.isascii() and pid.isdecimal() and not pid.startswith("0")):
+        return False
+    try:
+        folder = proc / pid
+        if folder.stat().st_uid != os.getuid():
+            return False
+        with (folder / "cmdline").open("rb") as stream:
+            program = stream.read(192).partition(b"\0")[0]
+        return program.replace(b"\\", b"/").lower().endswith(b"/fusion360.exe")
+    except OSError:
+        return False
+
+
+def fusion_pids(request):
+    pids = request.split(" ", 8)
+    if len(pids) > 8 or len(set(pids)) != len(pids) or not all(possible_fusion(pid) for pid in pids):
+        return []
+    return list(map(int, pids))
+
+
+def activate_fusion(quick, request):
+    """Use KWin's real desktop and stacking order. XWayland can report
+    desktop zero for every design, even when they are on different desktops.
+    Return 1 for a selection, 0 for the older X11 path, -1 to leave focus alone.
+    """
+    pids = fusion_pids(request)
+    if not pids:
+        return 0
+    # The shortcut checked the Bottles namespace and the editor's guest PID.
+    # Recheck the host PID, normal window and identity in the same KWin call
+    # that activates it. No titles or other window data cross the bus.
+    script = """
+    const designs = workspace.stackingOrder.filter(w =>
+        !w.deleted && w.normalWindow && !w.skipTaskbar && !w.transient &&
+        %s.includes(w.pid) && ["steam_proton", "fusion360.exe"].includes(windowClass(w).toLowerCase()) &&
+        (!w.desktopFileName || appId(w) === "monet-autodesk-fusion.desktop"));
+    function chooseDesign() {
+        const here = designs.filter(w => w.onAllDesktops || w.desktops.includes(workspace.currentDesktop));
+        if (here.length) return here;
+        // A single destination is unambiguous. Never guess which of several
+        // other desktops to switch to.
+        const destination = designs[0].desktops[0];
+        return destination && designs.every(w => w.desktops.length === 1 && w.desktops[0] === destination)
+            ? designs : [];
+    }
+    if (!designs.length) reply(0);
+    else {
+        const candidates = chooseDesign().reverse();
+        const picked = candidates.find(w => !w.minimized) || candidates[0];
+        if (!picked) reply(-1);
+        else {
+            picked.minimized = false;
+            workspace.activeWindow = picked;
+            reply(1);
+        }
+    }
+    """ % pids
+    try:
+        return quick.resume_helper().kwin_script(script)
+    except (OSError, RuntimeError, ValueError, ImportError):
+        return 0
+
+
+def unsettled_zen(saved):
+    """Windows that could still be waiting for Zen's native session write."""
+    app = "app.zen_browser.zen.desktop"
+    if app not in saved.get("apps", ()):
+        return frozenset()
+    pending = {w["id"] for w in saved.get("windows", ()) if w.get("app") == app}
+    for group in saved.get("groups", {}).get(app, ()):
+        state = group.get("browser") or {}
+        windows = group.get("windows", ())
+        if state.get("private") or (state.get("mode") == "native" and (
+                state.get("restore") is False or state.get("windows") == len(windows))):
+            pending.difference_update(w["id"] for w in windows)
+    return frozenset(pending)
 
 
 class Watch:
@@ -54,11 +138,14 @@ class Watch:
         self.leaving = set()      # "logout", "shutdown": what's ending the session
         self.thaw = {}            # a cancelled one, and when pictures may start again
         self.trim_due = False
+        self.trim_retries = 0
         self.locked = False
         self.held = None          # "departing" or "settling": waiting on something without news
         self.gaming = False       # a picture due, waiting for a game to quit
         self.last_picture = None
         self.documents = False
+        self.pending_zen = frozenset()
+        self.zen_due = None
         self.failures = 0
 
     def changed(self, now):
@@ -89,7 +176,12 @@ class Watch:
     def lock(self, locked):
         self.locked = bool(locked)
 
-    def due(self, now, settled=True, departing=False, game=lambda: False):
+    def refresh_at(self):
+        if self.zen_due is not None:
+            return self.zen_due
+        return self.last_picture + REFRESH if self.documents else None
+
+    def due(self, now, settled=True, departing=False, game=lambda: False, *, enabled=True):
         """'trim', 'picture' or None. game() says whether one is running, asked only when a
         picture would be taken."""
         for reason, when in list(self.thaw.items()):
@@ -97,7 +189,15 @@ class Watch:
                 del self.thaw[reason]
                 self.leaving.discard(reason)
                 if not self.leaving:
+                    self.dirty_since = None  # The cancelled logout isn't time spent changing windows.
                     self.changed(now)  # Closes during a cancelled sign-out: the next picture sees them.
+        if not enabled:
+            # Settings has discarded the old checkpoint. Drop outstanding
+            # closes and poll timers too, until the next desktop change.
+            self.held = None
+            self.gaming = self.trim_due = False
+            self.pictured(now, self.taken(), [])
+            return None
         if self.trim_due:
             self.trim_due = False
             return "trim"
@@ -107,8 +207,10 @@ class Watch:
         if self.dirty_since is not None:
             if now - self.last_change < QUIET and now - self.dirty_since < LONGEST:
                 return None
-        elif self.last_picture is not None and not (self.documents and now - self.last_picture >= REFRESH):
-            return None
+        elif self.last_picture is not None:
+            refresh = self.refresh_at()
+            if refresh is None or now < refresh:
+                return None
         if self.last_picture is not None and now - self.last_picture < GAMING and game():
             self.gaming = True
             return "trim" if self.closed else None  # Closed windows stay closed meanwhile.
@@ -133,22 +235,30 @@ class Watch:
                 waits.append(min(QUIET - (now - self.last_change), LONGEST - (now - self.dirty_since)))
             elif self.last_picture is None:
                 waits.append(0)
-            elif self.documents:
-                waits.append(REFRESH - (now - self.last_picture))
+            elif (refresh := self.refresh_at()) is not None:
+                waits.append(refresh - now)
         return max(0.2, min(waits)) if waits else None
 
     def taken(self):
         """What a picture starting now will include."""
         return self.generation, set(self.closed)
 
-    def pictured(self, now, taken, apps):
+    def pictured(self, now, taken, apps, pending_zen=frozenset(), started=None):
         generation, closed = taken
         self.closed -= closed
         if self.generation == generation:
             self.dirty_since = self.last_change = None
         self.last_picture = now
         self.documents = any(app in DOCUMENT_APPS for app in apps)
+        # One follow-up per unresolved set. An unrelated focus change must
+        # neither postpone it nor start a loop for a permanently missing file.
+        if pending_zen != self.pending_zen:
+            self.pending_zen = pending_zen
+            self.zen_due = now + ZEN_SETTLE if pending_zen else None
+        elif self.zen_due is not None and (now if started is None else started) >= self.zen_due:
+            self.zen_due = None
         self.failures = 0
+        self.trim_retries = 0
 
     def failed(self, now):
         # Compositor busy, or the last sign-in's work still reopening: try again shortly, then
@@ -159,6 +269,7 @@ class Watch:
 
     def trimmed(self, closed):
         self.closed -= closed
+        self.trim_retries = 0
 
 
 def load(name):
@@ -174,9 +285,9 @@ def load_quick():
 
 
 def game_test():
-    """monet-rest's test of whether a game is running, so both agree on what a game is."""
+    """Use the game boost check, including the exception for application bottles."""
     try:
-        return load("monet-rest").game_running
+        return partial(load("monet-rest").game_running, for_play=True)
     except OSError:
         return lambda: False  # Not installed beside this one: pictures as before.
 
@@ -192,26 +303,31 @@ def picture(quick, watch, session, now):
     except (BlockingIOError, OSError, RuntimeError, ValueError):
         watch.failed(time.monotonic())
         return
-    watch.pictured(time.monotonic(), taken, (saved or {}).get("apps", []))
+    saved = saved or {}
+    watch.pictured(time.monotonic(), taken, saved.get("apps", []), pending_zen=unsettled_zen(saved), started=now)
 
 
-def trim(quick, watch, session, tries=5):
+def trim(quick, watch, session):
     closed = set(watch.closed)
-    for _ in range(tries):
-        try:
-            quick.trim_work(closed, session)
-            watch.trimmed(closed)
-            return
-        except BlockingIOError:
-            time.sleep(0.2)  # A picture being written this instant.
-        except (OSError, ValueError):
-            return
+    try:
+        quick.trim_work(closed, session)
+        watch.trimmed(closed)
+    except BlockingIOError:
+        # Another writer holds the lock. Retry on the existing timer so
+        # shutdown, new closes and lock-screen signals are still processed.
+        if watch.trim_retries < 4:
+            watch.trim_retries += 1
+            watch.trim_due = True
+        else:
+            watch.trim_retries = 0
+    except (OSError, ValueError):
+        watch.trim_retries = 0
 
 
 def serve(quick, bus=None, system=None, game=None):
     """Listen on the session bus (and logind's on the system bus); None if already listening.
     Returns what must stay alive while the event loop runs."""
-    from PySide6.QtCore import ClassInfo, QObject, QTimer, Slot, SLOT
+    from PySide6.QtCore import ClassInfo, QObject, QProcess, QTimer, Slot, SLOT
     from PySide6.QtDBus import QDBusConnection, QDBusMessage, QDBusServiceWatcher
     session = quick.session_key()
     game = game or game_test()
@@ -235,6 +351,9 @@ def serve(quick, bus=None, system=None, game=None):
         busy.append(True)
         try:
             now = time.monotonic()
+            if quick.TRIP_APPS_OFF.exists():
+                watch.due(now, enabled=False)
+                return
             action = watch.due(now, quick.work_settled(session), quick.departing(), game)
             if action == "trim":
                 trim(quick, watch, session)
@@ -262,6 +381,106 @@ def serve(quick, bus=None, system=None, game=None):
 
     @ClassInfo(**{"D-Bus Interface": NAME})
     class Service(QObject):
+        idle_job = None
+        panel_sender = ""
+
+        def __init__(self):
+            super().__init__()
+            # One helper and the number of window notifications per process.
+            self.identifying = {}
+            self.panel_jobs = {}
+
+        @Slot(str, result=int)
+        def ActivateFusion(self, pid):
+            if watch.leaving or watch.locked or busy:
+                # The launcher retries. A snapshot sharing the script must
+                # not send the next click down the ambiguous X11 path.
+                return -1
+            busy.append(True)
+            try:
+                return activate_fusion(quick, pid)
+            finally:
+                busy.clear()
+                schedule()
+
+        @Slot(str, QDBusMessage)
+        def FusionPanels(self, request, message):
+            # Keep X11 round trips off the checkpoint and compositor threads.
+            # One pipe per editor process orders resizes and the final restore.
+            if not self.panel_sender or message.service() != self.panel_sender:
+                return
+            if request and (watch.leaving or len(request) > 65536 or not request.isascii()):
+                return
+            layouts = {}
+            for line in request.splitlines():
+                pid, _, layout = line.partition(" ")
+                if layout and (pid in self.panel_jobs or possible_fusion(pid)):
+                    layouts[pid] = layout
+            for pid in self.panel_jobs.keys() - layouts.keys():
+                self.panel_jobs.pop(pid).closeWriteChannel()
+            for pid, layout in layouts.items():
+                job = self.panel_jobs.get(pid) or self.start_panels(pid)
+                job.write(layout.encode("ascii") + b"\n")
+
+        def start_panels(self, pid):
+            job = self.panel_jobs[pid] = QProcess(self)
+
+            def finished():
+                if self.panel_jobs.get(pid) is job:
+                    del self.panel_jobs[pid]
+                job.deleteLater()
+
+            job.finished.connect(finished)
+            job.errorOccurred.connect(lambda error: finished() if error == QProcess.FailedToStart else None)
+            job.start(sys.executable, ["-I", str(Path(FUSION_HELPER).with_name("fusion_panels.py")), pid])
+            return job
+
+        @Slot(str)
+        def FusionIdle(self, request):
+            if not request:
+                if self.idle_job is not None:
+                    self.idle_job.closeWriteChannel()
+                return
+            if watch.leaving or not fusion_pids(request):
+                return
+            if self.idle_job is None:
+                self.idle_job = QProcess(self)
+                self.idle_job.setStandardErrorFile(QProcess.nullDevice())
+            if self.idle_job.state() == QProcess.NotRunning:
+                # The child verifies ownership and minimization independently.
+                # It restores timing on window events or when this pipe closes.
+                self.idle_job.start(sys.executable, ["-I", FUSION_HELPER, "--idle", request])
+
+        @Slot(str)
+        def Identify(self, pid):
+            if watch.leaving:
+                return
+            if pid in self.identifying:
+                job, requested = self.identifying[pid]
+                self.identifying[pid] = job, requested + 1
+                job.write(b".")
+                return
+            if not possible_fusion(pid):
+                return
+            # The helper verifies the profile and X11 owner independently.
+            # Every scan covers all windows owned by this process.
+            job = QProcess(self)
+            self.identifying[pid] = job, 1
+            job.setStandardErrorFile(QProcess.nullDevice())
+
+            def finished():
+                job.deleteLater()
+                _, requested = self.identifying.pop(pid)
+                # A notification can race the helper's exit. Older helpers
+                # also exit without reporting how many windows they covered.
+                if requested > 1 and bytes(job.readAllStandardOutput()).strip() != str(requested).encode():
+                    self.Identify(pid)  # Recheck the process and logout state.
+
+            job.finished.connect(finished)
+            job.errorOccurred.connect(lambda error: finished() if error == QProcess.FailedToStart else None)
+            QTimer.singleShot(2500, job, job.kill)
+            job.start(sys.executable, ["-I", FUSION_HELPER, "--identify", pid])
+
         @Slot()
         def Changed(self):
             watch.changed(time.monotonic())
@@ -293,6 +512,10 @@ def serve(quick, bus=None, system=None, game=None):
     if not bus.registerObject(PATH, service, QDBusConnection.ExportAllSlots):
         bus.unregisterService(NAME)
         return None
+    # Check the sender without a synchronous bus query on every drag frame.
+    compositor = QDBusServiceWatcher("org.kde.KWin", bus, QDBusServiceWatcher.WatchForOwnerChange)
+    compositor.serviceOwnerChanged.connect(lambda name, old, new: setattr(service, "panel_sender", new))
+    service.panel_sender = bus.interface().serviceOwner("org.kde.KWin").value()
     # Plasma starts org.kde.Shutdown for each restart, shutdown and sign-out and ends it when one
     # is cancelled. Watching its owner never starts it.
     logout = QDBusServiceWatcher("org.kde.Shutdown", bus, QDBusServiceWatcher.WatchForOwnerChange)
@@ -310,15 +533,14 @@ def serve(quick, bus=None, system=None, game=None):
     if locked.type() == QDBusMessage.ReplyMessage:
         watch.lock(locked.arguments()[:1] == [True])
     schedule()
-    return {"watch": watch, "timer": timer, "service": service, "signals": signals, "logout": logout}
+    return {"watch": watch, "timer": timer, "service": service, "signals": signals, "logout": logout,
+            "compositor": compositor}
 
 
 def main():
     if getpass.getuser() == "guest":
         return 0  # A guest's desktop starts fresh every time.
     quick = load_quick()
-    resume = quick.resume_helper()  # Loaded once for the whole sign-in, not at every look.
-    quick.resume_helper = lambda: resume
     from PySide6.QtCore import QCoreApplication
     app = QCoreApplication(sys.argv[:1])
     alive = serve(quick)

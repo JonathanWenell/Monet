@@ -19,6 +19,23 @@ def load(name,path):
 
 
 class SwitchPreview(unittest.TestCase):
+    def test_status_preview_keeps_restart_and_update_commands_on_the_system_cli(self):
+        p = load('status_preview', ROOT / 'tools/install-desktop-preview.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            p.PRIVATE = Path(tmp)
+            status = p.PRIVATE / 'status-preview/monet'
+            source = ROOT / 'linux/libexec/monet-games'
+            self.assertNotIn(str(status).encode(), p.render(source))
+            status.parent.mkdir()
+            status.write_text('#!/bin/sh\nexit 0\n')
+            status.chmod(0o755)
+            for name in ('monet-games', 'monet-quick'):
+                data = p.render(source.with_name(name)).decode()
+                self.assertIn('STATUS_PROGRAM = ' + repr(str(status)), data)
+                self.assertEqual(data.count(str(status)), 1)
+                self.assertIn('BINDIR = "/usr/bin"', data)
+                self.assertNotIn(str(status), p.render(source.with_name(name), bindir='/special/bin').decode())
+
     def test_release_guard_uses_monet_version_not_fedora_version_id(self):
         p=load('release_guard',ROOT/'tools/install-desktop-preview.py')
         with tempfile.TemporaryDirectory() as tmp:
@@ -111,9 +128,9 @@ class SwitchPreview(unittest.TestCase):
                 plan=p.plan()
             self.assertIn(f'Exec={prefix}/bin/monet windows --confirm',plan[desktop][0].decode())
             self.assertIn('Name=My Windows',plan[desktop][0].decode())
-            for helper in ('monet-quick','monet-games'):
+            for helper in ('monet-quick','monet_games.py'):
                 self.assertIn(f'BINDIR = "{prefix}/bin"',plan[p.HELPERS/helper][0].decode())
-            self.assertIn(f'DATADIR = "{p.PRIVATE}"',plan[p.HELPERS/'monet-games'][0].decode())
+            self.assertIn(f'DATADIR = "{p.PRIVATE}"',plan[p.HELPERS/'monet_games.py'][0].decode())
             self.assertEqual(plan[p.PRIVATE/'monet/games'][0],p.DATA/'monet/games')
             self.assertIn(f'Exec={p.HELPERS}/monet-session', plan[p.CONFIG/'autostart/monet-session.desktop'][0].decode())
             session = plan[p.HELPERS/'monet-session'][0].decode()

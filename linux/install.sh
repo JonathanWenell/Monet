@@ -122,12 +122,30 @@ put 644 "$SRC/systemd/user/app-org.kde.spectacle.service.d/monet.conf" "$USERUNI
 put 644 "$SRC/libexec/monet-quick" "$LIBEXECDIR/monet_quick.py"
 python3 -I -m compileall -q -f --invalidation-mode checked-hash "$LIBEXECDIR/monet_quick.py"
 put 755 "$SRC/launchers/monet-quick" "$LIBEXECDIR/monet-quick"
+put 644 "$SRC/libexec/monet_window.py" "$LIBEXECDIR/monet_window.py"
+python3 -I -m compileall -q -f --invalidation-mode checked-hash "$LIBEXECDIR/monet_window.py"
+put 644 "$SRC/libexec/monet-games" "$LIBEXECDIR/monet_games.py"
+python3 -I -m compileall -q -f --invalidation-mode checked-hash "$LIBEXECDIR/monet_games.py"
+put 755 "$SRC/launchers/monet-games" "$LIBEXECDIR/monet-games"
+put 644 "$SRC/libexec/monet-store" "$LIBEXECDIR/monet_store.py"
+python3 -I -m compileall -q -f --invalidation-mode checked-hash "$LIBEXECDIR/monet_store.py"
+put 755 "$SRC/launchers/monet-store" "$LIBEXECDIR/monet-store"
+put 644 "$SRC/libexec/monet-settings" "$LIBEXECDIR/monet_settings.py"
+python3 -I -m compileall -q -f --invalidation-mode checked-hash "$LIBEXECDIR/monet_settings.py"
+put 755 "$SRC/launchers/monet-settings" "$LIBEXECDIR/monet-settings"
 put 755 "$SRC/libexec/monet-steam-game" "$LIBEXECDIR/monet-steam-game"
 install -d "$LIBEXECDIR/monet-monitor"
 ln -sfn ../monet-graphics-use "$LIBEXECDIR/monet-monitor/nvidia-smi"
-for tool in monet-notch-access monet-editor-window monet-utilities monet-session monet-look monet-profile monet-light monet-daylight monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-paint monet-games monet-settings monet-passwords monet-passwords-browser monet-store monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
+for tool in monet-notch-access monet-editor-window monet-utilities monet-session monet-look monet-profile monet-light monet-daylight monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-rest-check monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-paint monet-passwords monet-passwords-browser monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
     put 755 "$SRC/libexec/$tool" "$LIBEXECDIR/$tool"
 done
+# These extensionless helpers load as Python modules during desktop restore.
+# Precompile them before /usr becomes read-only. Check the source on every load.
+python3 -I - "$LIBEXECDIR"/monet-{resume,files-session,browser-session,editor-session,pdf-session} <<'PY'
+import py_compile, sys
+for source in sys.argv[1:]:
+    py_compile.compile(source, doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+PY
 if [ "$IMAGE" = 0 ] && [ -d "$SRC/libexec/pulsectl" ]; then
     tree "$SRC/libexec/pulsectl" "$LIBEXECDIR/pulsectl"
     install -D -m 644 "$SRC/share/doc/monet/pulsectl/COPYING" "$DATADIR/doc/monet/pulsectl/COPYING"
@@ -304,10 +322,11 @@ for applet in org.monet.calendar org.monet.clock org.monet.notch; do
         install -m 644 "$SRC/share/monet/widgets/$part.qml" "$DATADIR/plasma/plasmoids/$applet/contents/ui/$part.qml"
     done
 done
-# Screen-aware layout and shared calendar positioning.
-for applet in org.monet.sound org.monet.quick; do
+# Painted actions in the Applications menu and bar popups.
+for applet in org.monet.menu org.monet.sound org.monet.quick; do
     install -m 644 "$SRC/share/monet/widgets/ActionButton.qml" "$DATADIR/plasma/plasmoids/$applet/contents/ui/ActionButton.qml"
 done
+# Screen-aware layout and shared calendar positioning.
 for applet in "$DATADIR"/plasma/plasmoids/org.monet.*; do
     for part in PanelInk.qml LayoutGuard.qml LayoutMath.js NoteLogic.js PanelFit.qml ClockFormat.qml TaskManagerAction.qml GlassSettings.qml SessionActivity.qml GraphicsPolicy.qml LaunchController.qml LaunchFeedback.qml FolderOpenController.qml ScrollInput.qml; do
         install -m 644 "$SRC/share/monet/widgets/$part" "$applet/contents/ui/$part"
@@ -394,11 +413,19 @@ install -d "$UNITDIR/systemd-coredump@.service.wants"
 ln -sfn ../monet-crash@.service "$UNITDIR/systemd-coredump@.service.wants/monet-crash@.service"
 put 644 "$SRC/systemd/user/monet-light.service" "$USERUNITDIR/monet-light.service"
 put 644 "$SRC/systemd/user/monet-light.timer" "$USERUNITDIR/monet-light.timer"
+put 644 "$SRC/systemd/user/monet-light.path" "$USERUNITDIR/monet-light.path"
+put 644 "$SRC/systemd/user/monet-light-retry.timer" "$USERUNITDIR/monet-light-retry.timer"
 put 644 "$SRC/systemd/user/monet-light-sync.service" "$USERUNITDIR/monet-light-sync.service"
 put 644 "$SRC/systemd/user/monet-light-sync.path" "$USERUNITDIR/monet-light-sync.path"
 put 644 "$SRC/systemd/user/monet-fresh.service" "$USERUNITDIR/monet-fresh.service"
 put 644 "$SRC/systemd/user/monet-bluetooth-sleep.service" "$USERUNITDIR/monet-bluetooth-sleep.service"
 put 644 "$SRC/systemd/user/mpris-proxy.service.d/monet-shutdown.conf" "$USERUNITDIR/mpris-proxy.service.d/monet-shutdown.conf"
+put 755 "$SRC/libexec/monet-input-cache" "$LIBEXECDIR/monet-input-cache"
+put 644 "$SRC/systemd/user/monet-input-bus.service" "$USERUNITDIR/monet-input-bus.service"
+put 644 "$SRC/systemd/user/monet-search-compact.service" "$USERUNITDIR/monet-search-compact.service"
+put 644 "$SRC/systemd/user/monet-search-prepare.service" "$USERUNITDIR/monet-search-prepare.service"
+put 644 "$SRC/systemd/user/kde-baloo.service.d/monet-search.conf" "$USERUNITDIR/kde-baloo.service.d/monet-search.conf"
+put 644 "$SRC/systemd/user/ibus-portal.service.d/monet-input.conf" "$USERUNITDIR/ibus-portal.service.d/monet-input.conf"
 put 644 "$SRC/systemd/user/monet-clean-links.service" "$USERUNITDIR/monet-clean-links.service"
 put 644 "$SRC/systemd/user/monet-clipboard-expiry.service" "$USERUNITDIR/monet-clipboard-expiry.service"
 put 644 "$SRC/systemd/user/monet-monitor-alerts.service" "$USERUNITDIR/monet-monitor-alerts.service"
@@ -511,11 +538,15 @@ rm -rf "$DATADIR/monet/windows" "$DATADIR/monet/winpe" "$DATADIR/monet/textures"
     "$DATADIR/monet/gtk" "$DATADIR/monet/zen" "$DATADIR/monet/games" "$DATADIR/monet/settings-app" "$DATADIR/monet/passwords" "$DATADIR/monet/store-app"
 install -d "$DATADIR/monet"
 put 644 "$SRC/share/monet/widgets/ScrollInput.qml" "$DATADIR/monet/widgets/ScrollInput.qml"
+put 644 "$SRC/share/monet/widgets/GlassSettings.qml" "$DATADIR/monet/widgets/GlassSettings.qml"
 # IBus scans its compiled system directory unless given a component search path.
 if [ "$IMAGE" = 0 ] && [ "$DATADIR" != /usr/share ]; then
     put 755 "$SRC/ibus-component-path" /etc/systemd/user-environment-generators/65-monet-ibus-components
 fi
 put 644 "$SRC/share/ibus/component/monet-snippets.xml" "$DATADIR/ibus/component/monet-snippets.xml"
+if [ "$IMAGE" = 1 ]; then
+    python3 -I -B "$SRC/launchers/cache-input.py" --image
+fi
 install -d "$DATADIR/monet/utilities"
 install -m 644 "$SRC"/share/monet/utilities/*.py "$DATADIR/monet/utilities/"
 install -m 644 "$SRC/share/monet/utilities/NotchPlacement.qml" "$DATADIR/monet/utilities/"
@@ -564,6 +595,7 @@ for source in README.md LICENSE.upstream build.py automatic-submit.js release.js
 done
 # The Store's window (monet-store), and its front page: Monet's picks under strips of The Hours.
 cp -r "$SRC/share/monet/store-app" "$DATADIR/monet/store-app"
+python3 -I -B "$SRC/launchers/cache-fusion.py" "$DATADIR/monet/store-app"
 tree "$SRC/share/monet/store" "$DATADIR/monet/store"
 # The private layout style is built and tested when assembling the release.
 if [ -d "$SRC/lib/monet/qt" ]; then

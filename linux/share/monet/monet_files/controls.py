@@ -3,7 +3,7 @@ from PySide6.QtCore import QAbstractTableModel, QMimeData, QModelIndex, QObject,
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import QApplication, QPushButton, QStyle, QStyleOptionButton, QStylePainter, QTableView, QWidget
 
-from .computer import tr
+from .strings import tr
 
 
 class FileWindow(QWidget):

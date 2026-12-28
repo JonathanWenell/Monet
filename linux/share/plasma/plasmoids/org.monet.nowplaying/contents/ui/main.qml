@@ -93,19 +93,26 @@ PlasmoidItem {
                     anchors.margins: Kirigami.Units.gridUnit * 0.8
                     spacing: Kirigami.Units.gridUnit * 0.8
 
+                    // The player keeps its own clock. Refresh from it when
+                    // this card returns, including after a seek while locked.
+                    SessionActivity {
+                        id: activity
+                        viewVisible: row.visible
+                        onActiveChanged: if (active && row.player) row.player.updatePosition()
+                    }
                     Connections {
                         target: row.player
                         function onPositionChanged() {
                             row.at = row.player.position;
                         }
                         function onLengthChanged() {
-                            row.player.updatePosition();
+                            if (activity.active) row.player.updatePosition();
                         }
                     }
                     Timer {
                         interval: 1000
                         repeat: true
-                        running: row.playing && row.length > 0 && !seekArea.pressed
+                        running: activity.active && row.playing && row.length > 0 && !seekArea.pressed
                         onTriggered: {
                             if (row.at + 1000000 >= row.length) {
                                 if (row.player) {
@@ -116,7 +123,6 @@ PlasmoidItem {
                             }
                         }
                     }
-                    Component.onCompleted: if (player) player.updatePosition()
 
                     // The cover, or a painted stage when there's none. It brings the player forward.
                     Item {

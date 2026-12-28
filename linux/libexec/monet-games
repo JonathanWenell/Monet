@@ -9,16 +9,24 @@ game where it plays, and asks before restarting in Windows (`monet play`). This 
 those for it, speaks the session's language with Monet's words (the same catalog as the
 widgets'), and keeps one window: opening Games again brings that one forward.
 """
-import gettext
-import os
 import sys
 import time
 
 STARTUP_STARTED = time.monotonic()
 
-from PySide6.QtCore import QEvent, QObject, Property, QProcess, QRect, QRectF, QTimer, QUrl, Signal, Slot
+if __name__ == "__main__":
+    from monet_window import claim
+    instance = claim("apps" if sys.argv[1:2] == ["--apps"] else "games")
+    if instance is None:
+        sys.exit(0)
+
+import gettext
+import os
+import re
+import threading
+from PySide6.QtCore import QEvent, QObject, Property, QProcess, QRect, QRectF, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QIcon, QPainterPath, QRegion, QScreen, QWindow
-from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkDiskCache
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache
 from PySide6.QtQml import QQmlApplicationEngine, QQmlNetworkAccessManagerFactory
 from shiboken6 import isValid
 
@@ -27,6 +35,10 @@ LIBEXECDIR = "@LIBEXECDIR@"
 DATADIR = "@DATADIR@"
 # The only programs the window may run.
 PROGRAMS = {"helper": f"{LIBEXECDIR}/monet-quick", "monet": f"{BINDIR}/monet"}
+STATUS_PROGRAM = f"{BINDIR}/monet"
+STATUS_TIMEOUT_MS = 8000
+LIBRARY_TIMEOUT_MS = 15000
+OPEN_TIMEOUT_MS = 4500
 WORDS = gettext.translation("monet", localedir=f"{DATADIR}/locale", fallback=True)
 # Covers from the web (Steam's, Heroic's), kept: hundreds of games open without fetching them again.
 PICTURES = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "monet/games")
@@ -141,6 +153,7 @@ class WindowActivity(QObject):
     """Native exposure follows external Wayland minimization without polling."""
 
     activeChanged = Signal()
+    themeChanged = Signal()
 
     def __init__(self):
         super().__init__()
@@ -151,6 +164,10 @@ class WindowActivity(QObject):
     @Property(bool, notify=activeChanged)
     def active(self):
         return self._active
+
+    @Property(bool, notify=themeChanged)
+    def monetIcons(self):
+        return QIcon.themeName() == "Monet"
 
     def watch(self, window):
         self._window = window
@@ -163,6 +180,8 @@ class WindowActivity(QObject):
     def eventFilter(self, watched, event):
         if watched is self._window and event.type() == QEvent.Expose:
             self._schedule()
+        elif watched is self._window and event.type() == QEvent.ThemeChange:
+            self.themeChanged.emit()
         return False
 
     def _schedule(self, *_args):
@@ -216,21 +235,184 @@ class BootClock(QObject):
         return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
 
 
+def desktop_request(entry, deadline):
+    """0 accepted, 1 refused, 2 unconfirmed. Only None allows the legacy helper."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    if not any(os.path.isfile(os.path.join(root, "applications", entry)) for root in [data, *dirs] if root):
+        return 1
+    try:
+        import dbus
+    except ImportError:
+        return None
+    try:
+        # This worker owns its connection. Never use a GUI thread's D-Bus main loop.
+        bus = dbus.SessionBus(private=True)
+    except dbus.DBusException:
+        return None
+    try:
+        try:
+            owner = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                      "org.freedesktop.DBus", "GetNameOwner", "s",
+                                      ["org.monet.Launcher"], timeout=1)
+        except dbus.DBusException:
+            return None
+        if time.monotonic() >= deadline:
+            return 1
+        # Target the owner we found. An error after sending Open can mean
+        # just the reply was lost. Replaying could start a second copy.
+        try:
+            reply = bus.call_blocking(owner, "/Launcher", "org.monet.Launcher1", "Open", "sbs",
+                                      [entry, False, os.environ.get("XDG_ACTIVATION_TOKEN", "")], timeout=3)
+        except dbus.DBusException:
+            return 2
+        accepted = reply.get("accepted") if isinstance(reply, dict) else None
+        if not isinstance(accepted, (bool, dbus.Boolean)):
+            return 2
+        if not accepted:
+            return 1
+        # Open can coalesce a click with an earlier unconfirmed request.
+        # Keep the warning visible. Older launchers return only accepted.
+        if "state" in reply and reply["state"] not in ("starting", "activating", "running"):
+            return 2
+        return 0
+    finally:
+        bus.close()
+
+
+def closed_share(path):
+    """Return shared_info's closed-drive reply from the local boot report only."""
+    import json
+    import stat
+
+    # monet-windows-drive atomically replaces this small file under /run.
+    # Never probe a Windows mount, Steam, or a home directory on the GUI thread.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 4096:
+                return None
+            raw = os.read(fd, info.st_size + 1)
+            if len(raw) != info.st_size:
+                return None
+        finally:
+            os.close(fd)
+        report = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    state = report.get("state") if isinstance(report, dict) else None
+    if not isinstance(state, str) or not state or state == "open":
+        return None
+    return json.dumps({"state": state, "unlocked": bool(report.get("unlocked")),
+                       "handover": bool(report.get("handover"))}) + "\n"
+
+
 class Helper(QObject):
     """Runs monet-quick or monet for the window, and says how each went (done)."""
 
     done = Signal(int, str, int, str)  # ticket, what it printed, its exit code, what it said wrong
     # Opened again: this window comes forward instead, with what that start was asked (Settings: a page).
     wanted = Signal(str)
+    desktopReply = Signal(int, object)
+    desktopReaders = threading.BoundedSemaphore(8)
 
-    def __init__(self, *, defer_start=False):
+    def __init__(self, *, defer_start=False, drive_report=None):
         super().__init__()
         self._next = 0
         self._pending = [] if defer_start else None
+        self._stopping = {}
+        self._opening = {}
+        self._initial_read = None
+        self._early_reply = None
+        self._drive_report = drive_report
+        self.desktopReply.connect(self.desktop_reply)
+
+    def prepare_library(self, apps):
+        """Overlap the first inventory read with construction of its window."""
+        command = ["helper", "app-library" if apps else "library"]
+        self._initial_read = (command, self.feed(command, None))
+
+    def reply(self, ticket, out, code, err):
+        # A platform plugin can process events during engine.load(), before
+        # QML has asked for its ticket. Keep even a failed first read for it.
+        if self._initial_read and self._initial_read[1] == ticket:
+            self._early_reply = (ticket, out, code, err)
+        else:
+            self.done.emit(ticket, out, code, err)
 
     @Slot("QVariantList", result=int)
     def run(self, command):
+        if self._initial_read and self._initial_read[0] == command:
+            _, ticket = self._initial_read
+            reply = self._early_reply
+            self._initial_read = self._early_reply = None
+            if reply:
+                # The caller records its callback after run() returns.
+                QTimer.singleShot(0, self, lambda: self.done.emit(*reply))
+            return ticket
+        if len(command) == 3 and command[:2] == ["helper", "menu-app-open"]:
+            return self.open_desktop(str(command[2]))
         return self.feed(command, None)
+
+    def open_desktop(self, encoded):
+        # Apps, Games and Store only send menu IDs. Keep this as strict as
+        # monet-quick and keep slow home-directory lookups off the UI thread.
+        entry = ""
+        if re.fullmatch(r"(?:[a-f0-9]{2}){1,255}", encoded):
+            try:
+                entry = bytes.fromhex(encoded).decode()
+            except UnicodeError:
+                pass
+        for ticket, (pending, _) in self._opening.items():
+            if pending == entry:
+                return ticket
+        self._next += 1
+        ticket = self._next
+        if not re.fullmatch(r"[\w.+-]+\.desktop", entry) or not self.desktopReaders.acquire(blocking=False):
+            QTimer.singleShot(0, self, lambda: self.done.emit(ticket, '{"ok":false}', 1, ""))
+            return ticket
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setTimerType(Qt.PreciseTimer)
+        timer.timeout.connect(lambda: self.desktop_reply(ticket, 2))
+        self._opening[ticket] = (entry, timer)
+        timer.start(OPEN_TIMEOUT_MS)
+        deadline = time.monotonic() + OPEN_TIMEOUT_MS / 1000
+
+        def request():
+            try:
+                result = desktop_request(entry, deadline)
+            except Exception:
+                result = 2
+            finally:
+                self.desktopReaders.release()
+            try:
+                self.desktopReply.emit(ticket, result)
+            except RuntimeError:
+                pass  # The window closed.
+
+        try:
+            threading.Thread(target=request, daemon=True, name="desktop-launch").start()
+        except RuntimeError:
+            self.desktopReaders.release()
+            QTimer.singleShot(0, self, lambda: self.desktop_reply(ticket, 1))
+        return ticket
+
+    @Slot(int, object)
+    def desktop_reply(self, ticket, result):
+        opening = self._opening.get(ticket)
+        if opening is None:
+            return
+        entry, timer = opening
+        if result is None:
+            if timer.remainingTime() > 0:
+                self.start(ticket, PROGRAMS["helper"], ["menu-app-open", entry.encode().hex()], None, launch=True)
+            return
+        timer.stop()
+        timer.deleteLater()
+        del self._opening[ticket]
+        self.done.emit(ticket, '{"ok":false}' if result else '{"ok":true}', result, "")
 
     @Slot("QVariantList", str, result=int)
     def feed(self, command, text):
@@ -254,26 +436,63 @@ class Helper(QObject):
         for request in pending or ():
             self.start(*request)
 
-    def start(self, ticket, program, args, text=None):
+    def start(self, ticket, program, args, text=None, launch=False):
         if self._pending is not None:
-            self._pending.append((ticket, program, args, text))
+            self._pending.append((ticket, program, args, text, launch))
             return
+        self._start_now(ticket, program, args, text, launch)
+
+    def _start_now(self, ticket, program, args, text=None, launch=False):
+        """Dispatch a released ticket without changing the queue for new requests."""
+        if launch and (ticket not in self._opening or self._opening[ticket][1].remainingTime() <= 0):
+            return
+        inventory = (program == PROGRAMS["helper"] and text is None
+                     and args in (["app-library"], ["library"], ["shared"], ["faceit"]))
+        if inventory and args[0] in self._stopping.values():
+            # A disconnected drive can leave even a killed reader waiting in the kernel.
+            QTimer.singleShot(0, self, lambda: self.done.emit(ticket, "", 1, ""))
+            return
+        if inventory and args == ["shared"] and self._drive_report:
+            # Recheck on each refresh. An open drive or an uncertain report
+            # still needs the worker with its own deadline.
+            out = closed_share(self._drive_report)
+            if out is not None:
+                QTimer.singleShot(0, self, lambda: self.reply(ticket, out, 0, ""))
+                return
         process = QProcess(self)
         settled = False
 
         def complete(code, error=""):
             nonlocal settled
             # QProcess can emit finished from its destructor as the window closes.
-            if settled or not isValid(self) or not isValid(process):
+            if not isValid(self) or not isValid(process):
+                return
+            process.deleteLater()
+            self._stopping.pop(process, None)
+            if settled:
                 return
             settled = True
             out = bytes(process.readAllStandardOutput()).decode("utf-8", "replace")
             err = error or bytes(process.readAllStandardError()).decode("utf-8", "replace")
-            process.deleteLater()
-            QTimer.singleShot(0, self, lambda: self.done.emit(ticket, out, code, err))
+            if launch:
+                # The fallback shares the original deadline. A late reply
+                # must not emit a second outcome or affect a newer attempt.
+                QTimer.singleShot(0, self, lambda: self.desktop_reply(ticket, 1 if code else 0))
+            else:
+                QTimer.singleShot(0, self, lambda: self.reply(ticket, out, code, err))
 
         def finished(code, status):
             complete(code if code or status != QProcess.CrashExit else 1)
+
+        def expire():
+            nonlocal settled
+            if settled or process.state() == QProcess.NotRunning:
+                return
+            # Return control to the window now. Deleting a running QProcess would wait for it.
+            settled = True
+            self._stopping[process] = args[0]
+            process.kill()
+            self.reply(ticket, "", 1, "Library check timed out")
 
         def failed(error):
             # Never started, so never finishes either.
@@ -282,6 +501,15 @@ class Helper(QObject):
 
         process.finished.connect(finished)
         process.errorOccurred.connect(failed)
+        if program == PROGRAMS["monet"] and not args:
+            program = STATUS_PROGRAM
+            QTimer.singleShot(STATUS_TIMEOUT_MS, process, process.kill)
+        elif inventory:
+            # Never interrupt game starts, installations, switches or password prompts.
+            QTimer.singleShot(LIBRARY_TIMEOUT_MS, process, expire)
+        elif launch:
+            # Only the fallback helper. It starts the app in a separate session.
+            self._opening[ticket][1].timeout.connect(process.kill)
         process.start(program, args)
         if text is not None and process.state() != QProcess.NotRunning:
             process.write(str(text).encode("utf-8"))
@@ -289,50 +517,21 @@ class Helper(QObject):
 
 
 class KeptPictures(QQmlNetworkAccessManagerFactory):
+    def __init__(self, directory=PICTURES, limit=400 * 1024 * 1024):
+        super().__init__()
+        self.directory = directory
+        self.limit = limit
+
     def create(self, parent):
         manager = QNetworkAccessManager(parent)
+        # A silent image server must eventually free the download slot
+        # and let the card show its fallback. Active transfers can continue.
+        manager.setTransferTimeout(8000)
         cache = QNetworkDiskCache(manager)
-        cache.setCacheDirectory(PICTURES)
-        cache.setMaximumCacheSize(400 * 1024 * 1024)
+        cache.setCacheDirectory(self.directory)
+        cache.setMaximumCacheSize(self.limit)
         manager.setCache(cache)
         return manager
-
-
-def already_open(name, asked=""):
-    """Brings the window that's open forward (Games', or Settings' for monet-settings), with
-    this start's activation token so the desktop lets it, and what it was asked; True when
-    there was one."""
-    socket = QLocalSocket()
-    socket.connectToServer(name)
-    if not socket.waitForConnected(500):
-        return False
-    socket.write(os.environ.get("XDG_ACTIVATION_TOKEN", "").encode() + b"\n" + asked.encode() + b"\n")
-    socket.waitForBytesWritten(500)
-    socket.disconnectFromServer()
-    return True
-
-
-def answer(server, helper):
-    """The other end of already_open: the token for the window's next activation, and
-    helper.wanted with what was asked."""
-    def asked():
-        socket = server.nextPendingConnection()
-
-        def read():
-            token, _, rest = bytes(socket.readAll()).decode(errors="replace").partition("\n")
-            if token.strip():
-                # Qt hands it to the desktop with the window's next activation.
-                os.environ["XDG_ACTIVATION_TOKEN"] = token.strip()
-            helper.wanted.emit(rest.strip())
-            socket.deleteLater()
-
-        # Read once it's all there: the other start says it and goes.
-        if socket.state() == QLocalSocket.UnconnectedState:
-            read()
-        else:
-            socket.disconnected.connect(read)
-
-    server.newConnection.connect(asked)
 
 
 # KDE's own call for a blur behind a window (KWindowEffects), as Plasma's popups and Kvantum's
@@ -380,17 +579,28 @@ def glaze(window, context, tries=8):
         window.frameRadiusChanged.connect(lambda: resize.start(0))
 
     def ask(left):
+        if not isValid(window) or not isValid(context):
+            return
         if available(BLUR_BEHIND):
             outline()
             context.setContextProperty("blurBehind", True)
             # KWin takes the blur with the window's next frame.
             window.update()
         elif left > 0:
-            QTimer.singleShot(400, lambda: ask(left - 1))
-    QTimer.singleShot(200, lambda: ask(tries))
+            QTimer.singleShot(400, window, lambda: ask(left - 1))
+
+    if hasattr(window, "frameSwapped"):
+        # On Wayland the first query starts discovery. Give KWin the first
+        # frame to answer and apply the result once, back on the GUI thread.
+        available(BLUR_BEHIND)
+        once = Qt.ConnectionType(Qt.QueuedConnection.value | Qt.SingleShotConnection.value)
+        window.frameSwapped.connect(lambda: ask(tries), once)
+    else:
+        # The widget-based Settings tools supply a plain QWindow.
+        QTimer.singleShot(200, window, lambda: ask(tries))
 
 
-def main():
+def main(instance):
     # Apps (--apps) is Games' sibling: the same window, its own library (monet-quick app-library).
     apps = sys.argv[1:2] == ["--apps"]
     kind = "apps" if apps else "games"
@@ -399,20 +609,13 @@ def main():
     app.setDesktopFileName("monet-apps" if apps else "monet-games")
     app.setApplicationName(kind)
     app.setOrganizationName("monet")
+    helper = Helper(drive_report=None if apps else "/run/monet/windows-drive.json")
+    helper.prepare_library(apps)
     words = Words()
     app.setApplicationDisplayName(words.i18n("Apps") if apps else words.i18n("Games"))
     app.setWindowIcon(QIcon.fromTheme("applications-all" if apps else "monet-windows"))
-    name = f"monet-{kind}-{os.getuid()}"
-    if already_open(name):
-        return 0
-    QLocalServer.removeServer(name)
-    server = QLocalServer()
-    server.setSocketOptions(QLocalServer.UserAccessOption)
-    server.listen(name)
-    helper = Helper()
     # Whether the window is on screen: Games looks at downloads again only then.
     activity = WindowActivity()
-    answer(server, helper)
     engine = QQmlApplicationEngine()
     pictures = KeptPictures()
     engine.setNetworkAccessManagerFactory(pictures)
@@ -429,8 +632,9 @@ def main():
     startup = StartupTiming(kind, engine.rootObjects()[0], STARTUP_STARTED)
     activity.watch(engine.rootObjects()[0])
     glaze(engine.rootObjects()[0], engine.rootContext())
+    instance.listen(helper)
     return app.exec()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(instance))

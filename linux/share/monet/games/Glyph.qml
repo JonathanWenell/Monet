@@ -34,9 +34,13 @@ Item {
     }
     Shape {
         anchors.fill: parent
+        // A transparent hover control still has a live item and hit area.
+        // Drop its geometry dependencies until the first frame of the fade.
+        readonly property bool painted: glyph.visible && glyph.opacity > 0
+                                        && glyph.parent !== null && glyph.parent.opacity > 0
         // Qt's software Shape renderer can paint an entirely clipped path.
         // Cull the Shape, keeping its layout slot and the normal GPU path.
-        visible: GraphicsInfo.api !== GraphicsInfo.Software || glyph.intersectsClips()
+        visible: GraphicsInfo.api !== GraphicsInfo.Software || (painted && glyph.intersectsClips())
         // Smooth edges without a multisampled layer for every glyph.
         preferredRendererType: Shape.CurveRenderer
         ShapePath {

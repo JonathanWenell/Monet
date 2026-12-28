@@ -68,6 +68,32 @@ class QuickActions(unittest.TestCase):
                 {"address": "AA:BB:CC:DD:EE:FF", "connected": False}]}):
             self.assertFalse(self.q.quick_options(["bluetooth-device", "connect", "AA:BB:CC:DD:EE:FF"])["ok"])
 
+    def test_settings_checks_bluetooth_and_all_paired_devices_together(self):
+        state = dict(ok=True, enabled=True, devices=[{"name": "Pad"}] * 40)
+        with patch.object(self.q, "bluetooth_here", return_value=True) as adapter, \
+                patch.object(self.q, "quick_bluetooth_state", return_value=state) as read, \
+                patch.object(self.q, "run") as run:
+            self.assertEqual(self.q.status("bluetooth"), dict(bluetooth=True, devices=state["devices"]))
+            read.assert_called_once()
+            read.return_value = {"ok": False}
+            self.assertEqual(self.q.status("bluetooth"), {})
+            adapter.return_value = False
+            self.assertEqual(self.q.status("bluetooth"), {"bluetooth": None, "devices": []})
+            self.assertEqual(read.call_count, 2)
+            run.assert_not_called()
+
+    def test_wifi_cache_does_not_scan_and_failures_are_distinct_from_empty_results(self):
+        with patch.object(self.q, "run", return_value="") as run, patch.object(self.q, "emit") as emit:
+            self.q.main(["wifi-list", "cached"])
+            self.assertEqual(run.call_args.args[-2:], ("--rescan", "no"))
+            emit.assert_called_once_with([])
+            emit.reset_mock()
+            run.return_value = None
+            self.assertEqual(self.q.main(["wifi-list"]), 1)
+            self.assertEqual(run.call_args.args[-2:], ("--rescan", "auto"))
+            emit.assert_not_called()
+            self.assertEqual(self.q.status("wifi"), {})
+
     def test_pairing_uses_native_wizard_without_settings(self):
         with patch.object(self.q.shutil, "which", return_value="/usr/bin/bluedevil-wizard"), \
                 patch.object(self.q, "bluetooth_state", return_value=True), patch.object(self.q.subprocess, "Popen") as launch:
@@ -292,6 +318,14 @@ Window {
         self.page("night"); self.click("quickOptionsAdvanced")
         self.assertEqual(self.js("advanced"), ["display"])
         self.click("quickOptionsBack"); self.assertEqual(self.window.property("dismissed"), 1)
+
+    def test_power_only_snapshot_leaves_hidden_quiet_choices_unselected(self):
+        self.page("power")
+        self.js("controller.info = {battery: 62, plugged: false}")
+        for mode in ("on", "off", "hour", "four-hours", "tomorrow"):
+            self.assertFalse(self.item("quickQuiet-" + mode).property("checked"))
+        self.js("controller.info = {quiet: true, quietIndefinite: true}")
+        self.assertTrue(self.item("quickQuiet-on").property("checked"))
 
 
 class NativeQuickApplet(unittest.TestCase):

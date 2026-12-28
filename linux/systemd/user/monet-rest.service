@@ -3,5 +3,5 @@ Description=Monet: rest the apps you've left when memory runs low
 
 [Service]
 Type=oneshot
-ExecStart=@LIBEXECDIR@/monet-rest
+ExecStart=@LIBEXECDIR@/monet-rest-check
 Nice=10

@@ -21,9 +21,10 @@ import "../games"
 MonetWindow {
     id: root
     title: i18n("Store")
-    readonly property real availableWidth: typeof windowArea !== "undefined" && windowArea.width > 0
+    readonly property bool plainTitleBar: true
+    readonly property real availableWidth: typeof windowArea !== "undefined" && windowArea?.width > 0
         ? windowArea.width : Math.min(Screen.width, Screen.desktopAvailableWidth)
-    readonly property real availableHeight: typeof windowArea !== "undefined" && windowArea.height > 0
+    readonly property real availableHeight: typeof windowArea !== "undefined" && windowArea?.height > 0
         ? windowArea.height : Math.min(Screen.height, Screen.desktopAvailableHeight)
     width: Math.max(1, Math.min(1180, availableWidth - 64))
     height: Math.max(1, Math.min(780, availableHeight - 96))
@@ -34,6 +35,13 @@ MonetWindow {
     color: "transparent"
 
     property bool loaded: false
+    // Keep progress live in visible, unfocused windows. Wayland can also
+    // withdraw exposure without changing the Window's visibility state.
+    readonly property bool presenting: visible && visibility !== Window.Minimized
+        && (typeof windowActivity === "undefined" || windowActivity?.active === true)
+    // On small displays at high scaling, keep the same controls and focus
+    // order, but make room for an app card beside the section icons.
+    readonly property bool compact: width < 660
     // What's shown: "home", a section ("games", "graphics"...), "installed" or "windows".
     property string section: "home"
     property string query: ""
@@ -48,11 +56,20 @@ MonetWindow {
     property string queueIssue: ""
     // The lists, asked of the shop when they're shown.
     property var homeShown: ({ rows: [], today: null, top: [], fresh: [] })
+    property bool homeDirty: false
+    // A direct link can leave Home dirty until the user returns to it.
+    readonly property bool catalogViewReady: loaded && (!home.visible || !homeDirty)
     property var listApps: []
     property var listKinds: []
+    property string inventory: ""
+    readonly property bool waitingForApps: section === "installed" && pageId === "" && query === "" && inventory !== ""
     // A section's order ("popular", "updated", "name"; kept for next time), the kind of app
     // shown ("" for all), and whether only the apps Flathub checked are.
     property string order: "popular"
+    // Installed opens by name, so delayed download rankings don't shuffle it.
+    property string installedOrder: "name"
+    readonly property bool localOnly: section === "installed" && (!loaded || empty)
+    readonly property string shelfOrder: localOnly ? "name" : section === "installed" ? installedOrder : order
     property string kind: ""
     property bool checkedOnly: false
     property var found: ({ apps: [], windows: [], instead: null })
@@ -60,11 +77,24 @@ MonetWindow {
     // No catalog: Flathub was out of reach when this PC first asked for it.
     readonly property bool empty: loaded && Object.keys(counts).every(k => k === "installed" || !counts[k])
     property var windowsApps: []
+    readonly property bool searching: pageId === "" && query !== ""
+    readonly property bool windowsShelf: section === "windows" && windowsApps.length > 0
+    readonly property bool localShelf: windowsShelf || section === "installed"
     // A screenshot shown big.
     property string picture: ""
     property int navigationRevision: 0
-    // What this start was asked for, until the catalog's read.
-    property string pending: firstPage
+    // Review one file at a time. A second activation must never change the
+    // installer under the pointer, even while the catalog is still loading.
+    property var pending: []
+    readonly property bool reviewing: installer.item?.reading === true || installer.item?.visible === true
+        || setupFusion.item?.visible === true
+    readonly property bool modalOpen: reviewing || pictureViewer.visible
+    onModalOpenChanged: if (!modalOpen) Qt.callLater(openNext)
+    onClosing: {
+        pending = []
+        shop.cancelFacts()
+        shop.discardInstaller()
+    }
     readonly property string texture: brush
     // Follows KDE's animation speed (0 with animations off); a test can set it directly.
     property real speed: Kirigami.Units.longDuration / 200
@@ -142,6 +172,20 @@ MonetWindow {
         if (height > availableHeight - 48 || height < minimumHeight) Qt.callLater(fitAvailableScreen)
         scheduleFocusReveal()
     }
+    // A window can stay on the front page for the whole visit. Keep each
+    // view after first use so Back, keyboard focus and pending replies work.
+    component OnDemand: Loader {
+        active: false
+        function ensureLoaded() {
+            active = true
+            if (item) return true
+            active = false
+            QQC2.ToolTip.show(i18n("That didn't work. Try again in a moment."), 4000)
+            return false
+        }
+    }
+    readonly property Flickable appPage: details.item
+
     component FocusWatch: QtObject {
         id: watch
         required property Flickable view
@@ -168,6 +212,7 @@ MonetWindow {
         property alias windowWidth: root.width
         property alias windowHeight: root.height
         property alias order: root.order
+        property alias installedOrder: root.installedOrder
     }
 
     // The front page's rows, in Monet's own words (store/content.yaml lists their apps).
@@ -178,7 +223,7 @@ MonetWindow {
         work: [i18n("Work & make"), i18n("Writing, drawing, editing, sending, and tools for the command line.")],
         everyday: [i18n("Everyday"), i18n("Passwords, sharing, and the small things that help.")]
     })
-    readonly property var entries: [
+    readonly property var sections: [
         { id: "home", name: i18n("Monet's picks"), swatch: "apps", glyph: "M12 3.8l2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z", filled: true },
         { id: "games", name: i18n("Games"), swatch: "games", glyph: "M7.5 8h9a4.5 4.5 0 0 1 4.5 4.5v1a3.5 3.5 0 0 1-6.4 2L14 14.5h-4l-.6 1A3.5 3.5 0 0 1 3 13.5v-1A4.5 4.5 0 0 1 7.5 8zM8 10.5v3M6.5 12h3" },
         { id: "graphics", name: i18n("Photos & drawing"), swatch: "light", glyph: "M4 6h16v12H4zM4 15l5-4 4 3 3-2 4 3M15.5 9.5h.01" },
@@ -192,8 +237,11 @@ MonetWindow {
         { id: "downloads", name: i18n("Downloads"), swatch: "storage", glyph: "M12 4v10M8 10l4 4 4-4M5 17v3h14v-3", mine: true },
         { id: "windows", name: i18n("On your Windows"), swatch: "windows", mine: true,
           glyph: "M4 5.5l7-1v7H4zM13 4.2l7-1v8.3h-7zM4 13.5h7v7l-7-1zM13 13.5h7v8.3l-7-1z" }
-    ].filter(e => e.id !== "windows" || windowsApps.length > 0)
-    readonly property var entry: entries.find(e => e.id === section) || entries[0]
+    ]
+    // A Windows shortcut is valid while its local list is still arriving.
+    // Only show its navigation entry when there are apps to display.
+    readonly property var entries: sections.filter(e => e.id !== "windows" || windowsApps.length > 0)
+    readonly property var entry: sections.find(e => e.id === section) || sections[0]
     // The kinds of app a section can be narrowed to (monet-store's KINDS).
     readonly property var kindWords: ({
         action: i18nc("a kind of app, a filter in the Store", "Action"),
@@ -244,21 +292,72 @@ MonetWindow {
     })
 
     function list() {
-        if (!loaded || section === "home" || section === "windows" || section === "downloads")
+        if ((!loaded && section !== "installed") || section === "home" || section === "windows" || section === "downloads")
             return
-        const shelf = shop.section(section, order, kind, checkedOnly)
+        const shelf = shop.section(section, shelfOrder, kind, checkedOnly)
+        const focus = activeFocusItem?.objectName || ""
+        const keep = section === "installed" && focus.startsWith("storeShelfCard-")
+        const next = keep ? shelf.apps.findIndex(a => "storeShelfCard-" + a.id === focus) : -1
+        if (keep && next < 0) search.forceActiveFocus(Qt.OtherFocusReason)
         listApps = shelf.apps
         listKinds = shelf.kinds
+        inventory = shelf.inventory || ""
+        if (next >= 0 && next !== shelfView.currentIndex) shelfView.currentIndex = next
+    }
+    // Let a direct link or a search finish navigating before building Home.
+    // A burst of changes while away needs only one snapshot on return.
+    function updateHome() {
+        if (!home.visible || !homeDirty) return
+        const next = shop.updatedHome()
+        if (next) homeShown = next
+        homeDirty = false
     }
     function refresh() {
-        homeShown = shop.home()
+        homeDirty = true
+        if (home.visible) Qt.callLater(updateHome)
         counts = shop.counts()
         windowsApps = shop.windows()
         list()
-        if (query.trim() !== "")
-            found = shop.find(query)
-        if (pageId !== "")
-            pageApp = shop.app(pageId) || pageApp
+        updateMatches()
+        if (pageId !== "") {
+            const previous = pageApp
+            const refreshed = shop.app(pageId)
+            if (pageApp.localOnly && !refreshed) {
+                const removed = pageId
+                search.forceActiveFocus(Qt.OtherFocusReason)
+                closePage()
+                future = future.filter(place => place.pageId !== removed)
+                return
+            }
+            pageApp = refreshed || pageApp
+            if (previous.state !== pageApp.state || previous.ref !== pageApp.ref ||
+                previous.version !== pageApp.version || previous.installedScope !== pageApp.installedScope ||
+                previous.installedVersion !== pageApp.installedVersion || previous.deployment !== pageApp.deployment)
+                readFacts()
+        }
+    }
+    // Local entries can arrive before, during or after a catalog rebuild.
+    // Never let Enter choose a replacement for the focused result.
+    function updateMatches() {
+        if (query.trim() === "") return
+        const name = activeFocusItem?.objectName || ""
+        const matches = shop.find(query)
+        if (name.startsWith("storeResultCard-")) {
+            const next = matches.windows[results.currentIndex] ||
+                matches.apps[results.currentIndex - matches.windows.length]
+            if (!next || "storeResultCard-" + next.id !== name)
+                search.forceActiveFocus(Qt.OtherFocusReason)
+        }
+        found = matches
+    }
+    function pendingInventory(app) {
+        return app.state === "checking" || app.state === "unavailable"
+    }
+    function readFacts() {
+        const paused = pendingInventory(pageApp) || pageApp.state === "working"
+        pageFacts = { paused: paused }
+        if (paused) shop.cancelFacts()
+        else shop.learn(pageId)
     }
     // A new order or kind: the room from its top.
     function relist() {
@@ -267,27 +366,40 @@ MonetWindow {
         Qt.callLater(() => shelfView.contentY = shelfView.originY)
     }
     function show(what) {
-        if (!what)
-            return
-        if (!loaded && what !== "downloads") {
-            pending = what
-            return
-        }
+        if (!what || installer.item?.selectedFile === what) return
+        if (!pending.includes(what)) pending = pending.concat(what)
         if (root.picture) root.picture = ""
-        if (installer.visible) installer.close()
-        if (what.startsWith("/") || what.startsWith("file:")) {
-            installer.review(what)
-        } else if (what.startsWith("appstream:") || what.startsWith("flatpak+https:") || what.startsWith("https:")) {
-            const id = shop.catalogLink(what)
-            if (id && shop.app(id)) openApp(id)
-            else installer.explain(id)
+        openNext()
+    }
+    function openNext() {
+        if (modalOpen || pending.length === 0) return
+        // Only the head of the queue may start a local review. Never let
+        // a second file pass a waiting app link or a Flathub alternative.
+        // Navigation still works while the catalog is being prepared.
+        const firstFile = pending[0].startsWith("/") || pending[0].startsWith("file:")
+        const index = loaded || (firstFile && shop.localReview(pending[0])) ? 0 : pending.findIndex(request =>
+            request.startsWith("search:") || sections.some(e => e.id === request))
+        if (index < 0) return
+        const what = pending[index]
+        const file = what.startsWith("/") || what.startsWith("file:")
+        const link = what.startsWith("appstream:") || what.startsWith("flatpak+https:") || what.startsWith("https:")
+        const id = link ? shop.catalogLink(what) : ""
+        const explain = link && !(id && shop.app(id))
+        if ((file || explain) && !installer.ensureLoaded()) return
+        pending = pending.filter((_, i) => i !== index)
+        if (file) {
+            installer.item.review(what)
+        } else if (link) {
+            if (explain) installer.item.explain(id)
+            else openApp(id)
         } else if (what.startsWith("search:")) {
             pageId = ""
             query = what.slice(7)
-        } else if (entries.some(e => e.id === what))
+        } else if (sections.some(e => e.id === what))
             chooseSection(what)
         else
             openApp(what)
+        if (pending.length && !modalOpen) Qt.callLater(openNext)
     }
     function openApp(id) {
         showApp(id, null)
@@ -296,18 +408,17 @@ MonetWindow {
     // Back and Forward return to (`at`), as far down as it was.
     function showApp(id, at) {
         const app = shop.app(id)
-        if (!app)
+        if (!app || !details.ensureLoaded())
             return
         if (!at && id !== pageId) remember()
         const revision = ++navigationRevision
+        appPage.shown = 0
         pageApp = app
-        pageFacts = {}
         pageId = id
         appPage.contentY = 0
-        appPage.shown = 0
-        shop.learn(id)
+        readFacts()
         Qt.callLater(() => {
-            if (root.pageId !== id || revision !== root.navigationRevision) return
+            if (root.pageId !== id || revision !== root.navigationRevision || root.reviewing) return
             // Back or Forward: the keys where they were on the page; and the page where it was,
             // kept there until it's all laid out again, as a list's place is (`settling`).
             const focus = at && root.picture === "" ? root.focusIn(appPage, at) : null
@@ -378,6 +489,7 @@ MonetWindow {
         future = []
     }
     function goBack() {
+        if (reviewing) return
         if (picture !== "") {
             picture = ""
         } else if (history.length > 0) {
@@ -392,7 +504,7 @@ MonetWindow {
         }
     }
     function goForward() {
-        if (picture !== "" || future.length === 0)
+        if (modalOpen || future.length === 0)
             return
         history = history.concat([place()])
         const to = future[future.length - 1]
@@ -413,14 +525,18 @@ MonetWindow {
         // Once the list is in view again: its place, and the keys where they were. The control
         // that had them isn't brought into view (leftBehind): that would move the list.
         Qt.callLater(() => {
-            if (revision !== root.navigationRevision || root.pageId !== "" || !root.visible) return
+            if (revision !== root.navigationRevision || root.pageId !== "" || !root.visible || root.modalOpen) return
             let focus = to.focus
             // On a section's name in the side, the keys go to the name of the one shown now (to
             // the search, for what it found), so a screen reader says where Back or Forward went.
             if (focus && String(focus.objectName || "").startsWith("storeSection-"))
                 focus = to.query !== "" ? search : root.sectionEntry(to.section)
-            else if (to.focusName?.startsWith("storeResultCard-") && focus?.objectName !== to.focusName)
+            // Both result cards and the suggested app's controls can be
+            // recreated when restoring a search. Find the same visible action.
+            else if (to.query && to.focusName && focus?.objectName !== to.focusName)
                 focus = named(results.contentItem, to.focusName)
+            else if (to.focusName?.startsWith("storeShelfCard-") && focus?.objectName !== to.focusName)
+                focus = named(shelfView.contentItem, to.focusName)
             if (focus && focus !== root.contentItem && focus.visible && focus.enabled) {
                 root.leftBehind = focus
                 focus.forceActiveFocus(Qt.BacktabFocusReason)
@@ -435,7 +551,7 @@ MonetWindow {
     // A list grows back to its length as it's shown again (the front page's rows, the pictures)
     // and a section's grid is filled again, starting over at its top: its place is kept for a
     // few frames, until it's all there (a scroll of your own ends that at once). Then the control
-    // with the keys, if it's nowhere in view (it was chosen by keys a moment before), comes into view.
+    // with the keys comes fully into view, including when a resize left just an edge visible.
     Timer {
         id: settling
         property var place: null
@@ -457,8 +573,8 @@ MonetWindow {
             ++tries
             const focus = at.focus
             const top = focus && focus === root.activeFocusItem && focus.visible ? focus.mapToItem(view.contentItem, 0, 0).y : NaN
-            const away = top + focus?.height <= view.contentY || top >= view.contentY + view.height
-            if (target <= last + 0.5 && away) {
+            const clipped = top < view.contentY || top + Math.min(focus?.height, view.height) > view.contentY + view.height
+            if (target <= last + 0.5 && clipped) {
                 place = null
                 stop()
                 root.leftBehind = null
@@ -474,10 +590,12 @@ MonetWindow {
     }
     Shortcut {
         sequences: [StandardKey.Back]
+        enabled: !root.reviewing
         onActivated: root.goBack()
     }
     Shortcut {
         sequences: [StandardKey.Forward]
+        enabled: !root.modalOpen
         onActivated: root.goForward()
     }
     function jobFor(id) { return downloads.find(j => j.id === id) || ({}) }
@@ -517,9 +635,9 @@ MonetWindow {
     Timer { interval: 2000; running: true; onTriggered: root.jobsHeard = true }
     function tell(before, jobs) {
         const step = job => installing(job) ? "installing" : job.state
+        const previous = new Map(before.map(job => [job.id, step(job)]))
         for (const job of jobs) {
-            const old = before.find(j => j.id === job.id)
-            if ((old && step(old) === step(job)) || downloadsView.holdsKeys(job.id) || (pageId === job.id && appPage.holdsKeys()))
+            if (previous.get(job.id) === step(job) || downloadsView.holdsKeys(job.id) || (pageId === job.id && appPage.holdsKeys()))
                 continue
             const urgent = job.state === "failed" || job.state === "interrupted"
             const message = i18nc("an app, then how its download or removal is going", "%1: %2", job.name, jobWords(job))
@@ -541,6 +659,9 @@ MonetWindow {
 
     Connections {
         target: shop
+        function onLaunchResult(entry, name, code) {
+            launchNotice.report(entry, name, code)
+        }
         function onJobsChanged(jobs) {
             const before = root.downloads
             root.downloads = jobs
@@ -553,26 +674,28 @@ MonetWindow {
             const states = jobs.map(j => j.id + ":" + j.state).join("|")
             if (states !== root.downloadStates) {
                 root.downloadStates = states
-                if (root.loaded) root.refresh()
+                if (root.loaded || root.section === "installed" || root.searching || root.pageApp.localOnly) root.refresh()
             }
         }
         function onQueueProblem(why) {
+            if (!why) { root.queueIssue = ""; return }
             root.queueIssue = i18n("The saved download list couldn't be read or saved. Check free space and folder access, then try again. Your existing list has been kept.")
             root.section = "downloads"
         }
         function onLoaded() {
+            const opening = !root.loaded
             root.loaded = true
             root.refresh()
-            // The room's header grew with its kinds and podium: from its painting again.
-            Qt.callLater(() => shelfView.contentY = shelfView.originY)
-            if (root.pending !== "") {
-                const what = root.pending
-                root.pending = ""
-                root.show(what)
-            }
+            // A late popularity update must not reset a reader's scroll position.
+            if (opening && !root.localShelf) Qt.callLater(() => shelfView.contentY = shelfView.originY)
+            root.openNext()
         }
         function onInstalledChanged() {
-            if (root.loaded) root.refresh()
+            root.refresh()
+        }
+        function onLocalChanged() {
+            root.windowsApps = shop.windows()
+            root.updateMatches()
         }
         function onFacts(id, facts) {
             if (id === root.pageId)
@@ -592,23 +715,32 @@ MonetWindow {
         relist()
     }
     onOrderChanged: relist()
+    onInstalledOrderChanged: relist()
     onKindChanged: relist()
     onCheckedOnlyChanged: relist()
     onActiveChanged: {
-        if (active && loaded && found.instead?.fusion)
-            found = shop.find(query)
+        if (active && (loaded || searching || localShelf || pageApp.localOnly)) {
+            shop.refreshLocal()
+            if (found.instead?.fusion) found = shop.find(query)
+        }
+    }
+    onPageIdChanged: {
+        if (pageId === "") shop.cancelFacts()
+        else if (found.instead?.fusion) shop.cancelFusionOpen()
     }
     onQueryChanged: {
+        if (found.instead?.fusion) shop.cancelFusionOpen()
         if (query !== "") {
             navigationRevision++
             pageId = ""
         }
-        found = loaded && query.trim() !== "" ? shop.find(query) : { apps: [], windows: [], instead: null }
+        found = query.trim() !== "" ? shop.find(query) : { apps: [], windows: [], instead: null }
         if (query.trim() !== "") results.positionViewAtBeginning()
     }
     Component.onCompleted: {
         fitAvailableScreen()
-        if (pending !== "" && !pending.startsWith("appstream") && entries.some(e => e.id === pending)) section = pending
+        if (firstPage && sections.some(e => e.id === firstPage)) section = firstPage
+        else if (firstPage) show(firstPage)
     }
 
     // Colors: Settings' own, mist or smoke as Monet's light chose ---------------
@@ -631,7 +763,7 @@ MonetWindow {
 
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: root.picture === "" && !installer.visible
+        enabled: !root.modalOpen
         onActivated: search.forceActiveFocus()
     }
 
@@ -652,15 +784,19 @@ MonetWindow {
         opacity: look.dark ? 0.05 : 0.07
     }
 
+    LaunchNotice { id: launchNotice; tone: look; enabled: !root.modalOpen }
+
     // Everything drawn, mirrored for a right-to-left language (a Window itself can't be).
     Item {
         id: body
         anchors.fill: parent
+        anchors.bottomMargin: launchNotice.visible ? launchNotice.height + 8 : 0
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
         // The mouse's back and forward buttons, anywhere in the Store (a card takes only the left one).
         TapHandler {
+            enabled: !root.reviewing
             acceptedButtons: Qt.BackButton | Qt.ForwardButton
             onTapped: (point, button) => button === Qt.ForwardButton ? root.goForward() : root.goBack()
         }
@@ -668,20 +804,26 @@ MonetWindow {
         // The side: the name, search, the sections -----------------------------------
         Item {
             id: side
+            enabled: !root.modalOpen
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: 250
+            width: root.compact ? parent.width : 250
 
-            ColumnLayout {
+            GridLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 8
-                anchors.rightMargin: 12
-                anchors.topMargin: 14
+                anchors.rightMargin: root.compact ? 8 : 12
+                anchors.topMargin: root.compact ? 8 : 14
                 anchors.bottomMargin: 12
-                spacing: 4
+                columns: root.compact ? 2 : 1
+                rowSpacing: root.compact ? 8 : 4
+                columnSpacing: 8
 
                 Text {
+                    visible: !root.compact
+                    Layout.row: 0
+                    Layout.column: 0
                     horizontalAlignment: Text.AlignLeft
                     Layout.leftMargin: 10
                     Layout.bottomMargin: 12
@@ -694,9 +836,11 @@ MonetWindow {
                 }
 
                 Rectangle {
+                    Layout.row: root.compact ? 0 : 1
+                    Layout.column: 0
                     Layout.fillWidth: true
                     Layout.preferredHeight: 38
-                    Layout.bottomMargin: 10
+                    Layout.bottomMargin: root.compact ? 0 : 10
                     radius: 12
                     color: look.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.55)
                     border.width: search.activeFocus ? 2 : 1
@@ -751,7 +895,12 @@ MonetWindow {
                     id: navList
                     objectName: "storeNavigation"
                     MouseScroll { view: navList }
-                    Layout.fillWidth: true
+                    Layout.row: root.compact ? 1 : 2
+                    Layout.column: 0
+                    Layout.columnSpan: root.compact ? 2 : 1
+                    Layout.alignment: Qt.AlignLeft
+                    Layout.preferredWidth: root.compact ? 44 : 230
+                    Layout.fillWidth: !root.compact
                     Layout.fillHeight: true
                     contentHeight: navColumn.implicitHeight
                     clip: true
@@ -796,7 +945,7 @@ MonetWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 34
                                 // Yours, a little apart under their caption.
-                                Layout.topMargin: modelData.mine === true && index > 0 && root.entries[index - 1].mine !== true ? 34 : 0
+                                Layout.topMargin: modelData.mine === true && index > 0 && root.entries[index - 1].mine !== true ? (root.compact ? 10 : 34) : 0
                                 radius: 12
                                 color: navMouse.containsMouse && !current ? (look.dark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(1, 1, 1, 0.4)) : "transparent"
                                 Behavior on color { ColorAnimation { duration: Math.round(140 * root.speed) } }
@@ -809,7 +958,7 @@ MonetWindow {
 
                                 Text {
                                     horizontalAlignment: Text.AlignLeft
-                                    visible: navItem.Layout.topMargin > 0
+                                    visible: !root.compact && navItem.Layout.topMargin > 0
                                     anchors.left: parent.left
                                     anchors.leftMargin: 10
                                     anchors.bottom: parent.top
@@ -823,8 +972,8 @@ MonetWindow {
                                 }
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 8
-                                    anchors.rightMargin: 12
+                                    anchors.leftMargin: root.compact ? 9 : 8
+                                    anchors.rightMargin: root.compact ? 9 : 12
                                     spacing: 12
                                     Item {
                                         Layout.preferredWidth: 26
@@ -854,6 +1003,7 @@ MonetWindow {
                                     }
                                     Text {
                                         horizontalAlignment: Text.AlignLeft
+                                        visible: !root.compact
                                         Layout.fillWidth: true
                                         text: navItem.modelData.name
                                         color: look.ink
@@ -864,7 +1014,8 @@ MonetWindow {
                                     }
                                     Text {
                                         horizontalAlignment: Text.AlignLeft
-                                        visible: root.loaded && typeof navItem.count === "number"
+                                        visible: !root.compact && typeof navItem.count === "number"
+                                            && (navItem.modelData.mine === true || (root.loaded && !root.empty))
                                         text: typeof navItem.count === "number" ? navItem.count.toLocaleString(Qt.locale(), "f", 0) : ""
                                         color: look.dim
                                         font.pixelSize: 13
@@ -882,6 +1033,9 @@ MonetWindow {
                                         root.pageId = ""
                                     }
                                 }
+                                QQC2.ToolTip.visible: root.compact && (navMouse.containsMouse || activeFocus)
+                                QQC2.ToolTip.delay: 400
+                                QQC2.ToolTip.text: modelData.name
                                 Accessible.role: Accessible.PageTab
                                 Accessible.name: modelData.name
                                 Accessible.selected: current
@@ -892,8 +1046,10 @@ MonetWindow {
                 }
                 Pill {
                     objectName: "storeOpenInstaller"
-                    Layout.fillWidth: true
-                    Layout.topMargin: 6
+                    Layout.row: root.compact ? 0 : 3
+                    Layout.column: root.compact ? 1 : 0
+                    Layout.fillWidth: !root.compact
+                    Layout.topMargin: root.compact ? 0 : 6
                     tone: look
                     iconName: "document-open"
                     text: i18n("Open installer…")
@@ -905,12 +1061,14 @@ MonetWindow {
         // The lists, or an app's page: on paper ---------------------------------------
         Rectangle {
             id: pageArea
-            anchors.left: side.right
+            enabled: !root.modalOpen
+            anchors.left: root.compact ? parent.left : side.right
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.margins: 8
-            anchors.leftMargin: 0
+            anchors.leftMargin: root.compact ? 60 : 0
+            anchors.topMargin: root.compact ? 54 : 8
             radius: 14
             color: look.paper
             border.width: 1
@@ -919,40 +1077,58 @@ MonetWindow {
 
             readonly property int columns: Math.max(1, Math.floor((width - 64) / 320))
 
-            // Until Flathub's catalog is read (under a second, usually).
-            Column {
-                anchors.centerIn: parent
-                width: Math.min(parent.width - 64, 520)
+            // Search keeps local matches available, with catalog status below
+            // them. Other sections can use the whole page for the same notice.
+            component CatalogStatus: Column {
+                id: notice
+                property bool inSearch: false
                 spacing: 16
-                visible: root.section !== "downloads" && (!root.loaded || root.empty)
                 Text {
                     width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
+                    horizontalAlignment: notice.inSearch ? Text.AlignLeft : Text.AlignHCenter
                     wrapMode: Text.WordWrap
-                    text: root.loaded ? i18n("The app catalog is unavailable. Check your connection and try again. Your downloads are still available.") : i18n("Opening the Store…")
+                    text: root.waitingForApps
+                        ? (root.inventory === "checking" ? i18n("Finding installed apps…") : i18n("Could not read the app list"))
+                        : root.loaded ? i18n("The app catalog is unavailable. Check your connection and try again. Your downloads are still available.") : i18n("Opening the Store…")
                     color: look.dim
                     font.pixelSize: 15
                 }
                 Pill {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    visible: root.loaded
+                    anchors.horizontalCenter: notice.inSearch ? undefined : parent.horizontalCenter
+                    objectName: notice.inSearch ? "retrySearchCatalog" : "retryStoreList"
+                    visible: root.waitingForApps ? root.inventory === "unavailable" : root.loaded
                     tone: look
                     text: i18n("Try again")
-                    onClicked: { root.loaded = false; shop.reload() }
+                    onClicked: {
+                        if (root.waitingForApps) shop.checkInstalled()
+                        else {
+                            if (notice.inSearch) search.forceActiveFocus(Qt.OtherFocusReason)
+                            root.loaded = false
+                            shop.reload()
+                        }
+                    }
                 }
+            }
+            CatalogStatus {
+                objectName: "storeCatalogStatus"
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 64, 520)
+                visible: root.pageId === "" && !root.searching && root.section !== "downloads"
+                    && (root.waitingForApps || (!root.localShelf && (!root.loaded || root.empty)))
             }
 
             Downloads {
                 id: downloadsView
                 anchors.fill: parent
                 visible: root.section === "downloads" && root.pageId === "" && root.query === ""
+                windowShown: root.presenting
                 tone: look
                 store: root
                 jobs: root.downloads
                 issue: root.queueIssue
                 onAction: (id, command) => shop.downloadAction(id, command)
                 onOpenApp: id => shop.open(id)
-                onRecheck: { root.queueIssue = ""; shop.poll() }
+                onRecheck: shop.poll()
             }
 
             // The front page.
@@ -960,6 +1136,7 @@ MonetWindow {
                 id: home
                 anchors.fill: parent
                 visible: root.loaded && !root.empty && root.pageId === "" && root.query === "" && root.section === "home"
+                onVisibleChanged: if (visible) Qt.callLater(root.updateHome)
                 tone: look
                 store: root
                 shown: root.homeShown
@@ -970,9 +1147,10 @@ MonetWindow {
             Shelf {
                 id: shelfView
                 anchors.fill: parent
-                anchors.leftMargin: 32
-                anchors.rightMargin: 20
-                visible: root.loaded && !root.empty && root.pageId === "" && root.query === "" && root.section !== "home" && root.section !== "downloads"
+                anchors.leftMargin: root.compact ? 16 : 32
+                anchors.rightMargin: root.compact ? 4 : 20
+                visible: !root.waitingForApps && (root.localShelf || (root.loaded && !root.empty))
+                    && root.pageId === "" && !root.searching && root.section !== "home" && root.section !== "downloads"
                 tone: look
                 store: root
                 section: root.section
@@ -988,7 +1166,8 @@ MonetWindow {
                 columns: pageArea.columns
             }
 
-            // What a search found: Windows' answer first, then your Windows' apps, then the Store's.
+            // Both types of matches share the recycled grid. A header Repeater
+            // would instantiate every Windows app on every keystroke.
             GridView {
                 id: results
                 objectName: "storeResults"
@@ -996,8 +1175,9 @@ MonetWindow {
                 anchors.fill: parent
                 anchors.leftMargin: 32
                 anchors.rightMargin: 20
-                visible: root.loaded && root.pageId === "" && root.query !== ""
-                model: root.found.apps.length
+                visible: root.searching
+                readonly property int windowsCount: root.found.windows.length
+                model: windowsCount + root.found.apps.length
                 cellWidth: Math.floor(width / pageArea.columns)
                 cellHeight: 104
                 reuseItems: true
@@ -1024,11 +1204,16 @@ MonetWindow {
                         font.weight: Font.Light
                         font.pixelSize: 30
                     }
-                    // Familiar names help people find apps without promising file compatibility.
-                    Rectangle {
+                    // The recommendation can include a full set of Fusion
+                    // controls. Ordinary searches never need those buttons.
+                    Loader {
                         width: parent.width
-                        height: insteadColumn.implicitHeight + 32
-                        visible: root.found.instead !== null && root.found.instead !== undefined
+                        active: !!root.found.instead
+                        visible: active && (!!root.found.instead?.fusion || (root.loaded && !root.empty))
+                        sourceComponent: Suggestions {}
+                    }
+                    component Suggestions: Rectangle {
+                        implicitHeight: insteadColumn.implicitHeight + 32
                         radius: 14
                         color: look.wash
                         border.width: 1
@@ -1036,8 +1221,12 @@ MonetWindow {
                         ColumnLayout {
                             id: insteadColumn
                             readonly property bool fusion: !!root.found.instead?.fusion
+                            readonly property bool checking: !!root.found.instead?.fusionChecking
+                            readonly property bool failed: !!root.found.instead?.fusionError
+                            readonly property bool offerSetup: fusion && !checking && !failed && !fusionLauncher && !fusionSetup
                             readonly property string fusionLauncher: root.found.instead?.fusionLauncher || ""
                             readonly property string fusionSetup: root.found.instead?.fusionSetup || ""
+                            readonly property var fusionOptions: root.found.instead?.fusionOptions || ({})
                             anchors.fill: parent
                             anchors.margins: 16
                             spacing: 10
@@ -1053,11 +1242,13 @@ MonetWindow {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                visible: insteadColumn.fusion && !insteadColumn.fusionLauncher && !insteadColumn.fusionSetup
+                                visible: insteadColumn.offerSetup || insteadColumn.checking || insteadColumn.failed
                                 color: look.ink
                                 font.pixelSize: 14
                                 wrapMode: Text.Wrap
-                                text: i18n("Open the Windows download in Files to choose where to run it. You can also use Fusion in a browser with an eligible Autodesk account.")
+                                text: insteadColumn.checking ? i18n("Finding installed apps…")
+                                    : insteadColumn.failed ? i18n("Could not read the app list")
+                                    : i18n("Open the Windows download in Files to choose where to run it. You can also use Fusion in a browser with an eligible Autodesk account.")
                             }
                             Flow {
                                 Layout.fillWidth: true
@@ -1065,17 +1256,30 @@ MonetWindow {
                                 visible: insteadColumn.fusion
                                 spacing: 8
                                 Pill {
-                                    objectName: "fusionFinish"
+                                    objectName: "fusionRetry"
                                     tone: look
                                     kind: "lily"
+                                    visible: insteadColumn.failed
+                                    text: i18n("Try again")
+                                    onClicked: {
+                                        shop.checkInstalled()
+                                        shop.refreshLocal()
+                                        root.found = shop.find(root.query)
+                                    }
+                                }
+                                Pill {
+                                    objectName: "fusionFinish"
+                                    tone: look
+                                    kind: insteadColumn.fusionOptions.installed ? "plain" : "lily"
                                     visible: !!insteadColumn.fusionSetup
-                                    text: i18n("Finish Fusion setup…")
-                                    onClicked: setupFusion.review(insteadColumn.fusionSetup)
+                                    text: insteadColumn.fusionOptions.installed ? i18n("Fusion settings…") : i18n("Finish Fusion setup…")
+                                    onClicked: if (setupFusion.ensureLoaded())
+                                        setupFusion.item.review(insteadColumn.fusionSetup, insteadColumn.fusionOptions, Screen.devicePixelRatio)
                                 }
                                 Pill {
                                     objectName: "fusionLaunch"
                                     tone: look
-                                    kind: insteadColumn.fusionSetup ? "plain" : "lily"
+                                    kind: insteadColumn.fusionSetup && !insteadColumn.fusionOptions.installed ? "plain" : "lily"
                                     visible: !!insteadColumn.fusionLauncher
                                     text: i18n("Open %1", "Autodesk Fusion")
                                     onClicked: {
@@ -1084,10 +1288,23 @@ MonetWindow {
                                     }
                                 }
                                 Pill {
+                                    id: secondFusion
+                                    objectName: "fusionSecondWindow"
+                                    tone: look
+                                    kind: "plain"
+                                    visible: insteadColumn.fusionLauncher === "monet-autodesk-fusion.desktop"
+                                             && !!insteadColumn.fusionOptions.installed
+                                    text: i18n("Open second window…")
+                                    onClicked: {
+                                        if (!shop.openFusion(insteadColumn.fusionLauncher, true))
+                                            root.found = shop.find(root.query)
+                                    }
+                                }
+                                Pill {
                                     objectName: "fusionDownload"
                                     tone: look
                                     kind: "lily"
-                                    visible: !insteadColumn.fusionLauncher && !insteadColumn.fusionSetup
+                                    visible: insteadColumn.offerSetup
                                     iconName: "download"
                                     text: i18n("Download Windows installer")
                                     onClicked: Qt.openUrlExternally("https://dl.appstreaming.autodesk.com/production/installers/Fusion%20Client%20Downloader.exe")
@@ -1101,7 +1318,15 @@ MonetWindow {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                visible: !!root.found.instead?.bottles && !insteadColumn.fusionLauncher && !insteadColumn.fusionSetup
+                                visible: secondFusion.visible
+                                color: look.ink
+                                font.pixelSize: 14
+                                wrapMode: Text.Wrap
+                                text: i18n("A second window is experimental. Autodesk doesn’t support multiple instances. Open Fusion first, save your work and use a different design in each window.")
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: !!root.found.instead?.bottles && insteadColumn.offerSetup
                                 color: look.ink
                                 font.pixelSize: 14
                                 wrapMode: Text.Wrap
@@ -1110,7 +1335,7 @@ MonetWindow {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                visible: !!root.found.instead?.bottles && !insteadColumn.fusionLauncher && !insteadColumn.fusionSetup
+                                visible: !!root.found.instead?.bottles && insteadColumn.offerSetup
                                 color: look.ink
                                 font.pixelSize: 14
                                 wrapMode: Text.Wrap
@@ -1139,7 +1364,7 @@ MonetWindow {
                                 objectName: "familiarAppExplanation"
                                 horizontalAlignment: Text.AlignLeft
                                 Layout.fillWidth: true
-                                visible: !insteadColumn.fusion || root.found.instead.apps.length > 0
+                                visible: !insteadColumn.fusion || root.found.instead?.apps.length > 0
                                 text: insteadColumn.fusion ? i18n("Other CAD apps for Monet") : !root.found.instead ? ""
                                     : root.found.instead.apps.length > 0
                                         ? i18n("These apps cover similar tasks on Monet. Features and file formats differ; try a copy of your work first.")
@@ -1170,7 +1395,7 @@ MonetWindow {
                     }
                     Text {
                         horizontalAlignment: Text.AlignLeft
-                        visible: root.found.windows.length > 0
+                        visible: results.windowsCount > 0 && !root.found.apps.length
                         text: i18n("On your Windows")
                         color: look.dim
                         font.pixelSize: 12
@@ -1178,28 +1403,9 @@ MonetWindow {
                         font.letterSpacing: 0.7
                         font.capitalization: Font.AllUppercase
                     }
-                    GridLayout {
-                        width: parent.width
-                        visible: root.found.windows.length > 0
-                        columns: pageArea.columns
-                        columnSpacing: 12
-                        rowSpacing: 12
-                        Repeater {
-                            model: root.found.windows
-                            AppCard {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                tone: look
-                                kind: "windows"
-                                app: modelData
-                                onChosen: root.choose(modelData, "windows")
-                            }
-                        }
-                    }
                     Text {
                         horizontalAlignment: Text.AlignLeft
-                        visible: root.found.apps.length > 0 && (root.found.windows.length > 0 || !!root.found.instead)
+                        visible: root.found.apps.length > 0 && !results.windowsCount && !!root.found.instead
                         text: i18n("For Monet")
                         color: look.dim
                         font.pixelSize: 12
@@ -1210,7 +1416,8 @@ MonetWindow {
                     Text {
                         horizontalAlignment: Text.AlignLeft
                         width: parent.width
-                        visible: root.found.apps.length === 0 && root.found.windows.length === 0 && !root.found.instead
+                        objectName: "noStoreResults"
+                        visible: root.loaded && !root.empty && root.found.apps.length === 0 && root.found.windows.length === 0 && !root.found.instead
                         text: i18n("Nothing in the Store goes by “%1”. Try other words, or what it's for: “photo editor”, “music”.", root.query.trim())
                         color: look.dim
                         font.pixelSize: 14
@@ -1220,10 +1427,14 @@ MonetWindow {
                 delegate: FocusScope {
                     id: resultEntry
                     required property int index
+                    readonly property bool windows: index < results.windowsCount
                     width: results.cellWidth
                     height: results.cellHeight
                     AppCard {
-                        app: root.found.apps[resultEntry.index] || ({})
+                        app: (resultEntry.windows ? root.found.windows[resultEntry.index]
+                            : root.found.apps[resultEntry.index - results.windowsCount]) || ({})
+                        kind: resultEntry.windows ? "windows" : "flathub"
+                        note: results.windowsCount && !resultEntry.windows ? i18n("For Monet") : ""
                         objectName: "storeResultCard-" + (app.id || "")
                         anchors.fill: parent
                         anchors.rightMargin: 12
@@ -1231,55 +1442,70 @@ MonetWindow {
                         tone: look
                         focus: true
                         onActiveFocusChanged: if (activeFocus) results.currentIndex = resultEntry.index
-                        onChosen: if (app.id) root.choose(app, "flathub")
+                        onChosen: if (app.id) root.choose(app, kind)
                     }
                 }
-                footer: Item { width: 1; height: 28 }
-            }
-
-            AppPage {
-                id: appPage
-                anchors.fill: parent
-                visible: root.pageId !== ""
-                store: QtObject {
-                    function install(id) { shop.install(id) }
-                    function remove(id) { shop.remove(id) }
-                    function downloadAction(id, command) { shop.downloadAction(id, command) }
-                    function open(id) { shop.open(id) }
-                    function showPicture(url) { root.picture = url }
-                    function openApp(id) { root.openApp(id) }
-                    function cancelFocusReveal(view) { root.cancelFocusReveal(view) }
+                footer: CatalogStatus {
+                    inSearch: true
+                    width: results.width - 12
+                    visible: !root.loaded || root.empty
+                    height: visible ? implicitHeight : 28
+                    topPadding: 8
+                    bottomPadding: 28
                 }
-                tone: look
-                painting: root.pageId !== "" ? root.banner(root.pageApp.section || "tools") : ""
-                columns: pageArea.columns
-                app: root.pageApp
-                facts: root.pageFacts
-                progress: root.working[root.pageId] !== undefined ? root.working[root.pageId] : -1
-                job: root.jobFor(root.pageId)
-                jobStatus: job.state ? root.jobText(job) : ""
-                jobWords: job.state ? root.jobWords(job) : ""
-                installing: root.installing(job)
-                problem: job.state === "failed" || job.state === "interrupted" || job.state === "cancelled" ? jobStatus : ""
-                onBack: root.closePage()
+            }
+
+            OnDemand {
+                id: details
+                anchors.fill: parent
+                sourceComponent: AppPage {
+                    visible: root.pageId !== ""
+                    windowShown: root.presenting
+                    store: QtObject {
+                        function install(id) { shop.install(id) }
+                        function checkInstalled() { shop.checkInstalled() }
+                        function remove(id) { shop.remove(id) }
+                        function downloadAction(id, command) { shop.downloadAction(id, command) }
+                        function open(id) { shop.open(id) }
+                        function showPicture(url) { root.picture = url }
+                        function openApp(id) { root.openApp(id) }
+                        function cancelFocusReveal(view) { root.cancelFocusReveal(view) }
+                    }
+                    tone: look
+                    painting: root.pageId !== "" ? root.banner(root.pageApp.section || "tools") : ""
+                    columns: pageArea.columns
+                    app: root.pageApp
+                    facts: root.pageFacts
+                    progress: root.working[root.pageId] !== undefined ? root.working[root.pageId] : -1
+                    job: root.jobFor(root.pageId)
+                    jobStatus: job.state ? root.jobText(job) : ""
+                    jobWords: job.state ? root.jobWords(job) : ""
+                    installing: root.installing(job)
+                    problem: job.state === "failed" || job.state === "interrupted" || job.state === "cancelled" ? jobStatus : ""
+                    onBack: root.closePage()
+                }
             }
         }
 
-        FusionSetup {
+        OnDemand {
             id: setupFusion
-            parent: body
-            tone: look
-            onRefresh: root.found = shop.find(root.query)
+            sourceComponent: FusionSetup {
+                parent: body
+                tone: look
+                onRefresh: root.found = shop.find(root.query)
+            }
         }
-        InstallerReview {
+        OnDemand {
             id: installer
-            parent: body
-            tone: look
-            onShowApp: id => root.openApp(id)
-            onSearchFor: name => {
-                root.pageId = ""
-                root.query = name
-                search.forceActiveFocus()
+            sourceComponent: InstallerReview {
+                parent: body
+                tone: look
+                onShowApp: id => root.openApp(id)
+                onSearchFor: name => {
+                    root.pageId = ""
+                    root.query = name
+                    search.forceActiveFocus()
+                }
             }
         }
 

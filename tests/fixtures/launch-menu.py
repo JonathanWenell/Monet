@@ -113,6 +113,10 @@ time.sleep(120)
                 slow.activated(); fixturePhase = 1;
             } else if (fixturePhase === 1 && slow.launching) {
                 for (let i=0;i<5;i++) slow.activated();
+                // A supplemental match must share the same pending launch
+                // with an immediate click on the corresponding All apps row.
+                root.launchEveryday({id: @OTHER@});
+                if (root.openingResult || !other.launching) throw new Error("Missing direct launch");
                 other.activated(); fixturePhase = 2;
             } else if (fixturePhase === 2 && slow.launching && other.launching) {
                 console.log("LAUNCH_MENU_PENDING", JSON.stringify(appLauncher.states));
@@ -145,6 +149,7 @@ time.sleep(120)
         return null;
     }
 '''.replace('@PENDING@', json.dumps(str(folder/'pending.png'))).replace('@FAILED@', json.dumps(str(folder/'failed.png')))
+        injection = injection.replace('@OTHER@', json.dumps('app-' + b'monet-launch-ui-other.desktop'.hex()))
         main.write_text(source[:source.rfind('}')]+injection+'}\n')
         notifications = folder/'notifications.jsonl'
         server = None; widget = None

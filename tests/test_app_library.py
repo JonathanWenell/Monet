@@ -1,5 +1,6 @@
 """Apps (monet-games --apps): every app in the menu in a library of its own, as Games has games.
 What it lists and leaves out, where each came from, and the window's Open, Store and Remove."""
+from contextlib import closing
 import importlib.machinery
 import importlib.util
 import json
@@ -45,6 +46,64 @@ class Library(unittest.TestCase):
     def library(self, used=None):
         return {app["id"]: app for app in self.q.app_library([self.home, self.flatpak, self.system], used or {})}
 
+    def test_only_exact_bundled_icon_names_receive_artwork_and_overrides_win(self):
+        paintings = self.system.parent / "icons/Monet/apps/scalable"
+        paintings.mkdir(parents=True)
+        (paintings / "sample.svg").touch()
+        (paintings / "alias.svg").symlink_to("sample.svg")
+        (paintings / "broken.svg").symlink_to("missing.svg")
+        for i, icon in enumerate(("sample", "alias", "broken", "../sample", "other", "/tmp/sample.svg")):
+            self.entry(self.system, f"app{i}.desktop", f"Name=App {i}\nIcon={icon}\nExec=sample\n")
+        with patch.object(self.q, "MONET_APP_ART", paintings), patch.object(self.q, "HOME", self.home.parent):
+            apps = self.library()
+            self.assertEqual(len(apps), 6)
+            self.assertEqual(apps["app0.desktop"]["icon"], "sample")
+            self.assertEqual({k: a["monetIcon"] for k, a in apps.items() if "monetIcon" in a}, {
+                "app0.desktop": (paintings / "sample.svg").as_uri(),
+                "app1.desktop": (paintings / "alias.svg").as_uri()})
+            self.assertEqual(self.q.app_artwork([self.home]), {})
+            custom = self.home.parent / "icons/Monet"
+            (custom / "apps/scalable").mkdir(parents=True)
+            (custom / "apps/scalable/sample.png").touch()
+            apps = self.library()
+            self.assertNotIn("monetIcon", apps["app0.desktop"])
+            self.assertIn("monetIcon", apps["app1.desktop"])
+            (custom / "index.theme").touch()
+            self.assertFalse(any("monetIcon" in app for app in self.library().values()))
+            (custom / "index.theme").unlink()
+            self.assertIn("monetIcon", self.library()["app1.desktop"])
+
+    def test_packed_paintings_share_simple_aliases_and_respect_theme_overrides(self):
+        art = self.system.parent / "icons/Monet/apps/scalable"
+        art.mkdir(parents=True)
+        packed = self.root / "games/paintings"
+        packed.mkdir(parents=True)
+        for name in ("sample", "other"):
+            (art / (name + ".svg")).touch()
+        (art / "alias.svg").symlink_to("sample.svg")
+        (art / "indirect.svg").symlink_to("../scalable/sample.svg")
+        (packed / "sample.png").touch()
+        (packed / "other.png").symlink_to("sample.png")
+        (packed / "missing.png").touch()
+        with patch.object(self.q, "MONET_APP_ART", art), patch.object(self.q, "MONET_APP_PAINTINGS", packed), \
+                patch.object(self.q, "HOME", self.home.parent):
+            def read():
+                return self.q.app_artwork([self.home, self.system])
+
+            self.assertEqual(read(), {
+                "sample": (packed / "sample.png").as_uri(),
+                "alias": (packed / "sample.png").as_uri(),
+                "indirect": (art / "indirect.svg").as_uri(),
+                "other": (art / "other.svg").as_uri(),
+            })
+            override = self.home.parent / "icons/Monet/apps/scalable/alias.svg"
+            override.parent.mkdir(parents=True)
+            override.touch()
+            self.assertNotIn("alias", read())
+            self.assertEqual(read()["sample"], (packed / "sample.png").as_uri())
+            (packed / "sample.png").unlink()
+            self.assertEqual(read()["sample"], (art / "sample.svg").as_uri())
+
     def test_what_it_lists_and_where_each_came_from(self):
         self.entry(self.flatpak, "app.zen_browser.zen.desktop", "Name=Zen Browser\nComment=Browse the web\n"
                    "Icon=app.zen_browser.zen\nCategories=Network;WebBrowser;\nX-Flatpak=app.zen_browser.zen\nExec=zen\n")
@@ -67,6 +126,33 @@ class Library(unittest.TestCase):
         self.assertEqual((mine["source"], mine["removable"], mine["icon"]), ("mine", True, "application-x-executable"))
         self.assertEqual(apps["monet-program-cardwire.desktop"]["source"], "windows")
 
+    def test_product_aliases_leave_the_visible_title_and_details_alone(self):
+        self.entry(self.home, "fusion.desktop", "Name=Autodesk Fusion\nKeywords=Fusion 360;CAD;CAM;\n"
+                   "Comment=Design\nExec=sample\n[Desktop Action Other]\nKeywords=Fusion 123;\n")
+        app = self.library()["fusion.desktop"]
+        self.assertEqual((app["name"], app["detail"], app["aliases"]), ("Autodesk Fusion", "Design", "fusion 360"))
+
+    def test_bulk_reads_keep_locale_fallbacks_first_values_and_action_boundaries(self):
+        shortcut = self.entry(self.system, "sample.desktop",
+            " Name = Example\r\nName[pt]=Exemplo\nName[pt_BR]=Brasil\nName[pt_BR]=Duplicate\n"
+            "GenericName[pt]=Ferramenta\nGenericName=Tool\nComment[sv]=Skriv = text\n"
+            "StartupWMClass=MyWindow\nIcon=sample\n# Exec=steam://launch/1\nExec=sample\n"
+            "[Desktop Action Play]\nExec=steam://launch/2\nComment[pt_BR]=Wrong description\n")
+        for language, name, detail in [("pt_BR.UTF-8:pt", "Brasil", "Ferramenta"),
+                                       ("pt_PT", "Exemplo", "Ferramenta"),
+                                       ("sv_SE", "Example", "Skriv = text")]:
+            with self.subTest(language=language), patch.dict("os.environ", LANGUAGE=language):
+                app = self.library()["sample.desktop"]
+                self.assertEqual((app["name"], app["detail"]), (name, detail))
+                names = self.q.app_names(["MyWindow"], [self.system])
+                self.assertEqual(names["MyWindow"]["name"], name)
+        self.assertEqual(self.q.launcher_games([self.system]), [])
+        self.assertEqual(self.q.read_launcher(shortcut)[0]["Name[pt_BR]"], "Brasil")
+        self.entry(self.system, "sample.desktop", "Name=Game\n Exec = steam steam://launch/1\n")
+        self.assertEqual(self.q.launcher_games([self.system]), ["sample.desktop"])
+        self.entry(self.home, "sample.desktop", "Name=Local\nExec=local\n")
+        self.assertEqual(self.q.launcher_games([self.home, self.system]), [])
+
     def test_what_the_menu_leaves_out_and_games_launchers_add(self):
         self.entry(self.system, "hidden.desktop", "Name=Hidden\nNoDisplay=true\nExec=x\n")
         self.entry(self.system, "gnome-only.desktop", "Name=GNOME only\nOnlyShowIn=GNOME;\nExec=x\n")
@@ -81,9 +167,45 @@ class Library(unittest.TestCase):
         self.assertEqual(list(self.library()), ["org.kde.kpat.desktop"])
         self.assertEqual(self.library()["org.kde.kpat.desktop"]["group"], "games")
 
+    def test_filtered_fields_ignore_comments_other_locales_and_actions(self):
+        source = ("[Desktop Entry]\n #Name=Comment\nName[sv]=Först\nName=First\n"
+                  "Name=Second\n[Desktop Action Open]\nName=Action\nExec=unexpected")
+        for keys in (None, {"Name", "Name[sv]", "#Name", "Exec"}):
+            self.assertEqual(self.q.desktop_entry(source, keys=keys),
+                             {"Name": "First", "Name[sv]": "Först"})
+
+    def test_bulk_filter_matches_full_parser_for_whitespace_groups_and_line_breaks(self):
+        translations = "".join(f"Comment[other{i}]=unused\n" for i in range(100))
+        keys = {"Name", "Name[pt_BR]", "Comment", "Icon", "Exec", "#Name", "X-Test+(.?)"}
+        for separator in ("\n", "\r", "\r\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
+            text = ("[Desktop Entry]\n" + translations + separator.join((
+                "#Name=Comment", "Name\u2003=First", "Name=Second", "\u2002Name[pt_BR]\t=Brasil",
+                "Comment=One = two", "X-Test+(.?)=Literal", " [Desktop Action Other] ",
+                "Exec=steam://launch/1", "Icon=wrong", "[Desktop Entry]\t", "\x1fIcon=right")))
+            with self.subTest(separator=repr(separator)):
+                expected = [(k, v) for k, v in self.q.desktop_entry(text).items() if k in keys]
+                self.assertEqual(list(self.q.desktop_entry(text, keys=keys).items()), expected)
+
+    def test_bulk_filter_follows_locale_changes_and_rewritten_launchers(self):
+        padding = "Comment[other]=unused\n" * 60
+        for name in ("First", "Other"):
+            self.entry(self.system, "sample.desktop", padding + f"Name={name}\nName[sv]={name} sv\nExec=sample\n")
+            for language, expected in (("sv_SE", name + " sv"), ("en", name)):
+                with patch.dict("os.environ", LANGUAGE=language):
+                    self.assertEqual(self.library()["sample.desktop"]["name"], expected)
+
+    def test_local_library_urls_preserve_filesystem_bytes_and_escape_delimiters(self):
+        for name in ("Málaga #1 ? 50%.png", "already%20encoded.svg", "bad-\udcff.png"):
+            path = self.root / name
+            with self.subTest(name=name):
+                self.assertEqual(self.q.library_uri(path), path.as_uri())
+                self.assertEqual(self.q.library_uri(str(path)), path.as_uri())
+        with self.assertRaises(ValueError):
+            self.q.library_uri("relative/path.svg")
+
     def test_last_opened_is_what_kdes_menu_notes(self):
-        database = self.root / "database"
-        with sqlite3.connect(database) as db:
+        database = self.root / "Häme #1 ?mode=rw%20"
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute("CREATE TABLE ResourceScoreCache (usedActivity TEXT, initiatingAgent TEXT, "
                        "targettedResource TEXT, scoreType INT, cachedScore REAL, firstUpdate INT, lastUpdate INT)")
             db.executemany("INSERT INTO ResourceScoreCache VALUES ('a', 'kicker', ?, 0, 1, 0, ?)",
@@ -91,6 +213,32 @@ class Library(unittest.TestCase):
                             ("file:///home/a/notes.txt", 500)])
         self.assertEqual(self.q.last_opened(database), {"org.kde.dolphin.desktop": 300})
         self.assertEqual(self.q.last_opened(self.root / "none"), {})
+
+    def test_bad_history_does_not_hide_apps_or_replace_valid_dates(self):
+        database = self.root / "database"
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE ResourceScoreCache(targettedResource TEXT, lastUpdate INT)")
+            db.executemany("INSERT INTO ResourceScoreCache VALUES (?, ?)", [
+                ("applications:one.desktop", 17), ("applications:one.desktop", "unknown"),
+                ("applications:two.desktop", float("inf")), ("applications:three.desktop", 45)])
+        expected = {"one.desktop": 17, "three.desktop": 45}
+        self.assertEqual(self.q.last_opened(database), expected)
+        moved = database.rename(self.root / "history #1?.sqlite")
+        self.assertEqual(self.q.last_opened(moved), expected)
+
+    def test_busy_history_is_optional_and_rechecked_on_next_read(self):
+        database = self.root / "database"
+        self.entry(self.home, "one.desktop", "Name=One\nExec=one\n")
+        with closing(sqlite3.connect(database)) as db, patch.object(self.q, "KDE_USAGE", database):
+            db.execute("CREATE TABLE ResourceScoreCache(targettedResource TEXT, lastUpdate INT)")
+            db.execute("BEGIN EXCLUSIVE")
+            db.execute("INSERT INTO ResourceScoreCache VALUES ('applications:one.desktop', 17)")
+            start = time.monotonic()
+            apps = self.q.app_library([self.home])
+            self.assertLess(time.monotonic() - start, 0.5)
+            self.assertEqual([(a["id"], a["last"]) for a in apps], [("one.desktop", None)])
+            db.commit()
+            self.assertEqual(self.q.app_library([self.home])[0]["last"], 17)
 
     def test_only_a_shortcut_added_here_is_removed(self):
         mine = self.entry(self.home, "monet-local-0123456789abcdef01234567.desktop", "Name=Mine\nExec=x\n")
@@ -143,7 +291,8 @@ if QT:
                               data=['/private/.var/app/app.zen_browser.zen'] if flatpak else [])
             elif command[1] == 'app-uninstall': result['removed'] = True
             out = json.dumps(result)
-            QTimer.singleShot(0, lambda: self.done.emit(ticket, out, 0, ""))
+            code = getattr(self, "open_result", 0) if command[1] == "menu-app-open" else 0
+            QTimer.singleShot(0, lambda: self.done.emit(ticket, out, code, ""))
             return ticket
 
 
@@ -207,6 +356,18 @@ class Window(unittest.TestCase):
         point = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
         QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, point)
         QTest.qWait(60)
+
+    def test_open_failure_and_manual_recovery(self):
+        self.window.setProperty("pageId", "app.zen_browser.zen.desktop")
+        QTest.qWait(70)
+        self.helper.open_result = 1
+        self.press("appOpen")
+        notice = self.item("launchNotice")
+        self.assertTrue(notice.isVisible())
+        self.assertIn("Zen Browser", notice.property("message"))
+        self.helper.open_result = 0
+        self.press("appOpen")
+        self.assertFalse(notice.isVisible())
 
     def test_sections_search_and_a_page_with_what_can_be_done(self):
         grid = self.item("appsGrid")

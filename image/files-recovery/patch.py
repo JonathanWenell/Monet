@@ -17,6 +17,11 @@ def patch(name, before, after):
 patch('src/dolphinmainwindow.h','    bool isUrlOpen(const QString &url);',
       '    bool isUrlOpen(const QString &url);\n    QString monetFilesState() const;\n    QString monetFilesWindows() const;\n    void setupMonetFiles();\n    void setupMonetParents();')
 patch('src/dolphinmainwindow.cpp', '    setupActions();', '    setupActions();\n    setupMonetFiles();')
+# Qt dispatches this window shortcut before the focused view receives
+# KeyPress. Leave Selection Mode in the menu and let Monet's existing
+# view-only Space handler distinguish previews from inline editing.
+patch('src/dolphinmainwindow.cpp',
+      '    actionCollection()->setDefaultShortcut(toggleSelectionModeAction, Qt::Key_Space);\n', '')
 patch('src/dolphinui.rc', '<Action name="manage_disk_space" />',
       '<Action name="monet_preview" />\n            <Action name="monet_transfers" />\n            <Action name="manage_disk_space" />')
 # Keep the native path and search on the navigation row. File actions have

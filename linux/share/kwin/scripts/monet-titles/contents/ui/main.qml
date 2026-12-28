@@ -8,7 +8,7 @@
  * and after a moment a title bar of Monet's glass appears over the window's top: the app's
  * icon and title, minimize, maximize and close. Drag it to move the window, double-click it to
  * fill the screen, right-click it for the window's menu. It fades away a moment after
- * the pointer leaves it. The window never moves or changes size for it: the bar lies over it.
+ * the pointer leaves it. Only Fusion reserves a row above its design tools.
  *
  * Apps drawing their own controls only get compact fallback actions when the notch covers a
  * title-button corner. Zen and Monet's adapted frames keep their original controls. Never for
@@ -32,6 +32,8 @@ Item {
         target: Options
         function onConfigChanged() {
             root.hovering = KWin.readConfig("Hover", true)
+            root.designsChanged()
+            fusion.schedule()
             if (!root.hovering) {
                 root.pending = null
                 root.newWindow = null
@@ -61,6 +63,7 @@ Item {
     property QtObject windowPalette: null
     Component.onCompleted: {
         bar.updatePanels(Workspace.stackingOrder)
+        root.designsChanged()
         // The image supplies a bridge built against its exact KWin runtime.
         // Generic tarballs can still use KWin's scripting-only move action.
         try {
@@ -71,18 +74,22 @@ Item {
         } catch (error) { windowPalette = null }
     }
 
-    function startMove() {
-        if (!bar.window || !bar.dragHeld) return
+    function startMove(control = bar) {
+        if (!control.window || !control.dragHeld) return
+        // Restoring can remove the half of the title that received the
+        // press. Retain the global origin for KWin's grab across the resize.
+        const w = control.window, origin = control.dragOrigin, surface = control.dragSurface
+        if (control.attached && control.filling) control.designFrame.toggle(w, origin)
         if (mouseMove) {
-            if (mouseMove.beginMove(bar.window, bar.dragOrigin, bar.dragSurface)) bar.letGo()
+            if (mouseMove.beginMove(w, origin, surface.visible ? surface : control)) control.letGo()
         } else {
-            whenActive(bar.window, "move")
+            whenActive(w, "move", control)
         }
     }
 
     // The bar's own window, which KWin lists with the rest.
     function ours(o) {
-        return o.popupWindow && o.caption === bar.title
+        return o.popupWindow && (o.caption === bar.title || o.caption === "Monet title glass")
     }
 
     // KWin's full-screen views (the overview, the windows side by side, the tile editor) take
@@ -92,11 +99,13 @@ Item {
             || Workspace.isEffectActive("tileseditor")
     }
 
-    function coveredNow(w) {
+    function coveredNow(w, layout = null, persistent = false) {
         const stack = Workspace.stackingOrder
-        const layout = Hover.windowLayout(w, stack)
-        return Hover.covered(w, layout.main, stack, Workspace.currentDesktop, ours)
-            || (layout.side !== null && Hover.covered(w, layout.side, stack, Workspace.currentDesktop, ours))
+        if (!layout) layout = Hover.windowLayout(w, stack)
+        return Hover.covered(w, layout.main, stack, Workspace.currentDesktop, ours, persistent)
+            || (layout.side !== null && Hover.covered(w, layout.side, stack, Workspace.currentDesktop, ours, persistent))
+            || (!!layout.glass && Hover.covered(w, layout.glass, stack, Workspace.currentDesktop,
+                o => o === layout.panel || ours(o), persistent))
     }
 
     function aroundBar(p) {
@@ -112,33 +121,38 @@ Item {
     }
 
     function canShow(w) {
+        // A background design must not drop controls over its tools while
+        // the user is reaching for the first click that activates it.
+        if (w === fusion.client || extraFrames.get(w)?.client || (Hover.fusionDesign(w) && w !== Workspace.activeWindow)) return false
         return (Hover.titleless(w) || Hover.notchControls(w, bar.panels)) && w.output
-            && (w.onAllDesktops || w.desktops.indexOf(Workspace.currentDesktop) >= 0) && !coveredNow(w)
+            && (w.onAllDesktops || w.desktops.indexOf(Workspace.currentDesktop) >= 0) && !busy() && !coveredNow(w)
     }
 
     function topWindow(p) {
-        return Workspace.windowAt(Qt.point(p.x, p.y), 2).find(w => !ours(w))
+        return Workspace.windowAt(Qt.point(p.x, p.y), 2).find(w => !ours(w)) || null
     }
 
     // The window whose top the pointer is at, if its bar may come there now.
-    function aimedAt(p) {
-        if (busy()) {
-            return null
-        }
-        return Hover.aimedAt(p, root.topWindow, root.canShow, bar.panels)
+    function aimedAt(p, hit) {
+        return Hover.aimedAt(p, root.topWindow, root.canShow, bar.panels, hit)
     }
 
     function atClientEdge(w, p) {
         return w && !w.deleted && w.managed && (w.normalWindow || w.dialog || w.utility)
-            && w.output && Hover.atTop(w.clientGeometry, w.output.geometry, p, bar.panels)
+            && w.output && Hover.atWindowTop(w, p, bar.panels)
     }
 
-    function nearEdge(p) {
+    function nearEdge(p, hit) {
         // A snap outline or closing menu can be the top hit until KWin removes it.
-        return atClientEdge(Workspace.activeWindow, p) || atClientEdge(root.topWindow(p), p)
+        const active = Workspace.activeWindow
+        if (atClientEdge(active, p)) return true
+        if (hit === undefined) hit = root.topWindow(p)
+        return hit !== active && atClientEdge(hit, p)
     }
 
     function edgeChanged() {
+        if (fusion.client) fusion.schedule()
+        for (const frame of extraFrames.values()) frame.schedule()
         if (root.hovering && !bar.held && nearEdge(Workspace.cursorPos)) root.queueEvaluation()
     }
 
@@ -163,16 +177,21 @@ Item {
         }
         const p = Workspace.cursorPos
         const w = bar.window
-        // A popup or another window can cover the old controls without moving the pointer.
-        if (bar.visible && w && !bar.held && !w.move && !w.resize
-                && (root.busy() || !root.canShow(w))) {
+        if (bar.attached && (bar.held || aroundBar(p) || w.move || w.resize)) {
             pending = null
             reveal.stop()
-            away.stop()
-            bar.close(true)
+            return
         }
-        if (bar.visible && !bar.open && w && !root.busy() && root.canShow(w) && aroundBar(p)) {
-            bar.keepOpen()
+        // A popup or another window can cover the old controls without moving the pointer.
+        if (!bar.attached && bar.visible && w && !bar.held && !w.move && !w.resize) {
+            if (!root.canShow(w)) {
+                pending = null
+                reveal.stop()
+                away.stop()
+                bar.close(true)
+            } else if (!bar.open && aroundBar(p)) {
+                bar.keepOpen()
+            }
         }
         if (bar.open && w && (bar.held || w.move || w.resize || aroundBar(p))) {
             pending = null
@@ -180,8 +199,11 @@ Item {
             away.stop()
             return
         }
-        const aimed = aimedAt(p)
-        if (!aimed && retry && !bar.held && !root.busy() && nearEdge(p)) settleEdge.restart()
+        // Scope the hit to this frame. Geometry, effects and stacking can
+        // all change between hovering here and the delayed reveal.
+        const hit = topWindow(p)
+        const aimed = aimedAt(p, hit)
+        if (!aimed && retry && !bar.held && nearEdge(p, hit) && !root.busy()) settleEdge.restart()
         if (bar.open && aimed === w) {
             away.stop()
             return
@@ -194,8 +216,10 @@ Item {
                 reveal.stop()
             }
         }
-        if (bar.open && preview !== w && !away.running) {
-            away.start()
+        if (!bar.attached && bar.open && preview !== w && !away.running) {
+            // Release the toolbar's input area as soon as the pointer leaves.
+            if (Hover.fusionDesign(w)) bar.close(true)
+            else away.start()
         }
     }
 
@@ -222,6 +246,7 @@ Item {
         // window lifecycle/activation signals below cover those transitions.
         function onCurrentDesktopChanged() { root.queueEvaluation() }
         function onWindowAdded(w) {
+            if (Hover.fusionDesign(w) || root.waitingForIdentity(w)) root.designsChanged()
             root.queueEvaluation()
             if (w && w.dock) bar.updatePanels(Workspace.stackingOrder)
             if (root.hovering && w && w.normalWindow && w.managed && !w.popupWindow && !w.transient) {
@@ -230,6 +255,7 @@ Item {
             }
         }
         function onWindowRemoved(w) {
+            if (w === fusion.owner || root.extraFrames.has(w) || root.unnamed.includes(w)) root.designsChanged()
             if (w === root.pending) { root.pending = null; reveal.stop() }
             if (w === root.newWindow) { root.newWindow = null; introduce.stop() }
             if (root.asked && root.asked.window === w) { root.asked = null; soon.stop() }
@@ -238,13 +264,14 @@ Item {
             if (w && !root.ours(w)) root.edgeChanged()
         }
         function onWindowActivated(w) {
+            if (Hover.fusionDesign(w)) root.designsChanged()
             if (root.asked && root.asked.window === w) root.act()
             // KWin may announce the same client again as an internal popup maps.
             // A deliberate hover on an inactive window must survive that announcement.
             if (!w || !(w.normalWindow || w.dialog || w.utility) || w.popupWindow || w === root.lastClient) return
             const previous = root.lastClient
             root.lastClient = w
-            if (bar.visible && bar.window && bar.window !== w && !bar.held
+            if (!bar.attached && bar.visible && bar.window && bar.window !== w && !bar.held
                     && (bar.window === previous || root.preview === bar.window || root.coveredNow(bar.window))) {
                 root.pending = null
                 reveal.stop()
@@ -273,7 +300,7 @@ Item {
             const w = root.newWindow
             root.newWindow = null
             if (!w || w !== Workspace.activeWindow || !root.hovering || bar.held
-                    || w.move || w.resize || root.busy() || !root.canShow(w)) return
+                    || w.move || w.resize || Hover.fusionDesign(w) || !root.canShow(w)) return
             root.pending = null
             reveal.stop()
             away.stop()
@@ -294,7 +321,7 @@ Item {
     }
     Timer {
         id: reveal
-        interval: 125
+        interval: Hover.fusionDesign(root.pending) ? 300 : 125
         onTriggered: {
             const w = root.aimedAt(Workspace.cursorPos)
             if (w && w === root.pending && !bar.held) {
@@ -312,7 +339,7 @@ Item {
         onTriggered: {
             const w = bar.window
             const p = Workspace.cursorPos
-            if (!w || bar.held || w.move || w.resize || aroundBar(p) || root.aimedAt(p) === w) {
+            if (!w || bar.attached || bar.held || w.move || w.resize || aroundBar(p) || root.aimedAt(p) === w) {
                 return
             }
             bar.close()
@@ -323,14 +350,17 @@ Item {
     Timer {
         interval: 150
         repeat: true
-        running: bar.open
+        running: bar.open && !bar.attached
         onTriggered: {
             const w = bar.window
             if (w && (bar.held || w.move || w.resize)) {
                 return
             }
-            if (!root.hovering || root.busy() || !root.canShow(w)) {
+            if (!root.hovering || !root.canShow(w)) {
                 bar.close(true)
+            } else {
+                // Older clients may change their allowed actions silently.
+                bar.refreshActions()
             }
         }
     }
@@ -340,6 +370,16 @@ Item {
         function onClosed() {
             bar.close(true)
         }
+        // Monet Work can identify the Wine window after its first map.
+        function onDesktopFileNameChanged() {
+            if (bar.attached || !Hover.fusionDesign(target) || bar.held || target.move || target.resize) return
+            if (root.preview === target) {
+                root.preview = null
+                previewTime.stop()
+            }
+            bar.close(true)
+            root.queueEvaluation()
+        }
         // Let go where the bar is, it stays until the pointer leaves it, as after any press.
         function onInteractiveMoveResizeFinished() {
             look.restart()
@@ -347,13 +387,13 @@ Item {
     }
 
     // KWin moves, and shows the menu of, only the active window; an X11 app's turns active a
-    // moment after it's asked to. Asked: {window, what: "move" or "menu", tries}.
+    // moment after it's asked to. Asked: {window, control, what: "move" or "menu", tries}.
     property var asked: null
-    function whenActive(w, what) {
+    function whenActive(w, what, control = bar) {
         if (!w) {
             return
         }
-        asked = { window: w, what: what, tries: 0 }
+        asked = { window: w, control: control, what: what, tries: 0 }
         if (Workspace.activeWindow !== w) {
             Workspace.activeWindow = w
         }
@@ -365,7 +405,7 @@ Item {
             return
         }
         // Let go already: a move now would stick to the pointer until the next click.
-        if (a.window.deleted || bar.window !== a.window || !bar.open || (a.what === "move" && !bar.dragHeld)) {
+        if (!a.control || a.window.deleted || a.control.window !== a.window || !a.control.open || (a.what === "move" && !a.control.dragHeld)) {
             asked = null
             return
         }
@@ -382,9 +422,9 @@ Item {
         soon.stop()
         if (a.what === "move") {
             Workspace.slotWindowMove()
-            bar.letGo()
+            a.control.letGo()
         } else {
-            bar.close(true)
+            a.control.close(true)
             Workspace.slotWindowOperations()
         }
     }
@@ -394,8 +434,82 @@ Item {
         onTriggered: root.act()
     }
 
+    // Keep an exposed row attached to each editor. Reusing the same bar
+    // across focus changes would move a held title grip to another window.
+    readonly property var extraFrames: new Map()
+    // Wine can map two editors together and identify the inactive one last.
+    // Listen only until Work supplies a desktop ID, without polling.
+    property var unnamed: []
+    function waitingForIdentity(w) {
+        return w && !w.deleted && w.normalWindow && !w.transient && !w.skipTaskbar && !w.desktopFileName
+            && String(w.resourceClass || "").toLowerCase() === "steam_proton"
+    }
+    Instantiator {
+        model: root.unnamed
+        delegate: Connections {
+            required property var modelData
+            target: modelData
+            function onDesktopFileNameChanged() { root.designsChanged() }
+        }
+    }
+    function designsChanged() {
+        Qt.callLater(updateDesigns)
+    }
+    function updateDesigns() {
+        const stack = hovering ? Workspace.stackingOrder : []
+        unnamed = stack.filter(waitingForIdentity)
+        const designs = stack.filter(w => w && !w.deleted && Hover.fusionDesign(w))
+        const primary = designs.includes(fusion.owner) ? fusion.owner
+            : designs.includes(Workspace.activeWindow) ? Workspace.activeWindow : designs[0] || null
+        for (const [w, frame] of extraFrames) {
+            if (w === primary || !designs.includes(w)) {
+                if (w === primary) {
+                    fusion.request = frame.request
+                    frame.request = null
+                }
+                frame.release()
+                frame.destroy()
+                extraFrames.delete(w)
+            }
+        }
+        fusion.owner = primary
+        fusion.schedule()
+        for (const w of designs) {
+            if (w === primary || extraFrames.has(w)) continue
+            const frame = additionalFrame.createObject(root, {owner: w})
+            if (frame) extraFrames.set(w, frame)
+        }
+    }
+
+    Component {
+        id: additionalFrame
+        FusionFrame {
+            id: extra
+            titles: root
+            floating: fusion.floating
+            bar: TitleBar {
+                id: controls
+                designFrame: extra
+                speed: root.speed
+                smoke: root.smoke
+                paletteProvider: root.windowPalette
+                onHeldChanged: if (!held) extra.schedule()
+                onActivateAsked: if (window && Workspace.activeWindow !== window) Workspace.activeWindow = window
+                onMoveAsked: root.startMove(controls)
+                onMenuAsked: root.whenActive(window, "menu", controls)
+                Component.onCompleted: updatePanels(Workspace.stackingOrder)
+            }
+        }
+    }
+
+    FusionFrame {
+        id: fusion
+        titles: root
+        bar: bar
+    }
     TitleBar {
         id: bar
+        designFrame: fusion
         speed: root.speed
         smoke: root.smoke
         paletteProvider: root.windowPalette
@@ -403,6 +517,7 @@ Item {
             if (!bar.open) {
                 previewTime.stop()
                 root.preview = null
+                if (fusion.client && !bar.attached) fusion.schedule()
             }
         }
         onWindowChanged: {
@@ -413,6 +528,7 @@ Item {
         }
         onAreaChanged: if (bar.open) root.queueEvaluation()
         onHeldChanged: {
+            if (bar.attached && !bar.held) fusion.schedule()
             if (bar.held && root.preview) {
                 previewTime.stop()
                 root.preview = null

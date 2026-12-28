@@ -319,27 +319,40 @@ SYS=/sys
 # (00:08.x, where every Ryzen with graphics has had them); a card in a slot, or a laptop's NVIDIA
 # or Radeon chip, is behind a port of its own. NVIDIA's are never the processor's.
 graphics() {
-    local d address parent vendor builtin
+    local d address parent vendor builtin kind boot
     for d in "$SYS"/bus/pci/devices/*; do
-        case "$(cat "$d/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+        [ -d "$d" ] || continue
+        IFS= read -r kind 2>/dev/null < "$d/class" || return 1
+        [[ "$kind" == 0x03* ]] || continue
         address="${d##*/}"
-        parent="$(basename "$(dirname "$(readlink -f "$d")")")"
-        vendor="$(cat "$d/vendor" 2>/dev/null)"
+        parent="$(readlink -f -- "$d")" || return 1
+        parent="${parent%/*}"
+        parent="${parent##*/}"
+        IFS= read -r vendor 2>/dev/null < "$d/vendor" || return 1
+        [[ "$vendor" == 0x???? ]] || return 1
+        boot=0
+        if [ -e "$d/boot_vga" ]; then
+            IFS= read -r boot 2>/dev/null < "$d/boot_vga" || return 1
+            [[ "$boot" == [01] ]] || return 1
+        fi
         builtin=0
         case "$address $parent" in ????:00:*|*" "????:00:08.?) builtin=1 ;; esac
         [ "$vendor" = 0x10de ] && builtin=0
-        echo "$address $vendor $(cat "$d/boot_vga" 2>/dev/null || echo 0) $builtin"
+        echo "$address $vendor $boot $builtin"
     done
 }
 
 # A laptop: a battery of its own (not a mouse's or a controller's), or a portable case, as its
 # firmware says (notebook, laptop, sub notebook, convertible, detachable...).
 laptop() {
-    local s
+    local s kind scope chassis
     for s in "$SYS"/class/power_supply/*; do
-        [ "$(cat "$s/type" 2>/dev/null)" = Battery ] && [ "$(cat "$s/scope" 2>/dev/null)" != Device ] && return 0
+        IFS= read -r kind 2>/dev/null < "$s/type" && [ "$kind" = Battery ] || continue
+        IFS= read -r scope 2>/dev/null < "$s/scope" || scope=""
+        [ "$scope" != Device ] && return 0
     done
-    case "$(cat "$SYS/class/dmi/id/chassis_type" 2>/dev/null)" in 8|9|10|14|31|32) return 0 ;; esac
+    IFS= read -r chassis 2>/dev/null < "$SYS/class/dmi/id/chassis_type" || return 1
+    case "$chassis" in 8|9|10|14|31|32) return 0 ;; esac
     return 1
 }
 
@@ -352,7 +365,7 @@ hybrid_nvidia() {
         cards=$((cards + 1))
         [ "$vendor" = 0x10de ] && nvidia=1
         [ "$boot" = 1 ] && first="$vendor"
-    done < <(graphics)
+    done <<< "${1-$(graphics)}"
     [ "$nvidia" = 1 ] && [ "$cards" -gt 1 ] && [ -n "$first" ] && [ "$first" != 0x10de ]
 }
 
@@ -365,7 +378,7 @@ card_first() {
         elif [ "$builtin" = 1 ]; then
             builtin_too=1
         fi
-    done < <(graphics)
+    done <<< "${1-$(graphics)}"
     [ "$card" = 1 ] && [ "$builtin_too" = 1 ]
 }
 
@@ -431,7 +444,7 @@ steam_laptop() {
     while read -r address vendor boot builtin; do
         if [ "$builtin" = 1 ] && [ "$boot" = 1 ]; then integrated=1; fi
         if [ "$builtin" = 0 ] && [ "$boot" = 0 ]; then discrete=1; fi
-    done < <(graphics)
+    done <<< "${1-$(graphics)}"
     [ "$integrated" = 1 ] && [ "$discrete" = 1 ]
 }
 
@@ -446,34 +459,50 @@ steam_menu() {
     done
 }
 
+# Batch the menu search, including large libraries. Only regular files can
+# describe launchers. Leave the ownership decision to gpu_mine and the profile.
+gpu_entries() { # folder, pattern
+    find -L "$1" -maxdepth 1 -type f -name '*.desktop' ! -name '.*' \
+        -exec grep -lZE "$2" -- {} + 2>/dev/null
+}
+
 # On a PC that boots on its dedicated card, keep apps on that card even when
 # the processor also has graphics. On hybrid laptops, Steam checks the power
 # policy when it starts. Retire only Monet's own copies after hardware changes.
 games_gpu() {
-    local app d f id
+    local app d f id controllers
     local -A want=()
-    if card_first; then
+    # One snapshot per refresh. Never retire working shortcuts on a partial
+    # PCI read (e.g. while a device is being removed).
+    if ! controllers="$(graphics)"; then
+        sleep 0.3
+        controllers="$(graphics)" || { failed=1; return 1; }
+    fi
+    [ -n "$controllers" ] || return 0
+    if card_first "$controllers"; then
         for d in "${MENUS[@]}"; do
-            while IFS= read -r f; do
-                id="$(basename "$f" .desktop)"
+            while IFS= read -r -d '' f; do
+                id="${f##*/}"
+                id="${id%.desktop}"
                 f="$(entry "$id")" && grep -qE '^(PrefersNonDefaultGPU|X-KDE-RunOnDiscreteGpu)=true$' "$f" && want[$id]=default
-            done < <(grep -lE '^(PrefersNonDefaultGPU|X-KDE-RunOnDiscreteGpu)=true$' "$d"/*.desktop 2>/dev/null)
+            done < <(gpu_entries "$d" '^(PrefersNonDefaultGPU|X-KDE-RunOnDiscreteGpu)=true$')
         done
     else
-        if hybrid_nvidia; then
+        if hybrid_nvidia "$controllers"; then
             for app in $GAMES; do
                 entry "$app" >/dev/null && want[$app]=prefer
             done
         fi
-        if steam_laptop; then
+        if steam_laptop "$controllers"; then
             while read -r app; do want[$app]=steam; done < <(steam_menu)
         fi
     fi
-    for f in "$DATA"/applications/*.desktop; do
-        id="$(basename "$f" .desktop)"
+    while IFS= read -r -d '' f; do
+        id="${f##*/}"
+        id="${id%.desktop}"
         [ -f "$f" ] && [ -z "${want[$id]:-}" ] && gpu_mine "$f" "$id" || continue
         "$PROFILE" remove "$f" || failed=1
-    done
+    done < <(gpu_entries "$DATA/applications" '^(X-Monet-GPU=|PrefersNonDefaultGPU=true$)')
     for id in "${!want[@]}"; do
         gpu_copy "$id" "$(entry "$id")" "${want[$id]}"
     done
@@ -482,7 +511,8 @@ games_gpu() {
 # The account preview stages just Steam in a private folder for receipt-based
 # installation. Keep it separate from the installed image's launcher ownership.
 if [ "${1:-}" = --preview-steam ] && [ "$#" = 3 ]; then
-    if ! card_first && steam_laptop; then
+    controllers="$(graphics)" || exit 1
+    if ! card_first "$controllers" && steam_laptop "$controllers"; then
         while read -r app; do
             steam_entry "$(entry "$app")" "$2" | sed -e '/^X-Monet=true$/d' \
                 -e 's/^X-Monet-GPU=steam$/X-Monet-SteamPreview=true/' > "$3/$app.desktop" || exit 1

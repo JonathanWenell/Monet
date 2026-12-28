@@ -1,21 +1,104 @@
 """Find by name in a local folder, then reveal a result in Files."""
-from html import escape
-import json
+import errno
 from operator import itemgetter
 from pathlib import Path
+import socket
 import subprocess
 import sys
+from threading import BoundedSemaphore, Event, Thread
 import time
 from typing import NamedTuple
 
-from PySide6.QtCore import (QDateTime, QLocale, QModelIndex, QProcess, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt)
+from PySide6.QtCore import (QDateTime, QLocale, QModelIndex, QSignalBlocker, QSize, QSocketNotifier,
+                            QStandardPaths, QTimer, Qt)
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView,
                                QLabel, QLineEdit, QMenu, QStyle, QVBoxLayout)
 
-from .computer import pins, places_file, tr
+from .computer import PIN_ICON, pinned_folders, places_file
 from .controls import FileButton, FileRows, FileTable, FileWindow
-from .find import FIRST_PAGE, folded, matches_name
+from .find import FIRST_PAGE, SCAN_SECONDS, folded, matches_name
+from .navigation import read_places
+from .strings import tr
+
+
+class Search(Thread):
+    """Keep process I/O, decoding and reaping away from the window. A disk
+    read can outlive a kill request. Only the current reader is consulted."""
+    slots = BoundedSemaphore(3)
+    timeout = SCAN_SECONDS + 2
+    script = Path(__file__).with_name('find.py')
+
+    def __init__(self, path, query, recursive, kind):
+        super().__init__(daemon=True)
+        self.request = (str(path), query, recursive, kind)
+        self.stop = Event()
+        self.active = time.monotonic()
+        self.child = self.preview = self.state = self.error = None
+        self.rows = []
+        # A byte announces a preview, EOF announces completion. The window
+        # can close its end immediately, even during a blocked read.
+        self.events, self.notify = socket.socketpair()
+        self.events.setblocking(False)
+
+    def cancel(self):
+        self.stop.set()
+        child = self.child
+        if child is not None:
+            child.kill()
+
+    def run(self):
+        with self.notify:
+            if not self.slots.acquire(timeout=.25):
+                return
+            try:
+                self.read()
+                if (self.error in (errno.EINTR, errno.EAGAIN, errno.ETIMEDOUT, errno.EIO)
+                        and not self.stop.wait(.25)):
+                    self.read()
+            except (OSError, ValueError):
+                pass  # No completion record. Offer Retry, never commit partial data.
+            finally:
+                self.slots.release()
+
+    def read(self):
+        if self.stop.is_set():
+            return
+        import json
+        request = json.dumps(self.request).encode()
+        # This isolated helper uses only the standard library and Files.
+        command = [sys.executable, '-I', '-S', str(self.script)]
+        self.error = None
+        rows, state = [], None
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as child:
+            self.child = child
+            if self.stop.is_set():
+                child.kill()
+                return
+            child.stdin.write(request)
+            child.stdin.close()
+            last_yield = time.monotonic()
+            for line in child.stdout:
+                tag, value = json.loads(line)
+                self.active = time.monotonic()
+                if tag == 'rows':
+                    rows.extend(value)
+                    # Hand the interpreter back to Qt between bursts of
+                    # cached data, even when the pipe is always readable.
+                    if self.active - last_yield >= .002:
+                        if self.stop.wait(.00025):
+                            return
+                        last_yield = self.active
+                elif tag == 'preview':
+                    self.preview = value
+                    self.notify.send(b'p')
+                elif tag == 'done':
+                    state = value
+                elif tag == 'error':
+                    self.error = value
+        if child.returncode == 0 and state in ('done', 'limit', 'partial', 'empty'):
+            self.rows, self.state = rows, state
 
 
 class View(NamedTuple):
@@ -78,12 +161,77 @@ class Matches(FileRows):
         if role == self.icon and column == 0:
             return self.folder if directory else self.document
         if role == self.tooltip and column < 2:
+            from html import escape
             return '<qt>' + escape(name if column == 0 else str(self.root / parent)) + '</qt>'
         if role == self.path:
             return str(self.root / parent / name), directory
 
 
 class Places(QComboBox):
+    def __init__(self):
+        super().__init__()
+        self.addItem(QIcon.fromTheme('folder'), '')
+        self.snapshot = None
+        self.positions = {}
+        self.omitted = None
+
+    def set_folder(self, path):
+        # Row zero always shows the current path. Keep the remaining model
+        # across visits and omit only the duplicate of the current folder.
+        self.setCurrentIndex(0)
+        self.setItemText(0, str(path))
+        self.setItemData(0, str(path))
+        self.setToolTip(str(path))
+        if self.omitted:
+            self.model().insertRow(*self.omitted)
+            self.omitted = None
+        index = self.positions.get(path)
+        if index is not None:
+            self.omitted = index, self.model().takeRow(index)
+
+    def prepare_choices(self):
+        # Only read the local bookmark file when choosing a location. Never
+        # stat its targets, which may be on disconnected drives.
+        try:
+            data, _ = read_places(places_file())
+        except (OSError, ValueError):
+            data = b''
+        defaults = (QStandardPaths.HomeLocation, QStandardPaths.DownloadLocation, QStandardPaths.DocumentsLocation,
+                    QStandardPaths.DesktopLocation, QStandardPaths.PicturesLocation)
+        paths = tuple(QStandardPaths.writableLocation(key) for key in defaults)
+        if self.snapshot == (data, paths):
+            return
+        self.omitted = None
+        self.positions.clear()
+        self.model().removeRows(1, self.count() - 1)
+        for key, path in zip(defaults, paths):
+            if path and Path(path) not in self.positions:
+                self.positions[Path(path)] = self.count()
+                self.addItem(self.itemIcon(0), QStandardPaths.displayName(key), path)
+        if data:
+            pin = QIcon.fromTheme(PIN_ICON)
+            for name, folder, _ in pinned_folders(data, self.positions):
+                self.positions[folder] = self.count()
+                self.addItem(pin, name, str(folder))
+        self.snapshot = data, paths
+        self.set_folder(Path(self.itemData(0)))
+
+    def showPopup(self):
+        self.prepare_choices()
+        super().showPopup()
+
+    def focusInEvent(self, event):
+        # Keyboard and accessibility navigation can select a row without
+        # opening a popup. Do not reread the file on every keystroke.
+        if event.reason() != Qt.PopupFocusReason:
+            self.prepare_choices()
+        super().focusInEvent(event)
+
+    def wheelEvent(self, event):
+        if not self.hasFocus():
+            self.prepare_choices()
+        super().wheelEvent(event)
+
     def initStyleOption(self, option):
         super().initStyleOption(option)
         if self.currentIndex() == 0:
@@ -141,8 +289,9 @@ class Find(FileWindow):
         self.refinement = None
         self.refine_timer = QTimer(self, singleShot=True)
         self.refine_timer.timeout.connect(self.refine)
-        self.drain = QTimer(self, singleShot=True)
-        self.drain.timeout.connect(self.receive)
+        self.ready = None
+        self.watchdog = QTimer(self, singleShot=True)
+        self.watchdog.timeout.connect(self.check_timeout)
         self.delay = QTimer(self, singleShot=True)
         self.delay.timeout.connect(self.start)
         layout = QVBoxLayout(self)
@@ -223,6 +372,8 @@ class Find(FileWindow):
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
         footer.addWidget(self.status, 1)
+        self.retry = button(footer, tr('Retry'), 'view-refresh', self.reload)
+        self.retry.hide()
         self.inside = button(footer, tr('Search here'), 'system-search', self.inside_folder)
         self.reveal = button(footer, tr('Show in Files'), 'system-file-manager', self.show_item)
         self.menu = QMenu(self.results)
@@ -294,18 +445,7 @@ class Find(FileWindow):
         self.up.setEnabled(path != path.parent)
         self.back.setEnabled(bool(self.history))
         self.forward.setEnabled(bool(self.future))
-        self.places.clear()
-        self.places.addItem(QIcon.fromTheme('folder'), str(path), str(path))
-        self.places.setToolTip(str(path))
-        seen = {path}
-        for key in (QStandardPaths.HomeLocation, QStandardPaths.DownloadLocation, QStandardPaths.DocumentsLocation,
-                    QStandardPaths.DesktopLocation, QStandardPaths.PicturesLocation):
-            place = QStandardPaths.writableLocation(key)
-            if place and Path(place) not in seen:
-                self.places.addItem(QIcon.fromTheme('folder'), QStandardPaths.displayName(key), place)
-                seen.add(Path(place))
-        for name, folder, icon in pins(places_file(), seen):
-            self.places.addItem(QIcon.fromTheme(icon), name, str(folder))
+        self.places.set_folder(path)
         self.refresh()
         self.restore = restore
         self.focus_query()
@@ -318,7 +458,10 @@ class Find(FileWindow):
     def refresh(self, *, typing=False, filtering=False):
         self.menu.hide()
         self.delay.stop()
-        self.drain.stop()
+        self.detach(cancel=True)
+        self.retry.hide()
+        self.inside.show()
+        self.reveal.show()
         self.stop_refining()
         words = folded(self.query.text()).split()
         if not (typing or filtering) or not words:
@@ -329,14 +472,7 @@ class Find(FileWindow):
         self.restore = None
         self.focus_when_ready = False
         self.rows = []
-        self.pending = []
-        self.outcome = None
         self.picked = False
-        if self.worker:
-            previous, self.worker = self.worker, None
-            previous.kill()
-            if previous.state() == QProcess.NotRunning:
-                previous.deleteLater()
         self.matches.replace(self.path, [])
         self.selection()
         if words:
@@ -392,67 +528,89 @@ class Find(FileWindow):
             self.populate(restore, reveal=True)
             self.focus_results()
 
+    def detach(self, *, cancel=False):
+        self.watchdog.stop()
+        if self.ready:
+            self.ready.setEnabled(False)
+            self.ready.deleteLater()
+            self.ready = None
+        if self.worker:
+            if cancel:
+                self.worker.cancel()
+            self.worker.events.close()
+            self.worker = None
+
     def start(self):
         self.delay.stop()
-        worker = self.worker = QProcess(self)
-        worker.readyReadStandardOutput.connect(lambda: self.schedule_read(worker))
-        worker.finished.connect(lambda: self.schedule_read(worker))
-        worker.errorOccurred.connect(lambda error: self.schedule_read(worker) if error == QProcess.FailedToStart else None)
-        worker.start(sys.executable, ['-I', str(Path(__file__).with_name('find.py'))])
-        worker.write(json.dumps([str(self.path), self.query.text(), self.deep.isChecked(), self.kind.currentData()]).encode())
-        worker.closeWriteChannel()
+        try:
+            self.worker = Search(self.path, self.query.text(), self.deep.isChecked(), self.kind.currentData())
+            self.ready = QSocketNotifier(self.worker.events.fileno(), QSocketNotifier.Read, self)
+            self.ready.activated.connect(self.receive)
+            self.worker.start()
+        except (OSError, RuntimeError):
+            if self.worker:
+                self.worker.notify.close()
+            self.detach(cancel=True)
+            self.failure()
+            return
+        self.watchdog.start(self.worker.timeout * 1000)
 
-    def schedule_read(self, worker):
-        if self.worker is worker:
-            if not self.drain.isActive():
-                self.drain.start()
-        elif worker.state() == QProcess.NotRunning:
-            worker.deleteLater()
+    def check_timeout(self):
+        worker = self.worker
+        if not worker:
+            return
+        remaining = worker.timeout - (time.monotonic() - worker.active)
+        if not worker.is_alive():
+            self.receive()
+        elif remaining > 0:
+            self.watchdog.start(max(1, round(remaining * 1000)))
+        else:
+            self.detach(cancel=True)
+            self.failure()
 
     def receive(self):
         worker = self.worker
         if not worker:
             return
-        deadline = time.monotonic() + 0.004
-        while worker.canReadLine():
-            try:
-                tag, value = json.loads(bytes(worker.readLine()))
-            except ValueError:
-                continue  # An interrupted worker will have no completion record.
-            if tag == 'rows':
-                self.pending.extend(value)
-            elif tag == 'preview' and self.restore is None and not self.rows:
-                # Only a final snapshot can restore a view from history.
-                self.stop_refining()
-                self.rows = value
-                self.populate()
-                self.focus_results()
-            elif tag == 'done':
-                self.outcome = value
-            if time.monotonic() >= deadline:
-                self.drain.start()
-                return
-        if worker.state() == QProcess.NotRunning:
-            self.complete(worker)
+        try:
+            preview = worker.events.recv(16)
+        except BlockingIOError:
+            return
+        if not preview or not worker.is_alive():
+            self.detach()
+            if worker.state is None:
+                self.failure(worker.error)
+            else:
+                self.complete(worker.rows, worker.state)
+        elif worker.preview and not self.rows and not (self.restore and (self.restore.selected or self.restore.scroll)):
+            # Only a final snapshot can restore a position from history.
+            self.stop_refining()
+            self.rows = worker.preview
+            self.populate()
+            self.focus_results()
+
+    def failure(self, error=None):
+        self.stop_refining()
+        self.worker = self.recent = None
+        self.rows = []
+        self.populate()
+        self.inside.hide()
+        self.reveal.hide()
+        if error in (errno.ENODEV, errno.ENXIO):
+            self.status.setText(tr('The drive is unavailable. Reconnect it and try again.'))
+        elif error in (errno.ENOENT, errno.ENOTDIR, errno.EPERM, errno.EACCES, errno.ESTALE):
+            self.status.setText(tr("Couldn't search this folder. Check that it is available and readable."))
+        else:
+            self.status.setText(tr('Could not search this folder.'))
+        self.retry.show()
 
     def focus_results(self):
         if self.focus_when_ready and self.rows and self.query.hasFocus():
             self.results.setFocus()
         self.focus_when_ready = False
 
-    def complete(self, worker):
+    def complete(self, rows, state):
         self.stop_refining()
-        worker.deleteLater()
-        self.worker = None
-        rows, state = self.pending, self.outcome
-        self.pending = []
-        if state is None or worker.exitCode() != 0:
-            self.recent = None
-            self.rows = []
-            self.populate()
-            self.status.setText(tr('Could not search this folder.'))
-            self.restore = None
-            return
         restore = self.restore
         picked = self.picked
         if self.rows and picked:
@@ -471,6 +629,7 @@ class Find(FileWindow):
             count += ' · ' + tr('Search limit reached. Try a smaller folder or a longer name.')
         elif state == 'partial':
             count += ' · ' + tr('Some folders could not be read.')
+            self.retry.show()
         self.status.setText(count)
 
     def update_header(self):
@@ -582,12 +741,7 @@ class Find(FileWindow):
         self.stop_refining()
         self.recent = None
         self.delay.stop()
-        self.drain.stop()
-        if self.worker:
-            worker, self.worker = self.worker, None
-            worker.kill()
-            worker.waitForFinished(500)
-            worker.deleteLater()
+        self.detach(cancel=True)
         super().closeEvent(event)
 
 

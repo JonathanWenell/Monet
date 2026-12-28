@@ -102,9 +102,13 @@ ColumnLayout {
             checked: sheet.info.wifi === true
             tone: look
             divider: false
-            tappable: typeof sheet.info.wifi === "boolean"
+            objectName: "wifiPower"
+            tappable: !sheet.radioBusy && !sheet.joinBusy && (sheet.connectionUnavailable || typeof sheet.info.wifi === "boolean")
             title: i18n("Wi-Fi")
-            detail: typeof sheet.info.wifi === "boolean" ? "" : i18n("This PC has no Wi-Fi")
+            detail: sheet.connectionUnavailable ? i18n("Unavailable") + " · " + i18n("Try again")
+                : sheet.radioFailed === "wifi" ? i18n("Could not save this setting. Try again.")
+                : sheet.radioBusy === "wifi" || sheet.info.wifi === undefined ? i18n("Checking…")
+                : sheet.info.wifi === null ? i18n("This PC has no Wi-Fi") : ""
             onTapped: sheet.flip("wifi", "wifi")
             SettingsControls.Switch {
                 tone: look
@@ -138,9 +142,13 @@ ColumnLayout {
         SettingsControls.SettingRow {
             tone: look
             divider: false
-            visible: sheet.nets.filter(n => !n.active).length === 0
+            objectName: "wifiScanStatus"
+            visible: sheet.netsFailed || sheet.nets.filter(n => !n.active).length === 0
+            tappable: sheet.netsFailed && !sheet.netsLoading
+            onTapped: sheet.loadNetworks()
             strong: false
-            title: sheet.netsLoaded ? i18n("No other networks nearby") : i18n("Looking for networks…")
+            title: sheet.netsFailed && !sheet.netsLoading ? i18n("Unavailable") + " · " + i18n("Try again")
+                : sheet.netsLoaded && !sheet.netsFailed ? i18n("No other networks nearby") : i18n("Looking for networks…")
         }
         Repeater {
             model: sheet.nets.filter(n => !n.active)
@@ -150,7 +158,7 @@ ColumnLayout {
                 SettingsControls.SettingRow {
                     tone: look
                     divider: index > 0
-                    tappable: true
+                    tappable: !sheet.joinBusy && sheet.radioBusy !== "wifi"
                     strong: false
                     title: modelData.name
                     objectName: "wifiNetwork-" + sheet.hex(modelData.name)
@@ -211,6 +219,22 @@ ColumnLayout {
                         border.color: password.activeFocus ? look.lily : look.line
                         TextInput {
                             id: password
+                            objectName: "wifiPassword-" + sheet.hex(modelData.name)
+                            onVisibleChanged: {
+                                if (sheet.joining !== modelData.name) clear()
+                                if (visible) forceActiveFocus()
+                            }
+                            Connections {
+                                target: sheet
+                                function onJoinStateChanged() {
+                                    if (sheet.joinState === "failed" && sheet.joining === modelData.name) {
+                                        password.clear()
+                                        if (password.visible) password.forceActiveFocus()
+                                    }
+                                }
+                            }
+                            onTextEdited: if (sheet.joinState === "failed") sheet.joinState = ""
+                            readOnly: sheet.joinBusy
                             anchors.fill: parent
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
@@ -221,7 +245,6 @@ ColumnLayout {
                             clip: true
                             Accessible.role: Accessible.EditableText
                             Accessible.name: i18n("Password for %1", modelData.name)
-                            onVisibleChanged: if (visible) forceActiveFocus()
                             onAccepted: sheet.join(modelData.name, text)
                             Text {
                                 horizontalAlignment: Text.AlignLeft
@@ -243,7 +266,7 @@ ColumnLayout {
                         tone: look
                         kind: "lily"
                         text: sheet.joinState === "joining" ? i18n("Joining…") : i18n("Join")
-                        enabledPill: sheet.joinState !== "joining"
+                        enabledPill: !sheet.joinBusy && sheet.radioBusy !== "wifi"
                         onClicked: sheet.join(modelData.name, password.text)
                     }
                 }

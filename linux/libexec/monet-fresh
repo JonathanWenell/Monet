@@ -23,11 +23,13 @@ flush() {
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 stamp="$CACHE/monet-version"
-version="$("$BINDIR/monet" --version 2>/dev/null)"
+version="$("$BINDIR/monet" --version 2>/dev/null)" || version=""
 # Rebuilt images may keep the same public version. Content, not just the
 # version label or normalized image timestamps, determines cache validity.
-revision="$(cat "$DATADIR/monet/desktop-revision" 2>/dev/null)"
-[ -z "$revision" ] || version="$version $revision"
+if [ -n "$version" ] && [ -f "$DATADIR/monet/desktop-revision" ]; then
+    revision="$(<"$DATADIR/monet/desktop-revision")"
+    [ -z "$revision" ] || version="$version $revision"
+fi
 
 # The city chosen in Setup supplies defaults for older accounts too.
 [ -e "$CONFIG/monet/region-defaults-v1" ] || "$LIBEXECDIR/monet-region" || failed=1
@@ -50,6 +52,14 @@ if command -v kwriteconfig6 >/dev/null; then
         inside && /^(Right|Middle)Button;NoModifier\[\$/ { flagged = 1 }
         END { if (!flagged) printf "%s%s", right ? "R" : "", middle ? "M" : "" }
     ' "$CONFIG/$rc" 2>/dev/null)" || known_bindings=""
+    # Plasma commonly saves only the right-click binding. Ask KConfig for
+    # the effective middle-click value (including the image's XDG defaults)
+    # before loading the entire ownership journal for an already working key.
+    # A missing right-click binding still needs repair for menu-only groups.
+    if [ "$known_bindings" = R ] && middle="$(kreadconfig6 --file "$rc" --group ActionPlugins --group 0 \
+            --key "MiddleButton;NoModifier" 2>/dev/null)" && [ "$middle" = org.kde.paste ]; then
+        known_bindings=RM
+    fi
     case "$known_bindings" in
         *R*) ;; # A local value, even empty, already belongs to the account.
         *) kw --file "$rc" --group ActionPlugins --group 0 --key "RightButton;NoModifier" org.kde.contextmenu ;;
@@ -130,22 +140,87 @@ tray_swap() {
 # panel for them, with its Dark Mode switch, leaves the bar.
 tray_swap tray-brightness-6 org.kde.plasma.brightness
 
-[ -z "$version" ] || [ "$(cat "$stamp" 2>/dev/null)" = "$version" ] && exit "$failed"
+[ -n "$version" ] || exit "$failed"
+# Ordinary sign-ins need only one short line. Never wait for a pipe or
+# read through a link left at the stamp path.
+if [[ ! -L "$stamp" && -f "$stamp" ]] && IFS= read -r -n 512 cached < "$stamp" && [[ "$cached" = "$version" ]]; then
+    exit "$failed"
+fi
 # The steps above retry by their own flags. Only a failed cache removal
 # keeps the stamp back, or every login would empty these caches again.
-stale=0
-rm -f "$CACHE/ksvg-elements" "$CACHE"/plasma_theme_*.kcache "$CACHE"/plasma-svgelements* "$CACHE/icon-cache.kcache" || stale=1
-# Qt's compiled QML and KDE's application index also use source timestamps.
-# Leaving these from the old image can break menu/app loading after an upgrade.
-# Remove only regenerable caches, before the desktop starts, never app data.
-rm -f "$CACHE"/ksycoca6_* || stale=1
-for app in "$CACHE"/* "$CACHE"/*/*; do
-    [ -d "$app" ] && [ ! -L "$app" ] && [ ! -L "$(dirname "$app")" ] || continue
-    [ -d "$app/qmlcache" ] && [ ! -L "$app/qmlcache" ] || continue
-    rm -rf -- "$app/qmlcache" || stale=1
-done
-if [ "$stale" = 0 ]; then
-    mkdir -p "$CACHE" && printf '%s\n' "$version" > "$stamp" || stale=1
-fi
-[ "$stale" = 0 ] || failed=1
+python3 -IS - "$CACHE" "$version" <<'PY' || failed=1
+import os
+import stat
+import sys
+
+cache, version = sys.argv[1:]
+if not os.path.isabs(cache):
+    sys.exit('Expected an absolute cache directory')
+os.makedirs(cache, mode=0o700, exist_ok=True)
+if os.path.samefile(cache, '/') or os.path.samefile(cache, os.environ['HOME']):
+    sys.exit('Refusing to use the root or home directory as a cache')
+
+
+def clear_app(parent, name, nested):
+    # KDE puts QML below either <app> or <organization>/<app>. Never
+    # enumerate the contents of second-level browser or game directories.
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(name, flags if nested else flags | os.O_PATH, dir_fd=parent)
+    except FileNotFoundError:
+        return  # The app already removed its own directory.
+    try:
+        try:
+            mode = os.stat('qmlcache', dir_fd=fd, follow_symlinks=False).st_mode
+            if stat.S_ISDIR(mode):
+                import shutil
+                shutil.rmtree('qmlcache', dir_fd=fd)
+        except FileNotFoundError:
+            pass
+        if nested:
+            with os.scandir(fd) as entries:
+                for child in entries:
+                    if not child.name.startswith('.') and child.is_dir(follow_symlinks=False):
+                        clear_app(fd, child.name, False)
+    finally:
+        os.close(fd)
+
+
+root = os.open(cache, os.O_DIRECTORY)
+incomplete = False
+with os.scandir(root) as entries:
+    for entry in entries:
+        name = entry.name
+        if name.startswith('.'):
+            continue
+        try:
+            if (name in ('ksvg-elements', 'icon-cache.kcache')
+                    or name.startswith(('ksycoca6_', 'plasma-svgelements'))
+                    or (name.startswith('plasma_theme_') and name.endswith('.kcache'))):
+                os.unlink(name, dir_fd=root)
+            elif entry.is_dir(follow_symlinks=False):
+                clear_app(root, name, True)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            # One broken app cache must not leave the desktop caches stale.
+            print(error, file=sys.stderr)
+            incomplete = True
+if incomplete:
+    sys.exit(1)
+
+# Only publish a complete stamp. Replace a damaged link or hard link
+# without truncating the file it points to.
+temp = '.monet-version-' + os.urandom(8).hex()
+fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=root)
+try:
+    with os.fdopen(fd, 'w') as stream:
+        print(version, file=stream)
+    os.replace(temp, 'monet-version', src_dir_fd=root, dst_dir_fd=root)
+except BaseException:
+    os.unlink(temp, dir_fd=root)
+    raise
+finally:
+    os.close(root)
+PY
 exit "$failed"

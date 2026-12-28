@@ -49,17 +49,21 @@ pub fn list_entries(efi: &dyn EfiVars) -> Result<Vec<BootEntry>> {
 
     let mut entries = Vec::new();
     for number in numbers {
-        match efi.get(GLOBAL_GUID, &efi::boot_var_name(number)) {
-            Ok(data) => {
-                if let Ok(option) = LoadOption::parse(&data) {
-                    entries.push(BootEntry { number, option });
-                }
-            }
-            Err(EfiError::NotFound) => {}
-            Err(e) => return Err(e),
+        if let Some(entry) = read_entry(efi, number)? {
+            entries.push(entry);
         }
     }
     Ok(entries)
+}
+
+/// Skip deleted and malformed entries, but let callers distinguish a
+/// failed firmware read from a missing boot option.
+pub fn read_entry(efi: &dyn EfiVars, number: u16) -> Result<Option<BootEntry>> {
+    match efi.get(GLOBAL_GUID, &efi::boot_var_name(number)) {
+        Ok(data) => Ok(LoadOption::parse(&data).ok().map(|option| BootEntry { number, option })),
+        Err(EfiError::NotFound) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn boot_order(efi: &dyn EfiVars) -> Result<Vec<u16>> {

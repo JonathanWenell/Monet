@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -16,16 +17,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipIf(os.name == "nt", "Linux file locking")
 class SharedWeather(unittest.TestCase):
-    def setUp(self):
+    def load_helper(self):
         loader = importlib.machinery.SourceFileLoader("weather", str(ROOT / "linux/libexec/monet-weather"))
         spec = importlib.util.spec_from_loader(loader.name, loader)
-        self.w = importlib.util.module_from_spec(spec)
-        loader.exec_module(self.w)
+        helper = importlib.util.module_from_spec(spec)
+        loader.exec_module(helper)
+        return helper
+
+    def setUp(self):
+        self.w = self.load_helper()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.w.CONFIG = Path(self.tmp.name) / "config/weather.json"
         self.w.CACHE = Path(self.tmp.name) / "cache/weather.json"
         self.stockholm = dict(place="Stockholm", latitude=59.32938, longitude=18.06871, fahrenheit=False)
+
+    def test_cached_status_does_not_load_network_client(self):
+        self.w.update(self.stockholm)
+        weather = {"current": {"temperature_2m": 11}}
+        with patch.object(self.w, "fetch", return_value=weather):
+            self.w.status()
+        with patch.dict(sys.modules, {"urllib.request": None}):
+            cached = self.load_helper()
+            cached.CONFIG, cached.CACHE = self.w.CONFIG, self.w.CACHE
+            self.assertEqual(cached.status()["weather"], weather)
 
     def test_existing_desktop_seeds_once_empty_panel_and_older_widgets_do_not_overwrite(self):
         self.w.update({}, seed=True)
@@ -40,6 +55,7 @@ class SharedWeather(unittest.TestCase):
         with patch.object(self.w, "fetch", side_effect=lambda c: {"current": {"temperature_2m": 52 if c["fahrenheit"] else 11}}) as fetch:
             a, b = self.w.status(), self.w.status()
             self.assertEqual(a, b)
+            self.assertEqual(a["validUntil"], a["updated"] + 1800)
             self.assertEqual(fetch.call_count, 1)
             self.w.update({"fahrenheit": True})
             self.assertEqual(self.w.status()["weather"]["current"]["temperature_2m"], 52)
@@ -54,6 +70,7 @@ class SharedWeather(unittest.TestCase):
             self.w.status()
         with patch.object(self.w, "fetch", side_effect=OSError("offline")) as fetch:
             result = self.w.status(force=True)
+            self.assertEqual(result["validUntil"], 0)
             self.assertTrue(result["stale"])
             self.assertEqual(result["weather"]["current"]["temperature_2m"], 11)
             self.w.status()
@@ -70,6 +87,7 @@ class SharedWeather(unittest.TestCase):
             result = self.w.status()
         self.assertEqual(result["config"]["place"], "Göteborg")
         self.assertIsNone(result["weather"])
+        self.assertEqual(result["validUntil"], 0)
 
     def test_legacy_string_list_keeps_all_places_and_preferences_are_private(self):
         self.w.update(dict(self.stockholm, places=[json.dumps({"name": "Malmö", "latitude": 55.6, "longitude": 13})]))
@@ -98,7 +116,7 @@ class SharedWeather(unittest.TestCase):
 
     def test_fetch_requests_and_validates_a_week_and_hourly_details_with_matching_units(self):
         sample = self.forecast()
-        with patch.object(self.w, "urlopen", return_value=io.BytesIO(json.dumps(sample).encode())) as request:
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(sample).encode())) as request:
             result = self.w.fetch(dict(self.stockholm, fahrenheit=True))
         self.assertEqual(result, sample)
         query = parse_qs(urlparse(request.call_args.args[0]).query)
@@ -109,7 +127,7 @@ class SharedWeather(unittest.TestCase):
         self.assertIn("apparent_temperature", query["current"][0])
         self.assertIn("sunrise", query["daily"][0])
         sample["hourly"]["temperature_2m"].pop()
-        with patch.object(self.w, "urlopen", return_value=io.BytesIO(json.dumps(sample).encode())):
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(sample).encode())):
             with self.assertRaisesRegex(ValueError, "Incomplete forecast"):
                 self.w.fetch(self.stockholm)
 
@@ -127,10 +145,10 @@ class SharedWeather(unittest.TestCase):
     def test_incomplete_response_does_not_replace_the_last_complete_forecast(self):
         self.w.update(self.stockholm)
         good = self.forecast()
-        with patch.object(self.w, "urlopen", return_value=io.BytesIO(json.dumps(good).encode())):
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(good).encode())):
             self.w.status()
         incomplete = dict(good, daily={"time": ["2026-10-27"]})
-        with patch.object(self.w, "urlopen", return_value=io.BytesIO(json.dumps(incomplete).encode())):
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(incomplete).encode())):
             result = self.w.status(force=True)
         self.assertTrue(result["stale"])
         self.assertEqual(result["weather"], good)

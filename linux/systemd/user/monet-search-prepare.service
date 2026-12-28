@@ -1,0 +1,13 @@
+[Unit]
+Description=Prepare a smaller search index after a cleanup request
+ConditionPathExists=%S/monet/compact-search-index
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I -B "@DATADIR@/monet/monet_runtime/search_index.py" --prepare --refresh-once
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=idle
+Slice=background.slice
+TimeoutStopSec=5s

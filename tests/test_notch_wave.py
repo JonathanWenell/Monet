@@ -5,10 +5,10 @@ import tempfile
 import unittest
 
 try:
-    from PySide6.QtCore import QUrl
+    from PySide6.QtCore import QElapsedTimer, QUrl
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQuick import QQuickView
-    from PySide6.QtTest import QTest
+    from PySide6.QtTest import QSignalSpy, QTest
 except ImportError:
     QQuickView = None
 
@@ -58,9 +58,39 @@ Monet.IslandAudioBars {
             self.assertEqual(json.loads(wave.snapshot()), before)
             wave.setProperty('motion', True); wave.setProperty('level', 0); QTest.qWait(150)
             self.assertTrue(all(abs(bar['height']-bar['width']) < .01 for bar in json.loads(wave.snapshot())))
+            # Tiny peak changes should not keep the notch redrawing. Gradual
+            # drift still accumulates relative to the last displayed target.
+            wave.setProperty('level', .32); QTest.qWait(150)
+            steady = json.loads(wave.snapshot())
+            self.assertAlmostEqual(max(b['height'] for b in steady), 16 * .32 * 1.8)
+            for level in (.324, .316, .323, .317):
+                wave.setProperty('level', level); QTest.qWait(32)
+                self.assertEqual(json.loads(wave.snapshot()), steady)
+            for step in range(1, 11):
+                wave.setProperty('level', .32 + .004 * step)
+            QTest.qWait(150)
+            self.assertAlmostEqual(max(b['height'] for b in json.loads(wave.snapshot())), 16 * .36 * 1.8, delta=1/3)
+            wave.setProperty('level', 1)
+            wave.setProperty('playing', False)
+            self.assertTrue(all(abs(b['height']-b['width']) < .01 for b in json.loads(wave.snapshot())))
+            wave.setProperty('playing', True); QTest.qWait(150)
+            self.assertAlmostEqual(max(b['height'] for b in json.loads(wave.snapshot())), 16)
+            changes = QSignalSpy(wave.phaseChanged)
+            elapsed = QElapsedTimer(); elapsed.start()
             wave.setProperty('live', False); QTest.qWait(120)
             moving = json.loads(wave.snapshot()); QTest.qWait(120)
             self.assertNotEqual(json.loads(wave.snapshot()), moving)
+            # The decorative fallback needs only one sample per 32 ms.
+            # Allow a few ticks for alignment with the Qt animation clock.
+            self.assertLessEqual(changes.count(), elapsed.elapsed() // 32 + 3)
+            for name, stopped in [('visible', False), ('motion', False), ('live', True)]:
+                wave.setProperty(name, stopped)
+                count = changes.count()
+                QTest.qWait(120)
+                self.assertEqual(changes.count(), count, name)
+                wave.setProperty(name, not stopped)
+                QTest.qWait(120)
+                self.assertGreater(changes.count(), count, name)
             wave.setProperty('playing', False); QTest.qWait(40)
             paused = json.loads(wave.snapshot()); QTest.qWait(120)
             self.assertEqual(json.loads(wave.snapshot()), paused)

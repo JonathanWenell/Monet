@@ -78,6 +78,49 @@ class Bookmarks(unittest.TestCase):
         self.assertIn('KDE-added-metadata', self.path.read_text())
         self.assertEqual(list(self.root.glob('.monet-places-*')), [])
 
+    def test_reading_pins_leaves_the_html_entity_table_unloaded(self):
+        self.path.write_text('<xbel><bookmark href="file:///work"><title>Work &amp; play</title></bookmark></xbel>')
+        # A fresh interpreter avoids inheriting imports from the test runner.
+        subprocess.run([sys.executable, '-I', '-B', '-S', '-c', '''
+import sys
+sys.path.insert(0, sys.argv[1])
+from monet_files import computer
+assert next(computer.pins(sys.argv[2], set()))[0] == 'Work & play'
+assert 'html.entities' not in sys.modules
+''', str(ROOT / 'linux/share/monet'), str(self.path)], check=True, timeout=10)
+
+    def test_changed_places_update_links_without_replacing_the_drive_index(self):
+        from monet_files import computer
+        with patch.dict(os.environ, {'XDG_DATA_HOME': str(self.root), 'XDG_RUNTIME_DIR': str(self.root / 'run')}):
+            drives = [('USB', self.root / 'disk', 'drive-harddisk')]
+            folder = computer.refresh(items=drives)
+            index = self.root / 'run/monet/this-pc-drives.json'
+            with index.open('rb') as original:
+                computer.refresh(items=drives + [('Pinned', self.target, computer.PIN_ICON)])
+                self.assertIn(self.target.as_uri(), (folder / 'Pinned').read_text())
+                self.assertTrue(os.path.samestat(index.stat(), os.fstat(original.fileno())))
+                computer.refresh(items=[('Renamed', drives[0][1], drives[0][2])])
+                self.assertIn('Renamed', index.read_text())
+                self.assertFalse((folder / 'Pinned').exists())
+
+    def test_matching_drive_index_must_still_be_private_and_regular(self):
+        from monet_files import computer
+        with patch.dict(os.environ, {'XDG_DATA_HOME': str(self.root), 'XDG_RUNTIME_DIR': str(self.root / 'run')}):
+            computer.refresh(items=[])
+            index = self.root / 'run/monet/this-pc-drives.json'
+            index.chmod(0o644)
+            computer.refresh(items=[])
+            self.assertEqual(index.stat().st_mode & 0o777, 0o600)
+            backup = index.rename(self.root / 'backup')
+            index.symlink_to(backup)
+            computer.refresh(items=[])
+            self.assertFalse(index.is_symlink())
+            self.assertEqual(index.read_bytes(), backup.read_bytes())
+            index.unlink()
+            os.link(backup, index)
+            computer.refresh(items=[])
+            self.assertFalse(index.samefile(backup))
+
 
 @unittest.skipUnless(shutil.which('kwriteconfig6') and shutil.which('kreadconfig6'), 'native KDE config tools')
 class Details(unittest.TestCase):

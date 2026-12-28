@@ -28,6 +28,7 @@ class FixtureTasks : public QAbstractListModel {
 public:
     struct Task { QString app, window; bool startup, mapped; };
     QList<Task> tasks;
+    mutable int idReads = 0;
     QHash<int, QByteArray> roleNames() const override { return {{512, "favoriteId"}}; }
     int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : tasks.size(); }
     QVariant data(const QModelIndex &index, int role) const override {
@@ -35,7 +36,7 @@ public:
         const auto task = tasks.at(index.row());
         switch (role) {
         case 512: return QStringLiteral("applications:") + task.app;
-        case Roles::StorageId: return task.app;
+        case Roles::StorageId: ++idReads; return task.app;
         case Roles::AppId: return task.app.chopped(8);
         case Roles::IsWindow: return !task.startup;
         case Roles::IsStartup: return task.startup;
@@ -200,6 +201,70 @@ private Q_SLOTS:
         LaunchCoordinator coordinator(&tasks, {}, false, false);
         QCOMPARE(coordinator.open(app(QStringLiteral("slow"))).value(QStringLiteral("state")).toString(), QStringLiteral("starting"));
         QTest::qWait(100); QCOMPARE(calls().size(), 0);
+    }
+    void nativeStartupArrivingWhileWaitingForActivationPreventsDuplicateDispatch() {
+        FixtureTasks tasks; LaunchCoordinator coordinator(&tasks, {}, false, false);
+        const auto id = app(QStringLiteral("slow"));
+        coordinator.open(id);
+        tasks.add(id, {}, true);
+        QTest::qWait(150);
+        QCOMPARE(count(QStringLiteral("slow")), 0);
+        QCOMPARE(state(coordinator, QStringLiteral("slow")), QStringLiteral("starting"));
+        tasks.add(id, QStringLiteral("window"));
+        QTRY_COMPARE(state(coordinator, QStringLiteral("slow")), QStringLiteral("running"));
+        QCOMPARE(count(QStringLiteral("slow")), 0);
+    }
+    void lateSingleWindowIsActivatedEvenForANewWindowRequest() {
+        FixtureTasks tasks; int activated = 0;
+        LaunchCoordinator coordinator(&tasks, [&activated](const QModelIndex &) { ++activated; }, false, false);
+        const auto id = app(QStringLiteral("single"));
+        coordinator.open(id, nullptr, true);
+        tasks.add(id, QStringLiteral("only"));
+        QTest::qWait(150);
+        QCOMPARE(activated, 1);
+        QCOMPARE(count(QStringLiteral("single")), 0);
+        QCOMPARE(state(coordinator, QStringLiteral("single")), QStringLiteral("running"));
+    }
+    void repeatedNewWindowRequestsRespectSingleMainWindow() {
+        FixtureTasks tasks; LaunchCoordinator coordinator(&tasks, {}, false, false);
+        const auto id = app(QStringLiteral("single"));
+        coordinator.open(id, nullptr, true);
+        const auto sequence = coordinator.states().value(id).toMap().value(QStringLiteral("sequence"));
+        coordinator.open(id, nullptr, true);
+        coordinator.open(id);
+        QTRY_VERIFY(count(QStringLiteral("single")) > 0);
+        QTest::qWait(100);
+        QCOMPARE(count(QStringLiteral("single")), 1);
+        QCOMPARE(coordinator.states().value(id).toMap().value(QStringLiteral("sequence")), sequence);
+    }
+    void explicitNewWindowCanLaunchDuringAnotherStartup() {
+        FixtureTasks tasks; LaunchCoordinator coordinator(&tasks, {}, false, false);
+        const auto id = app(QStringLiteral("slow"));
+        coordinator.open(id, nullptr, true);
+        tasks.add(id, {}, true);
+        QTRY_COMPARE(count(QStringLiteral("slow")), 1);
+        tasks.add(id, QStringLiteral("requested"));
+        QTRY_COMPARE(state(coordinator, QStringLiteral("slow")), QStringLiteral("running"));
+    }
+    void pendingAppsShareOneTaskScan() {
+        FixtureTasks tasks;
+        for (int i = 0; i < 96; ++i) tasks.add(app(QStringLiteral("other")), QString::number(i));
+        LaunchCoordinator coordinator(&tasks, {}, false, false);
+        const auto a = app(QStringLiteral("slow")), b = app(QStringLiteral("deadline"));
+        coordinator.open(a);
+        coordinator.open(b);
+        QTRY_VERIFY(coordinator.states().value(a).toMap().value(QStringLiteral("spawned")).toBool());
+        QTRY_VERIFY(coordinator.states().value(b).toMap().value(QStringLiteral("spawned")).toBool());
+        QTRY_COMPARE(calls().size(), 2);
+        tasks.idReads = 0;
+        tasks.add(a, QStringLiteral("one"));
+        tasks.add(b, QStringLiteral("two"), false, false);
+        QTRY_COMPARE(state(coordinator, QStringLiteral("slow")), QStringLiteral("running"));
+        QCOMPARE(state(coordinator, QStringLiteral("deadline")), QStringLiteral("starting"));
+        QVERIFY(tasks.idReads > 0);
+        QVERIFY2(tasks.idReads <= tasks.rowCount(), qPrintable(QString::number(tasks.idReads)));
+        tasks.map(tasks.rowCount() - 1);
+        QTRY_COMPARE(state(coordinator, QStringLiteral("deadline")), QStringLiteral("running"));
     }
     void deliberateNewWindowWaitsForADifferentWindowIncludingAfterModelReset() {
         FixtureTasks tasks; tasks.add(app(QStringLiteral("slow")), QStringLiteral("original"));

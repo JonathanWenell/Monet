@@ -11,6 +11,7 @@ import unittest
 from tools.test import private_session
 
 ROOT = Path(__file__).resolve().parents[1]
+UI = ROOT / "linux/share/plasma/plasmoids/org.monet.notch/contents/ui"
 NATIVE = importlib.util.find_spec("PySide6") and any(
     Path("/usr").glob("lib*/qt6/qml/org/kde/private/desktopcontainment/folder/qmldir"))
 
@@ -22,6 +23,70 @@ class NotchDownloads(unittest.TestCase):
             child = subprocess.run([sys.executable, "-m", "tests.test_notch_downloads", "--fixture"],
                                    cwd=ROOT, env=env, capture_output=True, text=True, timeout=40)
         self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+
+    @unittest.skipUnless(any(Path("/usr").glob("lib*/qt6/qml/org/kde/notificationmanager/qmldir")),
+                         "requires KDE notifications")
+    def test_progress_preserves_other_buttons_and_refreshes_the_size(self):
+        with private_session() as env:
+            child = subprocess.run([sys.executable, "-m", "tests.test_notch_downloads", "--cards"],
+                                   cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+
+
+def cards():
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQuick import QQuickView
+    from PySide6.QtTest import QTest
+
+    app = QGuiApplication([])
+    view = QQuickView()
+    errors = []
+    view.engine().warnings.connect(lambda warnings: errors.extend(e.toString() for e in warnings))
+    folder = tempfile.TemporaryDirectory()
+    page = Path(folder.name) / "Test.qml"
+    page.write_text('import QtQuick\nimport "' + UI.as_uri() + '''" as Monet
+Monet.Downloads {
+    width: 320; height: 300
+    function i18n(s, a) { return s.replace("%1", a) }
+    property string size: "1 B"
+    property string name: "finished"
+    property string opened: ""
+    checking: false; directory: "file:///tmp/"; localPath: "Downloads"
+    opener: ({busy: false, error: "", open: url => opened = url})
+    feed: ({ready: true, recent: [
+        { name: "new.part", url: "file:///tmp/new.part", partial: true, size: size },
+        { name, url: "file:///tmp/" + name, partial: false, size: "10 B" }
+    ]})
+}''')
+    view.setSource(QUrl.fromLocalFile(str(page)))
+    assert view.status() == QQuickView.Ready, view.errors()
+    view.show()
+    QTest.qWait(50)
+    root = view.rootObject()
+
+    def find(label):
+        pending = [root]
+        while pending:
+            item = pending.pop()
+            if item.property("text") == label:
+                return item
+            pending.extend(item.childItems())
+        raise AssertionError((label, errors))
+
+    show = find("Show finished in Files")
+    show.forceActiveFocus()
+    root.setProperty("size", "2 B")
+    QTest.qWait(20)
+    assert find("Show finished in Files") is show and show.hasActiveFocus()
+    find("Downloading · 2 B")
+    root.setProperty("name", "replacement")
+    QTest.qWait(20)
+    find("Show replacement in Files").click()
+    assert root.property("opened") == "file:///tmp/replacement"
+    assert not errors, errors
+    view.close()
+    folder.cleanup()
 
 
 def fixture():
@@ -59,20 +124,23 @@ def fixture():
         (folder / "New folder").mkdir()
         (folder / ".hidden").touch()
 
-        ui = ROOT / "linux/share/plasma/plasmoids/org.monet.notch/contents/ui"
         component = base / "Test.qml"
-        component.write_text('import QtQuick\nimport "' + ui.as_uri() + '''" as Monet
+        component.write_text('import QtQuick\nimport "' + UI.as_uri() + '''" as Monet
 Item {
     id: viewer
     property url directory
     property var rows: feed.recent
     property int completions: 0
     property bool observe: true
+    property int updates: 0
+    function reread() { feed.collect() }
+    function tracking(name) { return feed.finishing.has(name) }
     Monet.DownloadFeed {
         id: feed
         directory: viewer.directory
         watchCompletions: viewer.observe
         onDownloadCompleted: viewer.completions++
+        onRecentChanged: viewer.updates++
     }
 }''')
         engine.setInitialProperties({"directory": QUrl.fromLocalFile(str(folder))})
@@ -96,13 +164,33 @@ Item {
         (folder / "unrelated.txt").write_text("New file")
         until(lambda: any(r["name"] == "unrelated.txt" for r in rows()))
         assert root.property("completions") == 1
+        # A completion outside the visible dozen still matters to the companion.
+        updates = root.property("updates")
+        root.reread()
+        assert root.property("updates") == updates
+        older = base / "older.zip.part"
+        older.write_bytes(b"partial")
+        os.utime(older, (1, 1))
+        older = older.rename(folder / older.name)
+        until(lambda: root.tracking("older.zip"))
+        older.rename(folder / "older.zip")
+        until(lambda: root.property("completions") == 2)
+        assert root.property("updates") == updates
         root.setProperty("observe", False)
+        # A newer empty placeholder may have its partial beyond the visible dozen.
+        late = base / "late.txt.part"
+        late.write_bytes(b"partial")
+        os.utime(late, (2, 2))
+        (folder / "late.txt").touch()
+        until(lambda: any(r["name"] == "late.txt" for r in rows()))
+        late.rename(folder / late.name)
+        until(lambda: all(r["name"] != "late.txt" for r in rows()))
         archive = folder / "archive.zip.crdownload"
         archive.write_text("Archive")
         until(lambda: any(r["partial"] for r in rows()))
         archive.rename(folder / "archive.zip")
         until(lambda: any(r["name"] == "archive.zip" for r in rows()))
-        assert root.property("completions") == 1
+        assert root.property("completions") == 2
         other = base / "Reconnected #2"
         other.mkdir()
         file = other / "Photo #12 %2F.png"
@@ -145,7 +233,9 @@ Item {
 
 
 if __name__ == "__main__":
-    if "--fixture" in sys.argv:
+    if "--cards" in sys.argv:
+        cards()
+    elif "--fixture" in sys.argv:
         fixture()
     else:
         unittest.main()

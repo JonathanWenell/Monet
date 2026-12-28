@@ -49,9 +49,19 @@ private:
         QPointer<QTimer> deadline;
         QSet<QPersistentModelIndex> originalWindows;
         QSet<QString> originalWindowIds;
+        bool watchingWindows() const {
+            // start() checks for and activates windows that appear while
+            // waiting for a token. Don't finish before it can raise them.
+            return jobStarted
+                && (state == QStringLiteral("starting") || state == QStringLiteral("unconfirmed"));
+        }
     };
     using AttemptPtr = std::shared_ptr<Attempt>;
-    QList<QModelIndex> windows(const QString &id, bool mappedOnly = false) const;
+    struct TaskMatches {
+        QList<QModelIndex> windows;
+        bool startup = false;
+    };
+    TaskMatches taskMatches(const QString &id) const;
     bool startup(const QString &id) const;
     QString taskId(const QModelIndex &index) const;
     QString windowId(const QModelIndex &index) const;

@@ -46,7 +46,10 @@ def worker(output):
     # now gets that already-exported numeric path. Registration alone must never
     # be accepted as evidence that its script executed.
     source = Path.home() / 'sentinel.js'; source.write_text('var retained = true;\n')
-    ids = [int(scripting.loadScript(str(source), name, signature='ss')) for name in ('fixture-hole', 'fixture-kept-a', 'fixture-kept-b')]
+    # A previous worker may have died before unloading its PID-named script.
+    # A new recovery request must neither reuse it nor unload it on cleanup.
+    stale = f'monet-resume-{os.getpid()}'
+    ids = [int(scripting.loadScript(str(source), name, signature='ss')) for name in ('fixture-hole', 'fixture-kept-a', stale)]
     assert min(ids) >= 0 and ids[-1] == ids[0] + 2, ids
     scripting.start()
     assert scripting.unloadScript('fixture-hole')
@@ -60,9 +63,14 @@ def worker(output):
             results[name] = dict(ok=False, error=str(exc))
 
     def checkpoint():
+        # A reply sent to the old worker's endpoint cannot satisfy the new call.
+        service = json.dumps(f'org.monet.Resume.p{os.getpid()}')
+        late = f'callDBus({service}, "/Resume", "org.monet.Resume", "captured", "1");'
+        assert r.kwin_script(late + 'reply(2);') == 2
         for _ in range(3):
             windows = r.window_snapshot()
             assert any(row['pid'] == os.getpid() for row in windows), windows
+        assert scripting.isScriptLoaded(stale)
     check('repeated_window_checkpoints', checkpoint)
 
     def memory_windows():

@@ -211,7 +211,106 @@ def recovery():
     print(json.dumps({'late_reply_and_server_reconnect': 'passed'}))
 
 
-def widget():
+def settings_sound(without_mixer=False):
+    sys.path.insert(0, str(ROOT))
+    from PySide6.QtCore import Q_ARG
+    from tests.test_settings_feedback import LookFeedback, select_settings_page
+
+    def adjust(control, kind, name, percent):
+        commands.clear()
+        pactl('set-' + kind + '-mute', name, '1')
+        QTest.qWait(120)
+        assert QMetaObject.invokeMethod(control, 'moved', Q_ARG(float, float(percent)))
+        wait_for(lambda: control.property('value') == percent, 'slider change on ' + name)
+        QTest.qWait(200)
+        device = next(d for d in json.loads(pactl('-f', 'json', 'list', kind + 's')) if d['name'] == name)
+        assert not device['mute'] and all(channel['value_percent'] == f'{percent}%'
+                                         for channel in device['volume'].values()), device
+        assert all(without_mixer and cmd == ['helper', 'apps-sound'] for cmd in commands), commands
+
+    start_server()
+    pactl('set-sink-volume', 'monet_one', '45%')
+    LookFeedback.setUpClass()
+    if without_mixer:
+        # This process has a private root. Preserve the audio module and
+        # other QML imports, omitting only the optional app mixer.
+        from tests import test_settings_feedback
+        source = ROOT / 'linux/share/monet'
+        target = TEMP / 'linux/share/monet'
+        shutil.copytree(source / 'settings-app', target / 'settings-app',
+                        ignore=shutil.ignore_patterns('VolumeMixer.qml'))
+        for folder in ('games', 'widgets', 'panel', 'settings', 'textures'):
+            (target / folder).symlink_to(source / folder, target_is_directory=True)
+        test_settings_feedback.ROOT = TEMP
+    case = LookFeedback()
+    case.setUp()
+    try:
+        window, commands = case.window, case.helper.commands
+        case.helper.replies.update(outputs='[]', microphones='[]')
+        select_settings_page(window, 'sound')
+        slider = case.item('soundVolume')
+        wait_for(lambda: window.property('liveSound') and slider.property('value') == 45,
+                 'Settings connected to the selected speaker')
+        QTest.qWait(400)
+        for action in ('outputs', 'microphones'):
+            assert commands.count(['helper', action]) == 1, commands
+        assert commands.count(['helper', 'apps-sound']) == int(without_mixer), commands
+        commands.clear()
+        pactl('set-sink-volume', 'monet_one', '53%')
+        wait_for(lambda: slider.property('value') == 53, 'live speaker level')
+        QTest.qWait(4300)
+        expected = [['helper', 'apps-sound']] if without_mixer else []
+        assert commands == expected, ('idle or level change started unexpected helpers', commands)
+        adjust(slider, 'sink', 'monet_one', 35)
+        choose_sink('monet_two')
+        pactl('set-sink-volume', 'monet_two', '61%')
+        wait_for(lambda: slider.property('value') == 61 and ['helper', 'outputs'] in commands,
+                 'default speaker changed outside Settings')
+        QTest.qWait(200)
+        commands.clear()
+        pactl('unload-module', module_ids['one'])
+        wait_for(lambda: ['helper', 'outputs'] in commands, 'second speaker removed')
+        QTest.qWait(200)
+        assert commands.count(['helper', 'outputs']) == 1, commands
+        commands.clear()
+        pactl('load-module', 'module-remap-source', 'master=monet_two.monitor', 'source_name=monet_mic')
+        pactl('set-default-source', 'monet_mic')
+        subprocess.run(['pw-metadata', '-n', 'default', '0', 'default.audio.source',
+                        json.dumps({'name': 'monet_mic'}), 'Spa:String:JSON'], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5)
+        mic = case.item('soundMicVolume')
+        pactl('set-source-volume', 'monet_mic', '49%')
+        wait_for(lambda: ['helper', 'microphones'] in commands and mic.property('value') == 49,
+                 'selected input and level')
+        QTest.qWait(200)
+        adjust(mic, 'source', 'monet_mic', 31)
+        commands.clear()
+        other = pactl('load-module', 'module-remap-source', 'master=monet_two.monitor', 'source_name=monet_other')
+        wait_for(lambda: ['helper', 'microphones'] in commands, 'second microphone connected')
+        QTest.qWait(200)
+        commands.clear()
+        pactl('unload-module', other)
+        wait_for(lambda: ['helper', 'microphones'] in commands, 'second microphone removed')
+        stop_server()
+        wait_for(lambda: not window.property('liveSound'), 'lost the sound service')
+        start_server()
+        pactl('set-sink-volume', 'monet_one', '37%')
+        wait_for(lambda: window.property('liveSound') and slider.property('value') == 37,
+                 'Settings reconnected to the sound service', timeout=15000)
+        if without_mixer:
+            select_settings_page(window, 'light')
+            commands.clear()
+            QTest.qWait(3300)
+            assert ['helper', 'apps-sound'] not in commands, commands
+            select_settings_page(window, 'sound')
+            wait_for(lambda: window.property('liveSound') and ['helper', 'apps-sound'] in commands,
+                     'app list and live levels resumed together')
+    finally:
+        case.tearDown()
+        case.doCleanups()
+
+
+def widget(show_apps=True):
     start_server()
     pactl('set-sink-volume', 'monet_one', '45%')
     folder = TEMP / 'data/plasma/plasmoids/org.monet.sound'
@@ -222,7 +321,11 @@ def widget():
     for name in ("VolumeMixer.qml", "MixerModel.qml"):
         shutil.copy2(ROOT / "linux/share/monet/settings-app" / name, folder / "contents/ui" / name)
     quick = TEMP / 'monet-quick'
-    quick.write_text('#!/bin/sh\necho \'{"outputs":[{"id":1,"name":"First","default":true}],"apps":[],"inputs":[],"microphone":null}\'\n')
+    quick.write_text(f'''#!/bin/sh
+echo "$*" >> "{calls}"
+[ ! -e "{TEMP / 'slow'}" ] || sleep .5
+echo '{{"outputs":[{{"id":1,"name":"First","default":true}}],"apps":[],"inputs":[],"microphone":null}}'
+''')
     quick.chmod(0o700)
     for part in (folder / 'contents/ui').glob('*.qml'):
         part.write_text(part.read_text().replace('@LIBEXECDIR@', str(TEMP)).replace('@DATADIR@', '/usr/share'))
@@ -232,11 +335,19 @@ def widget():
     property string fixtureState: JSON.stringify({volume: volume, muted: muted, silent: silent,
                                                  playing: playing, native: audioLevel.nativeReady})
     onFixtureStateChanged: console.log("MONET_AUDIO", fixtureState)
+    property string fixturePanel: JSON.stringify({expanded: expanded, show: Plasmoid.configuration.showApps,
+                                                 mixer: !!fullRepresentationItem?.nativeMixer, watch: !!deviceWatch.item})
+    onFixturePanelChanged: console.log("MONET_PANEL", fixturePanel)
+    Timer {
+        interval: 150; running: true; repeat: true
+        Component.onCompleted: Plasmoid.configuration.showApps = SHOW_APPS
+        onTriggered: root.expanded = true
+    }
     Timer {
         interval: 1200; running: true
         onTriggered: root.grabToImage(result => result.saveToFile("SNAPSHOT"))
     }
-}'''.replace('SNAPSHOT', str(TEMP / 'widget.png'))
+}'''.replace('SNAPSHOT', str(TEMP / 'widget.png')).replace('SHOW_APPS', json.dumps(show_apps))
     main.write_text(source)
     stdout = TEMP / 'widget.log'
     with stdout.open('w') as output:
@@ -252,6 +363,40 @@ def widget():
             wait_for(lambda: shown(27, True), 'native Sound widget volume/mute updates')
             wait_for(lambda: (TEMP / 'widget.png').exists(), 'Sound widget rendering')
             assert QImage(str(TEMP / 'widget.png')).width() >= 300, 'Sound controls clipped in a narrow host'
+
+            def reads():
+                return calls.read_text().splitlines().count('sound devices') if calls.exists() else 0
+
+            wait_for(lambda: reads() > 0, 'initial device list')
+            panels = [json.loads(line.split('MONET_PANEL ', 1)[1]) for line in stdout.read_text().splitlines()
+                      if 'MONET_PANEL ' in line]
+            assert panels and panels[-1] == dict(expanded=True, show=show_apps, mixer=show_apps, watch=True), panels
+            before = reads()
+            pactl('set-sink-volume', 'monet_one', '51%')
+            QTest.qWait(3850)
+            assert reads() == before, ('idle or level change started a scan', calls.read_text())
+            # A second device event during a slow read must still be seen.
+            slow = TEMP / 'slow'
+            slow.touch()
+            choose_sink('monet_two')
+            wait_for(lambda: reads() > before, 'default speaker changed', timeout=2000)
+            before = reads()
+            pactl('unload-module', module_ids['one'])
+            wait_for(lambda: reads() > before, 'non-default speaker removed during a read', timeout=2000)
+            slow.unlink()
+            QTest.qWait(800)
+            before = reads()
+            pactl('load-module', 'module-remap-source', 'master=monet_two.monitor', 'source_name=monet_mic')
+            pactl('set-default-source', 'monet_mic')
+            subprocess.run(['pw-metadata', '-n', 'default', '0', 'default.audio.source',
+                            json.dumps({'name': 'monet_mic'}), 'Spa:String:JSON'], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5)
+            wait_for(lambda: reads() > before, 'microphone connected', timeout=2000)
+            QTest.qWait(300)
+            before = reads()
+            pactl('set-source-mute', 'monet_mic', '1')
+            wait_for(lambda: reads() > before, 'microphone muted externally', timeout=2000)
+            assert 'sound' not in calls.read_text().splitlines(), calls.read_text()
             text = stdout.read_text()
             assert not any(word in text for word in ['ReferenceError', 'TypeError', 'Binding loop', 'is not a type']), text
             evidence = os.environ.get('MONET_AUDIO_EVIDENCE')
@@ -840,6 +985,12 @@ Item {
     property var selected: null
     property bool useDesktop: false
     property bool showLevels: true
+    property bool showWave: true
+    property bool motion: true
+    property bool playing: true
+    property bool monitoring: true
+    readonly property int streamRows: loader.item?.streams.length ?? 0
+    readonly property int playerRows: loader.item?.playerRows.length ?? 0
     readonly property string activeName: players.currentPlayer?.identity || ""
     Mpris.Mpris2Model { id: players }
     readonly property alias sourceCount: rows.count
@@ -852,6 +1003,10 @@ Item {
     Loader {
         id: loader; active: scene.showLevels
         sourceComponent: Monet.MusicLevel {
+            visible: scene.showWave
+            motion: scene.motion
+            playing: scene.playing
+            monitoring: scene.monitoring
             player: scene.useDesktop ? players.currentPlayer : scene.selected
             sources: scene.useDesktop ? players : null
         }
@@ -968,6 +1123,16 @@ Item {
         other.terminate()
         other.wait(timeout=3)
         wait_for(lambda: scene.property("level") > .4, "unambiguous player after the other instance quits")
+        # Leave the meter mounted and the source playing while its presentation changes.
+        expected_streams = scene.property("streamRows")  # Plasma can omit notification sounds.
+        for flag in ("motion", "playing", "monitoring", "showWave"):
+            scene.setProperty(flag, False)
+            wait_for(lambda: scene.property("level") == 0 and not scene.property("streamRows")
+                     and not scene.property("playerRows") and not monitors(), f"release meter with {flag} off")
+            scene.setProperty(flag, True)
+            wait_for(lambda: scene.property("level") > .4 and scene.property("streamRows") == expected_streams
+                     and scene.property("playerRows") == scene.property("sourceCount") and len(monitors()) == 1,
+                     f"resume exactly one live meter with {flag} on")
         scene.setProperty("showLevels", False)
         wait_for(lambda: not monitors(), "disabling levels releases audio subscriptions")
     assert not warnings, warnings
@@ -1265,8 +1430,10 @@ C.ApplicationWindow {
 
 
 try:
-    {'native': native_updates, 'fallback': fallback, 'recovery': recovery,
-     'widget': widget, 'notch-levels': notch_levels, 'mixer': app_mixer, 'output-order': output_priority, 'headphone-volume': headphone_volume, 'notifications': notifications, 'dock-volume': dock_volume,
+    {'native': native_updates, 'fallback': fallback, 'recovery': recovery, 'settings-sound': settings_sound,
+     'settings-no-mixer': lambda: settings_sound(without_mixer=True),
+     'widget': widget, 'widget-hidden-apps': lambda: widget(show_apps=False),
+     'notch-levels': notch_levels, 'mixer': app_mixer, 'output-order': output_priority, 'headphone-volume': headphone_volume, 'notifications': notifications, 'dock-volume': dock_volume,
      'dock-volume-memory': dock_volume_memory}[sys.argv[1]]()
 finally:
     for component, obj in objects: obj.deleteLater()

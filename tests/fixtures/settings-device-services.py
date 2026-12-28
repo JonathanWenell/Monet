@@ -43,6 +43,12 @@ def wait(predicate, seconds=15):
         time.sleep(.1)
     raise AssertionError('Service wait failed: ' + str(last))
 
+def cups_ready():
+    # lpstat -r also exits successfully for "scheduler is not running".
+    status = subprocess.run(['lpstat', '-r'], capture_output=True, text=True,
+                            timeout=3, env=dict(os.environ, LC_ALL='C'))
+    return status.returncode == 0 and status.stdout.strip() == 'scheduler is running'
+
 try:
     # A new account receives a different UID from the backup's owner.
     backup = root / 'backup-account'; backup.mkdir(mode=0o755)
@@ -108,8 +114,9 @@ assert restore.restore(plan, manager)['unchanged'] == 1
     cupsconf = root / 'cupsd.conf'
     cupsconf.write_text('Listen 127.0.0.1:8631\nBrowsing Off\nWebInterface No\nPreserveJobHistory Yes\nDefaultAuthType None\n<Location />\nOrder allow,deny\nAllow all\n</Location>\n<Location /admin>\nOrder allow,deny\nAllow all\n</Location>\n<Policy default>\n<Limit All>\nOrder allow,deny\nAllow all\n</Limit>\n</Policy>\n')
     os.environ['CUPS_SERVER'] = '127.0.0.1:8631'
+    assert not cups_ready(), 'The private CUPS scheduler should be offline before startup'
     start('cupsd', '-f', '-c', str(cupsconf))
-    wait(lambda: 'running' in run('lpstat', '-r'))
+    wait(cups_ready)
     spool = root / 'ipp'; spool.mkdir(); spool.chmod(0o777)
     start('ippeveprinter', '-n', 'localhost', '-r', 'off', '-p', '8632', '-d', str(spool), '-k', '-f', 'application/pdf,image/pwg-raster,image/urf,image/jpeg', 'Monet Virtual Printer')
     wait(lambda: run('ipptool', '-q', 'ipp://localhost:8632/ipp/print', '/usr/share/cups/ipptool/get-printer-attributes.test') == '')

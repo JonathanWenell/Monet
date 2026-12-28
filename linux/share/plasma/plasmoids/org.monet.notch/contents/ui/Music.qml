@@ -220,7 +220,7 @@ ColumnLayout {
                 layer.effect: MultiEffect { maskEnabled: true; maskSource: coverMask }
                 id: cover; anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
                 sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
-                source: page.player?.artUrl || ""
+                source: visible && width > 0 && height > 0 ? page.player?.artUrl || "" : ""
             }
             NotchGestureSurface { gestures: page.gestures }
         }

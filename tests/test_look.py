@@ -403,12 +403,12 @@ class Paintings(unittest.TestCase):
         quick = quick_helper()
         # "seasons" hangs one of the four a season: no painting of its own, but a preview. "photo"
         # is a photo of yours, painted (monet-paint): its preview is its own.
-        self.assertEqual(quick.SERIES, ("hours", "lilies", "haystacks", "magpie", "seasons", "photo"))
-        painted = quick.SERIES[:4]
+        self.assertEqual(quick.settings_reads().SERIES, ("hours", "lilies", "haystacks", "magpie", "seasons", "photo"))
+        painted = quick.settings_reads().SERIES[:4]
         for series in painted:
             for hour in ("dawn", "day", "dusk", "night"):
                 self.assertGreater((self.WALL / series / f"{hour}.jpg").stat().st_size, 100_000, f"{series} {hour}")
-        for series in quick.SERIES[:5]:
+        for series in quick.settings_reads().SERIES[:5]:
             self.assertTrue((SHARE / f"monet/settings/series-{series}.png").is_file(), series)
         tool = (ROOT / "tools/make-paintings.py").read_text(encoding="utf-8")
         for series in painted:
@@ -426,7 +426,9 @@ class Paintings(unittest.TestCase):
         self.assertIn("w.writeConfig('Series', '$set');", light)        # each placard
         qml = settings_source()
         self.assertIn('["lilies", i18n("Water Lilies"), i18n("The pond at Giverny")]', qml)
-        self.assertIn('ask("series " + name)', qml)
+        self.assertIn('savePref("series", name, "series " + name)', qml)
+        save = qml.split("function savePref(key, value, command)", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("ask(command,", save)
 
     def test_static_wallpaper_points_at_paintings(self):
         self.assertTrue((self.WALL / "images/3840x2160.jpg").resolve().is_file())
@@ -525,7 +527,14 @@ class Paintings(unittest.TestCase):
         light = (ROOT / "linux/libexec/monet-light").read_text()
         self.assertIn("DAY_FROM=5", light)
         self.assertIn("DAY_UNTIL=17", light)
-        self.assertIn("OnCalendar=*-*-* *:*:00", (ROOT / "linux/systemd/user/monet-light.timer").read_text())
+        units = ROOT / "linux/systemd/user"
+        timer = (units / "monet-light.timer").read_text()
+        self.assertIn("OnActiveSec=15s", timer)
+        self.assertIn("OnCalendar=*-*-* 00/6:00:00 UTC", timer)
+        self.assertIn("OnClockChange=true", timer)
+        self.assertIn("OnTimezoneChange=true", timer)
+        self.assertIn("Wants=monet-light.path", timer)
+        self.assertIn("OnCalendar=*-*-* *:*:00", (units / "monet-light-retry.timer").read_text())
 
 
 class FakeKDE:
@@ -645,6 +654,24 @@ class Light(unittest.TestCase):
         night.light("apply")
         self.assertEqual(night.settings()["kdeglobals|General|ColorScheme"], "MonetDark")
         self.assertEqual(night.settings()[self.LNF], "org.monet.smoke.desktop")
+
+    def test_sun_alarm_follows_inherited_scheme_without_replacing_custom_colors(self):
+        kde = FakeKDE(self.tmp.name, hour=12)
+        config = Path(kde.env["XDG_CONFIG_HOME"])
+        defaults = config / "kdedefaults/kdeglobals"
+        defaults.parent.mkdir(parents=True)
+        defaults.write_text("[General]\nColorScheme=MonetDark\n")
+        (config / "kdeglobals").write_text("[General]\nColorSchemeHash=abc\n")
+        kde.light("auto")
+        self.assertEqual(kde.settings()["kdeglobals|General|ColorScheme"], "MonetLight")
+        kde.set("kdeglobals|General|ColorScheme", "Personal")
+        before = kde.settings()
+        kde.light("auto")
+        self.assertEqual(kde.settings(), before)
+        kde.set("kdeglobals|General|ColorScheme", "MonetDark")
+        (config / "monet/light").write_text("smoke")
+        kde.light("auto")
+        self.assertEqual(kde.settings()["kdeglobals|General|ColorScheme"], "MonetDark")
 
     def test_kde_dark_button_keeps_smoke(self):
         kde = FakeKDE(self.tmp.name, hour=12)
@@ -1001,8 +1028,21 @@ class Updates(unittest.TestCase):
         self.assertIn('touch "$DONE"', script)
         install = (ROOT / "linux/install.sh").read_text()
         installed = re.search(r"for tool in ([^;]+); do", install).group(1).split()
-        for helper in ("monet-widgets", "monet-apps", "monet-charge", "monet-paint", "monet-games", "monet-settings", "monet-store", "monet-store-jobs"):
+        for helper in ("monet-widgets", "monet-apps", "monet-charge", "monet-paint", "monet-store-jobs"):
             self.assertIn(helper, installed)
+        self.assertNotIn("monet-games", installed)
+        self.assertIn('put 644 "$SRC/libexec/monet-games" "$LIBEXECDIR/monet_games.py"', install)
+        self.assertIn('--invalidation-mode checked-hash "$LIBEXECDIR/monet_games.py"', install)
+        self.assertIn('put 755 "$SRC/launchers/monet-games" "$LIBEXECDIR/monet-games"', install)
+        self.assertNotIn("monet-store", installed)
+        self.assertNotIn("monet-settings", installed)
+        self.assertIn('put 644 "$SRC/libexec/monet-settings" "$LIBEXECDIR/monet_settings.py"', install)
+        self.assertIn('--invalidation-mode checked-hash "$LIBEXECDIR/monet_settings.py"', install)
+        self.assertIn('put 755 "$SRC/launchers/monet-settings" "$LIBEXECDIR/monet-settings"', install)
+        self.assertIn('--invalidation-mode checked-hash "$LIBEXECDIR/monet_window.py"', install)
+        self.assertIn('put 644 "$SRC/libexec/monet-store" "$LIBEXECDIR/monet_store.py"', install)
+        self.assertIn('--invalidation-mode checked-hash "$LIBEXECDIR/monet_store.py"', install)
+        self.assertIn('put 755 "$SRC/launchers/monet-store" "$LIBEXECDIR/monet-store"', install)
         self.assertIn("monet-apps", (ROOT / "linux/uninstall.sh").read_text())
         self.assertIn("/var/lib/monet/apps-done", (ROOT / "linux/libexec/monet-session").read_text())
 
@@ -1137,7 +1177,7 @@ class Icons(unittest.TestCase):
     def test_frames_come_at_sign_in_and_as_apps_arrive(self):
         for part in ("canvas", "relief"):
             self.assertTrue((SHARE / f"monet/textures/frame-{part}.png").is_file())
-        self.assertIn('"$LIBEXECDIR/monet-quick" frames >/dev/null 2>&1\n', (ROOT / "linux/libexec/monet-session").read_text())
+        self.assertIn('"$LIBEXECDIR/monet-quick" frames >/dev/null 2>&1 || refresh_failed=1\n', (ROOT / "linux/libexec/monet-session").read_text())
         self.assertIn("PathChanged=/var/lib/flatpak/exports/share/applications",
                       (ROOT / "linux/systemd/user/monet-frames.path").read_text())
         for directory in ("%h/.local/share/applications", "/usr/share/applications", "/usr/local/share/applications"):
@@ -1224,6 +1264,13 @@ class Icons(unittest.TestCase):
             quick.OLDER_PC.unlink()
             quick.older_pc = lambda: True
             self.assertTrue(quick.older_here())
+            quick.OLDER_PC.write_bytes(b'bad\n\xff\n')
+            self.assertTrue(quick.older_here())
+            other = Path(tmp) / "other"
+            other.write_text("unrelated\nno\n")
+            quick.OLDER_PC.unlink()
+            quick.OLDER_PC.symlink_to(other)
+            self.assertTrue(quick.older_here())
 
     def test_zen_claims_monets_profile_an_older_monet_made(self):
         quick = quick_helper()
@@ -1267,7 +1314,7 @@ class Icons(unittest.TestCase):
         self.assertEqual(newtab.count("{"), newtab.count("}"))
         for name in ("mist.jpg", "smoke.jpg", "newtab-mist.jpg", "newtab-smoke.jpg"):
             self.assertTrue((SHARE / "monet/zen" / name).is_file(), name)
-        self.assertIn('"$LIBEXECDIR/monet-quick" zen >/dev/null 2>&1\n', (ROOT / "linux/libexec/monet-session").read_text())
+        self.assertIn('"$LIBEXECDIR/monet-quick" zen >/dev/null 2>&1 || refresh_failed=1\n', (ROOT / "linux/libexec/monet-session").read_text())
         self.assertIn("PathChanged=%h/.var/app/app.zen_browser.zen/.zen", (ROOT / "linux/systemd/user/monet-zen.path").read_text())
         self.assertIn("ExecStart=@LIBEXECDIR@/monet-quick zen", (ROOT / "linux/systemd/user/monet-zen.service").read_text())
         install = (ROOT / "linux/install.sh").read_text()
@@ -1525,7 +1572,7 @@ class MonetsOwn(unittest.TestCase):
             self.assertIn(before, unit.split("Before=", 1)[1].splitlines()[0])
         self.assertIn("WantedBy=plasma-workspace.target", unit)
         fresh = (ROOT / "linux/libexec/monet-fresh").read_text()
-        for cache in ('"$CACHE/ksvg-elements"', '"$CACHE"/plasma_theme_*.kcache', '"$CACHE/icon-cache.kcache"'):
+        for cache in ('ksvg-elements', 'plasma_theme_', '.kcache', 'icon-cache.kcache'):
             self.assertIn(cache, fresh)
         install = (ROOT / "linux/install.sh").read_text()
         self.assertIn('"$USERUNITDIR/monet-fresh.service"', install)
@@ -1889,12 +1936,12 @@ class GlassSlider(unittest.TestCase):
     def test_four_steps_and_the_old_switch(self):
         quick = quick_helper()
         quick.drawn_by_processor = lambda: False
-        self.assertEqual(quick.GLASS, ("solid", "matte", "frosted", "clear"))
+        self.assertEqual(quick.settings_reads().GLASS, ("solid", "matte", "frosted", "clear"))
         for chosen, level in ((True, "clear"), (False, "solid"), ("matte", "matte"), ("frosted", "frosted"),
                               (None, "clear"), ("nonsense", "clear")):
-            self.assertEqual(quick.glass_level(chosen), level, chosen)
+            self.assertEqual(quick.settings_reads().glass_level(chosen, quick.drawn_by_processor), level, chosen)
         quick.drawn_by_processor = lambda: True
-        self.assertEqual(quick.glass_level(None), "solid")
+        self.assertEqual(quick.settings_reads().glass_level(None, quick.drawn_by_processor), "solid")
         from unittest import mock
         with tempfile_dir() as tmp, mock.patch.object(quick, "run") as run:
             quick.PREFS = Path(tmp) / "prefs.json"
@@ -1938,7 +1985,8 @@ class GlassSlider(unittest.TestCase):
     def test_settings_has_the_slider(self):
         settings = settings_source()
         self.assertNotIn('["glass", i18n("Glass")', settings)  # no longer a switch
-        for line in ('readonly property var levels: ["solid", "matte", "frosted", "clear"]', 'tell("glass " + level)',
+        for line in ('readonly property var levels: ["solid", "matte", "frosted", "clear"]',
+                     'savePref("glass", level, "glass " + level)',
                      "snapMode: T.Slider.SnapAlways", "onPressedChanged: if (!pressed) sheet.chooseGlass("):
             self.assertIn(line, settings)
 
@@ -2748,7 +2796,8 @@ class EverydayScreens(unittest.TestCase):
                       "_logout=false", "_open_terminal=true", "_wallpaper=true"):
             self.assertIn(entry, block)
         self.assertIn('--group ActionPlugins --group 0 --group "RightButton;NoModifier" \\\n            --key "${entry%=*}" "${entry#*=}"', block)
-        self.assertLess(fresh.index("menu-monet"), fresh.index('[ "$(cat "$stamp" 2>/dev/null)" = "$version" ] && exit "$failed"'))
+        # Both menu migrations must finish before either cache-related early exit.
+        self.assertLess(fresh.index('touch "$CONFIG/monet/menu-monet"'), fresh.index('exit "$failed"'))
 
     def test_adding_widgets_is_easy_to_find(self):
         # The desktop's right-click menu offers Add or Manage Widgets (KDE hides it there), set before
@@ -2756,7 +2805,7 @@ class EverydayScreens(unittest.TestCase):
         fresh = (ROOT / "linux/libexec/monet-fresh").read_text()
         self.assertIn('--group ActionPlugins --group 0 --group "RightButton;NoModifier" --key "add widgets" true', fresh)
         self.assertIn('--key "RightButton;NoModifier" org.kde.contextmenu', fresh)
-        self.assertLess(fresh.index("add widgets"), fresh.index('[ "$(cat "$stamp" 2>/dev/null)" = "$version" ] && exit "$failed"'))
+        self.assertLess(fresh.index('touch "$CONFIG/monet/menu-add-widgets"'), fresh.index('exit "$failed"'))
         look = (ROOT / "linux/libexec/monet-look").read_text()
         reset = look.split("--resetLayout >/dev/null 2>&1", 1)[1].split("\nfi\n", 1)[0]
         self.assertIn('rm -f "$CONFIG/monet/menu-add-widgets" "$CONFIG/monet/menu-monet"', reset)
@@ -3510,11 +3559,13 @@ GENERAL.STATE:100 (connected)
         for piece in ("import org.kde.plasma.networkmanagement as Network", "onActiveConnectionsChanged: events.changed()",
                       "onConnectivityChanged: events.changed()", "onWifiSSIDChanged: events.changed()"):
             self.assertIn(piece, events)
-        for piece in ('source: "NetworkEvents.qml"', "active: root.expanded && activity.active",
+        for piece in ('source: "NetworkEvents.qml"', "active: root.watchNetwork && activity.active",
+                      '(!singleControl && expanded && (optionsPage === "" || optionsPage === "wifi"))',
                       "function onChanged() { root.networkChanged() }",
                       'root.networkRequest = root.requestSource("status wifi")',
                       'return helper + " " + command + " # monet-quick-" + (++requestSerial)',
-                      'statusRequest = requestSource(activity.nativeReady ? "status quick" : "status")',
+                      'activity.nativeReady ? "status quick" : "status"',
+                      'statusRequest = requestSource(query)',
                       "next.lanConnected = root.info.lanConnected"):
             self.assertIn(piece, main)
         self.assertNotIn("statusBusy", main)
@@ -3550,9 +3601,10 @@ GENERAL.STATE:100 (connected)
         self.assertIn('objectName: "checkWindowsSpace"', settings)
         self.assertIn('windowsColumn.setupState === "pending" || windowsColumn.canFindWindows', settings)
         monet = (ROOT / "crates/monet/src/main.rs").read_text(encoding="utf-8")
-        self.assertIn('Err(_) => t!("Not found").to_string(),', monet)  # what Settings looks for, in English
+        self.assertIn('Ok(false) => t!("Not found"),', monet)  # only after a successful check
         games = (ROOT / "linux/share/monet/games/Games.qml").read_text(encoding="utf-8")
-        self.assertIn('run(["monet"], out => root.windowsHere = /^\\s*Windows\\s+Ready\\s*$/m.test(out))', games)
+        self.assertIn('root.waitingForWindows ? i18n("Checking…")', games)
+        self.assertIn('root.windowsHere ? i18n("Open Windows") : i18n("Install Windows…")', games)
 
     def test_search_enter_opens_the_page_called_that(self):
         # Found by the test bench: "Games" and Enter opened Storage, which mentions games.
@@ -4388,7 +4440,7 @@ class For090(unittest.TestCase):
             script = f"date() {{ echo {month:02d}; }}\nplace() {{ echo '{place}'; }}\n{body}\n"
             out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
             self.assertEqual(out.stdout.strip(), series, (month, place))
-        self.assertIn("seasons", quick_helper().SERIES)
+        self.assertIn("seasons", quick_helper().settings_reads().SERIES)
         settings = settings_source()
         self.assertIn('["seasons", i18n("Through the year"), i18n("Each season its painting")]', settings)
 
@@ -4488,7 +4540,7 @@ class LaptopGaming(unittest.TestCase):
         for app in ("com.valvesoftware.Steam", "com.heroicgameslauncher.hgl", "io.itch.itch"):
             self.assertNotIn(app, games)
         self.assertIn('[ -d "$SYS/module/nvidia" ] && laptop || return 1', look)
-        self.assertIn('"$LIBEXECDIR/monet-look" --games-gpu >/dev/null 2>&1\n',
+        self.assertIn('"$LIBEXECDIR/monet-look" --games-gpu >/dev/null 2>&1 || refresh_failed=1\n',
                       (ROOT / "linux/libexec/monet-session").read_text())
         self.assertIn("ExecStart=@LIBEXECDIR@/monet-look --games-gpu",
                       (ROOT / "linux/systemd/user/monet-frames.service").read_text())
@@ -4558,6 +4610,54 @@ class WhichGraphics(unittest.TestCase):
 
     def copies(self):
         return {f.stem: f.read_text() for f in (self.data / "applications").glob("*.desktop")}
+
+    def test_graphics_are_sampled_once_and_unrelated_shortcuts_skip_ownership_checks(self):
+        self.laptop()
+        self.nvidia_driver()
+        for index in range(80):
+            self.menu(self.data / "applications", f"Game {index}", "Name=Game\nExec=steam steam://run/123\n")
+        self.menu(self.data / "applications", "Personal launcher", "PrefersNonDefaultGPU=true\nExec=mine\n")
+        done = self.run_look("""
+graphics() {
+    echo scan >> "$DATA/scans"
+    printf '%s\\n' '0000:00:02.0 0x8086 1 1' '0000:01:00.0 0x10de 0 0'
+}
+gpu_mine() { echo "$2" >> "$DATA/checks"; return 1; }
+games_gpu
+""")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.data / "scans").read_text().splitlines(), ["scan"])
+        self.assertEqual((self.data / "checks").read_text().splitlines(), ["Personal launcher"])
+        self.assertIn("steam-client", self.copies()["steam"])
+
+    def test_an_incomplete_hardware_read_does_not_remove_working_game_entries(self):
+        self.laptop()
+        self.nvidia_driver()
+        self.gpu("0000:00:02.0", "0x8086", boot=1, parent="")
+        self.gpu("0000:01:00.0", "0x10de", boot=0)
+        self.assertEqual(self.run_look().returncode, 0)
+        before = self.copies()
+        self.assertIn("steam", before)
+        (self.sys / "bus/pci/devices/0000:01:00.0/vendor").unlink()
+        self.assertNotEqual(self.run_look().returncode, 0)
+        self.assertEqual(self.copies(), before)
+        self.run_look("graphics() { return 0; }; games_gpu")
+        self.assertEqual(self.copies(), before)
+
+    def test_graphics_recover_once_after_a_device_changes_during_the_scan(self):
+        self.laptop()
+        done = self.run_look("""
+graphics() {
+    echo scan >> "$DATA/scans"
+    echo '0000:00:02.0 0x8086 1 1'
+    if [ ! -e "$DATA/ready" ]; then touch "$DATA/ready"; return 1; fi
+    echo '0000:01:00.0 0x10de 0 0'
+}
+games_gpu
+""")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.data / "scans").read_text().splitlines(), ["scan", "scan"])
+        self.assertIn("steam-client", self.copies()["steam"])
 
     def test_a_desktop_on_its_card_with_the_ryzens_graphics_on_keeps_steam_on_the_card(self):
         self.desktop()
@@ -4699,28 +4799,27 @@ class SignInWaitsLess(unittest.TestCase):
             # build prepares Zen with --login before saved apps reopen.
             self.assertEqual(session.count(job + ' >/dev/null 2>&1'), 1, job)
         # What they looked at is noted after they ran, and the sign-in itself never runs in --later.
-        self.assertGreater(later.index('apps_now > "$apps_seen"'), later.index('"$LIBEXECDIR/monet-quick" zen'))
-        self.assertIn("exit 0", later)
+        self.assertGreater(later.index('save_receipt "$apps_seen"'), later.index('"$LIBEXECDIR/monet-quick" zen'))
         self.assertLess(session.index("= --later ]"), session.index('"$BINDIR/monet" shortcuts'))
         # A minute after sign-in, at the lowest priority, and only when something changed.
-        self.assertIn('if [ "$(apps_now)" != "$(cat "$apps_seen" 2>/dev/null)" ]; then', session)
+        self.assertIn('if ! read_receipt "$apps_seen" previous || [ "$(apps_now)" != "$previous" ]; then', session)
         self.assertIn("--unit=monet-after-sign-in --on-active=60 --nice=19", session)
         self.assertIn('--property=IOSchedulingClass=idle "$LIBEXECDIR/monet-session" --later', session)
         self.assertIn('(sleep 60; nice -n 19 ionice -c 3 "$LIBEXECDIR/monet-session" --later)', session)
         # What they look at: a new Monet, the apps arrived while signed out, Zen's profiles.
         looked = session.split("apps_now() {", 1)[1].split("\n}\n", 1)[0]
-        for where in ('"$BINDIR/monet" --version', "/var/lib/flatpak/exports/share/applications",
+        for where in ('"$build"', "/var/lib/flatpak/exports/share/applications",
                       '"$DATA/flatpak/exports/share/applications"', '"$DATA/applications"',
                       '"$HOME/.var/app/app.zen_browser.zen/.zen"'):
             self.assertIn(where, looked)
 
     def test_an_older_pc_is_worked_out_once(self):
         session = (ROOT / "linux/libexec/monet-session").read_text()
-        self.assertIn('older_key="$("$BINDIR/monet" --version 2>/dev/null) $(grep -m1 \'^MemTotal\' /proc/meminfo 2>/dev/null)"',
-                      session)
-        self.assertIn('if [ "$(head -1 "$older" 2>/dev/null)" = "$older_key" ]; then', session)
+        self.assertEqual(session.count('"$BINDIR/monet" --version'), 1)
+        self.assertIn('older_key="$build $(grep -m1 \'^MemTotal\' /proc/meminfo', session)
+        self.assertIn('read_receipt "$older" previous older_pc', session)
         # Only an answer is kept: a failed check is tried again next time.
-        self.assertIn('[ -n "$older_pc" ] && mkdir -p', session)
+        self.assertIn('save_receipt "$older" "$older_key" "$older_pc"', session)
         self.assertIn('if [ "$older_pc" = yes ]; then', session)
         self.assertEqual(session.count('"$LIBEXECDIR/monet-quick" older-pc'), 1)
 
@@ -5134,7 +5233,9 @@ class ResetThisPC(unittest.TestCase):
         # Not among the helpers Monet's polkit rule lets run without a password.
         self.assertNotIn("monet-reset", (ROOT / "linux/polkit/49-monet.rules").read_text())
         settings = settings_source()
-        self.assertIn('sheet.ask("reset on", out => sheet.resetState = sheet.json(out, sheet.resetState))', settings)
+        self.assertIn('sheet.requestResetState(true)', settings)
+        self.assertIn('sheet.requestResetState(false)', settings)
+        self.assertIn('pending ? "reset on" : "reset off"', settings)
         self.assertIn('"updates update version upgrade new reset restore rollback"', settings)
 
 
@@ -5865,6 +5966,48 @@ class SecurityAtAGlance(unittest.TestCase):
             (pending / "bootstrap.key").touch(mode=0)
             self.assertEqual(q.encryption_setup(boot, receipt), "pending")
 
+    def test_idle_listener_sleeps_until_zone_check_and_refreshes_rules_when_sharing(self):
+        from unittest import mock
+        quick = quick_helper()
+        secure = mock.Mock(SHARED="monet-shared")
+        active = {"monet-shared": {"interfaces": ["test0"]}}
+        secure.active_zones.side_effect = [{}, active, active, None]
+        clock = mock.Mock()
+        now = 0
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+        clock.sleep.side_effect = wait
+        clock.monotonic.side_effect = lambda: now
+        scans = []
+        with mock.patch.object(quick.getpass, "getuser", return_value="ann"), \
+                mock.patch.object(quick, "time", clock), \
+                mock.patch.object(quick, "secure_helper", return_value=secure) as load, \
+                mock.patch.object(quick, "let_in", side_effect=[{1716}, {1716, 8765}]) as ports, \
+                mock.patch.object(quick, "read_json", return_value={}), \
+                mock.patch.object(quick, "listening_now", side_effect=lambda allowed: scans.append((now, allowed)) or []):
+            quick.listening_watch(rounds=26)
+        load.assert_called_once_with()
+        self.assertEqual(secure.active_zones.call_count, 4)
+        self.assertEqual(ports.call_args_list, [mock.call(secure=secure)] * 2)
+        self.assertEqual(scans, [(t, {1716} if t < 120 else {1716, 8765}) for t in range(60, 180, 5)])
+        self.assertEqual(now, 240)
+
+    def test_idle_listener_retries_a_missing_helper(self):
+        from unittest import mock
+        quick = quick_helper()
+        secure = mock.Mock(SHARED="monet-shared")
+        secure.active_zones.return_value = {"monet-shared": {"interfaces": []}}
+        readers = [None, object(), mock.Mock(active_zones=None), mock.Mock(SHARED=None), secure]
+        with mock.patch.object(quick.getpass, "getuser", return_value="ann"), \
+                mock.patch.object(quick, "secure_helper", side_effect=readers) as load, \
+                mock.patch.object(quick, "listening_now") as scan, \
+                mock.patch.object(quick.time, "sleep"):
+            quick.listening_watch(rounds=len(readers) + 1)
+        self.assertEqual(load.call_count, len(readers))
+        self.assertEqual(secure.active_zones.call_count, 2)
+        scan.assert_not_called()
+
     def test_allowed_or_local_listeners_do_not_trigger_process_scans(self):
         from unittest import mock
         quick = quick_helper()
@@ -6351,7 +6494,12 @@ class ASmootherTripToWindows(unittest.TestCase):
         settings = settings_source()
         self.assertIn('(asking.task === "launchers" || asking.task === "update") ? asking.task : ""', settings)
         self.assertIn('task ? ["monet", "windows", "--" + task]', settings)
-        self.assertIn('call(["monet", "games", "--updated"]', settings)
+        # Settings now reads the Bridge timestamp with the game list in one request.
+        self.assertIn('ask("windows-library", (out, code) => {', settings)
+        self.assertIn('sheet.gamesUpdated = Number.isSafeInteger(result.updated) ? result.updated : 0', settings)
+        quick = (ROOT / "linux/libexec/monet-quick").read_text(encoding="utf-8")
+        self.assertIn('stamp = data.get("games_updated")', quick)
+        self.assertIn('return {"updated": bridge["updated"], "games": tiles}', quick)
         main = (ROOT / "crates/monet/src/main.rs").read_text(encoding="utf-8")
         self.assertIn('["windows"] if args.iter().any(|a| a == "--launchers") => switch(None, Some("launchers"), confirm)', main)
         self.assertIn('["windows"] if args.iter().any(|a| a == "--update") => switch(None, Some("update"), confirm)', main)
@@ -6643,13 +6791,15 @@ class OneGamesFolderForBoth(unittest.TestCase):
         self.assertIn("T.AbstractButton {", shared)
         self.assertIn("control.visualFocus", shared)
         install = (ROOT / "linux/install.sh").read_text()
-        self.assertIn("for applet in org.monet.sound org.monet.quick; do", install)
+        self.assertIn("for applet in org.monet.menu org.monet.sound org.monet.quick; do", install)
         self.assertIn('"$SRC/share/monet/widgets/ActionButton.qml"', install)
 
     def test_the_gallery_works_with_the_keys(self):
         widget = GAMES_APP.read_text(encoding="utf-8")
         grid = widget[widget.index("id: grid"):widget.index("delegate: Item {")]
-        for line in ("keyNavigationEnabled: true", "[Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key) && at >= 0",
+        self.assertRegex(widget, r"LibraryGrid\s*\{\s*id: grid\b")
+        self.assertIn("keyNavigationEnabled: true", (GAMES_APP.parent / "LibraryGrid.qml").read_text())
+        for line in ("[Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key) && at >= 0",
                      "root.openPage(root.shown[at])", "event.key === Qt.Key_Menu && at >= 0", "search.forceActiveFocus()",
                      "if (root.sheetOpen)\n                            return", "!(event.modifiers & modifiers)"):
             self.assertIn(line, grid)
@@ -6663,7 +6813,10 @@ class OneGamesFolderForBoth(unittest.TestCase):
         # The sheet takes the keys, its bright button first; Escape clears the search, binding kept.
         self.assertIn("Qt.callLater(() => sheetGo.visible ? sheetGo.forceActiveFocus() : sheetCancel.forceActiveFocus())", widget)
         self.assertIn("Keys.onEscapePressed: root.sheetOpen = false", widget)
-        self.assertNotIn('text = ""', widget)
+        search = widget[widget.index("id: search"):widget.index('visible: search.text === ""')]
+        self.assertIn("text: root.query", search)
+        self.assertIn('root.query = ""', search)
+        self.assertNotIn('text = ""', search)
 
     def test_the_gallery_offers_windows_games_to_steam_until_put_away(self):
         q = self.quick
@@ -7008,7 +7161,7 @@ class YourPhotoPainted(unittest.TestCase):
 
     def test_settings_paints_it_in_the_background_and_the_wall_shows_it(self):
         q = quick_helper()
-        self.assertIn("photo", q.SERIES)
+        self.assertIn("photo", q.settings_reads().SERIES)
         from unittest import mock
         with tempfile_dir() as tmp:
             q.PAINTINGS = Path(tmp) / "paintings"
@@ -7115,8 +7268,12 @@ class BitLockerWindows(unittest.TestCase):
         self.assertIn('HANDED = "EFI/Monet/bitlocker.json"', script)
         self.assertIn(".ConversionStatus -ne 1", bridge)                     # fully encrypted only
         self.assertIn('handover=(BITLOCKER_KEYS / "lock-given").exists()', script)
-        self.assertIn('"handover": bool(shared_state().get("handover"))',
-                      (ROOT / "linux/libexec/monet-quick").read_text(encoding="utf-8"))
+        quick = quick_helper()
+        for handed in (True, False):
+            status = {"state": "bitlocker", "handover": handed}
+            with mock.patch.object(quick, "shared_state", return_value=status) as read:
+                self.assertIs(quick.shared_info()["handover"], handed)
+                read.assert_called_once_with()
         self.assertIn('sharedCard.s.state === "bitlocker" && sharedCard.s.handover === true',
                       settings_source())
 
@@ -7558,7 +7715,8 @@ class GamesTheApp(unittest.TestCase):
         app = (ROOT / "linux/libexec/monet-games").read_text(encoding="utf-8")
         # Its taskbar entry and icon come from its menu entry; one window, brought forward again.
         self.assertIn('app.setDesktopFileName("monet-apps" if apps else "monet-games")', app)
-        self.assertIn("if already_open(name):\n        return 0", app)
+        self.assertIn('claim("apps" if sys.argv[1:2] == ["--apps"] else "games")', app)
+        self.assertIn("instance.listen(helper)", app)
         self.assertIn('PROGRAMS = {"helper": f"{LIBEXECDIR}/monet-quick", "monet": f"{BINDIR}/monet"}', app)
         entry = (SHARE / "applications/monet-games.desktop").read_text(encoding="utf-8")
         self.assertIn("Exec=@LIBEXECDIR@/monet-games\n", entry)
@@ -7595,8 +7753,8 @@ class GamesTheApp(unittest.TestCase):
         # helper runner and its one window.
         app = (ROOT / "linux/libexec/monet-settings").read_text(encoding="utf-8")
         for piece in ('_loader = SourceFileLoader("monet_games", f"{LIBEXECDIR}/monet-games")', "_loader.exec_module(games)",
-                      'app.setDesktopFileName("monet-settings")', "if games.already_open(name, page):\n        return 0",
-                      "helper = games.Helper(defer_start=True)", "games.answer(server, helper)",
+                      'app.setDesktopFileName("monet-settings")', 'claim("settings", sys.argv[1] if len(sys.argv) > 1 else "")',
+                      "class SettingsHelper(games.Helper):", "helper = SettingsHelper(defer_start=True)", "instance.listen(helper)",
                       'f"{DATADIR}/monet/settings-app/MonetSettings.qml"'):
             self.assertIn(piece, app)
         settings = settings_source()
@@ -7605,38 +7763,6 @@ class GamesTheApp(unittest.TestCase):
             self.assertRegex(settings, rf"\b{name}\b")
         install = (ROOT / "linux/install.sh").read_text(encoding="utf-8")
         self.assertIn('cp -r "$SRC/share/monet/settings-app" "$DATADIR/monet/settings-app"', install)
-
-    def test_a_second_start_hands_over_its_page(self):
-        # Opened again (Settings at Bluetooth, say): the window that's open goes there, with the
-        # desktop's activation token so it may come forward.
-        from unittest import mock
-        loader = importlib.machinery.SourceFileLoader("monet_games_again", str(ROOT / "linux/libexec/monet-games"))
-        try:
-            spec = importlib.util.spec_from_loader("monet_games_again", loader)
-            games = importlib.util.module_from_spec(spec)
-            loader.exec_module(games)
-            from PySide6.QtCore import QCoreApplication
-            from PySide6.QtNetwork import QLocalServer
-        except ImportError:
-            self.skipTest("no Qt for Python here")
-        app = QCoreApplication.instance() or QCoreApplication([])
-        name = f"monet-test-{os.getpid()}"
-        server = QLocalServer()
-        self.assertTrue(server.listen(name))
-        helper = games.Helper()
-        got = []
-        helper.wanted.connect(got.append)
-        games.answer(server, helper)
-        with mock.patch.dict(os.environ, {"XDG_ACTIVATION_TOKEN": "token-1"}):
-            self.assertTrue(games.already_open(name, "bluetooth"))
-            os.environ["XDG_ACTIVATION_TOKEN"] = ""
-            deadline = __import__("time").time() + 5
-            while not got and __import__("time").time() < deadline:
-                app.processEvents()
-            self.assertEqual(got, ["bluetooth"])
-            self.assertEqual(os.environ["XDG_ACTIVATION_TOKEN"], "token-1")
-        server.close()
-        self.assertFalse(games.already_open(f"monet-nobody-{os.getpid()}"))
 
     def test_the_library_window(self):
         games = GAMES_APP.read_text(encoding="utf-8")
@@ -8487,7 +8613,8 @@ class OneDrive(unittest.TestCase):
         self.assertIn("/etc/systemd/user/monet-onedrive.service", uninstall)
         self.assertRegex((ROOT / "image/Containerfile").read_text(encoding="utf-8"), r"tpm2-tss rclone")
         settings = settings_source()
-        self.assertIn('ask("onedrive", out => sheet.oneDrive = sheet.json(out, sheet.oneDrive))', settings)
+        self.assertIn('ask("onedrive", out => {', settings)
+        self.assertIn('if (request === sheet.oneDriveRequest) sheet.oneDrive = sheet.json(out, sheet.oneDrive)', settings)
         self.assertIn('sheet.ask("onedrive-" + what, out => {', settings)
         quick = (ROOT / "linux/libexec/monet-quick").read_text(encoding="utf-8")
         for cmd in ('"onedrive"', '"onedrive-connect"', '"onedrive-disconnect"'):
@@ -8682,6 +8809,50 @@ class WindowsApps(unittest.TestCase):
             with mock.patch.object(q.getpass, "getuser", lambda: "guest"):
                 self.assertEqual(q.windows_apps_menu(listed, apps), 0)
 
+    def test_unreadable_windows_inventory_keeps_shortcuts_until_a_good_empty_list_arrives(self):
+        from unittest import mock
+        q = self.q
+        with tempfile_dir() as tmp, mock.patch.object(q.getpass, "getuser", lambda: "ann"):
+            listed, apps = Path(tmp) / "windows-apps.json", Path(tmp) / "applications"
+            q.menu_entries = lambda: []
+            listed.write_text('[{"id":"app:word","name":"Word"}]')
+            self.assertEqual(q.windows_apps_menu(listed, apps), 1)
+            word = apps / "monet-windows-app-word.desktop"
+            before = word.stat()
+            self.assertEqual(q.windows_apps_menu(listed, apps), 1)
+            for damaged in ('[', '{}', 'null', '[null]', '[{"id":"app:word","name":{}}]', '[' * 5000):
+                listed.write_text(damaged)
+                self.assertEqual(q.windows_apps_menu(listed, apps), 0)
+                self.assertEqual(word.stat().st_ino, before.st_ino)
+                self.assertEqual(word.stat().st_mtime_ns, before.st_mtime_ns)
+            listed.write_text('[{"id":"app:word","name":null},{"id":"app:paint","name":"Paint"}]')
+            self.assertEqual(q.windows_apps_menu(listed, apps), 1)
+            self.assertEqual(word.stat().st_ino, before.st_ino)
+            listed.write_text('[]')
+            self.assertEqual(q.windows_apps_menu(listed, apps), 0)
+            self.assertFalse(word.exists())
+
+    def test_windows_shortcut_refresh_skips_links_and_publishes_other_entries(self):
+        from unittest import mock
+        q = self.q
+        with tempfile_dir() as tmp, mock.patch.object(q.getpass, "getuser", lambda: "ann"):
+            listed, apps = Path(tmp) / "windows-apps.json", Path(tmp) / "applications"
+            q.menu_entries = lambda: []
+            apps.mkdir()
+            personal = Path(tmp) / "personal"
+            personal.write_text("Personal")
+            link = apps / "monet-windows-app-word.desktop"
+            link.symlink_to(personal)
+            listed.write_text('[{"id":"app:word","name":"Word"},{"id":"app:paint","name":"Paint"}]')
+            self.assertEqual(q.windows_apps_menu(listed, apps), 1)
+            paint = apps / "monet-windows-app-paint.desktop"
+            self.assertIn("Name=Paint\n", paint.read_text())
+            listed.write_text('[]')
+            q.windows_apps_menu(listed, apps)
+            self.assertFalse(paint.exists())
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(personal.read_text(), "Personal")
+
     def test_choosing_one_asks_on_monets_sheet_before_the_restart(self):
         from unittest import mock
         q = self.q
@@ -8846,6 +9017,31 @@ class OurOwnStore(unittest.TestCase):
                 self.assertEqual(self.store.search(apps, query, popular, texts=index), expected)
         self.assertEqual(self.store.search(apps, "skapa bilder", popular, limit=1, texts=index), [krita])
 
+    def test_store_search_prepares_fields_once_and_keeps_stable_keyword_ties(self):
+        from unittest.mock import patch
+
+        def entry(ident, name="Utility", keywords=(), summary=""):
+            return dict(id=ident, name=name, keywords=keywords, summary=summary, verified=False)
+        apps = {row["id"]: row for row in [
+            entry("z", "Photo"),
+            entry("y", "Photo Studio"),
+            entry("k", "Retouch-Photo"),
+            entry("c", keywords=["photography", "photo"]),
+            entry("b", keywords=["z", "photo", "photography"]),
+            entry("a", keywords=["photoalbum"]),
+            entry("org.example.Photo"),
+            entry("s", summary="Edit photos"),
+            entry("no", keywords=["xphoto"]),
+        ]}
+        index = self.store.search_texts(apps)
+        with patch.object(self.store, "fold", wraps=self.store.fold) as fold:
+            results = self.store.search(apps, "PHOTO", {}, texts=index)
+            fold.assert_called_once_with("PHOTO")
+        self.assertEqual(results, ["z", "y", "k", "b", "c", "a", "org.example.Photo", "s"])
+        self.assertEqual(self.store.search(apps, "photo", {}, limit=4, texts=index), results[:4])
+        self.assertEqual(self.store.search(apps, "photo", {"c": 50}, limit=4, texts=index),
+                         ["z", "y", "c", "k"])
+
     def test_familiar_app_names_suggest_available_apps(self):
         apps, _ = self.catalog([])
         self.assertEqual(self.store.instead("Photoshop", apps), {"name": "Photoshop", "apps": ["org.gimp.GIMP", "org.kde.krita"]})
@@ -8950,6 +9146,36 @@ class OurOwnStore(unittest.TestCase):
             self.assertEqual(self.store.windows_apps(listed),
                              [{"id": "app:photoshop", "name": "Photoshop", "icon": "monet-windows-app-photoshop"},
                               {"id": "app:notepad", "name": "Notepad", "icon": "monet-windows"}])
+
+    def test_store_search_reuses_windows_list_and_recovers_from_a_bad_copy(self):
+        from unittest.mock import patch
+
+        with tempfile_dir() as tmp:
+            listed = Path(tmp) / "windows-apps.json"
+            for bad in ("null", "42", "[", "[" * 2000 + "]" * 2000):
+                listed.write_text(bad, encoding="utf-8")
+                self.assertEqual(self.store.windows_apps(listed), [])
+            data = [{"id": "app:paint", "name": "Paint"}, {"id": "app:broken", "name": []},
+                    {"id": "app:missing", "name": "\ud800"}]
+            listed.write_text(json.dumps(data), encoding="utf-8")
+            with patch.object(self.store, "read_cache_file", side_effect=OSError("temporary")):
+                self.assertEqual(self.store.windows_apps(listed), [])
+            with patch.object(self.store, "read_cache_file", wraps=self.store.read_cache_file) as read:
+                self.store.windows_apps(listed)[0]["name"] = "Edited"
+                self.assertEqual(self.store.windows_apps(listed),
+                                 [{"id": "app:paint", "name": "Paint", "icon": "monet-windows"}])
+                self.assertEqual(read.call_count, 1)
+                replacement = listed.with_suffix(".new")
+                replacement.write_text(json.dumps(data).replace("Paint", "Photo"), encoding="utf-8")
+                replacement.replace(listed)
+                self.assertEqual(self.store.windows_apps(listed)[0]["name"], "Photo")
+                self.assertEqual(read.call_count, 2)
+                listed.unlink()
+                self.assertEqual(self.store.windows_apps(listed), [])
+                if hasattr(os, "mkfifo"):
+                    os.mkfifo(listed)
+                    self.assertEqual(self.store.windows_apps(listed), [])
+                self.assertEqual(read.call_count, 2)
 
     def test_the_store_is_monets_store_everywhere(self):
         entry = (SHARE / "applications/monet-store.desktop").read_text(encoding="utf-8")
@@ -9100,10 +9326,14 @@ class MonetsAppsAreGlass(unittest.TestCase):
 
     def test_the_glass_follows_the_slider(self):
         glass = (SHARE / "monet/games/WindowGlass.qml").read_text(encoding="utf-8")
+        flags = (SHARE / "monet/widgets/GlassSettings.qml").read_text(encoding="utf-8")
+        self.assertIn('Shared.GlassSettings {', glass)
+        self.assertNotIn('FolderListModel', glass)
+        self.assertIn('"$DATADIR/monet/widgets/GlassSettings.qml"', (ROOT / "linux/install.sh").read_text())
         light = (ROOT / "linux/libexec/monet-light").read_text(encoding="utf-8")
         # The flags monet-light leaves for the desktop widgets.
         for flag in ("off", "frosted", "matte"):
-            self.assertIn(f'nameFilters: ["glass-{flag}"]', glass)
+            self.assertIn(f'"glass-{flag}"', flags)
             self.assertIn(f"{flag}", re.search(r"for flag in (.*?); do", light).group(1))
         self.assertIn('readonly property bool seeThrough: blurred && level !== "solid" && GraphicsInfo.api !== GraphicsInfo.Software', glass)
 

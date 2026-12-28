@@ -1,6 +1,5 @@
 """Files' This PC view. Dolphin follows these non-executable links in the current tab."""
 import fcntl
-import gettext
 import json
 import os
 from pathlib import Path
@@ -10,11 +9,8 @@ from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 
 from .navigation import read_places
+from .strings import tr
 
-# Preview workers use the same translations without enumerating drives or
-# loading the desktop's mount backend on every page turn.
-WORDS = gettext.translation("monet", localedir=str(Path(__file__).resolve().parents[2] / "locale"), fallback=True)
-tr = WORDS.gettext
 FOLDERS = (("DESKTOP", "user-desktop"), ("DOCUMENTS", "folder-documents"),
            ("DOWNLOAD", "folder-download"), ("MUSIC", "folder-music"),
            ("PICTURES", "folder-pictures"), ("VIDEOS", "folder-videos"))
@@ -35,8 +31,16 @@ def pins(places, seen):
     """Mirror visible local Places without probing possibly disconnected disks."""
     try:
         data, _ = read_places(places)
+    except (OSError, ValueError):
+        return
+    yield from pinned_folders(data, seen)
+
+
+def pinned_folders(data, seen):
+    """Parse a bounded Places snapshot shared by This PC and Find."""
+    try:
         root = ET.fromstring(data.decode("utf-8"))
-    except (OSError, ValueError, ET.ParseError):
+    except (ValueError, ET.ParseError):
         return
     landing = location()
     seen = set(seen) | {landing, Path("/")}
@@ -115,7 +119,7 @@ def entries():
     yield from pins(places_file(), seen | {path for _, path, _ in disks})
 
 
-def existing(path):
+def existing(path, *, drive_index=False):
     """Inspect only our small generated regular files. Never follow a user's link."""
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
@@ -128,6 +132,11 @@ def existing(path):
     try:
         info = os.fstat(fd)
         if stat.S_ISREG(info.st_mode) and info.st_size <= 32768:
+            if drive_index:
+                # Only reuse a private snapshot with the same protections as a fresh one.
+                if info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1:
+                    return os.read(fd, 32768)
+                return b""
             content = os.read(fd, 32768)
             if content.startswith(OWNED):
                 return content
@@ -144,6 +153,9 @@ def publish_drives(folder, drives):
     index = Path(runtime) / "monet/this-pc-drives.json"
     data = json.dumps({"page": str(folder), "drives": drives}).encode()
     try:
+        # A Places edit or unrelated mount event often leaves all drive labels intact.
+        if existing(index, drive_index=True) == data:
+            return
         index.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         stream = tempfile.NamedTemporaryFile(dir=index.parent, prefix=".drives-", delete=False)
         temp = Path(stream.name)

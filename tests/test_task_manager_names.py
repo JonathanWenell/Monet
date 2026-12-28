@@ -186,6 +186,17 @@ class GameEntries(unittest.TestCase):
         self.assertEqual(self.q.game_names(), {"written": [], "removed": ["app3241660.desktop"]})
         self.assertFalse((self.apps / "app3241660.desktop").exists())
 
+    def test_unreadable_drive_list_does_not_remove_disconnected_game_names(self):
+        self.q.game_names()
+        shutil.rmtree(self.drive)
+        index = self.steam / "steamapps/libraryfolders.vdf"
+        for damaged in ('"libraryfolders" "partial"', index.read_text().rstrip()[:-1], ""):
+            index.write_text(damaged)
+            self.assertEqual(self.q.game_names()["removed"], [])
+            self.assertTrue((self.apps / "app730.desktop").exists())
+        library_list(self.steam, {self.steam: ["3241660"]})
+        self.assertEqual(self.q.game_names()["removed"], ["app730.desktop"])
+
     def test_someones_own_entry_of_that_name_stays_theirs(self):
         self.apps.mkdir(parents=True)
         mine = "[Desktop Entry]\nType=Application\nName=My REPO\nExec=repo-launcher\n"
@@ -201,6 +212,21 @@ class GameEntries(unittest.TestCase):
         text = (self.apps / "app3241660.desktop").read_text()
         self.assertIn("Name=R.E.P.O.\\\\ Deluxe\n", text)
         self.assertEqual(len([line for line in text.splitlines() if line.startswith("Name")]), 1)
+
+    def test_steam_refresh_leaves_links_and_entries_for_other_ids_untouched(self):
+        self.apps.mkdir(parents=True)
+        link = self.apps / "app730.desktop"
+        link.symlink_to(self.root / "absent")
+        generated = self.q.game_entries()
+        other = self.apps / "app999.desktop"
+        other.write_text(generated["app730.desktop"])
+        personal = self.root / "my-launcher"
+        personal.write_text(generated["app730.desktop"])
+        (self.apps / "app731.desktop").symlink_to(personal)
+        self.assertEqual(self.q.game_names(), {"written": ["app3241660.desktop"], "removed": []})
+        self.assertTrue(link.is_symlink())
+        self.assertTrue((self.apps / "app731.desktop").is_symlink())
+        self.assertEqual(other.read_text(), generated["app730.desktop"])
 
 
 class AppNames(unittest.TestCase):
@@ -260,6 +286,43 @@ class AppNames(unittest.TestCase):
     def test_hidden_entries_and_odd_ids_are_not_names(self):
         self.entry(self.home, "gone.desktop", "Name=Gone\nHidden=true\nExec=x\n")
         self.assertEqual(self.names("gone", "", "a b", "../x", "x" * 300), {})
+
+    def test_batch_prefers_exact_then_case_then_portal_then_alias_in_folder_order(self):
+        self.entry(self.home, "one.desktop", "Name=Alias\nStartupWMClass=Demo\nX-Flatpak=Window\n")
+        self.entry(self.home, "portal.demo.desktop", "Name=Portal\nStartupWMClass=Window\n")
+        self.entry(self.home, "demo.desktop", "Name=Lower\n")
+        self.entry(self.flatpak, "Demo.desktop", "Name=Exact\n")
+        self.entry(self.flatpak, "demo.desktop", "Name=Another\n")
+        with patch.object(self.q, "read_launcher", wraps=self.q.read_launcher) as reader:
+            results = self.names("Demo", "demo", "DEMO", "Window", *(f"missing{i}" for i in range(60)))
+            self.assertEqual({key: value["name"] for key, value in results.items()},
+                             {"Demo": "Exact", "demo": "Lower", "DEMO": "Lower", "Window": "Alias"})
+            self.assertEqual(reader.call_count, 5)
+        (self.home / "demo.desktop").unlink()
+        (self.flatpak / "demo.desktop").unlink()
+        self.entry(self.flatpak, "Demo.desktop", "Name=Hidden\nHidden=true\n")
+        self.assertEqual(self.names("Demo")["Demo"]["name"], "Portal")
+
+    def test_ordinary_icons_do_not_displace_the_theme_index(self):
+        self.entry(self.home, "app.desktop", "Name=App\nIcon=sample\n")
+        with patch.object(self.q, "icon_files", side_effect=AssertionError("Unnecessary theme scan")):
+            self.assertEqual(self.names("app")["app"]["icon"], "sample")
+
+    def test_visible_flatpak_exports_need_no_icon_scan(self):
+        self.entry(self.flatpak, "Demo.desktop", "Name=Demo\nIcon=Demo\n")
+        icon = self.icons / "hicolor/128x128/apps/Demo.png"
+        icon.parent.mkdir(parents=True)
+        icon.write_bytes(b"png")
+        with patch.object(self.q, "data_dirs", return_value=[self.icons.parent]), \
+                patch.object(self.q, "icon_files", side_effect=AssertionError("Unnecessary theme scan")):
+            self.assertEqual(self.names("Demo")["Demo"]["icon"], "Demo")
+
+    def test_hidden_export_keeps_filename_fallback_when_another_root_is_visible(self):
+        icon = self.icons / "hicolor/128x128/apps/Demo.png"
+        icon.parent.mkdir(parents=True)
+        icon.write_bytes(b"png")
+        roots = [self.root / "home/icons", self.icons]
+        self.assertEqual(self.q.shown_icons({"Demo"}, roots), {"Demo": str(icon)})
 
     def test_the_command_takes_hex_and_answers_json(self):
         env = dict(os.environ, HOME=str(self.root / "home"), XDG_DATA_HOME=str(self.root / "home"),
@@ -622,6 +685,7 @@ QtObject {
     property var enabledAttributes: []
     property var applicationOverrides: ({})
     signal rowsInserted()
+    signal modelReset()
     function rowCount() { return Fake.apps.length }
     function index(row, column) { return {row: row, column: column} }
     function data(index, role) {
@@ -1244,7 +1308,13 @@ class Tables(unittest.TestCase):
         self.assertEqual(kinds, {"kdeLine", "monetText"})
 
     def test_rows_kde_couldnt_name_get_their_own_names(self):
-        self.call(self.apps.property("names"), "look", [])
+        # A browser or player may update its title more often than the lookup
+        # interval. It must not keep delaying the first batch of app names.
+        for i in range(10):
+            self.call(self.scene, "setWindows", [
+                {"pid": 2001, "appId": "steam", "appName": "Steam", "title": f"Download {i}"}])
+            QTest.qWait(70)
+        self.assertEqual(len(self.shell.commands), 1)
         self.assertTrue(self.wait_for(lambda: "R.E.P.O." in self.cells() and "Chromium" in self.cells()),
                         (sorted(self.cells()), self.shell.commands, self.errors))
         self.assertEqual(len(self.shell.commands), 1)
@@ -1255,6 +1325,20 @@ class Tables(unittest.TestCase):
         self.call(self.apps.property("names"), "look", [])
         QTest.qWait(100)
         self.assertEqual(len(self.shell.commands), 1)
+
+    def test_name_lookups_resume_and_drain_overflow_without_another_window_event(self):
+        names = self.apps.property("names")
+        self.apps.setProperty("active", False)
+        ids = [f"FFPWA-example-{i}" for i in range(65)]
+        names.setProperty("windows", [{"appId": uid} for uid in ids])
+        QTest.qWait(500)
+        self.assertEqual(self.shell.commands, [])
+        self.apps.setProperty("active", True)
+        self.assertTrue(self.wait_for(lambda: len(self.shell.commands) == 2))
+        batches = [command.split(" app-names ")[1].split(" #")[0].split() for command in self.shell.commands]
+        self.assertEqual([len(batch) for batch in batches], [64, 3])
+        expected = ids + ["org.chromium.Chromium", "app3241660"]
+        self.assertCountEqual([bytes.fromhex(value).decode() for batch in batches for value in batch], expected)
 
     def test_a_browser_says_whats_open(self):
         web = "chrome-cadlkienfkclaiaibeoongdcgmdikeeg-Default"
@@ -1587,9 +1671,7 @@ class ProcessTable(unittest.TestCase):
         self.assertEqual(labels["java"], ("java", ""))
         import time
         deadline = time.monotonic() + 10
-        QMetaObject.invokeMethod(processes, "lookNow")
         while details().get("REPO.exe") != "R.E.P.O." and time.monotonic() < deadline:
-            QMetaObject.invokeMethod(processes, "refresh")
             QTest.qWait(50)
         self.assertEqual(details()["REPO.exe"], "R.E.P.O.", (shell.commands, errors))
         from PySide6.QtTest import QSignalSpy
@@ -1603,6 +1685,21 @@ class ProcessTable(unittest.TestCase):
         QMetaObject.invokeMethod(processes, "refresh")
         self.assertEqual(changes.count(), 1)
         self.assertEqual(details()["steamwebhelper"], "New owner")
+
+        # Two apps can use identically named helpers. When the first exits,
+        # TreeView can reuse its delegate at the same row with the same text.
+        model.rows[2] = ("steamwebhelper", 3002)
+        model.dataChanged.emit(model.index(2, 0), model.index(2, 0), [Qt.DisplayRole])
+        QTest.qWait(50)
+        model.beginRemoveRows(QModelIndex(), 1, 1)
+        model.rows.pop(1)
+        model.endRemoveRows()
+        QTest.qWait(50)
+        self.assertEqual(details()["steamwebhelper"], "R.E.P.O.")
+
+        # Detach the model while delegates are still alive, before checking warnings.
+        context.setContextProperty("processProxy", None)
+        QTest.qWait(30)
         self.assertEqual(errors, [])
 
 

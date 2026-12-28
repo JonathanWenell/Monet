@@ -12,6 +12,7 @@ import "../games"
 Item {
     id: framed
     property var app: ({})
+    property bool loadArtwork: true
     property var tone
     // A painting to show until the screenshot is there.
     property string painting: ""
@@ -33,80 +34,86 @@ Item {
 
     // The mat and the screenshot in it, lifted a little under the pointer.
     // Software rendering paints sources directly; shader masks/shadows need RHI.
-    Item {
+    // Reserve the same geometry and keyboard target for distant cards,
+    // but wait for the room to approach before creating image layers and shadows.
+    Loader {
         id: frame
+        objectName: "storeFramedArt"
+        active: framed.loadArtwork
         width: parent.width
         height: Math.round(width * 0.6)
         scale: framed.lit ? 1.015 : 1
         Behavior on scale { NumberAnimation { duration: Math.round(220 * framed.tone.speed); easing.type: Easing.OutCubic } }
 
-        Rectangle {
-            id: mat
-            anchors.fill: parent
-            radius: 12
-            color: framed.tone.dark ? "#34322F" : "#FFFFFF"
-            visible: GraphicsInfo.api === GraphicsInfo.Software
-        }
-        MultiEffect {
-            visible: GraphicsInfo.api !== GraphicsInfo.Software
-            source: mat
-            anchors.fill: mat
-            shadowEnabled: true
-            shadowColor: "#000000"
-            shadowOpacity: framed.tone.dark ? 0.5 : (framed.lit ? 0.28 : 0.18)
-            shadowBlur: framed.lit ? 0.9 : 0.6
-            shadowVerticalOffset: framed.lit ? 10 : 5
-            Behavior on shadowOpacity { NumberAnimation { duration: Math.round(220 * framed.tone.speed) } }
-        }
-        Item {
-            anchors.fill: parent
-            anchors.margins: 6
-            clip: GraphicsInfo.api === GraphicsInfo.Software
-            layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
-            layer.effect: MultiEffect {
-                maskEnabled: true
-                maskSource: shape
-                maskThresholdMin: 0.5
-                maskSpreadAtMin: 1.0
-            }
-            Image {
+        sourceComponent: Item {
+            Rectangle {
+                id: mat
                 anchors.fill: parent
-                visible: shot.status !== Image.Ready
-                source: framed.painting
-                fillMode: Image.PreserveAspectCrop
-                sourceSize.width: 900
-                asynchronous: true
+                radius: 12
+                color: framed.tone.dark ? "#34322F" : "#FFFFFF"
+                visible: GraphicsInfo.api === GraphicsInfo.Software
             }
-            Image {
-                anchors.centerIn: parent
-                width: Math.round(parent.height * 0.36)
-                height: width
-                visible: shot.status !== Image.Ready
-                source: framed.app.icon || ""
-                sourceSize: Qt.size(160, 160)
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
+            MultiEffect {
+                visible: GraphicsInfo.api !== GraphicsInfo.Software
+                source: mat
+                anchors.fill: mat
+                shadowEnabled: true
+                shadowColor: "#000000"
+                shadowOpacity: framed.tone.dark ? 0.5 : (framed.lit ? 0.28 : 0.18)
+                shadowBlur: framed.lit ? 0.9 : 0.6
+                shadowVerticalOffset: framed.lit ? 10 : 5
+                Behavior on shadowOpacity { NumberAnimation { duration: Math.round(220 * framed.tone.speed) } }
             }
-            Image {
-                id: shot
-                objectName: "storeFramedShot"
+            Item {
                 anchors.fill: parent
-                source: framed.app.shot || ""
-                fillMode: Image.PreserveAspectCrop
-                verticalAlignment: Image.AlignTop
-                sourceSize.width: 720
-                asynchronous: true
-                opacity: status === Image.Ready ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Math.round(260 * framed.tone.speed) } }
+                anchors.margins: 6
+                clip: GraphicsInfo.api === GraphicsInfo.Software
+                layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+                layer.effect: MultiEffect {
+                    maskEnabled: true
+                    maskSource: shape
+                    maskThresholdMin: 0.5
+                    maskSpreadAtMin: 1.0
+                }
+                Image {
+                    anchors.fill: parent
+                    visible: shot.status !== Image.Ready
+                    source: framed.painting
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize.width: 900
+                    asynchronous: true
+                }
+                Image {
+                    anchors.centerIn: parent
+                    width: Math.round(parent.height * 0.36)
+                    height: width
+                    visible: shot.status !== Image.Ready
+                    source: framed.app.icon || ""
+                    sourceSize: Qt.size(160, 160)
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                }
+                Image {
+                    id: shot
+                    objectName: "storeFramedShot"
+                    anchors.fill: parent
+                    source: framed.app.shot || ""
+                    fillMode: Image.PreserveAspectCrop
+                    verticalAlignment: Image.AlignTop
+                    sourceSize.width: 720
+                    asynchronous: true
+                    opacity: shot.status === Image.Ready ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Math.round(260 * framed.tone.speed) } }
+                }
             }
-        }
-        Item {
-            id: shape
-            anchors.fill: parent
-            anchors.margins: 6
-            visible: false
-            layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
-            Rectangle { anchors.fill: parent; radius: 8 }
+            Item {
+                id: shape
+                anchors.fill: parent
+                anchors.margins: 6
+                visible: false
+                layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+                Rectangle { anchors.fill: parent; radius: 8 }
+            }
         }
     }
 
@@ -131,7 +138,7 @@ Item {
             Image {
                 anchors.fill: parent
                 anchors.margins: 5
-                source: framed.app.icon || ""
+                source: framed.loadArtwork ? (framed.app.icon || "") : ""
                 sourceSize: Qt.size(96, 96)
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
@@ -186,8 +193,18 @@ Item {
                 elide: Text.ElideRight
             }
             Text {
+                id: statusLabel
+                // Reserve one line so a download starting or finishing can't
+                // move every card below this one while the user is browsing.
+                // Include fallback fonts used by the translated status.
+                Text {
+                    id: statusSample
+                    visible: false
+                    font: statusLabel.font
+                    text: i18n("Installed") + " " + i18n("Part of Monet") + " " + i18n("Working on it…") + " " + framed.note
+                }
+                Layout.minimumHeight: statusSample.implicitHeight
                 horizontalAlignment: Text.AlignLeft
-                visible: text !== ""
                 text: framed.app.state === "installed" ? i18n("Installed")
                     : framed.app.state === "built-in" ? i18n("Part of Monet")
                     : framed.app.state === "working" ? i18n("Working on it…") : framed.note

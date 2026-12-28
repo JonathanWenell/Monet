@@ -2,10 +2,98 @@
 """Run the installed settings helper with Python's source-validated bytecode cache."""
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+import sys
+
+
+def _wait_for_program():
+    """Keep the one-hour Quick Settings doorbell out of the command suite."""
+    import os
+    import select
+    import stat
+    import time
+
+    fifo = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "monet-settings"
+    try:
+        os.mkfifo(fifo, 0o600)
+    except FileExistsError:
+        pass  # Another panel may already have created it.
+    except OSError:
+        return
+    parent = os.getppid()
+    try:
+        exited = os.pidfd_open(parent)
+    except (AttributeError, OSError):
+        exited = None  # Older or restricted hosts still check once a second.
+    try:
+        deadline = time.monotonic() + 3600
+        while os.getppid() == parent:
+            info = fifo.lstat()
+            if not stat.S_ISFIFO(info.st_mode) or info.st_uid != os.getuid():
+                return
+            fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb", buffering=0) as bell:
+                # The path can change between lstat and open.
+                info = os.fstat(fd)
+                if not stat.S_ISFIFO(info.st_mode) or info.st_uid != os.getuid():
+                    return
+                readers = [fd] if exited is None else [fd, exited]
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return
+                    timeout = min(1, remaining) if exited is None else remaining
+                    ready, _, _ = select.select(readers, [], [], timeout)
+                    if exited in ready or os.getppid() != parent:
+                        return
+                    if fd not in ready:
+                        continue
+                    # A second panel can consume the request between wake and read.
+                    words = (bell.read(256) or b"").decode("utf-8", "replace").split()
+                    if words:
+                        print(" ".join(words[:2]))
+                        return
+                    break  # Writer left without a request. Reopen to clear EOF.
+    except OSError:
+        return  # Quick Settings backs off on an empty answer.
+    finally:
+        if exited is not None:
+            os.close(exited)
+
+
+def _wait_for_sharing(reader):
+    """Keep the desktop commands out of memory on an unshared network."""
+    import getpass
+    import importlib.util
+    import time
+
+    if getpass.getuser() == "guest":
+        raise SystemExit(0)
+    loader = SourceFileLoader("monet_secure", str(reader))
+    secure = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    try:
+        loader.exec_module(secure)
+    except (OSError, ImportError, SyntaxError):
+        return  # The full watcher can retry a missing or incomplete reader.
+    if not callable(getattr(secure, "active_zones", None)) or not getattr(secure, "SHARED", None):
+        return
+    while True:
+        next_check = time.monotonic() + 60
+        zones = secure.active_zones()
+        if zones and zones.get(secure.SHARED, {}).get("interfaces"):
+            # The full watcher rechecks sharing before examining sockets and
+            # keeps its notification history for the rest of the session.
+            return
+        time.sleep(max(5, next_check - time.monotonic()))
+
 
 # Files also loads this executable as a module. Keep its globals, __file__ and
 # argv so sibling helpers and commands that relaunch this executable still work.
 _source = str(Path(__file__).resolve().with_name("monet_quick.py"))
+if __name__ == "__main__" and sys.argv[1:] == ["listen"]:
+    _wait_for_program()
+    raise SystemExit(0)
+if __name__ == "__main__" and sys.argv[1:] == ["listening"]:
+    _wait_for_sharing(Path(_source).with_name("monet-secure"))
 _loader = SourceFileLoader(__name__, _source)
 try:
     _code = _loader.get_code(__name__)

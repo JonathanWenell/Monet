@@ -177,38 +177,43 @@ def same_layout(left, right):
         (v["documents"], v["active"]) for v in left["views"]] == [(v["documents"], v["active"]) for v in right["views"]]
 
 
-def document_tab(state, path):
-    """Use the original active pane first when one file had several views."""
+def document_metadata(state):
+    """Validate a snapshot once. The active pane wins for files open in several views."""
     if not valid(state):
-        return None
+        return {}
+    metadata = {}
     views = state["views"]
     for view in [views[state["active"]], *views[:state["active"]], *views[state["active"] + 1:]]:
-        if path in view["documents"]:
-            return view, view["documents"].index(path)
-    return None
+        for index, path in enumerate(view["documents"]):
+            if path in metadata:
+                continue
+            metadata[path] = {key: view[key][index] for key in ("cursors", "scrolls", "selections", "foldings") if key in view}
+            if index == view["active"]:
+                metadata[path]["cursors"] = view["cursor"]
+    return metadata
+
+
+def document_positions(state, paths):
+    """Return all four position arrays in the exact order requested by the editor."""
+    metadata = document_metadata(state)
+    return tuple([metadata.get(path, {}).get(key) for path in paths]
+                 for key in ("cursors", "scrolls", "selections", "foldings"))
 
 
 def document_cursor(state, path):
-    tab = document_tab(state, path)
-    if tab:
-        view, index = tab
-        return view["cursor"] if index == view["active"] else view.get("cursors", [None] * len(view["documents"]))[index]
-    return None
+    return document_metadata(state).get(path, {}).get("cursors")
 
 
 def document_scroll(state, path):
-    tab = document_tab(state, path)
-    return tab[0].get("scrolls", [None] * len(tab[0]["documents"]))[tab[1]] if tab else None
+    return document_metadata(state).get(path, {}).get("scrolls")
 
 
 def document_selection(state, path):
-    tab = document_tab(state, path)
-    return tab[0].get("selections", [None] * len(tab[0]["documents"]))[tab[1]] if tab else None
+    return document_metadata(state).get(path, {}).get("selections")
 
 
 def document_folding(state, path):
-    tab = document_tab(state, path)
-    return tab[0].get("foldings", [None] * len(tab[0]["documents"]))[tab[1]] if tab else None
+    return document_metadata(state).get(path, {}).get("foldings")
 
 
 def active_pane(views, focused, current):
@@ -355,7 +360,6 @@ def capture_ready(pid, cursors=None, *, windows=False):
 
 
 def capture_native(pid, cursors=None, *, windows=False):
-    from gi.repository import Gio, GLib
     editor = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip()
     if editor not in EDITORS.values():
         return None
@@ -369,16 +373,18 @@ def capture_native(pid, cursors=None, *, windows=False):
         expected = [dict(item, editor=expected_state(item["editor"])) for item in cursors] if cursors else None
     else:
         expected = expected_state(cursors) if valid(cursors) else None
+    # The short-lived reader only needs GLib and AT-SPI on older editors.
+    import dbus
     try:
-        reply = Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+        text = dbus.SessionBus().call_blocking(
             f"org.kde.{editor}-{pid}", "/MainApplication", "org.kde.Kate.Application", "monetEditorWindows" if windows else "monetEditorState",
-            GLib.Variant("(s)", (json.dumps(expected) if expected else "",)),
-            GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 1500, None)
-    except GLib.Error as error:
-        if Gio.DBusError.get_remote_error(error) == "org.freedesktop.DBus.Error.UnknownMethod":
+            "s", (json.dumps(expected) if expected else "",), timeout=1.5)
+    except dbus.DBusException as error:
+        if error.get_dbus_name() == "org.freedesktop.DBus.Error.UnknownMethod":
             return None if windows else capture_tree(pid, cursors)  # Never guess a multi-window identity.
         raise
-    text = reply.unpack()[0]
+    if type(text) is not dbus.String or text.variant_level:
+        return None
     return json.loads(text) if len(text) <= 2 * 1024 * 1024 else None
 
 
@@ -543,6 +549,11 @@ def session_text(state, *, windows=False):
     return "\n".join(lines) + "\n"
 
 
+def session_command(editor, token):
+    flags = ["--block", "--new"] if editor == "kate" else []
+    return [editor, *flags, "--session", token]
+
+
 def start(app, state, *, windows=False, prefix=()):
     if app not in EDITORS or not (valid_windows(state) if windows else valid(state)):
         raise OSError("Invalid editor checkpoint")
@@ -557,8 +568,7 @@ def start(app, state, *, windows=False, prefix=()):
     try:
         with os.fdopen(fd, "w", encoding="ascii") as stream:
             stream.write(session_text(state, windows=windows)); stream.flush(); os.fsync(stream.fileno())
-        command = [EDITORS[app]] + (["--block", "--new"] if EDITORS[app] == "kate" else [])
-        process = subprocess.Popen([*prefix, *command, "--session", token],
+        process = subprocess.Popen([*prefix, *session_command(EDITORS[app], token)],
             env=dict(os.environ, QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1"), start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return {"session": path.name, "pid": process.pid}
@@ -586,6 +596,10 @@ def alive(receipt):
     try:
         args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         editor, token = path.name[:-1].split("_", 1)
+        # The automatic launcher execs in place. Retry may arrive before
+        # that handoff, while the editor still needs its private session.
+        if args[:2] == [b"/usr/libexec/monet-restore-launch", b"--exec"]:
+            return args[2:] == [*map(os.fsencode, session_command(editor, token)), b""]
         return Path(os.fsdecode(args[0])).name == editor and any(
             args[i:i+2] == [b"--session", token.encode("ascii")] for i in range(len(args)-1))
     except OSError:

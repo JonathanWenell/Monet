@@ -755,6 +755,22 @@ Lutris's `LUTRIS_GAME_UUID`), Wine's server (any Windows game or app) or
 gamescope; read only of the units otherwise left, since a paused game
 brought back from zram stutters for minutes. While one runs anywhere in the
 account, KWin is asked which windows are on screen every ten minutes at most.
+The timer tracks consecutive observations from the current boot. Missed
+checks, sleep and clock jumps reset the idle and low-memory intervals.
+The timer first runs `monet-rest-check`. When at least half the RAM and
+at least 3 GiB are available, this shell check can skip Python. All other
+readings go to the usual helper, including missing or malformed data.
+
+Each app keeps its own cgroup identity, CPU counter and anonymous memory
+size. A changed identity, counter reset, incomplete activity data or
+increase of at least 64 MiB starts a fresh wait. Smaller apps need at
+least 64 MiB of anonymous memory before the wait begins. If none qualify,
+Monet skips KWin and audio checks. Playback and recording queries share
+the time left in a three-second window that starts before asking KWin.
+Before each request, Monet checks remaining time, free memory, swap,
+group identity, process membership, CPU use and memory growth again.
+Closing an app during a request leaves other apps eligible.
+
 `monet-priority.service` decides who gets the PC first. Steam's shader
 processing (`fossilize_replay`, which "Processing Vulkan shaders" and the
 background pre-caching use) gets niceness 5, preserving an

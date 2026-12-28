@@ -54,7 +54,7 @@ def atomic_json(path, data):
 
 class Jobs:
     def __init__(self, kind, root=None):
-        if kind not in ("restore", "scan"):
+        if kind not in ("restore", "scan", "setup-usb"):
             raise Problem("Unknown operation.")
         self.kind = kind
         self.root = Path(root or Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "monet/settings-jobs") / kind
@@ -62,15 +62,25 @@ class Jobs:
         self.status_file = self.root / "status.json"
 
     def lock(self):
-        stream = (self.root / "worker.lock").open("a")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK | os.O_NOFOLLOW
+        fd = os.open(self.root / "worker.lock", flags, 0o600)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise OSError("Invalid worker lock")
+        stream = os.fdopen(fd, "a")
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             stream.close()
             raise Problem("An operation is already running.") from None
+        except OSError:
+            stream.close()
+            raise
         return stream
 
     def status(self):
+        if self.kind == "setup-usb":
+            return self.usb_status()
         try:
             data = json.loads(self.status_file.read_text())
         except (OSError, ValueError):
@@ -91,6 +101,41 @@ class Jobs:
             except Problem:
                 pass
         return dict(data, ok=True)
+
+    def usb_status(self):
+        """A missing progress file cannot establish that the stick is safe to remove."""
+        try:
+            lease = self.lock()
+        except Problem:
+            lease = None
+        try:
+            try:
+                fd = os.open(self.status_file, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+                with os.fdopen(fd, "rb") as stream:
+                    info = os.fstat(fd)
+                    if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+                        raise ValueError()
+                    data = json.loads(stream.read(65537))
+                if not isinstance(data, dict) or not isinstance(data.get("message", ""), str):
+                    raise ValueError()
+            except FileNotFoundError:
+                data = {"state": "idle"}
+            except (OSError, ValueError, RecursionError):
+                data = {}
+            state = data.get("state")
+            if lease is None:
+                # The worker may still be starting or flushing its last update.
+                if state in ("starting", "running"):
+                    return dict(data, ok=True)
+                return {"ok": True, "state": "running"}
+            if state not in ("idle", "done", "failed", "interrupted"):
+                from .setup_usb import tr
+                data.update(state="interrupted", message=tr(
+                    "Couldn’t finish checking the USB stick. Reconnect it and try Check & repair before booting."))
+            return dict(data, ok=True)
+        finally:
+            if lease is not None:
+                lease.close()
 
     def cleanup_staging(self, path):
         if not path:
@@ -128,11 +173,12 @@ class Jobs:
         except OSError:
             pass
 
-    def start(self, request):
+    def start(self, request, *, usb_worker=None):
         lock = self.lock()
         try:
             try:
-                previous = json.loads(self.status_file.read_text())
+                # A USB start never retries work or cleans up paths from saved state.
+                previous = {} if self.kind == "setup-usb" else json.loads(self.status_file.read_text())
             except (OSError, ValueError):
                 previous = {}
             if request.get("retryOf"):
@@ -143,14 +189,21 @@ class Jobs:
                 self.cleanup_pages(previous.get("stagingDirectory"))
             request_id = uuid.uuid4().hex
             request = dict(request, id=request_id)
-            atomic_json(self.root / "request.json", request)
+            if self.kind == "setup-usb":
+                # The reviewed operation and one-use drive token go directly to
+                # monet-quick. Never replay a disk operation from saved state.
+                if not usb_worker:
+                    raise Problem("Choose the USB stick again.")
+                worker_args = usb_worker
+            else:
+                atomic_json(self.root / "request.json", request)
+                worker_args = [str(Path(__file__).resolve()), self.kind, str(self.root.parent)]
             (self.root / "cancel").unlink(missing_ok=True)
             detail = {"operation": "apps", "apps": request["apps"], "total": len(request["apps"])} if request.get("operation") == "apps" else {}
             self.update(state="starting", message="Starting…", completed=0, id=request_id, **detail)
             # Inherit the held flock: status and a second Settings process cannot
             # race the worker's startup. No subprocess PID is used as authority.
-            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), self.kind,
-                              str(self.root.parent), str(lock.fileno())], pass_fds=(lock.fileno(),),
+            process = subprocess.Popen([sys.executable, *worker_args, str(lock.fileno())], pass_fds=(lock.fileno(),),
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
             threading.Thread(target=process.wait, daemon=True).start()

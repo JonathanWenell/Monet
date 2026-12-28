@@ -16,14 +16,20 @@ NATIVE = importlib.util.find_spec('PySide6') and importlib.util.find_spec('dbus'
 @unittest.skipUnless(NATIVE, 'requires the native Qt/D-Bus test runtime')
 class CompactMedia(unittest.TestCase):
     def test_transport_hover_geometry_and_settings(self):
+        self.run_scene('--fixture')
+
+    def test_countdown_follows_visible_surfaces_and_owner(self):
+        self.run_scene('--countdown')
+
+    def run_scene(self, mode):
         with private_session() as env:
             env.update(MONET_KEEP_AWAKE_PRIVATE_BUS='1', XDG_SESSION_ID='test-compact-notch')
-            result = subprocess.run([sys.executable, '-m', __name__, '--fixture'],
+            result = subprocess.run([sys.executable, '-m', __name__, mode],
                                     cwd=ROOT, env=env, capture_output=True, text=True, timeout=35)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
-def fixture():
+def fixture(countdown=False):
     import time
     import dbus
     from PySide6.QtCore import QObject, QPointF, Qt, QUrl
@@ -43,6 +49,9 @@ def fixture():
         if marker in str(path):
             target = ui / str(path).split(marker, 1)[1]
             target.parent.mkdir(parents=True, exist_ok=True)
+            if countdown and target.name == 'NotchView.qml':
+                # The local owner finishes a real timer in this test. Never ring.
+                data = data.replace(b'/usr/libexec/monet-quick', b'/usr/bin/true')
             target.write_bytes(data)
     app = QGuiApplication([])
     source = Path.home() / 'Compact.qml'
@@ -53,6 +62,7 @@ Item {
     function i18n(s) { return s }
     function options(s) { config.values = JSON.parse(s) }
     property int settingsClicks: 0
+    readonly property string currentArt: String(notch.media?.artUrl || "")
     Monet.NotchPreviewConfig { id: config; values: ({alerts: false, awake: false, hoverControls: false}) }
     Monet.NotchView {
         id: notch; objectName: "notch"; embedded: true
@@ -77,6 +87,67 @@ Item {
     notch = root.findChild(QQuickItem, 'notch')
     compact = root.findChild(QQuickItem, 'compact')
     pill = compact.property('item')
+    if countdown:
+        def update(**values):
+            root.options(json.dumps(values))
+            QTest.qWait(120)
+
+        def deadline(delta):
+            return str(int(time.time() * 1000) + delta)
+
+        def still():
+            stamp = notch.property('now')
+            QTest.qWait(1200)
+            assert notch.property('now') == stamp, 'hidden countdown kept redrawing'
+
+        try:
+            # The compact pill has faded out; the time must catch up on reveal.
+            QTest.mouseMove(view, QPointF(640, 410).toPoint())
+            update(autoHide=True, closedClock=False, headerClock=False, deadline=deadline(65000))
+            QTest.qWait(850)
+            assert not pill.property('revealed')
+            still()
+            before = int(time.time() * 1000)
+            update(autoHide=False)
+            assert notch.property('now') >= before
+            assert notch.property('showSeconds')
+            notch.selectPreview('quick-settings')
+            QTest.qWait(320)
+            still()
+            # Home shows the remaining time even with the compact timer disabled.
+            update(countdown=False)
+            notch.selectPreview('sections')
+            QTest.qWait(320)
+            assert notch.property('showSeconds')
+
+            # A remote owner can be late clearing a finished countdown. Don't
+            # spin on a past deadline or stop a visible running stopwatch.
+            notch.setProperty('islandOpen', False)
+            expired = deadline(-500)
+            update(deadline=expired)
+            still()
+            assert notch.property('endTime') == int(expired)
+            notch.selectPreview('time')
+            update(watchStart=deadline(-4000))
+            stamp = notch.property('now')
+            QTest.qWait(1200)
+            assert notch.property('now') > stamp
+
+            # The owner must still finish exactly once while hidden.
+            update(watchStart='', deadline='', autoHide=True, countdown=True)
+            notch.setProperty('islandOpen', False)
+            notch.setProperty('embedded', False)
+            QTest.qWait(850)
+            assert not pill.property('revealed')
+            finished = []
+            notch.react.connect(finished.append)
+            update(deadline=deadline(550))
+            QTest.qWait(1100)
+            assert not notch.property('endTime') and finished.count('finish') == 1, finished
+            assert not [w for w in warnings if any(s in w for s in ('ReferenceError', 'TypeError', 'Binding loop'))], warnings
+        finally:
+            view.close()
+        return
     events = Path.home() / 'events'
     # Keep Awake clicks exercise the real observer/service on this private bus.
     bus = dbus.SessionBus()
@@ -136,12 +207,28 @@ Item {
 
         title = button('notchCompactTitle')
         artwork = button('notchCompactArtwork')
+        peer = dbus.Interface(bus.get_object('org.mpris.MediaPlayer2.Music', '/org/mpris/MediaPlayer2'), 'org.monet.TestPlayer')
+        cover = next(child for child in artwork.childItems() if child.inherits('QQuickImage'))
+        first, second = (Path.home() / name for name in ('first.ppm', 'second.ppm'))
+        for path in (first, second):
+            path.write_bytes(b'P6\n1 1\n255\nabc')
+        peer.SetArtwork(first.as_uri())
+        wait(lambda: cover.property('source').toLocalFile() == str(first), 'player artwork')
         initial_width = compact.width()
         root.options(json.dumps(dict(compactControls=False, compactTitle=False, compactArtwork=False)))
         wait(lambda: not play.isVisible() and not title.isVisible() and not artwork.isVisible(), 'individual compact choices')
-        root.options(json.dumps(dict(compactControls=True, compactTitle=True, compactArtwork=True, awake=True,
+        peer.SetArtwork(second.as_uri())
+        wait(lambda: root.property('currentArt') == second.as_uri(), 'player updated while art disabled')
+        assert cover.property('source').isEmpty()
+        QTest.mouseMove(view, QPointF(600, 400).toPoint())
+        root.options(json.dumps(dict(autoHide=True, compactArtwork=True)))
+        wait(lambda: not pill.property('revealed') and cover.property('source').isEmpty(), 'auto-hide releases artwork')
+        peer.SetArtwork(first.as_uri())
+        wait(lambda: root.property('currentArt') == first.as_uri(), 'player updated while hidden')
+        assert cover.property('source').isEmpty()
+        root.options(json.dumps(dict(autoHide=False, compactControls=True, compactTitle=True, compactArtwork=True, awake=True,
                                      closedClock=True, companion=True, companionRest='show', timerPaused=60000)))
-        peer = dbus.Interface(bus.get_object('org.mpris.MediaPlayer2.Music', '/org/mpris/MediaPlayer2'), 'org.monet.TestPlayer')
+        wait(lambda: cover.property('source').toLocalFile() == str(first), 'latest artwork on reveal')
         peer.SetTitle('A very long song title with enough words to fill the whole screen several times over')
         wait(lambda: 'A very long' in title.property('text'), 'updated song title')
         QTest.qWait(120)
@@ -182,6 +269,7 @@ Item {
                 for hover in (False, True):
                     root.options(json.dumps(dict(wide=wide, closedClock=clock, hoverControls=hover, alerts=False, awake=False)))
                     QTest.qWait(80)
+                    assert bool(notch.property('clockText')) == clock, (clock, notch.property('clockText'))
                     for item in (previous, play, next_track):
                         a = item.mapToItem(pill, QPointF(0, 0))
                         b = item.mapToItem(pill, QPointF(item.width(), item.height()))
@@ -267,7 +355,7 @@ Item {
 
 
 if __name__ == '__main__':
-    if '--fixture' in sys.argv:
-        fixture()
+    if '--fixture' in sys.argv or '--countdown' in sys.argv:
+        fixture('--countdown' in sys.argv)
     else:
         unittest.main()

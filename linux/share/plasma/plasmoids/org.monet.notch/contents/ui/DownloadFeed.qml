@@ -32,6 +32,9 @@ Folder.FolderModel {
         const baseUrl = String(directory)
         const prefix = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/"
         const rows = [], partialNames = new Set()
+        const emptySize = KCore.Format.formatByteSize(0)
+        const limit = 12
+        let scanOlder = watchCompletions
         // Read metadata only for recent files. No delegate is created for older entries.
         const count = rowCount()
         for (let i = 0; i < count && rows.length < 64; ++i) {
@@ -51,10 +54,13 @@ Folder.FolderModel {
                 const trailing = /^(.+)\.[\w-]{8}$/.exec(base)
                 if (trailing) partialNames.add(trailing[1])
             }
-            rows.push({name: name, url: url, partial: !!suffix,
-                       size: data(idx, sizeRole)})
+            const size = data(idx, sizeRole)
+            rows.push({name: name, url: url, partial: !!suffix, size: size})
+            // An older .part may hide a newer empty placeholder. Otherwise only
+            // the companion needs to observe downloads outside the visible list.
+            if (!suffix && size === emptySize) scanOlder = true
+            if (!scanOlder && rows.length === limit) break
         }
-        const emptySize = KCore.Format.formatByteSize(0)
         if (watchCompletions) {
             // A rename may arrive as two directory changes. Only greet a file for which
             // this open view actually saw a partial download; ignore initial listings.
@@ -75,7 +81,10 @@ Folder.FolderModel {
             for (const name of partialNames) finishing.set(name, 0)
             if (completed) downloadCompleted()
         }
-        recent = rows.filter(row => row.partial || row.size !== emptySize || !partialNames.has(row.name)).slice(0, 12)
+        const next = rows.filter(row => row.partial || row.size !== emptySize || !partialNames.has(row.name)).slice(0, limit)
+        // The name and partial state both come from the URL.
+        if (next.length !== recent.length || next.some((row, i) => row.url !== recent[i].url || row.size !== recent[i].size))
+            recent = next
     }
     function queueUpdate() { Qt.callLater(collect) }
     onDirectoryChanged: { finishing?.clear(); recent = [] }

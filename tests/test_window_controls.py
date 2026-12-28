@@ -51,6 +51,7 @@ class NativeTitleGrabs(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr + (log.read_text()[-16000:] if log.exists() else ""))
             result = json.loads((output / "result.json").read_text())
             self.assertTrue(result["ok"])
+            self.assertNotRegex(log.read_text(), r"TitleBar\.qml:[^\n]*non-bindable properties")
             self.assertEqual(len(result["drags"]), 12)
             self.assertEqual(len(result["closes"]), 12)
             self.assertEqual(len(result["body_clicks"]), 12)

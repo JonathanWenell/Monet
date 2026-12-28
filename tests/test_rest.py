@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -56,15 +57,111 @@ class Fixture(unittest.TestCase):
         (folder / 'environ').write_bytes(b''.join(f'{k}={v}\0'.encode() for k, v in
                                                   {'HOME': '/home/me', **environment}.items()))
 
-    def look(self, state, now, mem, shown, playing=(set(), set()), asker=None):
+    def look(self, state, now, mem, shown, playing=(set(), set()), asker=None, refresh=None):
         def record(folder, amount):
             self.asked.append((folder.name, amount))
             return True
         return rest.rest(mem, False, state, now, self.apps, list_windows=lambda: shown,
-                         playing=lambda: playing, asker=asker or record, proc=self.proc)
+                         playing=lambda: playing, asker=asker or record, proc=self.proc, refresh=refresh)
 
 
 class Resting(Fixture):
+    def test_tiny_and_protected_apps_need_no_desktop_or_game_scan(self):
+        self.unit('app-tray.service', [10], 20)
+        self.unit('app-spectacle.service', [20], 320)
+        file_cache = self.unit('app-cache.service', [30], 6)
+        (file_cache / 'memory.current').write_text(str(900 * MIB))
+        fail = lambda: self.fail('queried the desktop')
+        with mock.patch.object(rest, 'game_running', side_effect=AssertionError('scanned processes')):
+            rest.rest(memory(16, 1), False, {'windows_at': 900}, 1000, self.apps,
+                      list_windows=fail, playing=fail, proc=self.proc)
+
+    def test_visible_or_busy_apps_need_no_audio_check(self):
+        self.unit('app-visible.service', [10], 900)
+        self.unit('app-busy.service', [20], 900)
+        state = {}
+        self.look(state, 1000, memory(16, 1), [])
+        (self.apps / 'app-busy.service/cpu.stat').write_text('usage_usec 90000000\n')
+        visible = [{'pid': 10, 'active': True, 'minimized': False}]
+        rest.rest(memory(16, 1), False, state, 1600, self.apps,
+                  list_windows=lambda: visible, playing=lambda: self.fail('queried audio'),
+                  proc=self.proc, asker=lambda *a: self.fail('reclaimed'))
+        self.assertFalse(any('idle_since' in entry for entry in state['apps'].values()))
+
+    def test_large_allocation_or_missing_reading_breaks_idle_time(self):
+        folder = self.unit('app-editor.service', [10], 1000)
+        low = memory(8, 1)
+        for size in (20, 800, None):
+            with self.subTest(size=size):
+                stat = folder / 'memory.stat'
+                stat.write_text(f'anon {800 * MIB}\n')
+                state = {}
+                self.look(state, 1000, low, [])
+                stat.write_text('' if size is None else f'anon {size * MIB}\n')
+                self.look(state, 1480, low, [])
+                stat.write_text(f'anon {(864 if size == 800 else 800) * MIB}\n')
+                self.assertEqual(self.look(state, 1600, low, []), {})
+                self.assertEqual(state['apps'][folder.name]['idle_since'], 1600)
+                self.assertIn(folder.name, self.look(state, 2200, low, []))
+
+    def test_a_new_worker_busy_app_or_unreadable_subgroup_stops_the_next_chunk(self):
+        for pid, change in enumerate(('game', 'busy', 'growth', 'missing workers'), start=20):
+            with self.subTest(change=change):
+                app = self.unit(f'app-launcher-{pid}.scope', [pid], 900)
+                state, low = {}, memory(8, 1)
+                self.look(state, 1000, low, [])
+
+                def wake(folder, amount):
+                    if change == 'busy':
+                        (folder / 'cpu.stat').write_text('usage_usec 120000\n')
+                    elif change == 'growth':
+                        (folder / 'memory.current').write_text(str(1000 * MIB))
+                    else:
+                        child = folder / 'worker'
+                        child.mkdir(exist_ok=True)
+                        if change == 'game':
+                            (child / 'cgroup.procs').write_text('11\n')
+                    return True
+
+                result = self.look(state, 1600, low, [], asker=wake)
+                shutil.rmtree(app)
+                self.assertEqual(result, {app.name: rest.CHUNK})
+                self.assertNotIn('idle_since', state['apps'][app.name])
+
+    def test_a_slow_audio_check_cannot_authorize_reclaim_from_old_windows(self):
+        self.unit('app-editor.service', [10], 900)
+        state, low = {}, memory(8, 1)
+        self.look(state, 1000, low, [])
+        now = [0]
+
+        def late():
+            now[0] += rest.SPEND + 1
+            return set(), set()
+
+        rest.rest(low, False, state, 1600, self.apps, list_windows=lambda: [], playing=late,
+                  asker=lambda *a: self.fail('used stale window information'),
+                  clock=lambda: now[0], proc=self.proc)
+        self.assertEqual(self.look(state, 1720, low, []), {})
+
+    def test_audio_clients_share_the_remaining_time_after_the_window_check(self):
+        self.unit('app-chat.service', [10], 900)
+        now = [0]
+
+        def windows():
+            now[0] += 1
+            return []
+
+        def client(*args, **kwargs):
+            now[0] += 0.5
+            return mock.Mock(returncode=0, stdout='[]')
+
+        with mock.patch.object(rest.shutil, 'which', return_value='/usr/bin/pactl'), \
+                mock.patch.object(rest.subprocess, 'run', side_effect=client) as query:
+            rest.rest(memory(8, 1), False, {}, 1000, self.apps, list_windows=windows,
+                      clock=lambda: now[0], proc=self.proc, asker=lambda *a: self.fail('reclaimed'))
+        self.assertEqual([call.kwargs['timeout'] for call in query.call_args_list],
+                         [rest.SPEND - 1, rest.SPEND - 1.5])
+
     def test_screenshot_service_stays_ready_under_memory_pressure(self):
         self.unit('app-org.kde.spectacle.service', [10], 300)
         state = {}
@@ -169,6 +266,185 @@ class Resting(Fixture):
         self.look(state, 1000, full, [])
         self.assertEqual(self.look(state, 1000 + rest.IDLE, full, []), {})
 
+    def test_bad_memory_sample_or_no_swap_skips_desktop_queries(self):
+        self.unit('app-a.scope', [10], 900)
+        for mem in ({}, {'MemTotal': 8 * GIB, 'SwapFree': GIB}, memory(8, 1, 0), memory(8, 9)):
+            self.assertEqual(rest.rest(mem, False, {}, 1000, self.apps,
+                                       list_windows=lambda: self.fail('queried KWin'), proc=self.proc), {})
+
+    def test_restart_or_missing_cpu_sample_does_not_inherit_idle_time(self):
+        name = 'app-chat.service'
+        app = self.unit(name, [10], 900, 60000)
+        low = memory(8, 1)
+        for change in ('new unit', 'counter reset', 'missing counter'):
+            with self.subTest(change=change):
+                state = {}
+                self.look(state, 1000, low, [])
+                if change == 'new unit':
+                    app.rename(self.apps / 'old')
+                    app = self.unit(name, [20], 900, 60000)
+                elif change == 'counter reset':
+                    (app / 'cpu.stat').write_text('usage_usec 0\n')
+                else:
+                    (app / 'cpu.stat').unlink()
+                self.assertEqual(self.look(state, 1600, low, []), {})
+                self.assertEqual(self.look(state, 1720, low, []), {})
+        self.assertFalse(self.asked)
+
+    def test_restarted_app_is_left_alone_even_between_chunks(self):
+        app = self.unit('app-chat.service', [10], 900)
+        state, low = {}, memory(8, 1)
+        self.look(state, 1000, low, [])
+
+        def restart(folder, amount):
+            self.asked.append(amount)
+            app.rename(self.apps / 'old')
+            self.unit(app.name, [11], 900)
+            return True
+
+        self.look(state, 1600, low, [], asker=restart)
+        self.assertEqual(self.asked, [rest.CHUNK])
+
+    def test_closed_app_does_not_disable_other_apps_for_a_day(self):
+        self.unit('app-a.service', [10], 900)
+        self.unit('app-b.service', [20], 900)
+        state, low = {}, memory(8, 1)
+        self.look(state, 1000, low, [])
+
+        def closed(folder, amount):
+            if folder.name == 'app-a.service':
+                shutil.rmtree(folder)
+                return None
+            return True
+
+        self.assertEqual(list(self.look(state, 1600, low, [], asker=closed)), ['app-b.service'])
+        self.assertNotIn('unsupported_at', state)
+
+    def test_stop_if_pressure_has_eased_or_swap_is_full(self):
+        self.unit('app-a.service', [10], 900)
+        self.unit('app-b.service', [20], 900)
+        low = memory(8, 0.2)
+        for sample in (memory(8, 6), memory(8, 0.2, 0), {}):
+            state = {}
+            self.look(state, 1000, low, [])
+            check = mock.Mock(side_effect=[low, sample])
+            self.asked.clear()
+            result = self.look(state, 1600, low, [], refresh=check)
+            self.assertEqual(self.asked, [('app-a.service', rest.CHUNK)])
+            self.assertEqual(result, {'app-a.service': rest.CHUNK})
+        state = {}
+        self.look(state, 1000, low, [])
+        almost = memory(8, 1.59)
+        result = self.look(state, 1600, low, [], refresh=lambda: almost)
+        self.assertEqual(sum(result.values()), int((rest.room_wanted(low, False) - almost['MemAvailable']) * 1.5))
+
+    def test_incomplete_desktop_or_audio_check_breaks_idle_time(self):
+        self.unit('app-chat.service', [10], 900)
+        low = memory(8, 1)
+        for shown in (None, [{}], [{'pid': 0, 'active': True, 'minimized': False}], []):
+            state = {}
+            self.look(state, 1000, low, [])
+            playback = mock.Mock(returncode=0, stdout='[]')
+            with mock.patch.object(rest.shutil, 'which', return_value='/usr/bin/pactl'), \
+                    mock.patch.object(rest.subprocess, 'run', side_effect=[playback, OSError()]) as query:
+                rest.rest(low, False, state, 1600, self.apps, list_windows=lambda: shown,
+                          asker=lambda *a: self.fail('reclaimed'), proc=self.proc)
+                self.assertEqual(query.call_count, 2 if shown == [] else 0)
+            self.assertEqual(self.look(state, 1720, low, []), {})
+
+    def test_visible_pid_stays_protected_if_proc_cgroup_cannot_be_read(self):
+        self.unit('app-chat.service', [10], 900)
+        (self.proc / '10/cgroup').unlink()
+        state = {}
+        for now in (1000, 1600):
+            self.look(state, now, memory(8, 1), [{'pid': 10, 'active': True, 'minimized': False}])
+        self.assertFalse(self.asked)
+
+
+class ObservationHistory(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.path = Path(self.temp.name) / 'state/rest.json'
+        self.enterContext(mock.patch.object(rest, 'STATE', self.path))
+        self.app = self.unit('app-chat.service', [10], 900)
+        self.low = memory(8, 0.25)
+
+    def tick(self, now, awake=None):
+        state = rest.load_state(now, now if awake is None else awake)
+        self.look(state, now, self.low, [])
+        rest.warn(self.low, state, now, self.apps, say=lambda *a: None)
+        rest.save_state(state)
+        return state
+
+    def test_growth_breaks_idle_across_separate_runs(self):
+        for now in range(1000, 1600, 120):
+            self.tick(now)
+        (self.app / 'memory.stat').write_text(f'anon {1100 * MIB}\n')
+        (self.app / 'memory.current').write_text(str(1200 * MIB))
+        state = self.tick(1600)
+        self.assertEqual(state['apps'][self.app.name]['idle_since'], 1600)
+        self.assertFalse(self.asked)
+
+    def test_two_minute_checks_still_reclaim_and_preserve_warning_cooldown(self):
+        for now in range(1000, 1600, 120):
+            self.tick(now)
+        self.assertFalse(self.asked)
+        state = self.tick(1600)
+        self.assertEqual(state['warned_at'], 1240)
+        self.assertTrue(self.asked)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.asked.clear()
+        for now in range(1900, 2501, 120):
+            state = self.tick(now)
+        self.assertEqual(state['warned_at'], 1240)
+        self.assertFalse(self.asked)
+
+    def test_missed_timer_sleep_reboot_and_clock_changes_restart_the_wait(self):
+        for now, awake in ((1600, 1600), (1120, 1010), (1120, 1300), (990, 1120), (1120, 10)):
+            self.path.unlink(missing_ok=True)
+            self.tick(1000)
+            state = self.tick(now, awake)
+            self.assertEqual(state['apps'][self.app.name]['idle_since'], now)
+            self.assertEqual(state['full_since'], now)
+            self.assertNotIn('warned_at', state)
+            self.assertFalse(self.asked)
+        old = self.tick(2000)
+        old.update(boot='previous', unsupported_at=2000)
+        rest.save_state(old)
+        self.assertNotIn('unsupported_at', self.tick(2120))
+
+    def test_damaged_records_recover_and_failed_write_keeps_previous_sample(self):
+        old = self.tick(1000)
+        old.update(unsupported_at='lost', warned_at=[], full_since=False)
+        old['apps'][self.app.name].update(idle_since='bad', cpu={}, rested_at=float('inf'))
+        old['apps']['gone'] = None
+        self.path.write_text(json.dumps(old))
+        state = self.tick(1120)
+        self.assertNotIn('unsupported_at', state)
+        self.assertNotIn('warned_at', state)
+        self.assertEqual(state['full_since'], 1120)
+        self.assertEqual(state['apps'][self.app.name]['idle_since'], 1120)
+        with mock.patch.object(rest.os, 'replace', side_effect=OSError()):
+            self.tick(1240)
+        self.assertEqual(json.loads(self.path.read_text()), state)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        for data in (b'{', b'[' * 5000, b'x' * (rest.STATE_LIMIT + 1), b'null'):
+            self.path.write_bytes(data)
+            self.assertEqual(self.tick(1600)['full_since'], 1600)
+
+    def test_special_files_are_skipped(self):
+        self.path.parent.mkdir()
+        target = self.path.parent / 'other'
+        target.write_text('unrelated')
+        self.path.symlink_to(target)
+        self.tick(1000)
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual(target.read_text(), 'unrelated')
+        self.path.unlink()
+        os.mkfifo(self.path)
+        self.tick(1120)
+        self.assertTrue(self.path.is_fifo())
+
 
 class Games(Fixture):
     """A game minimized with Alt+Tab is never rested: once back, it would stutter for minutes."""
@@ -183,6 +459,7 @@ class Games(Fixture):
         state, low = {}, memory(8, 0.5)
         self.look(state, 1000, low, minimized)
         self.assertNotIn('idle_since', state['apps']['app-steam@autostart.service'])
+        self.look(state, 1000 + rest.GAME_LOOK, memory(8, 2), minimized)
         result = self.look(state, 1000 + rest.IDLE * 2, low, minimized)
         self.assertEqual(list(result), ['app-a-1.scope'])  # Another app left: rested as before.
         self.assertNotIn('app-steam@autostart.service', [name for name, _ in self.asked])
@@ -210,25 +487,65 @@ class Games(Fixture):
             self.assertFalse(rest.game(pid, self.proc), pid)
         # One that quits between its name and its environment, or isn't this account's to read.
         self.process(9, 'Game.exe', SteamAppId='1091500')
-        reading = Path.read_bytes
-        for error in (FileNotFoundError, PermissionError, ProcessLookupError):
-            def refuse(path, error=error):
-                if path.parent.name == '9':
-                    raise error()
-                return reading(path)
-            with mock.patch.object(Path, 'read_bytes', refuse):
-                self.assertFalse(rest.game(9, self.proc))
-                self.assertFalse(rest.game_running([6, 9], self.proc))
+        for file in ('comm', 'environ'):
+            for error in (FileNotFoundError, PermissionError, ProcessLookupError):
+                def refuse(path, *args, **kwargs):
+                    if Path(path) == self.proc / '9' / file:
+                        raise error()
+                    return open(path, *args, **kwargs)
+                with mock.patch.object(rest, 'open', refuse, create=True):
+                    self.assertFalse(rest.game(9, self.proc))
+                    self.assertFalse(rest.game_running([6, 9], self.proc))
         self.assertTrue(rest.game_running([6, 9], self.proc))
+
+    def test_game_scan_reads_through_long_environments_and_refreshes_on_exec(self):
+        self.process(42, 'game', LARGE='x' * 70000, SteamAppId='730')
+        (self.proc / '42/comm').write_bytes(b'truncated-name\xe2\n')
+        self.assertTrue(rest.game(42, self.proc, for_play=True))
+        self.process(42, 'steam', LARGE='x' * 70000, SteamAppId='0')
+        self.assertFalse(rest.game(42, self.proc, for_play=True))
+
+    def test_only_a_confirmed_application_allows_normal_scans_and_it_keeps_its_memory(self):
+        prefix = self.proc.parent / '.local/share/bottles/bottles/CAD'
+        prefix.mkdir(parents=True)
+        config = prefix / 'bottle.yml'
+        config.write_text('Environment: Application\n')
+        self.unit('app-bottles-1.scope', [50], 1000)
+        self.process(50, 'wineserver', BOTTLE='CAD', WINEPREFIX=prefix)
+        self.unit('app-left-2.scope', [51], 1000)
+        self.process(51, 'editor')
+        state = {}
+        with mock.patch.object(Path, 'home', return_value=self.proc.parent):
+            self.assertTrue(rest.game_running([50], self.proc))
+            for now in range(1000, 1000 + rest.IDLE + 1, 120):
+                result = self.look(state, now, memory(8, 0.5), [])
+                self.assertEqual(state['windows_at'], now)
+            self.assertEqual(list(result), ['app-left-2.scope'])
+            self.assertEqual({name for name, _ in self.asked}, {'app-left-2.scope'})
+            self.process(50, 'wineserver', BOTTLE='CAD', WINEPREFIX=prefix, MONET_GAME=1)
+            self.assertTrue(rest.game_running(proc=self.proc, for_play=True))
+            self.process(50, 'wineserver', BOTTLE='CAD', WINEPREFIX=prefix)
+            for raw in ('Environment: Gaming\n', 'Environment: Application\nEnvironment: Gaming\n', ''):
+                config.write_text(raw)
+                self.assertTrue(rest.game_running(proc=self.proc, for_play=True))
+            config.unlink()
+            self.assertTrue(rest.game_running(proc=self.proc, for_play=True))
+
+    def test_truncated_process_names_do_not_interrupt_a_game_scan(self):
+        self.process(10, 'editor')
+        (self.proc / '10/comm').write_bytes(b'0123456789abcd\xc3\n')
+        self.assertFalse(rest.game_running([10], self.proc))
+        (self.proc / '10/environ').write_bytes(b'SteamGameId=730\0')
+        self.assertTrue(rest.game_running([10], self.proc))
 
     def test_an_environment_is_read_only_for_apps_otherwise_left(self):
         self.unit('app-on-screen-1.scope', [10], 1000)
-        self.unit('app-busy-2.scope', [20], 1000, cpu_usec=60 * 10 ** 6)  # a minute's work in two
+        busy = self.unit('app-busy-2.scope', [20], 1000, cpu_usec=60 * 10 ** 6)  # a minute's work in two
         self.unit('app-sounding-3.scope', [30], 1000)
         self.unit('app-left-4.scope', [40, 41], 1000)
         asked = []
-        state, low = {'apps': {'app-busy-2.scope': {'cpu': 0, 'at': 880}}}, memory(8, 0.5)
-        with mock.patch.object(rest, 'game', lambda pid, proc: asked.append(pid) or False):
+        state, low = {'apps': {busy.name: {'group': busy.stat().st_ino, 'cpu': 0, 'at': 880}}}, memory(8, 0.5)
+        with mock.patch.object(rest, 'game', lambda pid, proc, **kw: asked.append(pid) or False):
             self.look(state, 1000, low, [{'pid': 10, 'minimized': False, 'active': True}], ({30}, set()))
         self.assertEqual(sorted(asked), [40, 41])
         self.assertEqual(sorted(name for name, entry in state['apps'].items() if 'idle_since' in entry),
@@ -274,6 +591,7 @@ class Kernel(Fixture):
         folder = self.unit('app-a-1.scope', [10], 100)
         (folder / 'memory.reclaim').write_text('')
         self.assertTrue(rest.ask(folder, 1234))
+        self.assertIsNone(rest.ask(folder, 9999, group=folder.stat().st_ino + 1))
         self.assertEqual((folder / 'memory.reclaim').read_text(), '1234')
         with mock.patch.object(rest.os, 'write', side_effect=BlockingIOError(11, 'EAGAIN')):
             self.assertFalse(rest.ask(folder, 1))
@@ -290,11 +608,25 @@ class Kernel(Fixture):
         worker.mkdir(parents=True)
         (worker.parent / 'cgroup.procs').write_text('')
         (worker / 'cgroup.procs').write_text('41\n42\n')
-        read = Path.read_text
-        with mock.patch.object(Path, 'read_text', autospec=True, side_effect=read) as files:
+        with mock.patch.object(rest, 'kernel_bytes', wraps=rest.kernel_bytes) as files:
             self.assertEqual(rest.pids_of(unit), {40, 41, 42})
-        self.assertCountEqual([c.args[0] for c in files.call_args_list if c.args[0].name == 'cgroup.procs'],
+        self.assertCountEqual([Path(c.args[0]) for c in files.call_args_list if Path(c.args[0]).name == 'cgroup.procs'],
                               [unit / 'cgroup.procs', worker.parent / 'cgroup.procs', worker / 'cgroup.procs'])
+
+    def test_large_process_lists_are_complete_and_refreshed_each_worker_check(self):
+        self.unit('app-steam.scope', [40], 1)
+        unit = self.apps / 'app-steam.scope'
+        child = unit / 'runtime'
+        child.mkdir()
+        members = child / 'cgroup.procs'
+        workers = range(50000, 54000)
+        members.write_text(''.join(f'{pid}\n' for pid in workers))
+        self.assertEqual(rest.pids_of(unit, require_complete=True), {40, *workers})
+        members.write_text('41\n')
+        self.assertEqual(rest.pids_of(unit), {40, 41})
+        members.unlink()
+        self.assertIsNone(rest.pids_of(unit, require_complete=True))
+        self.assertEqual(rest.pids_of(unit), {40})
 
     def test_skip_leaf_listing_only_while_kernel_reports_no_children(self):
         self.unit('app-steam.scope', [40], 1)
@@ -320,13 +652,14 @@ class Kernel(Fixture):
         (child / 'cgroup.procs').write_text('41\n')
         self.unit('app-other.scope', [60], 1)
         (unit / 'link').symlink_to(self.apps / 'app-other.scope', target_is_directory=True)
-        read = Path.read_text
+        read = rest.kernel_bytes
         def guarded(path):
-            if path == unit / 'cgroup.procs':
+            if Path(path) == unit / 'cgroup.procs':
                 raise PermissionError
             return read(path)
-        with mock.patch.object(Path, 'read_text', autospec=True, side_effect=guarded):
+        with mock.patch.object(rest, 'kernel_bytes', guarded):
             self.assertEqual(rest.pids_of(unit), {41})
+            self.assertIsNone(rest.pids_of(unit, require_complete=True))
 
     def test_room_older_pcs_keep_more_free(self):
         self.assertEqual(rest.room_wanted(memory(32, 0), False), int(32 * GIB * 0.20))
@@ -348,6 +681,8 @@ class Kernel(Fixture):
         for missing in (mock.Mock(returncode=1, stdout="[]"), mock.Mock(returncode=0, stdout="{}"),
                         mock.Mock(returncode=0, stdout="[null]"),
                         mock.Mock(returncode=0, stdout='[{"properties":"bad"}]'),
+                        mock.Mock(returncode=0, stdout='[{"properties":{}}]'),
+                        mock.Mock(returncode=0, stdout='[{"properties":{"pipewire.sec.pid":"0"}}]'),
                         mock.Mock(returncode=0, stdout=""), OSError()):
             with mock.patch.object(rest.shutil, 'which', return_value='/usr/bin/pactl'), \
                     mock.patch.object(rest.subprocess, 'run', side_effect=[output, missing] * 2):
@@ -408,22 +743,55 @@ class Warning(Fixture):
 
 
 class Installed(unittest.TestCase):
+    def test_only_clearly_healthy_readings_can_skip_the_full_check(self):
+        with tempfile.TemporaryDirectory(prefix='memory check ') as folder:
+            path = Path(folder)
+            check = path / 'monet-rest-check'
+            source = (ROOT / 'linux/libexec/monet-rest-check').read_text()
+            check.write_text(source.replace('/proc/meminfo', 'meminfo'))
+            check.chmod(0o755)
+            fallback = path / 'monet-rest'
+            fallback.write_text('#!/bin/sh\nexit 42\n')
+            fallback.chmod(0o755)
+
+            def result(data):
+                (path / 'meminfo').write_text(data)
+                return subprocess.run([check], cwd=path, timeout=3).returncode
+
+            for total in (2, 4, 6, 8, 16, 64):
+                total_kb = total * 1024 ** 2
+                line = int(rest.room_wanted(memory(total, 0), True) * rest.WATCH / 1024)
+                for available in (0, line - 1, line, total_kb // 2, total_kb):
+                    with self.subTest(total=total, available=available):
+                        data = f'MemTotal: {total_kb} kB\nMemFree: 1 kB\nMemAvailable: {available} kB\n'
+                        # The fast path must never miss a watch or low-memory warning.
+                        if rest.watching(memory(total, available / 1024 ** 2), True):
+                            self.assertEqual(result(data), 42)
+                        elif available >= max(total_kb // 2, 3 * 1024 ** 2):
+                            self.assertEqual(result(data), 0)
+            for sample in ('', 'MemAvailable: 6000000 kB\n', 'MemTotal: 7 GB\nMemAvailable: 4000000 kB\n',
+                           'MemTotal: 6000000 kB\nMemAvailable: 7000000 kB\n',
+                           'MemTotal: 6000000 kB\nMemAvailable: 3+4000000 kB\n'):
+                self.assertEqual(result(sample), 42)
+
     def test_timer_unit_and_install(self):
         units = ROOT / 'linux/systemd/user'
         timer = (units / 'monet-rest.timer').read_text()
         self.assertIn('OnUnitActiveSec=2min', timer)
         self.assertIn('WantedBy=timers.target', timer)
         service = (units / 'monet-rest.service').read_text()
-        self.assertIn('ExecStart=@LIBEXECDIR@/monet-rest', service)
+        self.assertIn('ExecStart=@LIBEXECDIR@/monet-rest-check\n', service)
         self.assertIn('Type=oneshot', service)
         install = (ROOT / 'linux/install.sh').read_text()
         self.assertIn('put 644 "$SRC/systemd/user/monet-rest.timer" "$USERUNITDIR/monet-rest.timer"', install)
         self.assertIn('systemctl --global enable monet-backup.timer monet-rest.timer monet-user-update.timer\n', install)  # the image
         self.assertIn('systemctl --global enable monet-backup.timer monet-rest.timer monet-user-update.timer >/dev/null', install)  # a system
-        self.assertIn(' monet-rest ', install.split('for tool in ', 1)[1].split('; do', 1)[0] + ' ')
         uninstall = (ROOT / 'linux/uninstall.sh').read_text()
         self.assertIn('/etc/systemd/user/monet-rest.timer', uninstall)
-        self.assertTrue(os.access(ROOT / 'linux/libexec/monet-rest', os.X_OK))
+        for helper in ('monet-rest', 'monet-rest-check'):
+            self.assertIn(helper, install.split('for tool in ', 1)[1].split('; do', 1)[0].split())
+            self.assertIn(helper, uninstall.split('for tool in ', 1)[1].split('; do', 1)[0].split())
+            self.assertTrue(os.access(ROOT / 'linux/libexec' / helper, os.X_OK))
 
 
 if __name__ == '__main__':

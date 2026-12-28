@@ -339,8 +339,9 @@ Item {
                             objectName: "quickQuiet-" + modelData.mode; Layout.fillWidth: true
                             QQC2.ButtonGroup.group: quietButtons
                             text: modelData.label; enabled: !pane.busy
-                            checked: modelData.mode === "off" ? !pane.bridge.info.quiet
-                                : modelData.mode === "on" ? pane.bridge.info.quiet && pane.bridge.info.quietIndefinite
+                            checked: typeof pane.bridge.info.quiet !== "boolean" ? false
+                                : modelData.mode === "off" ? !pane.bridge.info.quiet
+                                : modelData.mode === "on" ? pane.bridge.info.quiet && pane.bridge.info.quietIndefinite === true
                                 : pane.bridge.info.quiet && !pane.bridge.info.quietIndefinite && pane.quietChoice === modelData.mode
                                   && pane.quietChoiceUntil === pane.bridge.info.quietUntil
                             onClicked: pane.setQuiet(modelData.mode)

@@ -286,35 +286,28 @@ fn start(hwnd: HWND) {
         EnableWindow(control(5), 0);
     }
     std::thread::spawn(move || {
-        let mut iso = given.clone().unwrap_or_default();
-        let mut expected = None;
+        let mut cache = None;
         let result = match &given {
-            Some(path) => std::fs::metadata(path).map(|_| ()).map_err(|e| format!("{path}: {e}")),
+            Some(path) => {
+                tell(tr("Checking the installer before writing…"), 0.0);
+                image::open(path, None).map_err(|error| match error {
+                    image::OpenError::Read(message) => message,
+                    image::OpenError::Invalid(message) => tr(message),
+                })
+            }
             None => installer().and_then(|(name, url, total)| {
-                let output = Command::new(curl()?).args(["-L", "--fail", "-s", "--max-time", "60",
-                    &plan::release_url(RELEASE, "SHA256SUMS.txt")]).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+                let output = request()?.args(["--retry", "2", "--max-time", "60",
+                    &plan::release_url(RELEASE, "SHA256SUMS.txt")]).output().map_err(|e| e.to_string())?;
                 if !output.status.success() { return Err(tr("The release checksum could not be downloaded. Nothing was written.")); }
                 let hash = plan::checksum(&String::from_utf8_lossy(&output.stdout), &name)
                     .ok_or_else(|| tr("This release has no valid installer checksum. Nothing was written."))?;
-                iso = std::env::temp_dir().join(plan::cache_name(&name, &hash)).to_string_lossy().to_string();
-                expected = Some(hash);
-                download(&url, &iso, total)
+                let dest = std::env::temp_dir().join(plan::cache_name(&name, &hash));
+                let source = download(&url, &dest.to_string_lossy(), total, &hash)?;
+                cache = Some(dest);
+                Ok(source)
             }),
         };
-        let result = result.and_then(|()| {
-            tell(tr("Checking the installer before writing…"), 0.0);
-            let mut source = image::open(&iso, expected.as_deref()).map_err(|error| match error {
-                image::OpenError::Read(message) => message,
-                image::OpenError::Invalid(message) if expected.is_some() => {
-                    let next = if std::fs::remove_file(&iso).is_ok() {
-                        tr("The failed download was removed. Try again for a fresh copy.")
-                    } else {
-                        tr("Delete the cached ISO from your temporary folder and try again.")
-                    };
-                    format!("{}\n\n{next}", tr(message))
-                }
-                image::OpenError::Invalid(message) => tr(message),
-            })?;
+        let result = result.and_then(|mut source| {
             tell(tr("Checking the USB stick before writing…"), 0.0);
             disk::write(&stick, &mut source, legacy, |phase, done, total| {
                 let f = done as f64 / total.max(1) as f64;
@@ -336,8 +329,8 @@ fn start(hwnd: HWND) {
                 }
             })
         });
-        if result.is_ok() && given.is_none() {
-            let _ = std::fs::remove_file(&iso);
+        if let (Ok(()), Some(path)) = (&result, cache) {
+            let _ = std::fs::remove_file(path);
         }
         finish(result);
     });
@@ -355,59 +348,107 @@ fn curl() -> Result<String, String> {
     Ok(curl)
 }
 
+fn request() -> Result<Command, String> {
+    let mut command = Command::new(curl()?);
+    command.creation_flags(NO_WINDOW).args([
+        "-q", "--silent", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "10",
+    ]);
+    Ok(command)
+}
+
 /// Never silently switch to a partitioned image on a network failure.
 fn installer() -> Result<(String, String, u64), String> {
-    let curl = curl()?;
     tell(tr("Getting ready to download Monet…"), 0.0);
     let [name, _] = plan::installer_names(VERSION);
     let url = plan::release_url(RELEASE, &name);
-    let headers = Command::new(&curl).args(["-sIL", "--max-time", "60", &url]).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
-    let headers = String::from_utf8_lossy(&headers.stdout);
-    if plan::found(&headers) {
+    let output = request()?.args(["--head", "--retry", "2", "--max-time", "60", &url])
+        .output().map_err(|e| e.to_string())?;
+    let headers = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() && plan::found(&headers) {
         return Ok((name, url, plan::content_length(&headers).unwrap_or(0)));
     }
     Err(tr("Monet couldn't be downloaded. Check the internet connection, then try again: it picks up where it stopped."))
 }
 
-/// Downloads with Windows' own curl.exe, which picks up where it stopped.
-fn download(url: &str, dest: &str, total: u64) -> Result<(), String> {
-    let curl = curl()?;
+/// Only the checksum-specific cache is ever restarted. Return the exact
+/// verified handle so no path is reopened between this check and the write.
+fn download(url: &str, dest: &str, total: u64, hash: &str) -> Result<std::fs::File, String> {
+    use plan::DownloadStep::*;
     let size = || std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
-    if total > 0 && size() == total {
-        return Ok(());
-    }
-    for _ in 0..5 {
-        let mut child = Command::new(&curl)
-            .args(["-L", "--fail", "-s", "--retry", "5", "--retry-delay", "3", "-C", "-", "-o", dest, url])
-            .creation_flags(NO_WINDOW)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let (start, first) = (Instant::now(), size());
-        let status = loop {
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                break status;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-            let got = size();
-            let rate = (got.saturating_sub(first)) as f64 / start.elapsed().as_secs_f64().max(0.5);
-            let so_far = format!("{:.1}", got as f64 / 1e9);
-            let mut line = if total > 0 {
-                trf("Downloading Monet · %1 of %2 GB", &[so_far.as_str(), format!("{:.1}", total as f64 / 1e9).as_str()])
-            } else {
-                trf("Downloading Monet · %1 GB", &[so_far.as_str()])
-            };
-            if total > 0 && rate > 0.0 {
-                let minutes = plan::minutes_left((total - got.min(total)) as f64 / rate).to_string();
-                line += " · ";
-                line += &trf("about %1 min left", &[minutes.as_str()]);
-            }
-            tell(line, if total > 0 { got as f64 / total as f64 } else { 0.0 });
-        };
-        if status.success() && (total == 0 || size() == total) {
-            return Ok(());
+    let fraction = |got: u64| if total > 0 { got.min(total) as f64 / total as f64 } else { 0.0 };
+    let deadline = Instant::now() + Duration::from_secs(1800);
+    let mut attempts = plan::Download::default();
+    loop {
+        let first = size();
+        let remaining = deadline.saturating_duration_since(Instant::now()).as_secs();
+        if remaining == 0 {
+            break;
         }
-        tell(tr("The connection dropped. Picking up where it stopped…"), 0.0);
-        std::thread::sleep(Duration::from_secs(5));
+        let step = if total > 0 && first > total {
+            attempts.restart()
+        } else if total > 0 && first == total {
+            Verify
+        } else {
+            // Keep the response code on stdout, separate from the ISO. One
+            // retry budget covers all transfers, even across a range refusal.
+            let mut child = request()?.args([
+                "--max-time", &remaining.to_string(), "--speed-limit", "1024", "--speed-time", "45",
+                "-C", "-", "-o", dest, "--write-out", "%{http_code}", url,
+            ]).stdout(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+            let start = Instant::now();
+            while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+                std::thread::sleep(Duration::from_millis(250));
+                let got = size();
+                let rate = (got.saturating_sub(first)) as f64 / start.elapsed().as_secs_f64().max(0.5);
+                let so_far = format!("{:.1}", got as f64 / 1e9);
+                let mut line = if total > 0 {
+                    trf("Downloading Monet · %1 of %2 GB", &[so_far.as_str(), format!("{:.1}", total as f64 / 1e9).as_str()])
+                } else {
+                    trf("Downloading Monet · %1 GB", &[so_far.as_str()])
+                };
+                if total > 0 && rate > 0.0 {
+                    let minutes = plan::minutes_left((total - got.min(total)) as f64 / rate).to_string();
+                    line += " · ";
+                    line += &trf("about %1 min left", &[minutes.as_str()]);
+                }
+                tell(line, fraction(got));
+            }
+            let output = child.wait_with_output().map_err(|e| e.to_string())?;
+            let http = String::from_utf8_lossy(&output.stdout).trim().parse().unwrap_or(0);
+            attempts.response(first, size(), total, output.status.code().unwrap_or(-1), http)
+        };
+        match step {
+            Verify => {
+                tell(tr("Checking the installer before writing…"), 0.0);
+                match image::open(dest, Some(hash)) {
+                    Ok(source) => return Ok(source),
+                    Err(image::OpenError::Read(message)) => return Err(message),
+                    Err(image::OpenError::Invalid(message)) => {
+                        let removed = std::fs::remove_file(dest).is_ok();
+                        if removed && first > 0 && attempts.restart() == Restart {
+                            tell(tr("Getting ready to download Monet…"), 0.0);
+                            continue;
+                        }
+                        let next = if removed {
+                            tr("The failed download was removed. Try again for a fresh copy.")
+                        } else {
+                            tr("Delete the cached ISO from your temporary folder and try again.")
+                        };
+                        return Err(format!("{}\n\n{next}", tr(message)));
+                    }
+                }
+            }
+            Restart => {
+                std::fs::remove_file(dest).map_err(|e| e.to_string())?;
+                tell(tr("Getting ready to download Monet…"), 0.0);
+            }
+            ResumeAfter(seconds) if seconds < remaining => {
+                tell(tr("The connection dropped. Picking up where it stopped…"), fraction(size()));
+                std::thread::sleep(Duration::from_secs(seconds));
+            }
+            _ => break,
+        }
     }
     Err(tr("Monet couldn't be downloaded. Check the internet connection, then try again: it picks up where it stopped."))
 }

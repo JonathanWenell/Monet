@@ -1,6 +1,8 @@
 """Bounded, on-demand filename search. The worker never loads Qt."""
 from collections import deque
-import json
+from contextlib import contextmanager
+import errno
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -12,17 +14,25 @@ import unicodedata
 if __name__ == '__main__':
     # The isolated worker has no current-directory or user site imports.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from monet_files.desktop import group_name
 
 SCAN_BUDGET = 60000
 PATH_BUDGET = 8 * 1024 * 1024
 FIRST_PAGE = 200
+SCAN_SECONDS = 4
 
 
 def folded(text):
     if text.isascii():
         return text.lower()
     return ''.join(c for c in unicodedata.normalize('NFD', text.casefold()) if not unicodedata.combining(c))
+
+
+@lru_cache(maxsize=128)
+def file_type(suffix):
+    # Most searches don't filter by type. Load the desktop's extension
+    # rules only when needed and avoid classifying the same suffix per row.
+    from monet_files.desktop import group_name
+    return group_name('file' + suffix, False)
 
 
 def matches_name(name, directory, words, kind):
@@ -33,65 +43,95 @@ def matches_name(name, directory, words, kind):
     for word in words:
         if word not in label:
             return False
-    return kind in ('all', 'folders', 'files') or group_name(name, False) == kind
+    return kind in ('all', 'folders', 'files') or file_type(os.path.splitext(name)[1].lower()) == kind
 
 
-def search(folder, query, recursive, kind, details=False, *, limit=FIRST_PAGE, budget=SCAN_BUDGET, seconds=4,
+@contextmanager
+def directory_entries(path, device, inode, *, root):
+    # A queued folder may have been replaced. Follow an explicitly chosen
+    # root only, and check the opened directory before reading any children.
+    flags = os.O_DIRECTORY | os.O_RDONLY
+    fd = os.open(path, flags if root else flags | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        if opened.st_dev != device or opened.st_ino != inode:
+            raise OSError(errno.ESTALE, 'Folder changed during search')
+        with os.scandir(fd) as entries:
+            yield entries
+    finally:
+        os.close(fd)
+
+
+def search(folder, query, recursive, kind, details=False, *, limit=FIRST_PAGE, budget=SCAN_BUDGET, seconds=SCAN_SECONDS,
            preview=None, path_budget=PATH_BUDGET):
     """Prefer nearby results. Skip hidden entries, links and other filesystems."""
     words = folded(query).split()
     if not words:
         return [], 'empty'
-    root = Path(folder)
-    device = root.stat().st_dev
-    queue = deque([root])
     started = time.monotonic()
     deadline = started + seconds
+    root = str(Path(folder))
+    origin = os.stat(root)
+    device = origin.st_dev
+    queue = deque([(root, origin.st_ino)])
     matches, status = [], 'done'
+
+    def finish(state):
+        if not os.path.samestat(origin, os.stat(root)):
+            raise OSError(errno.ESTALE, 'Folder changed during search')
+        return matches, state
+
     while queue:
         if time.monotonic() >= deadline:
-            return matches, 'limit'
-        path = queue.popleft()
+            return finish('limit')
+        path, inode = queue.popleft()
+        # Send nearby hits before a slow child can delay even a single
+        # result. Keep the preview stable until the full snapshot arrives.
+        if preview and path != root and matches:
+            preview(matches[:FIRST_PAGE])
+            preview = None
         try:
-            with os.scandir(path) as entries:
+            with directory_entries(path, device, inode, root=path == root) as entries:
                 for entry in entries:
                     budget -= 1
                     now = time.monotonic()
                     if budget < 0 or now >= deadline:
-                        return matches, 'limit'
-                    if preview and len(matches) >= FIRST_PAGE and now - started >= 0.12:
+                        return finish('limit')
+                    if preview and matches and now - started >= (.12 if len(matches) >= FIRST_PAGE else .25):
                         preview(matches[:FIRST_PAGE])
                         preview = None
                     if entry.name.startswith('.') or entry.is_symlink():
                         continue
                     try:
                         directory = entry.is_dir(follow_symlinks=False)
-                        if directory and recursive:
-                            if entry.stat(follow_symlinks=False).st_dev != device:
-                                continue
-                            queue.append(Path(entry.path))
-                        # Filter before the result cap so unrelated matches
-                        # cannot hide a document further down the tree.
-                        if not matches_name(entry.name, directory, words, kind):
+                        match = matches_name(entry.name, directory, words, kind)
+                        if not match and not (directory and recursive):
                             continue
                         info = entry.stat(follow_symlinks=False)
                         expected = stat.S_IFDIR if directory else stat.S_IFREG
                         if info.st_dev != device or stat.S_IFMT(info.st_mode) != expected:
                             continue
-                        path_budget -= len(os.fsencode(entry.path))
+                        name = os.path.join(path, entry.name)
+                        if directory and recursive:
+                            queue.append((name, info.st_ino))
+                        if not match:
+                            continue
+                        path_budget -= len(os.fsencode(name))
                         if path_budget < 0 or len(matches) >= limit:
-                            return matches, 'limit'
-                        row = (entry.path, directory)
+                            return finish('limit')
+                        row = (name, directory)
                         if details:
                             row += (None if directory else info.st_size, info.st_mtime_ns)
                         matches.append(row)
-                    except OSError:
+                    except OSError as error:
+                        if error.errno in (errno.ENODEV, errno.ENXIO):
+                            raise
                         status = 'partial'
-        except OSError:
-            if path == root:
+        except OSError as error:
+            if path == root or error.errno in (errno.ENODEV, errno.ENXIO):
                 raise
             status = 'partial'
-    return matches, status
+    return finish(status)
 
 
 def natural(text):
@@ -116,6 +156,7 @@ def snapshot(folder, matches):
 
 
 if __name__ == '__main__':
+    import json
     try:
         os.nice(10)
         folder, query, recursive, kind = json.load(sys.stdin)
@@ -124,11 +165,12 @@ if __name__ == '__main__':
             print(json.dumps(['preview', snapshot(folder, matches)]), flush=True)
 
         matches, state = search(folder, query, recursive, kind, True, limit=SCAN_BUDGET, preview=first_page)
-        # Bound each decode in the UI process. The preview stays usable
+        # Bound each decode in the reader. The preview stays usable
         # until the last batch arrives, with no row changes in between.
         rows = snapshot(folder, matches)
         for offset in range(0, len(rows), 512):
             print(json.dumps(['rows', rows[offset:offset + 512]]))
         print(json.dumps(['done', state]))
-    except OSError:
+    except OSError as error:
+        print(json.dumps(['error', error.errno]))
         sys.exit(1)

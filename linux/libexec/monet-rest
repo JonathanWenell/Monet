@@ -22,21 +22,60 @@ every ten minutes at most, not at every look.
 If memory stays nearly full even so, it says which apps use the most, as macOS offers to quit
 apps when it runs out, with a button for Task Manager: at most every half hour.
 """
-import gettext
-import json
-import math
 import os
-import re
 import stat
-from pathlib import Path
-import shutil
-import subprocess
 import sys
-import tempfile
-import time
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
+WATCH = 1.5             # this much of the room wanted, or less: watch which apps are left
+
+
+def meminfo(path="/proc/meminfo"):
+    """/proc/meminfo in bytes."""
+    found = {}
+    try:
+        with open(path, encoding="ascii") as lines:
+            for line in lines:
+                name, _, value = line.partition(":")
+                parts = value.split()
+                if parts and parts[0].isdigit():
+                    found[name] = int(parts[0]) * (1024 if parts[1:] == ["kB"] else 1)
+    except (OSError, ValueError):
+        return {}
+    return found
+
+
+def room_wanted(memory, older):
+    """How much memory should stay available: 30% on an older PC, 20% otherwise, 1.5 GB at least."""
+    return max(int(1.5 * GIB), int(memory.get("MemTotal", 0) * (0.30 if older else 0.20)))
+
+
+def watching(memory, older):
+    total = memory.get("MemTotal", 0)
+    available = memory.get("MemAvailable", -1)
+    return total > 0 and 0 <= available <= total and available < room_wanted(memory, older) * WATCH
+
+
+# Most timer ticks end here. Even the more generous older-PC threshold is
+# clear, so skip the cache, translations and process/desktop libraries.
+# monet-priority and monet-work also import this file for game detection.
+if __name__ == "__main__":
+    initial = meminfo()
+    if not watching(initial, True):
+        sys.exit(0)
+
+
+import gettext
+import json
+import math
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
 LIBEXECDIR = "@LIBEXECDIR@"
 _ = gettext.translation("monet", localedir="@DATADIR@/locale", fallback=True).gettext
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "monet/rest.json"
@@ -46,13 +85,14 @@ BUSY = 0.02             # more than 2% of a processor since the last look: still
 WORTH = 64 * MIB        # less than this of its own memory: not worth it
 AGAIN = 30 * 60         # rested once: not again for this long, unless it has grown since
 CHUNK = 128 * MIB       # asked for at a time, so no single request runs long
-SPEND = 3.0             # seconds of asking per run, at most
-WATCH = 1.5             # this much of the room wanted, or less: watch which apps are left
+SPEND = 3.0             # seconds from asking about windows to the last reclaim request
 RETRY = 24 * 3600       # not allowed here: look again after a day
 FULL = 0.05             # this much of memory free, or 512 MB, or less: nearly full
 FULL_FOR = 4 * 60       # that long before it's said
 SAY_AGAIN = 30 * 60     # and then not again for this long
 GAME_LOOK = IDLE        # while a game runs, KWin is asked which windows are on screen this often at most
+MAX_GAP = 3 * 60        # the two-minute timer has 20 s of slack. A missed look breaks continuity.
+STATE_LIMIT = 1024 * 1024
 
 
 def tr(text, *values):
@@ -63,34 +103,28 @@ def tr(text, *values):
     return said
 
 
-def meminfo(path=Path("/proc/meminfo")):
-    """/proc/meminfo in bytes."""
-    found = {}
+def small_file(path, limit):
+    """Bound reads of account state, including stale links and named pipes."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     try:
-        for line in path.read_text().splitlines():
-            name, _, value = line.partition(":")
-            parts = value.split()
-            if parts and parts[0].isdigit():
-                found[name] = int(parts[0]) * (1024 if parts[1:] == ["kB"] else 1)
-    except OSError:
-        pass
-    return found
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            data = os.read(fd, limit + 1)
+            if len(data) <= limit:
+                return data
+        return b""
+    finally:
+        os.close(fd)
 
 
 def older_pc(memory):
     """As monet-session worked it out at sign-in (8 GB or less, or a spinning disk), else by memory."""
     try:
-        said = OLDER_PC.read_text().splitlines()
-        if len(said) >= 2 and said[1] in ("yes", "no"):
-            return said[1] == "yes"
+        said = small_file(OLDER_PC, 1024).splitlines()
+        if len(said) >= 2 and said[1] in (b"yes", b"no"):
+            return said[1] == b"yes"
     except OSError:
         pass
     return memory.get("MemTotal", 0) < 9 * GIB
-
-
-def room_wanted(memory, older):
-    """How much memory should stay available: 30% on an older PC, 20% otherwise, 1.5 GB at least."""
-    return max(int(1.5 * GIB), int(memory.get("MemTotal", 0) * (0.30 if older else 0.20)))
 
 
 def apps_slice(proc=Path("/proc"), cgroup=Path("/sys/fs/cgroup")):
@@ -106,10 +140,16 @@ def apps_slice(proc=Path("/proc"), cgroup=Path("/sys/fs/cgroup")):
     return cgroup / f"user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/app.slice"
 
 
+def kernel_bytes(path):
+    """Read through EOF, even for long process lists with a reported size of zero."""
+    with open(path, "rb", buffering=0) as source:
+        return source.read()
+
+
 def read_number(path, key=None):
     """A number from a cgroup file: the file itself, or the line starting with key."""
     try:
-        text = path.read_text()
+        text = kernel_bytes(path).decode()
     except OSError:
         return None
     if key is None:
@@ -137,24 +177,30 @@ def units(apps):
     return found
 
 
-def pids_of(folder):
+def pids_of(folder, *, require_complete=False):
     """The processes in a unit, its own and those of any groups within it."""
     found = set()
-    pending = [folder]
+    # Steam worker checks revisit these groups four times a second. Keep
+    # scandir's paths and read the ASCII PID lists without text wrappers.
+    pending = [os.fspath(folder)]
     while pending:
         group = pending.pop()
         try:
-            found.update(int(p) for p in (group / "cgroup.procs").read_text().split() if p.isdigit())
+            found.update(int(p) for p in kernel_bytes(group + "/cgroup.procs").split() if p.isdigit())
         except OSError:
+            if require_complete:
+                return None
             pass  # A parent can be unreadable while its children still have workers.
         # Skip dozens of controller files on leaf groups. Recheck every
         # time because Steam can start a new runtime between game ticks.
-        if read_number(group / "cgroup.stat", "nr_descendants") == 0:
+        if read_number(group + "/cgroup.stat", "nr_descendants") == 0:
             continue
         try:
             with os.scandir(group) as entries:
-                pending.extend(Path(e.path) for e in entries if e.is_dir(follow_symlinks=False))
+                pending.extend(e.path for e in entries if e.is_dir(follow_symlinks=False))
         except OSError:
+            if require_complete:
+                return None
             continue  # The group may have gone away. Still check its siblings.
     return found
 
@@ -193,7 +239,9 @@ def application_bottle(environment):
             fd = os.open(folder / "bottle.yml", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
             try:
                 if stat.S_ISREG(os.fstat(fd).st_mode):
-                    return b"Environment: Application" in os.read(fd, 65536).splitlines()
+                    raw = os.read(fd, 65537)
+                    settings = [line for line in raw.splitlines() if line.startswith(b"Environment:")]
+                    return len(raw) <= 65536 and settings == [b"Environment: Application"]
             finally:
                 os.close(fd)
         except OSError:
@@ -203,22 +251,31 @@ def application_bottle(environment):
 
 def game(pid, proc=Path("/proc"), *, for_play=False):
     """Whether a process is a game, or part of one."""
-    folder = proc / str(pid)
+    # A focus change can probe every process in a browser's scope. Avoid
+    # constructing Path and buffered reader objects for each one-shot read.
+    folder = f"{proc}/{pid}"
     try:
-        name = (folder / "comm").read_text().strip()
+        # Linux can cut a thread name in the middle of a UTF-8 character.
+        name = kernel_bytes(folder + "/comm").strip().decode(errors="replace")
     except OSError:
         return False  # gone
-    # Keep every Wine session protected from memory reclamation. For game
-    # boost, a CAD app's Wine server alone is not evidence of a game.
+    # Keep every Wine session protected from memory reclamation. Only a
+    # verified application can opt out of boost and the KWin scan delay.
     server = name == "wineserver"
     if name in GAME_PROGRAMS and not (for_play and server):
         return True
     if name in NOT_A_GAME:
         return False
     try:
-        environment = (folder / "environ").read_bytes().split(b"\0")
+        # A launcher can append its marker after a large inherited environment.
+        raw = kernel_bytes(folder + "/environ")
     except OSError:
-        return False  # gone, or not this account's to read
+        return server  # Don't assume an unreadable Wine session is a desktop app.
+    # Most processes have no launcher markers. Skip allocating and parsing
+    # every environment entry on each window change in that common case.
+    if not server and not any(mark in raw for mark in GAME_MARKS):
+        return False
+    environment = raw.split(b"\0")
     for item in environment:
         key, sep, value = item.partition(b"=")
         if sep and key in GAME_MARKS and value not in (b"", b"0"):
@@ -226,8 +283,8 @@ def game(pid, proc=Path("/proc"), *, for_play=False):
     return server and not application_bottle(environment)
 
 
-def game_running(pids=None, proc=Path("/proc"), uid=None):
-    """Whether a game is running among these processes, or else among all of this account's."""
+def game_running(pids=None, proc=Path("/proc"), uid=None, *, for_play=False):
+    """Keep all Wine apps in memory, but delay desktop scans only for games."""
     if pids is None:
         uid = os.getuid() if uid is None else uid
         pids = []
@@ -241,10 +298,10 @@ def game_running(pids=None, proc=Path("/proc"), uid=None):
                         pass  # gone
         except OSError:
             return False
-    return any(game(pid, proc) for pid in pids)
+    return any(game(pid, proc, for_play=for_play) for pid in pids)
 
 
-def sounding(pactl="pactl", *, require_complete=False):
+def sounding(pactl="pactl", *, require_complete=False, remaining=None):
     """What's playing or recording sound now (a paused stream doesn't count): its processes,
     and the app ids a Flatpak's streams carry, whose own process numbers are the sandbox's.
     A caller caching the answer needs both lists or None to retry later."""
@@ -252,31 +309,39 @@ def sounding(pactl="pactl", *, require_complete=False):
     if not shutil.which(pactl):
         return None if require_complete else (found, ids)
     for kind in ("sink-inputs", "source-outputs"):
+        timeout = remaining() if remaining else 5
+        if timeout <= 0:
+            return None
         try:
-            done = subprocess.run([pactl, "-f", "json", "list", kind], capture_output=True, text=True, timeout=5)
+            done = subprocess.run([pactl, "-f", "json", "list", kind], capture_output=True, text=True, timeout=timeout)
             streams = json.loads(done.stdout) if done.returncode == 0 else None
-        except (OSError, subprocess.TimeoutExpired, ValueError):
+        except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
             streams = None
         if not isinstance(streams, list):
             if require_complete:
                 return None
             continue
         for stream in streams:
-            if isinstance(stream, dict) and stream.get("corked"):
+            if isinstance(stream, dict) and stream.get("corked") is True:
                 continue
             props = stream.get("properties") if isinstance(stream, dict) else None
             if not isinstance(props, dict):
                 if require_complete:
                     return None
                 continue
+            identified = False
             for key in ("application.process.id", "pipewire.sec.pid"):
                 value = str(props.get(key, ""))
-                if value.isascii() and value.isdigit() and len(value) <= 10:
+                if value.isascii() and value.isdigit() and len(value) <= 10 and int(value) > 0:
                     found.add(int(value))
+                    identified = True
             for key in ("pipewire.access.portal.app_id", "application.id"):
-                value = str(props.get(key, ""))
-                if "." in value:
+                value = props.get(key)
+                if isinstance(value, str) and "." in value:
                     ids.add(value)
+                    identified = True
+            if require_complete and not identified:
+                return None  # An active stream is present but its owner is unknown.
     return found, ids
 
 
@@ -349,7 +414,7 @@ def windows():
                     loop.exec()
             finally:
                 call("/Scripting", "org.kde.kwin.Scripting", "unloadScript", script_name)
-    except RuntimeError:
+    except (RuntimeError, OSError, IndexError, TypeError):
         return None
     finally:
         bus.unregisterObject("/Rest")
@@ -357,7 +422,15 @@ def windows():
     return result[0] if result and isinstance(result[0], list) else None
 
 
-def ask(folder, amount):
+def group_id(folder):
+    """A cgroup's identity lasts for one instance of the unit."""
+    try:
+        return folder.stat(follow_symlinks=False).st_ino
+    except OSError:
+        return None
+
+
+def ask(folder, amount, group=None):
     """Asks the kernel to take up to amount bytes of a unit's least used memory (into zram).
     True if it could; False if it took less (all it found), None if it isn't allowed here."""
     try:
@@ -365,6 +438,10 @@ def ask(folder, amount):
     except OSError:
         return None
     try:
+        # Check after opening. The descriptor stays with this group even
+        # if a service restarts between this check and the write.
+        if group is not None and group_id(folder) != group:
+            return None
         os.write(handle, str(amount).encode())
         return True
     except BlockingIOError:  # EAGAIN: less than asked was reclaimable
@@ -375,88 +452,168 @@ def ask(folder, amount):
         os.close(handle)
 
 
-def plan(now, state, found, shown, playing, proc=Path("/proc")):
-    """Which units have been left long enough to rest, longest left first, updating state.
-
-    found: {unit: folder}; shown: KWin's windows; playing: (processes, app ids) with sound."""
-    seen = state.setdefault("apps", {})
-    for name in list(seen):
-        if name not in found:
-            del seen[name]  # closed
-    by_unit = {}
-    for window in shown:
-        by_unit.setdefault(unit_of(window.get("pid", 0), proc), []).append(window)
-    ready = []
-    for name, folder in found.items():
-        # A windowless capture service must answer a screenshot shortcut at once.
-        # Paging out its UI while a game is running makes the next capture stall.
-        if 'spectacle' in name.lower():
+def watchable(apps, state):
+    """Screen out tiny and protected units before waking the compositor."""
+    seen = state.get("apps", {})
+    found = {}
+    units_now = units(apps)
+    for name in seen.keys() - units_now.keys():
+        del seen[name]
+    for name, folder in units_now.items():
+        # Spectacle must respond immediately to a screenshot shortcut.
+        if "spectacle" in name.lower():
             seen.pop(name, None)
             continue
-        pids = pids_of(folder)
-        mine = by_unit.get(name, [])
+        group = group_id(folder)
+        if group is None or seen.get(name, {}).get("group") != group:
+            seen.pop(name, None)
+        if group is None:
+            continue
+        # memory.current is cheap even for a unit with many processes.
+        current = read_number(folder / "memory.current") or 0
+        anon = (read_number(folder / "memory.stat", "anon") or 0) if current >= WORTH else 0
+        entry = seen.get(name, {})
+        if anon < WORTH or anon - entry.get("anon", anon) >= WORTH:
+            # A large allocation can be quick enough to slip past the CPU
+            # check. Start a fresh wait, keeping any previous cooldown.
+            entry.pop("idle_since", None)
+        if anon >= WORTH:
+            found[name] = (folder, group, anon, current)
+    return found
+
+
+def plan(now, state, found, shown, playing, proc=Path("/proc")):
+    """Units left long enough to rest, longest left first. None if audio is unknown."""
+    seen = state.setdefault("apps", {})
+    visible = set()
+    for window in shown:
+        if not window.get("minimized") or window.get("active"):
+            visible.add(window["pid"])
+    on_screen = {unit_of(pid, proc) for pid in visible}
+    ready, sound = [], None
+    for name, (folder, group, anon, current) in found.items():
+        if group_id(folder) != group:
+            seen.pop(name, None)
+            continue
         cpu = read_number(folder / "cpu.stat", "usage_usec")
-        entry = seen.setdefault(name, {})
+        entry = seen.setdefault(name, {"group": group})
         before, before_at = entry.get("cpu"), entry.get("at")
-        entry["cpu"], entry["at"] = cpu, now
-        busy = cpu is not None and before is not None and before_at and now > before_at \
-            and (cpu - before) / 1e6 / (now - before_at) > BUSY
-        left = all(w.get("minimized") and not w.get("active") for w in mine)
-        # A game is asked last: only its environment says so, read only of apps otherwise left.
-        if not pids or not left or busy or heard(name, pids, playing) or game_running(pids, proc):
+        if cpu is None:
+            entry.pop("idle_since", None)
+            entry.pop("cpu", None)
+            continue
+        entry.update(cpu=cpu, at=now, anon=anon)
+        if (before is None or before_at is None or cpu < before
+                or not 0 < now - before_at <= GAME_LOOK + MAX_GAP):
+            entry.pop("idle_since", None)
+        elif (cpu - before) > BUSY * 1e6 * (now - before_at):
+            entry.pop("idle_since", None)
+            continue
+        if name in on_screen:
+            entry.pop("idle_since", None)
+            continue
+        pids = pids_of(folder, require_complete=True)
+        if not pids or pids & visible:
+            entry.pop("idle_since", None)
+            continue
+        # No need to start audio clients if every app is busy or visible.
+        if sound is None:
+            sound = playing()
+            if sound is None:
+                return None
+        if heard(name, pids, sound) or game_running(pids, proc):
             entry.pop("idle_since", None)
             continue
         since = entry.setdefault("idle_since", now)
-        anon = read_number(folder / "memory.stat", "anon") or 0
-        if now - since < IDLE or anon < WORTH:
+        if now - since < IDLE:
             continue
-        current = read_number(folder / "memory.current") or 0
         if now - entry.get("rested_at", 0) < AGAIN and current < entry.get("rested_size", 0) * 1.25:
             continue
-        ready.append((since, name, folder, anon))
-    return [(name, folder, anon) for since, name, folder, anon in sorted(ready)]
+        ready.append((since, name, pids))
+    return sorted(ready)
 
 
-def rest(memory, older, state, now, apps, list_windows=windows, playing=sounding, asker=ask,
-         clock=time.monotonic, proc=Path("/proc")):
+def rest(memory, older, state, now, apps, list_windows=windows, playing=None, asker=None,
+         clock=time.monotonic, proc=Path("/proc"), refresh=None):
     """One look: notes which apps have been left, and when memory runs low rests them.
     Returns what it asked of each unit."""
-    want = room_wanted(memory, older)
-    available = memory.get("MemAvailable", 0)
-    if available >= want * WATCH:
-        state.pop("apps", None)  # plenty free: nothing to watch
+    if not watching(memory, older) or memory.get("SwapFree", 0) < WORTH:
+        state.pop("apps", None)
         return {}
-    found = units(apps)
-    if found and 0 <= now - state.get("windows_at", -math.inf) < GAME_LOOK and game_running(proc=proc):
+    found = watchable(apps, state)
+    if not found:
+        return {}
+    if 0 <= now - state.get("windows_at", -math.inf) < GAME_LOOK and game_running(proc=proc, for_play=True):
         return {}  # A game runs: KWin was asked lately, and is asked again later.
-    shown = list_windows() if found else None
-    if shown is None:
-        return {}  # which app is in front is unknown: rest nothing
     state["windows_at"] = now
-    ready = plan(now, state, found, shown, playing(), proc)
-    if available >= want or memory.get("SwapFree", 0) < WORTH:
-        return {}  # watching only: room enough yet, or the compressed swap is full
+    start = clock()
+    shown = list_windows()
+    if clock() - start >= SPEND or not isinstance(shown, list) or any(
+        not isinstance(w, dict) or type(w.get("pid")) is not int or w["pid"] <= 0 or
+        not isinstance(w.get("minimized"), bool) or not isinstance(w.get("active"), bool)
+        for w in shown
+    ):
+        state.pop("apps", None)
+        return {}
+
+    def audio():
+        return sounding(require_complete=True, remaining=lambda: SPEND - (clock() - start))
+
+    ready = plan(now, state, found, shown, playing or audio, proc)
+    if ready is None or clock() - start >= SPEND:
+        state.pop("apps", None)
+        return {}  # Missing audio or a stale view of the desktop.
+    want, available = room_wanted(memory, older), memory["MemAvailable"]
+    if available >= want:
+        return {}  # watching only: room enough yet
     # Compressed, memory takes about a third of its room: ask for half again what's missing.
-    need, asked, start = int((want - available) * 1.5), {}, clock()
-    for name, folder, anon in ready:
+    need, asked = int((want - available) * 1.5), {}
+    for _, name, pids in ready:
+        folder, group, anon, initial_size = found[name]
+        entry = state["apps"][name]
         budget = min(int(anon * 0.75), need)
         taken = 0
         while taken < budget and clock() - start < SPEND:
+            if group_id(folder) != group:
+                break
+            if refresh:
+                # The foreground app may already have released its memory
+                # while KWin, audio or the previous chunk was in progress.
+                current = refresh()
+                if (current.get("MemTotal") != memory["MemTotal"] or not watching(current, older)
+                        or current["MemAvailable"] >= want
+                        or current.get("SwapFree", 0) < WORTH):
+                    need = 0
+                    break
+                need = min(need, taken + int((want - current["MemAvailable"]) * 1.5))
+                budget = min(budget, need)
+            # A minimized launcher can start a design or game in the same
+            # unit between chunks. The group inode alone cannot detect it.
+            cpu = read_number(folder / "cpu.stat", "usage_usec")
+            size = read_number(folder / "memory.current")
+            if (cpu is None or not 0 <= cpu - entry["cpu"] <= BUSY * SPEND * 1e6
+                    or size is None or size < WORTH or size - initial_size >= WORTH
+                    or pids_of(folder, require_complete=True) != pids):
+                entry.pop("idle_since", None)
+                break
+            if clock() - start >= SPEND:
+                break
             step = min(CHUNK, budget - taken)
-            done = asker(folder, step)
+            done = asker(folder, step) if asker else ask(folder, step, group)
             if done is None:
+                if group_id(folder) != group:
+                    break  # an app went away, the kernel still supports reclaim
                 state["unsupported_at"] = now
-                return asked
+                break
             taken += step
             if not done:
                 break
         if taken:
             asked[name] = taken
-            entry = state["apps"][name]
             entry["rested_at"] = now
             entry["rested_size"] = read_number(folder / "memory.current") or 0
             need -= taken
-        if need <= 0 or clock() - start >= SPEND:
+        if need <= 0 or "unsupported_at" in state or clock() - start >= SPEND:
             break
     return asked
 
@@ -529,32 +686,103 @@ def warn(memory, state, now, apps, say=notify):
     return True
 
 
-def main():
-    memory = meminfo()
-    older = older_pc(memory)
-    if memory.get("MemAvailable", 0) >= room_wanted(memory, older) * WATCH:
-        return 0
+def load_state(now, awake):
+    """Only count consecutive checks in the same boot toward a warning or an app's idle time."""
     try:
-        state = json.loads(STATE.read_text())
-        state = state if isinstance(state, dict) else {}
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     except (OSError, ValueError):
-        state = {}
+        boot = ""
+    state = {"boot": boot, "checked_at": now, "awake_at": awake}
+    try:
+        old = json.loads(small_file(STATE, STATE_LIMIT))
+    except (OSError, ValueError, RecursionError):
+        return state
+    if not boot or not isinstance(old, dict) or old.get("boot") != boot:
+        return state
+
+    def stamp(value, limit):
+        return type(value) in (float, int) and 0 <= value <= limit
+
+    def counter(value):
+        return type(value) is int and 0 <= value < 2 ** 64
+
+    for key, delay in (("warned_at", SAY_AGAIN), ("unsupported_at", RETRY)):
+        if stamp(old.get(key), now) and now - old[key] < delay:
+            state[key] = old[key]
+    last, uptime = old.get("checked_at"), old.get("awake_at")
+    # Healthy ticks deliberately skip the state file. A missed tick, sleep
+    # or wall clock change breaks the observation period. Keep cooldowns.
+    recent = (stamp(last, now) and stamp(uptime, awake) and 0 < now - last <= MAX_GAP
+              and abs((now - last) - (awake - uptime)) < 5)
+    if recent:
+        for key in ("full_since", "windows_at"):
+            if stamp(old.get(key), last):
+                state[key] = old[key]
+    if not isinstance(old.get("apps"), dict):
+        return state
+    for name, saved in old["apps"].items():
+        if not isinstance(saved, dict) or not counter(saved.get("group")):
+            continue
+        entry = {"group": saved["group"]}
+        if (stamp(saved.get("rested_at"), now) and now - saved["rested_at"] < AGAIN
+                and counter(saved.get("rested_size"))):
+            entry.update(rested_at=saved["rested_at"], rested_size=saved["rested_size"])
+        if (recent and stamp(saved.get("at"), last) and saved["at"] == state.get("windows_at")
+                and counter(saved.get("cpu"))):
+            entry.update(cpu=saved["cpu"], at=saved["at"])
+            if counter(saved.get("anon")):
+                entry["anon"] = saved["anon"]
+            if "anon" in entry and stamp(saved.get("idle_since"), saved["at"]):
+                entry["idle_since"] = saved["idle_since"]
+        if len(entry) > 1:
+            state.setdefault("apps", {})[name] = entry
+    return state
+
+
+def save_state(state):
+    """A failed or interrupted write must not truncate the previous observation."""
+    data = json.dumps(state, allow_nan=False).encode()
+    if len(data) > STATE_LIMIT:
+        return
+    try:
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if not stat.S_ISREG(STATE.lstat().st_mode):
+                return
+        except FileNotFoundError:
+            pass
+        out = tempfile.NamedTemporaryFile(dir=STATE.parent, delete=False)
+        try:
+            with out:
+                out.write(data)
+            os.replace(out.name, STATE)
+        finally:
+            Path(out.name).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def main(memory=None):
+    if memory is None:
+        memory = meminfo()
+    if not watching(memory, True):
+        return 0
+    older = older_pc(memory)
+    if not watching(memory, older):
+        return 0
     now, apps = time.time(), apps_slice()
-    if now - state.get("unsupported_at", 0) >= RETRY:
-        state.pop("unsupported_at", None)
-        asked = rest(memory, older, state, now, apps)
+    state = load_state(now, time.monotonic())
+    if "unsupported_at" not in state:
+        asked = rest(memory, older, state, now, apps, refresh=meminfo)
         for name, amount in asked.items():
             print(f"Rested {name}: asked {amount // MIB} MB into compressed memory", file=sys.stderr)
         if asked:
             memory = meminfo()  # as it is now
-    warn(memory, state, now, apps)
-    try:
-        STATE.parent.mkdir(parents=True, exist_ok=True)
-        STATE.write_text(json.dumps(state))
-    except OSError:
-        pass
+    if "MemAvailable" in memory:
+        warn(memory, state, now, apps)
+    save_state(state)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(initial))

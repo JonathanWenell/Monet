@@ -1,0 +1,13 @@
+[Unit]
+Description=Reduce file search storage when requested in Monet Settings
+ConditionPathExists=%S/monet/compact-search-index
+Before=kde-baloo.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/python3 -I -B "@DATADIR@/monet/monet_runtime/search_index.py" --run
+Nice=15
+IOSchedulingClass=idle
+Slice=background.slice
+TimeoutStartSec=20s
+TimeoutStopSec=5s

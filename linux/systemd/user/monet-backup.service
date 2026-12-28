@@ -1,5 +1,7 @@
 [Unit]
 Description=Monet: a copy of your files on your backup drive, when it's plugged in
+# Recheck at every tick so choosing a drive takes effect without a new login.
+ConditionPathExists=%E/monet/backup.json
 
 [Service]
 Type=oneshot

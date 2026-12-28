@@ -324,25 +324,35 @@ fn ago(then: u64) -> String {
 // ---------------------------------------------------------------- user commands
 
 fn status() -> Res<()> {
-    println!("Monet {}\n", monet_core::VERSION);
+    // Games can close its end of the pipe while firmware is responding.
+    // A disconnected reader is normal. println! would abort a release build.
+    match write_status(std::io::stdout().lock()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn write_status(mut out: impl Write) -> std::io::Result<()> {
+    writeln!(out, "Monet {}\n", monet_core::VERSION)?;
     let windows = match efi() {
-        Ok(efi) => match find_windows(&efi) {
-            Ok(_) => t!("Ready").to_string(),
-            Err(_) => t!("Not found").to_string(),
+        Ok(efi) => match trip::windows_available(&efi, &trip_paths()) {
+            Ok(true) => t!("Ready"),
+            Ok(false) => t!("Not found"),
+            Err(_) => "Unavailable",
         },
-        Err(_) => t!("Unavailable (not a UEFI system)").to_string(),
+        Err(_) => t!("Unavailable (not a UEFI system)"),
     };
-    println!("  Windows   {windows}");
+    writeln!(out, "  Windows   {windows}")?;
     match load_games() {
         Some(list) if !list.games.is_empty() => {
             let n = list.games.len();
             let noun = if n == 1 { "game" } else { "games" };
-            println!("  Games     {n} Windows {noun}, updated {}", ago(list.updated));
+            writeln!(out, "  Games     {n} Windows {noun}, updated {}", ago(list.updated))?;
         }
-        _ => println!("  Games     None yet. Start Windows once with Monet Bridge installed."),
+        _ => writeln!(out, "  Games     None yet. Start Windows once with Monet Bridge installed.")?,
     }
-    println!("\nRun `monet help` to see what Monet can do.");
-    Ok(())
+    writeln!(out, "\nRun `monet help` to see what Monet can do.")
 }
 
 fn list_games(json: bool) -> Res<()> {

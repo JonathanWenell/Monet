@@ -126,6 +126,30 @@ class KeepAwake(unittest.TestCase):
             self.assertEqual(backend.held, 1)
         c.stop()
 
+    def test_stale_timer_cannot_block_startup_or_restore_a_linked_record(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_RUNTIME_DIR=folder):
+            timer = awake_session.timer_path()
+            timer.parent.mkdir()
+            linked = timer.with_name("other.json")
+            linked.write_text(json.dumps(dict(session=["login"], duration=-1, end=0)))
+            for kind in ("link", "fifo"):
+                with self.subTest(kind=kind):
+                    timer.unlink(missing_ok=True)
+                    if kind == "link":
+                        timer.symlink_to(linked)
+                    else:
+                        os.mkfifo(timer)
+                    # The service reads this record while holding the startup
+                    # lock. Bound the test in case opening a pipe blocks.
+                    result = subprocess.run([sys.executable, "-B", "-c", """
+from monet_runtime import awake_session
+with awake_session.startup_lock():
+    print(awake_session.saved_timer(["login"], 100))
+"""], cwd=ROOT / "linux/share/monet", capture_output=True, text=True, timeout=3, check=True)
+                    self.assertEqual(result.stdout.strip(), "None")
+                    self.assertFalse(timer.exists())
+                    self.assertTrue(linked.is_file())
+
     def test_record_is_private_atomic_and_bound_to_the_login_and_deadline(self):
         scope = ['test-bus', 'first-login']
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_RUNTIME_DIR=folder):
@@ -195,6 +219,31 @@ class KeepAwake(unittest.TestCase):
             broken = dict(state, **{key:value})
             result = q.awake_reply([json.dumps(broken)])
             self.assertFalse(result['ok']); self.assertFalse(result['state']['active'])
+
+    def test_invalid_runtime_marker_never_blocks_or_queries_an_owner(self):
+        q = quick_helper()
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_RUNTIME_DIR=folder), \
+                patch.object(q, 'busjson') as bus:
+            marker = q.awake_marker()
+            marker.parent.mkdir()
+            os.mkfifo(marker)
+            # Keep the test bounded even if a future read drops O_NONBLOCK.
+            result = subprocess.run([sys.executable, "-B", str(ROOT / "linux/libexec/monet-quick"),
+                                     "keep-awake-status"], capture_output=True, timeout=5, check=True)
+            self.assertEqual(json.loads(result.stdout)["error"], "unavailable")
+            marker.unlink()
+            marker.write_text('{"owner":":1.42"}' + " " * 2048)
+            self.assertEqual(q.keep_awake_status()["error"], "unavailable")
+            bus.assert_not_called()
+
+    def test_off_reports_a_stale_lock_instead_of_waiting_for_a_pipe(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_RUNTIME_DIR=folder):
+            lock = awake_session.marker_path().with_suffix(".lock")
+            lock.parent.mkdir()
+            os.mkfifo(lock)
+            result = subprocess.run([sys.executable, "-B", str(ROOT / "linux/libexec/monet-quick"),
+                                     "keep-awake", "off"], capture_output=True, timeout=3)
+            self.assertEqual(json.loads(result.stdout)["error"], "timer-storage")
 
     def test_inactive_reads_do_not_start_a_process_or_activate_the_service(self):
         q = quick_helper()

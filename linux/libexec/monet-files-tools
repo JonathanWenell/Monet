@@ -277,10 +277,15 @@ def archive_destination(path, parent=None):
     path = Path(path).resolve(strict=True)
     if not path.is_file():
         raise ValueError(tr("Choose an archive to extract."))
-    name = archive_name(path)
-    for index in range(1, 1001):
-        candidate = Path(parent or path.parent) / (name if index == 1 else f'{name} ({index})')
-        if not candidate.exists() and not candidate.is_symlink():
+    return unused_destination(Path(parent or path.parent) / archive_name(path))
+
+
+def unused_destination(target, first=1):
+    for index in range(first, 1001):
+        candidate = target if index == 1 else target.with_name(f'{target.name} ({index})')
+        try:
+            candidate.lstat()
+        except FileNotFoundError:
             return candidate
     raise ValueError(tr("Choose another folder for the extracted files."))
 
@@ -320,6 +325,9 @@ def extraction_task(request, emit):
     if target.name in {'', '.', '..'}:
         raise ValueError(tr("Choose a full path for a new folder."))
     target = target.parent.resolve(strict=True) / target.name
+    if request.get('retry'):
+        # Preserve the incomplete output even if the old folder was moved.
+        target = unused_destination(target, first=2)
     if request.get('background'):
         queue = file_jobs_module().Queue()
         job = queue.submit(source, target, token=request.get('token'))
@@ -521,6 +529,7 @@ def make_extract_dialog(path, find_apps=True, background=False):
     status.setWordWrap(True); layout.addWidget(status)
     buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
     extract = buttons.addButton(tr("Extract and find applications") if find_apps else tr("Extract"), QDialogButtonBox.AcceptRole)
+    extract_label = extract.text()
     extract.setObjectName("extractApps"); extract.setDefault(True)
     show = buttons.addButton(tr("Open folder"), QDialogButtonBox.ActionRole)
     show.setEnabled(False); show.setObjectName("showExtracted")
@@ -534,6 +543,20 @@ def make_extract_dialog(path, find_apps=True, background=False):
     submission_environment = None
     response = None
     pending = bytearray()
+    checking = True
+    retry_target = None
+
+    def update_action():
+        destination.setEnabled(not checking and extract.isEnabled())
+        browse.setEnabled(destination.isEnabled())
+        drop.setEnabled(destination.isEnabled())
+        if checking:
+            extract.setText(tr('Try again'))
+        elif retry_target and destination.text() == str(folder):
+            extract.setText(tr('Retry in new folder'))
+        else:
+            extract.setText(extract_label)
+    destination.textChanged.connect(update_action)
 
     def busy(active):
         extract.setEnabled(not active); destination.setEnabled(not active); browse.setEnabled(not active)
@@ -577,13 +600,15 @@ def make_extract_dialog(path, find_apps=True, background=False):
         # The submitting child has exited before this cancellation helper runs.
         # A late committed job cannot escape cancellation or be created afterward.
         try:
-            subprocess.Popen([sys.executable, helper, '--extract-cancel', submission], start_new_session=True,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             env=submission_environment)
+            from threading import Thread
+            cleanup = subprocess.Popen([sys.executable, helper, '--extract-cancel', submission], start_new_session=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       env=submission_environment)
+            Thread(target=cleanup.wait, daemon=True).start()
         except OSError: pass
 
     def finished(code, state):
-        nonlocal folder
+        nonlocal folder, checking, retry_target
         read()
         if cancelled:
             cancel_submission(); return
@@ -592,18 +617,23 @@ def make_extract_dialog(path, find_apps=True, background=False):
         if code != 0 or state != QProcess.NormalExit:
             value = dict(state='failed', error=tr("Extraction did not finish. Try again."))
         if value.get('state') == 'info':
+            checking = False
             destination.setText(value['destination']); status.clear()
         elif value.get('state') in {'done','queued'}:
             dialog.extracted = Path(value['destination']); dialog.accept()
+            return
         else:
             folder = Path(value['destination']) if value.get('destination') else None
+            retry_target = (retry_target or str(folder)) if folder else None
             show.setEnabled(folder is not None)
             status.setText(value.get('error') or tr("Extraction did not finish. Try again."))
+        update_action()
     worker.finished.connect(finished)
     def failed_to_start(error):
         if error != QProcess.FailedToStart: return
         if cancelled: cancel_submission(); return
         busy(False)
+        update_action()
         status.setText(tr("Extraction did not finish. Try again.") + '\n' + worker.errorString())
     worker.errorOccurred.connect(failed_to_start)
 
@@ -614,12 +644,19 @@ def make_extract_dialog(path, find_apps=True, background=False):
         worker.start(sys.executable, [helper, '--extract-worker', payload])
 
     def start(dropped=None):
-        nonlocal submission, submission_environment, cleanup_started, folder
+        nonlocal submission, submission_environment, cleanup_started, folder, retry_target
         if worker.state() != QProcess.NotRunning or cancelled: return
+        if checking:
+            status.setText(tr("Checking archive…"))
+            run(dict(action='info', source=str(source), findApps=find_apps))
+            return
+        retry = bool(not dropped and retry_target and destination.text() == str(folder))
+        target = retry_target if retry else dropped or destination.text()
+        retry_target = target if not dropped else None
         folder = None
         submission = uuid.uuid4().hex if background else ''
         submission_environment = dict(os.environ); cleanup_started = False
-        request = dict(action='extract', source=str(source), destination=dropped or destination.text(),
+        request = dict(action='extract', source=str(source), destination=target, retry=retry,
                        dropped=bool(dropped), background=background, token=submission)
         status.setText(tr("Preparing extraction… You can cancel while the folder is checked."))
         run(request)
@@ -981,6 +1018,8 @@ def main():
             extraction_task(json.loads(bytes.fromhex(sys.argv[2])), emit)
         except FileExistsError:
             emit(dict(state='failed', error=tr("That folder already exists. Choose a new folder to keep its files unchanged.")))
+        except (FileNotFoundError, NotADirectoryError):
+            emit(dict(state='failed', error=tr('Check the file location or reconnect the drive, then try again.')))
         except (OSError, ValueError, RuntimeError) as error:
             emit(dict(state='failed', error=str(error)[:8192]))
         return 0

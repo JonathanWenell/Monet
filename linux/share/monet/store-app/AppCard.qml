@@ -37,8 +37,8 @@ Rectangle {
             Layout.preferredHeight: 56
             Image {
                 anchors.fill: parent
-                visible: card.kind !== "windows" && card.app.icon !== ""
-                source: card.kind !== "windows" ? (card.app.icon || "") : ""
+                visible: card.kind !== "windows" && !card.app.installedIcon && !!card.app.icon
+                source: card.kind !== "windows" && !card.app.installedIcon ? (card.app.icon || "") : ""
                 sourceSize: Qt.size(112, 112)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
@@ -46,8 +46,10 @@ Rectangle {
             }
             Kirigami.Icon {
                 anchors.fill: parent
-                visible: card.kind === "windows" || !card.app.icon
-                source: card.kind === "windows" ? card.app.icon : "application-x-executable"
+                visible: card.kind === "windows" || !!card.app.installedIcon || !card.app.icon
+                source: card.kind === "windows" ? card.app.icon
+                    : card.app.installedIcon ? card.app.id : "application-x-executable"
+                fallback: "application-x-executable"
             }
         }
         ColumnLayout {
@@ -101,12 +103,14 @@ Rectangle {
     }
     MouseArea {
         id: mouse
+        property string pressedId: ""
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onClicked: card.chosen()
+        onPressed: pressedId = card.app.id || ""
+        onClicked: if (pressedId && pressedId === card.app.id) card.chosen()
     }
     Accessible.role: Accessible.Button
-    Accessible.name: (app.name || "") + ", " + (app.summary || "")
+    Accessible.name: (app.name || "") + ", " + (kind === "windows" ? i18n("Opens in Windows") : (app.summary || ""))
     Accessible.onPressAction: card.chosen()
 }

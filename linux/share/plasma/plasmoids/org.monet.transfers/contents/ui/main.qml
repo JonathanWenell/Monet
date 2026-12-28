@@ -31,21 +31,36 @@ PlasmoidItem {
         if (key && !hiddenTransfers.includes(key)) Plasmoid.configuration.hiddenTransfers = hiddenTransfers.concat([key]);
     }
     property bool busy: false
+    property bool refreshPending: false
     property bool watchReady: false
-    property string problem: ""
+    property string actionProblem: ""
+    property string readProblem: ""
+    readonly property string problem: actionProblem || readProblem
     readonly property rect usableScreen: {
         const area = Plasmoid.containment ? Plasmoid.containment.availableScreenRect : null;
         return area && area.width > 0 && area.height > 0 ? area : Qt.rect(0, 0, Screen.width, Screen.height);
     }
-    readonly property bool activeLocal: localJobs.some(job => ["queued", "running", "paused", "cancelling"].includes(job.state))
+    readonly property var activeTransfers: localJobs.filter(job => ["queued", "running", "paused", "cancelling"].includes(job.state))
+    readonly property bool activeLocal: activeTransfers.length > 0
+    // Ark reports state changes, not intermediate percentages. Keep a bounded
+    // check for missed replacements, and the fast check for every other job.
+    readonly property bool watchingExtractions: !readProblem && filesWatch.status === FolderListModel.Ready
+        && filesWatch.count > 0 && activeTransfers.every(job => job.owner === "files"
+            && job.progress === -1 && !job.command && ["running", "paused"].includes(job.state))
     readonly property string stateFolder: StandardPaths.writableLocation(StandardPaths.GenericStateLocation) + "/monet/"
-    function refresh() {
-        if (!activity.active || busy) return;
+    function refresh(manual) {
+        if (manual === true) actionProblem = "";
+        if (!activity.active) return;
+        if (busy) { refreshPending = true; return; }
+        debounce.stop();
+        if (watchdog.running) watchdog.restart();
+        refreshPending = false;
         busy = true;
         runner.connectSource("@LIBEXECDIR@/monet-file-jobs status");
     }
     function control(action, job) {
         if (!["pause", "resume", "cancel", "retry"].includes(action) || !/^[a-f0-9]{32}$/.test(job.token)) return;
+        actionProblem = "";
         runner.connectSource("@LIBEXECDIR@/monet-file-jobs " + action + " " + job.owner + " " + job.token);
     }
     function label(state) {
@@ -76,10 +91,15 @@ PlasmoidItem {
                         .concat(result.store.map(job => Object.assign({}, job, {owner:"store", kind:job.action === "remove" ? "remove" : "download"})))
                         .sort((a,b) => b.updated - a.updated);
                     root.watchReady = true; // The status helper has created both queue directories.
-                    root.problem = "";
-                } catch (error) { root.problem = i18n("Could not read transfers. Try refreshing."); }
+                    root.readProblem = result.partial ? i18n("Could not read transfers. Try refreshing.") : "";
+                } catch (error) { root.readProblem = i18n("Could not read transfers. Try refreshing."); }
+                if (root.refreshPending) debounce.restart();
             } else {
-                if (data["exit code"] !== 0) root.problem = i18n("That transfer changed. Refresh and try again.");
+                if (data["exit code"] !== 0) {
+                    let reason = "";
+                    try { reason = JSON.parse(data.stdout).problem; } catch (error) {}
+                    root.actionProblem = reason || i18n("That transfer changed. Refresh and try again.");
+                }
                 root.refresh();
             }
         }
@@ -96,7 +116,13 @@ PlasmoidItem {
     Connections { target: filesWatch; function onDataChanged() { debounce.restart(); } }
     Connections { target: storeWatch; function onDataChanged() { debounce.restart(); } }
     Timer { id: debounce; interval: 150; onTriggered: root.refresh() }
-    Timer { interval: 1000; repeat: true; running: root.expanded && root.activeLocal && activity.active; onTriggered: root.refresh() }
+    Timer {
+        id: watchdog
+        interval: root.watchingExtractions ? 3000 : 1000
+        repeat: true
+        running: root.expanded && root.activeLocal && activity.active
+        onTriggered: root.refresh()
+    }
     onExpandedChanged: expanded => { if (expanded) refresh(); }
     function takeOpenRequest() {
         if (Plasmoid.configuration.openRequest !== "") {
@@ -314,7 +340,7 @@ PlasmoidItem {
         RowLayout {
             Layout.margins: 12
             C.Label { text: i18n("Transfers"); font.pixelSize: 24; font.family: "Fraunces 72pt SuperSoft"; Layout.fillWidth: true }
-            C.ToolButton { id: refreshButton; objectName: "refreshTransfers"; icon.name: "view-refresh"; Accessible.name: i18n("Refresh transfers"); onClicked: root.refresh() }
+            C.ToolButton { id: refreshButton; objectName: "refreshTransfers"; icon.name: "view-refresh"; Accessible.name: i18n("Refresh transfers"); onClicked: root.refresh(true) }
         }
         Item {
             id: transferScroll
@@ -443,7 +469,7 @@ PlasmoidItem {
                                     Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 8
                                     TransferButton { objectName: "pauseLocalTransfer"; visible: modelData.owner === "files" && ["running","paused"].includes(modelData.state); text: modelData.state === "paused" ? i18n("Resume") : i18n("Pause"); onClicked: root.control(modelData.state === "paused" ? "resume" : "pause", modelData) }
                                     TransferButton { objectName: "cancelLocalTransfer"; visible: ["queued","running","paused"].includes(modelData.state); text: i18n("Cancel"); onClicked: root.control("cancel", modelData) }
-                                    TransferButton { objectName: "retryLocalTransfer"; visible: ["failed","cancelled","interrupted"].includes(modelData.state); text: i18n("Retry"); onClicked: root.control("retry", modelData) }
+                                    TransferButton { objectName: "retryLocalTransfer"; visible: !modelData.retried && ["failed","cancelled","interrupted"].includes(modelData.state); text: i18n("Retry"); onClicked: root.control("retry", modelData) }
                                     TransferButton {
                                         objectName: "openLocalTransferFolder"
                                         readonly property url destination: modelData.destinationUrl || ""

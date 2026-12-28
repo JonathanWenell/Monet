@@ -17,16 +17,42 @@ GUEST=""
 [ "$(id -un)" = guest ] && GUEST=1
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 
+# A short or invalid receipt is a cache miss. Never block startup on a
+# pipe or follow a link when replacing a receipt after successful work.
+read_receipt() {
+    local file="$1" key
+    shift
+    [[ ! -L "$file" && -f "$file" ]] || return 1
+    for key in "$@"; do
+        IFS= read -r -n 512 "$key" || return 1
+    done < "$file"
+}
+save_receipt() {
+    local file="$1" tmp
+    shift
+    mkdir -p -- "${file%/*}" || return 1
+    tmp="$(mktemp -- "$file.XXXXXXXX")" || return 1
+    if printf '%s\n' "$@" > "$tmp" && mv -fT -- "$tmp" "$file"; then
+        return 0
+    fi
+    rm -f -- "$tmp"
+    return 1
+}
+
+revision=""
+if [ -f "$DATADIR/monet/session-revision" ]; then
+    revision="$(<"$DATADIR/monet/session-revision")"
+fi
+
 # New browser defaults must reach user.js before restored Zen starts. Only an
 # image change needs this preparation; the normal login keeps its fast path.
 # Keep this independent of unrelated sharing/profile maintenance.
 if [ -z "$GUEST" ] && [ "${1:-}" != --later ]; then
     (
-        revision="$(cat "$DATADIR/monet/session-revision" 2>/dev/null)"
         prepared="$CACHE/monet/zen-login-revision"
-        if [ -n "$revision" ] && [ "$(cat "$prepared" 2>/dev/null)" != "$revision" ]; then
+        if [ -n "$revision" ] && { ! read_receipt "$prepared" previous || [ "$previous" != "$revision" ]; }; then
             if "$LIBEXECDIR/monet-quick" zen --login; then
-                mkdir -p "$(dirname "$prepared")" && printf '%s\n' "$revision" > "$prepared"
+                save_receipt "$prepared" "$revision"
             fi
         fi
         "$LIBEXECDIR/monet-quick" trip-apps-again
@@ -41,10 +67,14 @@ say() {
 # What the jobs that can wait look at: this Monet, the menu's apps, Zen's profiles, Steam's games,
 # and the graphics the PC starts on (the processor's turned on or off in the firmware, NVIDIA's driver).
 # Anything new there and they run again (while signed in, their .path units see to it).
+build="$("$BINDIR/monet" --version 2>/dev/null)" || build=""
 apps_now() {
-    { "$BINDIR/monet" --version
-      cat "$DATADIR/monet/desktop-revision"
-      cat "$DATADIR/monet/session-revision"
+    [ -n "$build" ] || return 1
+    { printf '%s\n' "$build"
+      if [ -f "$DATADIR/monet/desktop-revision" ]; then
+          printf '%s\n' "$(<"$DATADIR/monet/desktop-revision")"
+      fi
+      [ -z "$revision" ] || printf '%s\n' "$revision"
       stat -c '%n %Y' /var/lib/flatpak/exports/share/applications "$DATA/flatpak/exports/share/applications" \
           "$DATA/applications" "$HOME/.var/app/app.zen_browser.zen/.zen" \
           "$DATA/Steam/steamapps" "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps"
@@ -61,12 +91,18 @@ apps_seen="$CACHE/monet/apps-seen"
 # its name.
 if [ "${1:-}" = --later ]; then
     [ -n "$GUEST" ] || python3 "$DATADIR/monet/spotify/source/tools/prepare-spotify-theme.py" --install-launcher >/dev/null 2>&1
-    "$LIBEXECDIR/monet-quick" game-names >/dev/null 2>&1
-    "$LIBEXECDIR/monet-quick" frames >/dev/null 2>&1
-    "$LIBEXECDIR/monet-look" --games-gpu >/dev/null 2>&1
-    "$LIBEXECDIR/monet-quick" zen >/dev/null 2>&1
-    mkdir -p "$(dirname "$apps_seen")" && apps_now > "$apps_seen"
-    exit 0
+    # Finish independent jobs even after a failure, but only acknowledge a
+    # complete refresh. Otherwise the next sign-in must try the change again.
+    refresh_failed=0
+    "$LIBEXECDIR/monet-quick" game-names >/dev/null 2>&1 || refresh_failed=1
+    "$LIBEXECDIR/monet-quick" frames >/dev/null 2>&1 || refresh_failed=1
+    "$LIBEXECDIR/monet-look" --games-gpu >/dev/null 2>&1 || refresh_failed=1
+    "$LIBEXECDIR/monet-quick" zen >/dev/null 2>&1 || refresh_failed=1
+    [ "$refresh_failed" = 0 ] || exit 1
+    signature="$(apps_now)" || exit 1
+    [ -n "$signature" ] || exit 1
+    save_receipt "$apps_seen" "$signature"
+    exit $?
 fi
 
 # Windows' Games folder, shared at this start when Windows' drive was safe to write
@@ -142,12 +178,10 @@ steam_later="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/steam.desktop"
 # Worked out once per Monet and amount of memory, not at every sign-in: monet-quick takes
 # a moment to start, and an older PC is the one that feels it.
 older="$CACHE/monet/older-pc"
-older_key="$("$BINDIR/monet" --version 2>/dev/null) $(grep -m1 '^MemTotal' /proc/meminfo 2>/dev/null)"
-if [ "$(head -1 "$older" 2>/dev/null)" = "$older_key" ]; then
-    older_pc="$(sed -n 2p "$older")"
-else
-    older_pc="$("$LIBEXECDIR/monet-quick" older-pc 2>/dev/null)"
-    [ -n "$older_pc" ] && mkdir -p "$(dirname "$older")" && printf '%s\n%s\n' "$older_key" "$older_pc" > "$older"
+older_key="$build $(grep -m1 '^MemTotal' /proc/meminfo 2>/dev/null)"
+if ! read_receipt "$older" previous older_pc || [[ "$previous" != "$older_key" || ! "$older_pc" =~ ^(yes|no)$ ]]; then
+    older_pc="$("$LIBEXECDIR/monet-quick" older-pc 2>/dev/null)" || older_pc=""
+    [[ -n "$build" && "$older_pc" =~ ^(yes|no)$ ]] && save_receipt "$older" "$older_key" "$older_pc"
 fi
 if [ "$older_pc" = yes ]; then
     mkdir -p "$looks" && : > "$looks/glass-lite"
@@ -172,7 +206,8 @@ if [ "$older_pc" = yes ]; then
                 /bin/sh -c "$launch" >/dev/null 2>&1 || true
         fi
     fi
-else
+elif [ "$older_pc" = no ]; then
+    # A failed hardware check must leave the last working setup alone.
     rm -f "$looks/glass-lite"
     if printf '[Desktop Entry]\nType=Application\nName=Steam\nHidden=true\nX-Monet=true\n' | cmp -s - "$steam_later"; then
         rm -f "$steam_later"
@@ -203,8 +238,8 @@ fi
 # A new Monet since this account last signed in: say once what's new, and
 # open Settings → Updates (which lists it) if asked. A brand-new account has
 # nothing to compare with; one from before this note has an older look's stamp.
-version="$("$BINDIR/monet" version 2>/dev/null | awk '{print $NF}')"
-if [ -n "$version" ] && [ "$(cat "$looks/seen-version" 2>/dev/null)" != "$version" ]; then
+version="${build##* }"
+if [ -n "$version" ] && { ! read_receipt "$looks/seen-version" previous || [ "$previous" != "$version" ]; }; then
     if { [ -e "$looks/seen-version" ] || [ "$(ls -d "$looks"/look-* 2>/dev/null | wc -l)" -gt 1 ]; } \
         && command -v notify-send >/dev/null; then
         (
@@ -213,7 +248,7 @@ if [ -n "$version" ] && [ "$(cat "$looks/seen-version" 2>/dev/null)" != "$versio
             [ "$answer" = open ] && "$LIBEXECDIR/monet-quick" open updates
         ) >/dev/null 2>&1 &
     fi
-    mkdir -p "$looks" && printf '%s\n' "$version" > "$looks/seen-version"
+    save_receipt "$looks/seen-version" "$version"
 fi
 
 # A new Monet that didn't start went back by itself (monet-boot): said once to each account that
@@ -243,7 +278,7 @@ fi
 
 # The jobs that can wait (--later, above), only when something they look at changed
 # since they last ran: a new Monet, apps that arrived while signed out, a new Zen profile.
-if [ "$(apps_now)" != "$(cat "$apps_seen" 2>/dev/null)" ]; then
+if ! read_receipt "$apps_seen" previous || [ "$(apps_now)" != "$previous" ]; then
     if ! systemd-run --user --quiet --collect --unit=monet-after-sign-in --on-active=60 --nice=19 \
         --property=IOSchedulingClass=idle "$LIBEXECDIR/monet-session" --later >/dev/null 2>&1; then
         (sleep 60; nice -n 19 ionice -c 3 "$LIBEXECDIR/monet-session" --later) >/dev/null 2>&1 &

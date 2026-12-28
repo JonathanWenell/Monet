@@ -47,9 +47,11 @@ Item {
             return ""
         let id = String(w.desktopFileName || "").split("/").pop().replace(/\.desktop$/, "")
         if (id === "org.monet.SpotifyPreview") id = "com.spotify.Client"
-        if (/^[\w.+-]{1,255}$/.test(id)) return "apps/" + id
+        // Fusion and unrelated games can both report steam_proton. Never
+        // transfer fullscreen or bounds between them via the runner name.
+        if (/^[\w.+-]{1,255}$/.test(id) && id.toLowerCase() !== "steam_proton") return "apps/" + id
         const cls = String(w.resourceClass || "").toLowerCase()
-        return /^[\w.+-]{1,255}$/.test(cls) && cls !== "wine" ? "classes/" + cls : ""
+        return /^[\w.+-]{1,255}$/.test(cls) && cls !== "wine" && cls !== "steam_proton" ? "classes/" + cls : ""
     }
 
     function saved(app) {
@@ -57,6 +59,16 @@ Item {
             const previous = app === "apps/com.spotify.Client"
                 ? history.value("apps/org.monet.SpotifyPreview", "null") : "null"
             const record = JSON.parse(history.value(app, previous))
+            // A late resize can leave the old origin paired with the new
+            // height. Only repair positions invalid on the *original* screen.
+            // A temporarily smaller display must not erase a valid placement.
+            if (isPanelKey(app) && record && hasBounds(record)
+                    && record.areaWidth >= record.width && record.areaHeight >= record.height
+                    && (record.x < -1 || record.y < -1 || record.x + record.width > record.areaWidth + 1
+                        || record.y + record.height > record.areaHeight + 1)) {
+                record.x = Math.floor((record.areaWidth - record.width) / 2)
+                record.y = Math.floor((record.areaHeight - record.height) / 2)
+            }
             if (record && record.screen && (hasBounds(record) || record.fullscreen === true || savedMode(record)))
                 return record
         } catch (error) {
@@ -203,6 +215,27 @@ Item {
         if (!entries[id]) entries[id] = watcher.createObject(placement, {window: w, pending: newlyOpened})
     }
 
+    // Both apps supply their identity and initial size at map time. A
+    // minimized Wayland window can come back with its old position but
+    // a taller client area, leaving the bottom of the page inaccessible.
+    function isPanelKey(app) {
+        return app === "apps/monet-settings" || app === "apps/monet-store"
+    }
+
+    function keepOnScreen(entry) {
+        const w = entry.window
+        if (!w || w.deleted || w.minimized || !w.active || entry.pending || entry.applying
+                || entry.reflowPending || w.move || w.resize || w.tile || !w.moveable
+                || !w.output || w.fullScreen || Number(w.maximizeMode) !== 0 || !isPanelKey(key(w))) return
+        const area = Workspace.clientArea(KWin.MaximizeArea, w)
+        const g = w.frameGeometry
+        if (area.width <= 0 || area.height <= 0) return
+        const x = Math.max(area.x, Math.min(g.x, area.x + area.width - g.width))
+        const y = Math.max(area.y, Math.min(g.y, area.y + area.height - g.height))
+        if (Math.abs(g.x - x) > 1 || Math.abs(g.y - y) > 1)
+            w.frameGeometry = Qt.rect(x, y, g.width, g.height)
+    }
+
     function save(entry) {
         const w = entry.window
         const app = key(w)
@@ -301,6 +334,13 @@ Item {
                 placement.restore(entry)
                 writeLater.restart()
             }
+            // A Wayland client can acknowledge an older configure just
+            // after activation. Check once more before saving geometry.
+            Timer {
+                id: recheck
+                interval: 180
+                onTriggered: placement.keepOnScreen(entry)
+            }
 
             function geometryChanged() {
                 if (bottomLater.running && window && !applying && !reflowPending && !fitted && !edgeFrame) {
@@ -335,13 +375,23 @@ Item {
 
             // Apps can update their size/identity just after mapping. Give the
             // initial configure a moment, with a deadline for animated starts.
-            Timer { id: settle; interval: 220; onTriggered: entry.applyOnce() }
+            Timer {
+                id: settle
+                interval: entry.pending && placement.isPanelKey(placement.key(entry.window)) ? 0 : 220
+                onTriggered: entry.applyOnce()
+            }
             Timer { interval: 1100; running: entry.pending; onTriggered: entry.applyOnce(true) }
             // Keep geometry before logout begins. Compositor teardown can
             // destroy the script before it reports individual window closes.
             Timer { id: writeLater; interval: 350; onTriggered: placement.save(entry) }
             Connections {
                 target: entry.window
+                function onActiveChanged() {
+                    if (entry.window && entry.window.active && placement.isPanelKey(placement.key(entry.window))) {
+                        placement.keepOnScreen(entry)
+                        recheck.restart()
+                    }
+                }
                 function onFrameGeometryChanged() { entry.geometryChanged() }
                 function onDesktopFileNameChanged() { entry.geometryChanged() }
                 function onFullScreenChanged() {
@@ -355,6 +405,7 @@ Item {
                     entry.geometryChanged()
                 }
                 function onInteractiveMoveResizeStarted() {
+                    recheck.stop()
                     entry.stopSettling()
                     entry.pending = false
                     entry.moved = true

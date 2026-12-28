@@ -9,6 +9,7 @@ import QtQuick.Layouts
 Rectangle {
     id: tile
     property var app: ({})
+    property bool loadArtwork: true
     property var tone
     signal chosen()
 
@@ -37,7 +38,7 @@ Rectangle {
             Layout.topMargin: tile.lit ? 2 : 6
             Layout.preferredWidth: 60
             Layout.preferredHeight: 60
-            source: tile.app.icon || ""
+            source: tile.loadArtwork ? (tile.app.icon || "") : ""
             sourceSize: Qt.size(120, 120)
             fillMode: Image.PreserveAspectFit
             asynchronous: true

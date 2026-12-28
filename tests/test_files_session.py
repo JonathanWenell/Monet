@@ -74,6 +74,14 @@ class FilesState(unittest.TestCase):
         self.assertEqual(label,tab["label"])
         self.assertTrue(splitter)
 
+    def test_tab_data_is_byte_exact_for_all_values_and_large_selections(self):
+        state = detailed()
+        state["tabs"][0]["views"][0]["selected"] = [f"/tmp/Water lilies {i}.png" for i in range(4096)]
+        for raw in (bytes(range(256)), f.tab_bytes(state["tabs"][0])):
+            with patch.object(f, "tab_bytes", return_value=raw):
+                line = f.session_text(state).splitlines()[3]
+                self.assertEqual(line, "Tab Data 0=" + "".join(f"\\x{b:02x}" for b in raw))
+
     def test_existing_window_matches_without_resetting_changed_view_state(self):
         saved=detailed(); live=copy.deepcopy(saved)
         live["tabs"][0].update(label="Later",sizes=[600,500])
@@ -101,22 +109,92 @@ class FilesState(unittest.TestCase):
             self.assertFalse(f.restored(saved,live))
 
     def test_native_refusal_never_silently_downgrades_to_accessibility(self):
-        try: from gi.repository import Gio, GLib
-        except ImportError: self.skipTest("GObject runtime")
+        try: import dbus
+        except ImportError: self.skipTest("D-Bus runtime")
         connection=Mock()
-        with patch.object(Gio,"bus_get_sync",return_value=connection), \
+        with patch.object(dbus,"SessionBus",return_value=connection), \
                 patch.object(f,"native_paths",return_value=["/dolphin/Dolphin_2"]):
-            connection.call_sync.return_value=GLib.Variant("(s)",(json.dumps(detailed()),))
+            connection.call_blocking.return_value=dbus.String(json.dumps(detailed()))
             self.assertEqual(f.capture_native(42),(True,detailed()))
-            connection.call_sync.return_value=GLib.Variant("(s)",("null",))
+            connection.call_blocking.assert_called_once_with("org.kde.dolphin-42", "/dolphin/Dolphin_2",
+                "org.kde.dolphin.MainWindow", "monetFilesState", "", (), timeout=0.8)
+            connection.call_blocking.return_value=dbus.String("null")
             self.assertEqual(f.capture_native(42),(True,None))
-            connection.call_sync.side_effect=GLib.Error("unavailable")
-            with patch.object(Gio.DBusError,"get_remote_error",return_value="org.freedesktop.DBus.Error.UnknownMethod"):
-                self.assertEqual(f.capture_native(42),(False,None))
-            with patch.object(Gio.DBusError,"get_remote_error",return_value="org.freedesktop.DBus.Error.NoReply"):
-                with self.assertRaises(GLib.Error): f.capture_native(42)
+            for value in (dbus.Boolean(True), dbus.String("null", variant_level=1), (dbus.String("null"),)):
+                connection.call_blocking.return_value=value
+                with self.assertRaises(ValueError): f.capture_native(42)
+            connection.call_blocking.side_effect=dbus.DBusException(name="org.freedesktop.DBus.Error.UnknownMethod")
+            self.assertEqual(f.capture_native(42),(False,None))
+            connection.call_blocking.side_effect=dbus.DBusException(name="org.freedesktop.DBus.Error.NoReply")
+            with self.assertRaises(dbus.DBusException): f.capture_native(42)
         with patch.object(f,"capture_native",return_value=(True,None)):
             self.assertIsNone(f.capture_tree(42))
+
+    def test_only_fast_unready_replies_receive_a_short_bounded_pause(self):
+        for reply, latency in ((STATE, 0), (None, 0), (None, 0.8)):
+            with self.subTest(ready=bool(reply), latency=latency):
+                clock = 0.0
+
+                def advance(delay):
+                    nonlocal clock
+                    clock += delay
+
+                def probe(pid):
+                    advance(latency)
+                    return reply
+
+                with patch.object(f.time, "monotonic", side_effect=lambda: clock), \
+                        patch.object(f.time, "sleep", side_effect=advance) as wait, \
+                        patch.object(f, "capture_tree", side_effect=probe) as read:
+                    self.assertEqual(f.capture_ready(42), reply)
+                    self.assertEqual(read.call_count, 1 if reply else 3)
+                    if reply or latency:
+                        wait.assert_not_called()
+                    else:
+                        self.assertGreater(clock, 0)
+                        self.assertLessEqual(clock, 0.15)
+        with patch.object(f, "capture_native", return_value=(False, None)), patch.object(f.time, "sleep") as wait:
+            self.assertIsNone(f.capture_ready(42, windows=True))
+            wait.assert_not_called()
+
+    def test_slow_folder_requires_verified_process_active_url_and_full_layout(self):
+        try: import dbus
+        except ImportError: self.skipTest("D-Bus runtime")
+        connection = Mock()
+        owner = dbus.String(":1.23")
+        path = "/dolphin/Dolphin_2"
+        objects = dbus.String('<node><node name="Dolphin_2"/></node>')
+        ready = dbus.String(json.dumps(STATE))
+
+        def result(*responses):
+            connection.reset_mock()
+            connection.call_blocking.side_effect = responses
+            with patch.object(dbus, "SessionBus", return_value=connection):
+                job = f.settling_folder(42, STATE)
+                for tick in range(17):
+                    try:
+                        next(job)
+                    except StopIteration as end:
+                        return tick, end.value
+                self.fail("Folder probe did not terminate")
+
+        expected = owner, dbus.UInt32(42), objects
+        self.assertEqual(result(*expected, dbus.Boolean(True), dbus.String("null"), ready), (1, True))
+        calls = connection.call_blocking.call_args_list
+        self.assertEqual(calls[3].args, (owner, path, "org.kde.dolphin.MainWindow", "isUrlOpen", "s",
+                                        ("file:///home/j/Water%20lilies%20%25%20%C3%A5",)))
+        self.assertTrue(all(call.args[0] == owner and call.kwargs["timeout"] <= 0.1 for call in calls[2:]))
+        for pid in (dbus.UInt32(43), dbus.UInt32(42, variant_level=1), 42):
+            self.assertEqual(result(owner, pid), (0, False))
+            self.assertEqual(connection.call_blocking.call_count, 2)  # No folder sent.
+        second = dbus.String('<node><node name="Dolphin_2"/><node name="Dolphin_3"/></node>')
+        self.assertEqual(result(owner, dbus.UInt32(42), second), (0, False))
+        for hint in (dbus.Boolean(False), dbus.Boolean(True, variant_level=1), dbus.String("true")):
+            self.assertEqual(result(*expected, hint), (0, False))
+        for reply in (dbus.String(json.dumps(dict(STATE, active=0))), dbus.String("bad"),
+                      dbus.String("null", variant_level=1), dbus.DBusException("closed")):
+            self.assertEqual(result(*expected, dbus.Boolean(True), reply), (0, False))
+        self.assertEqual(result(*expected, dbus.Boolean(True), *([dbus.String("null")] * 16)), (15, False))
 
     def test_splitter_stream_in_separate_native_qt_process(self):
         try: import PySide6
@@ -160,18 +238,23 @@ class FilesState(unittest.TestCase):
             self.assertIsNone(f.capture(42, windows=True))
 
     def test_native_object_discovery_survives_first_window_closure_and_rejects_ambiguity(self):
-        try: from gi.repository import Gio, GLib
-        except ImportError: self.skipTest("GObject runtime")
+        try: import dbus
+        except ImportError: self.skipTest("D-Bus runtime")
         connection = Mock()
-        connection.call_sync.return_value = GLib.Variant("(s)", ('<node><node name="Dolphin_2"/></node>',))
-        self.assertEqual(f.native_paths(42, connection, Gio, GLib), ["/dolphin/Dolphin_2"])
+        connection.call_blocking.return_value = dbus.String('<node><node name="Dolphin_2"/></node>')
+        self.assertEqual(f.native_paths(42, connection), ["/dolphin/Dolphin_2"])
+        connection.call_blocking.assert_called_once_with("org.kde.dolphin-42", "/dolphin",
+            "org.freedesktop.DBus.Introspectable", "Introspect", "", (), timeout=0.8)
         for xml in ('<node/>', '<node><node name="../other"/></node>',
                     '<node><node name="Dolphin_2"/><node name="Dolphin_2"/></node>'):
-            connection.call_sync.return_value = GLib.Variant("(s)", (xml,))
-            with self.assertRaises(ValueError): f.native_paths(42, connection, Gio, GLib)
-        with patch.object(Gio, "bus_get_sync", return_value=connection), \
+            connection.call_blocking.return_value = dbus.String(xml)
+            with self.assertRaises(ValueError): f.native_paths(42, connection)
+        with patch.object(dbus, "SessionBus", return_value=connection), \
                 patch.object(f, "native_paths", return_value=["/dolphin/Dolphin_1", "/dolphin/Dolphin_2"]):
             self.assertEqual(f.capture_native(42), (True, None))
+            connection.call_blocking.return_value = dbus.String("null")
+            self.assertEqual(f.capture_native(42, windows=True), (True, None))
+            self.assertEqual(connection.call_blocking.call_args.args[3], "monetFilesWindows")
 
     def test_each_files_process_is_captured_separately(self):
         frame = {"app": f.APP, "pid": 42, "id": "first"}
@@ -248,6 +331,19 @@ class FilesState(unittest.TestCase):
         with patch.object(f.Path, "read_bytes", return_value=b"dolphin\0--session\0monet-" + b"a" * 32 + b"\0"):
             self.assertTrue(f.alive(receipt))
 
+    def test_only_exact_files_launchers_can_keep_a_pending_session(self):
+        token = b"monet-" + b"a" * 32
+        receipt = {"session": "dolphin_" + token.decode() + "_", "pid": 42}
+        auto = [b"/usr/libexec/monet-restore-launch", b"--exec", b"dolphin"]
+        preview = [b"/usr/bin/python3", os.fsencode(Path.home() / ".local/bin/dolphin")]
+        tail = [b"--new-window", b"--session", token]
+        for prefix in (auto, preview):
+            for args in (prefix + tail[:-1] + [b"monet-" + b"b" * 32],
+                         prefix + tail + [b"extra"], prefix + tail[1:],
+                         [b"/tmp/other", *prefix[1:], *tail], [*prefix[:-1], b"/tmp/dolphin", *tail]):
+                with self.subTest(args=args), patch.object(f.Path, "read_bytes", return_value=b"\0".join(args) + b"\0"):
+                    self.assertFalse(f.alive(receipt))
+
 
 @unittest.skipIf(os.name == "nt", "Linux restore lock")
 class FilesReceipt(unittest.TestCase):
@@ -260,6 +356,7 @@ class FilesReceipt(unittest.TestCase):
                       "windows": [{"app": f.APP, "id": "old", "pid": 1}], "files": STATE, "done": []}
         self.receipt = {"pid": 42, "session": "dolphin_monet-" + "a" * 32 + "_", "boot": "new"}
         self.current = {"app": f.APP, "id": "new", "pid": 42}
+        self.check_alive = f.alive
         for owner, name, value in ((r, "boot_id", "new"), (r.time, "time", 110),
                                    (r.time, "sleep", None), (r, "window_snapshot", [self.current]),
                                    (f, "cleanup", None), (f, "alive", True), (r, "place_windows", None)):
@@ -269,6 +366,28 @@ class FilesReceipt(unittest.TestCase):
 
     def run_restore(self):
         return r.restore(self.path, self.off, lambda: [], lambda _: True, lambda _: self.fail("generic launch"))
+
+    def test_retry_keeps_tabs_through_both_exec_handoffs_without_relaunching(self):
+        self.state["files_launch"] = self.receipt
+        r.atomic_write(self.path, self.state)
+        launchers = [[b"/usr/libexec/monet-restore-launch", b"--exec", b"dolphin"],
+                     [b"/usr/bin/python3", os.fsencode(Path.home() / ".local/bin/dolphin")],
+                     [b"dolphin"]]
+        read_bytes = Path.read_bytes
+        def read(path):
+            if path != Path("/proc/42/cmdline"):
+                return read_bytes(path)
+            prefix = launchers[min(2, r.time.sleep.call_count)]
+            return b"\0".join(prefix + [b"--new-window", b"--session", b"monet-" + b"a" * 32, b""])
+
+        r.window_snapshot.side_effect = lambda: [] if r.time.sleep.call_count < 2 else [self.current]
+        with patch.object(f, "alive", self.check_alive), patch.object(Path, "read_bytes", read), \
+                patch.object(f, "start", side_effect=AssertionError("duplicate launch")), \
+                patch.object(f, "capture", return_value=STATE) as capture:
+            self.assertEqual(self.run_restore(), [f.APP])
+            capture.assert_called_once_with(42)
+            f.cleanup.assert_called_once_with(self.receipt)
+            self.assertFalse(self.path.exists())
 
     def test_slow_pending_launch_is_reused_and_verified_before_receipt(self):
         self.state["files_launch"] = self.receipt

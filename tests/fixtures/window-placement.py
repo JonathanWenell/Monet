@@ -128,6 +128,28 @@ with private_session() as env:
         time.sleep(.35)
         assert window('other')['rect']['width'] != 676, state()
         close_client(other, 'other')
+        # A reactivated Settings or Store window must be reachable even
+        # when its last position only fit the earlier, smaller window.
+        for kind in ('monet-settings', 'monet-store'):
+            panel = open_client(kind, kind)
+            time.sleep(.25)
+            action(kind, 'w.frameGeometry = {x:700, y:240, width:640, height:710};')
+            expect(kind, 700, 240, 640, 710)
+            action(kind, 'w.minimized = true;')
+            time.sleep(.12)
+            action(kind, 'w.minimized = false; workspace.activeWindow = w;')
+            time.sleep(.35)
+            expect(kind, 640, 90, 640, 710)
+            close_client(panel, kind)
+            panel = open_client(kind, kind)
+            expect(kind, 640, 90, 640, 710)
+            # Simulate closing after a late size change with a stale origin.
+            action(kind, 'w.frameGeometry = {x:700, y:240, width:640, height:710};')
+            time.sleep(.5)
+            close_client(panel, kind)
+            panel = open_client(kind, kind)
+            expect(kind, 320, 45, 640, 710)
+            close_client(panel, kind)
         # A late client configure can reintroduce a startup panel's height.
         # Only a window saved flush with the bottom should follow the edge.
         edge = open_client('bottom', 'org.example.Bottom')

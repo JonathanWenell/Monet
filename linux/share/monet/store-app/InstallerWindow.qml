@@ -29,15 +29,14 @@ Window {
         tone: look
         standalone: true
         dim: false
+        onPresented: Qt.callLater(() => {
+            if (!review.visible) return
+            review.settle()
+            if (!window.visible) window.show()
+        })
         onClosed: window.close()
     }
     Component.onCompleted: {
-        review.review(downloadUrl)
-        if (typeof downloadOptions !== "undefined" && downloadOptions) review.checkWindows()
-        // Let wrapped text and actions settle before mapping the dialog.
-        Qt.callLater(() => {
-            review.settle()
-            window.show()
-        })
+        review.review(downloadUrl, typeof downloadOptions !== "undefined" && downloadOptions)
     }
 }

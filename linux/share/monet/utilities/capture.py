@@ -52,6 +52,7 @@ class Preview(QDialog):
         self.text_alert = None
         self.picture = QImage()
         self.full_picture = QImage()
+        self.painted_size = None
         self.baseline = None
         self.changed_at = None
         self.image = Selection("Choose a window in the sharing picker.")
@@ -133,6 +134,7 @@ class Preview(QDialog):
         self.capture_active = False
         self.frames.stop()
         self.stream.close()
+        self.full_picture = self.picture = QImage()
         self.text_alert.stop()
         self.alert.setCurrentIndex(0)
         self.image.setText("Watching stopped. Choose a window to start again.")
@@ -218,22 +220,43 @@ class Preview(QDialog):
             picture = picture.copy(round(crop.x()*picture.width()), round(crop.y()*picture.height()),
                 max(1,round(crop.width()*picture.width())), max(1,round(crop.height()*picture.height())))
         changed = self.picture != picture
-        self.picture = picture
+        if changed:
+            # A crop and a detached stream frame are already private. Other
+            # producers may refill a pixel buffer through a live mapping.
+            detached = getattr(self.stream, "detached_frames", False) is True
+            self.picture = picture if crop or detached else picture.copy()
+            self.painted_size = None
+        if not crop:
+            self.full_picture = self.picture
         if self.bridge:
             self.pin.setEnabled(True)
             if changed:
                 self.bridge.changed()
-        if self.isVisible():
-            self.image.setPixmap(QPixmap.fromImage(picture).scaled(self.image.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.paint_frame()
+        return changed
 
+    def paint_frame(self):
+        # Minimized widgets still report isVisible(). Keep observing the
+        # stream and sending notch updates, but scale only what can be seen.
+        if self.picture.isNull() or not self.isVisible() or self.window().isMinimized():
+            return
+        size = self.image.size()
+        if self.painted_size != size:
+            self.image.setPixmap(QPixmap.fromImage(self.picture).scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.painted_size = size
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.paint_frame()  # A still stream may send no frame after restore.
 
     def draw(self):
         frame = self.stream.image()
         if frame is not None and not frame.isNull():
             self.full_picture = frame
-            self.render_watch()
-            self.watch_alert()
-        elif self.changed_at is not None and self.alert.currentIndex() == 2:
+            if self.render_watch() or self.baseline is None:
+                self.watch_alert()
+                return
+        if self.changed_at is not None and self.alert.currentIndex() == 2:
             # Some players send no new frames at all once a progress display settles.
             if time.monotonic() - self.changed_at >= 5:
                 self.watch_alert()

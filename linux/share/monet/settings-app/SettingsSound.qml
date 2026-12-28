@@ -14,6 +14,13 @@ import "FocusNavigation.js" as FocusNavigation
 
 ColumnLayout {
     id: soundColumn
+    readonly property bool watching: sheet.page === "sound" && sheet.pollingActive
+    // The device watcher needs only Plasma volume. A missing mixer dependency
+    // should fall back to polling the app list alone.
+    readonly property bool devicesReady: watching && (audioWatch.status === Loader.Error
+        || audioWatch.status === Loader.Ready)
+    readonly property bool liveSound: watching && audioWatch.item?.ready === true
+    readonly property var micLevel: liveSound ? audioWatch.item.mic : sheet.info.mic
     readonly property var speakers: sheet.outputs.filter(o => !o.none)
     property bool showAllOutputs: false
     readonly property var visibleSpeakers: showAllOutputs || speakers.length <= 3
@@ -30,12 +37,20 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look
         SettingsControls.SliderRow {
+            objectName: "soundVolume"
             tone: look
             divider: false
             title: i18n("Volume")
-            value: sheet.info.volume || 0
+            Binding on value {
+                when: !sheet.dragging
+                value: (soundColumn.liveSound ? audioWatch.item.volume : sheet.info.volume) || 0
+                restoreMode: Binding.RestoreNone
+            }
             onHeld: down => sheet.dragging = down
-            onMoved: value => sheet.queue("volume", value)
+            onMoved: value => {
+                if (!soundColumn.liveSound || !audioWatch.item.setLevel(audioWatch.item.speaker, value))
+                    sheet.queue("volume", value)
+            }
         }
     }
     SettingsControls.Caption {
@@ -108,13 +123,14 @@ ColumnLayout {
                 RowLayout {
                     SettingsControls.Pill { tone: look; text: i18n("Cancel"); enabledPill: !sheet.audioRenameBusy; onClicked: sheet.audioRename = null }
                     SettingsControls.Pill {
+                        objectName: "saveAudioDeviceName"
                         tone: look; text: i18n("Save"); enabledPill: !sheet.audioRenameBusy
                         onClicked: {
                             if (!sheet.audioRename) return
                             sheet.audioRenameBusy = true
                             sheet.call(["helper", "audio-name", sheet.audioRename.key, sheet.hex(audioName.text)], out => {
                                 sheet.audioRenameBusy = false
-                                if (sheet.json(out, {}).ok === true) { sheet.audioRename = null; sheet.refresh() }
+                                if (sheet.json(out, {}).ok === true) { sheet.audioRename = null; sheet.loadOutputs(true) }
                                 else sheet.audioRenameProblem = i18n("The name couldn't be saved. Try again.")
                             })
                         }
@@ -205,7 +221,7 @@ ColumnLayout {
     SettingsControls.Card {
         tone: look; visible: appMixer.status === Loader.Ready
         Loader {
-            id: appMixer; active: sheet.pollingActive
+            id: appMixer; active: soundColumn.watching
             Layout.fillWidth: true; Layout.margins: 12
             Layout.preferredHeight: item ? Math.min(420, Math.max(38, item.contentHeight)) : 0
             source: "VolumeMixer.qml"
@@ -238,15 +254,65 @@ ColumnLayout {
             }
         }
     }
+    Loader {
+        id: audioWatch
+        visible: false
+        active: soundColumn.watching
+        source: "SettingsAudioWatch.qml"
+        onLoaded: item.watchOutputs = Qt.binding(() => appMixer.status === Loader.Error)
+    }
+    // One connection can change the input, output and both defaults.
+    // Read the final device list once after the signals settle.
+    Connections {
+        target: appMixer.item
+        enabled: soundColumn.liveSound
+        function onOutputsChangedWhileOpen() { devices.restart() }
+    }
+    Connections {
+        target: audioWatch.item
+        enabled: soundColumn.liveSound
+        function onSpeakerChanged() { devices.restart() }
+        function onMicrophoneChanged() { devices.restart() }
+        function onOutputsChanged() { devices.restart() }
+        function onInputsChanged() { devices.restart() }
+        function onOutputPortChanged() { devices.restart() }
+        function onInputPortChanged() { devices.restart() }
+    }
+    onLiveSoundChanged: if (devicesReady) {
+        devices.waitingForService = false
+        devices.restart()
+    }
+    onDevicesReadyChanged: {
+        if (devicesReady) {
+            // A loaded watcher can still be connecting. Give just the
+            // initial fallback scan a chance to join the first device events.
+            devices.waitingForService = audioWatch.status === Loader.Ready && !liveSound
+            devices.restart()
+        } else devices.stop()
+    }
+    function readDevices(changed) {
+        if (!watching) return
+        sheet.loadOutputs(changed)
+        sheet.loadMicrophones(changed)
+    }
     Timer {
         interval: 3000
         repeat: true
         triggeredOnStart: true
-        running: sheet.page === "sound" && sheet.pollingActive
-        onTriggered: {
-            if (!appMixer.active || appMixer.status === Loader.Error) sheet.loadAppsSound()
-            sheet.loadMicrophones()
-        }
+        running: soundColumn.watching && appMixer.status === Loader.Error
+        onTriggered: sheet.loadAppsSound()
+    }
+    Timer {
+        id: devices
+        property bool waitingForService: false
+        interval: waitingForService ? 240 : 60
+        onTriggered: soundColumn.readDevices(true)
+    }
+    Timer {
+        interval: 3000
+        repeat: true
+        running: soundColumn.watching && !soundColumn.liveSound
+        onTriggered: if (!devices.running) soundColumn.readDevices(false)
     }
     SettingsControls.Caption {
         tone: look
@@ -303,18 +369,26 @@ ColumnLayout {
         SettingsControls.SettingRow {
             tone: look
             divider: false
-            visible: typeof sheet.info.mic !== "number"
+            visible: typeof soundColumn.micLevel !== "number"
             title: i18n("No microphone found")
             detail: i18n("Connect a microphone or headset. If it still isn't found, its channels can be set up in Advanced sound settings below.")
         }
         SettingsControls.SliderRow {
+            objectName: "soundMicVolume"
             tone: look
-            visible: typeof sheet.info.mic === "number"
+            visible: typeof soundColumn.micLevel === "number"
             divider: false
             title: i18n("Microphone volume")
-            value: sheet.info.mic || 0
+            Binding on value {
+                when: !sheet.dragging
+                value: soundColumn.micLevel || 0
+                restoreMode: Binding.RestoreNone
+            }
             onHeld: down => sheet.dragging = down
-            onMoved: value => sheet.queue("mic", value)
+            onMoved: value => {
+                if (!soundColumn.liveSound || !audioWatch.item.setLevel(audioWatch.item.microphone, value))
+                    sheet.queue("mic", value)
+            }
         }
     }
     SettingsControls.Card {

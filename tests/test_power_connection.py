@@ -1,12 +1,57 @@
 """A battery's charging state does not establish that a charger is connected."""
 from pathlib import Path
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 from tests.test_look import quick_helper
 
 
 class MainsConnection(unittest.TestCase):
+    def test_worker_reads_fresh_display_state_and_closes_private_bus_on_failure(self):
+        class Double(float):
+            pass
+
+        class Integer(int):
+            pass
+
+        class Boolean(int):
+            pass
+
+        class BusError(Exception):
+            pass
+
+        reads = quick_helper().settings_reads()
+        props = dict(IsPresent=Boolean(1), Type=Integer(2), State=Integer(2), Percentage=Double(76.1),
+                     EnergyRate=Double(9.6), TimeToEmpty=Integer(3600))
+        buses = [Mock() for _ in range(4)]
+        buses[0].call_blocking.return_value = props
+        buses[1].call_blocking.side_effect = BusError("service offline")
+        buses[2].call_blocking.return_value = ["bad reply"]
+        buses[3].call_blocking.return_value = dict(props, Percentage=Double(59.3))
+        dbus = SimpleNamespace(Boolean=Boolean, DBusException=BusError, SystemBus=Mock(side_effect=buses))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"dbus": dbus}), \
+                patch.object(reads, "_upower_command", side_effect=AssertionError("duplicate read")):
+            root = Path(folder)
+            bat = root / "BAT0"
+            bat.mkdir()
+            (bat / "type").write_text("Battery")
+            (bat / "status").write_text("Discharging")
+            (bat / "capacity").write_text("61")
+            sample = reads.power_snapshot(root)
+            self.assertEqual((sample["battery"], sample["minutes"], sample["watts"]), (76, 60, 9.6))
+            self.assertEqual([reads.power_snapshot(root)["battery"] for _ in range(3)], [61, 61, 59])
+            self.assertEqual(dbus.SystemBus.call_count, 4)
+            for call in dbus.SystemBus.call_args_list:
+                self.assertEqual(call.kwargs, {"private": True})
+            for bus in buses:
+                bus.call_blocking.assert_called_once_with("org.freedesktop.UPower",
+                    "/org/freedesktop/UPower/devices/DisplayDevice", "org.freedesktop.DBus.Properties",
+                    "GetAll", "s", ("org.freedesktop.UPower.Device",), timeout=5)
+                bus.close.assert_called_once_with()
+
     def test_disconnected_and_multiple_chargers_and_device_scope(self):
         q = quick_helper()
         with tempfile.TemporaryDirectory() as folder:

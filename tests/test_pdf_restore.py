@@ -19,6 +19,7 @@ class PDFReturn(unittest.TestCase):
         self.present, self.late = self.root / "Present.pdf", self.root / "Late.pdf"
         self.present.touch()
         self.helper = r.pdf_helper()
+        self.native_discover = self.helper.discover
         self.windows, self.states, self.launches, self.sessions, self.requests = [], {}, [], {}, {}
         self.state = {"tabs": [{"path": str(self.present), "page": 3, "modified": False},
                               {"path": str(self.late), "page": 2, "modified": False},
@@ -52,7 +53,7 @@ class PDFReturn(unittest.TestCase):
     def capture(self, pid, frames):
         return {w["id"]: copy.deepcopy(self.states[w["id"]]) for w in self.windows if w["pid"] == pid}
 
-    def discover(self, receipt):
+    def discover(self, receipt, *, scan=None):
         pid = self.sessions.get(receipt.get("session"))
         return pid if any(w["pid"] == pid for w in self.windows) else None
 
@@ -81,6 +82,77 @@ class PDFReturn(unittest.TestCase):
         return r.restore(self.path, self.off, lambda: [w["app"] for w in self.windows], lambda _: True,
                          lambda _: self.fail("Supported PDFs must use their private session"),
                          selected=r.PDF if manual else None)
+
+    def process_table(self):
+        table, scans = self.root / "processes", []
+        table.mkdir()
+
+        def private_path(value):
+            if value == "/proc":
+                scans.append(r.time.sleep.call_count)
+            if str(value).startswith("/proc/") or value == "/proc":
+                return table / Path(value).relative_to("/proc")
+            return Path(value)
+
+        def start(receipt):
+            pid = self.start(receipt)
+            token = receipt["session"][len("okular_"):-1].encode("ascii")
+            (table / str(pid)).mkdir()
+            (table / str(pid) / "cmdline").write_bytes(b"/usr/bin/okular\0--session\0" + token + b"\0")
+            return pid
+
+        redirect = patch.object(self.helper, "Path", private_path)
+        redirect.start()
+        self.addCleanup(redirect.stop)
+        self.helper.start.side_effect = start
+        self.helper.discover.side_effect = self.native_discover
+        return table, scans
+
+    def test_share_only_one_process_scan_per_poll_and_recheck_each_live_owner(self):
+        self.late.touch()
+        self.save([self.state] * 3)
+        table, scans = self.process_table()
+        second = table / "102/cmdline"
+        checks = []
+
+        def capture(pid, frames):
+            checks.append((r.time.sleep.call_count, pid))
+            if pid == 101:
+                # PID reused between the first and second confirmation.
+                self.original = second.read_bytes()
+                second.write_bytes(b"other\0--session\0unrelated\0")
+            elif pid == 103:
+                second.write_bytes(self.original)
+            return self.capture(pid, frames)
+
+        self.helper.capture_windows.side_effect = capture
+        self.assertEqual(self.restore(), [r.PDF])
+        self.assertEqual(checks, [(1, 101), (1, 103), (2, 102)])
+        self.assertEqual([tick for tick in scans if tick], [1, 2])
+        self.assertEqual(len(self.launches), 3)
+        self.assertFalse(self.path.exists())
+
+    def test_ambiguous_process_blocks_only_its_own_pdf_session(self):
+        self.late.touch()
+        self.save([self.state] * 2)
+        table, _ = self.process_table()
+        duplicate = table / "999"
+
+        def poll(_):
+            if not duplicate.exists():
+                duplicate.mkdir()
+                (duplicate / "cmdline").write_bytes((table / "101/cmdline").read_bytes())
+
+        r.time.sleep.side_effect = poll
+        self.assertEqual(self.restore(), [])
+        groups = r.read_state(self.path)["groups"][r.PDF]
+        self.assertIn("pdf_launch", groups[0])
+        self.assertNotIn("pdf_launch", groups[1])
+        self.assertEqual([c.args[0] for c in self.helper.capture_windows.call_args_list], [102])
+        (duplicate / "cmdline").unlink()
+        self.assertEqual(self.restore(manual=True), [r.PDF])
+        self.assertEqual(len(self.launches), 2)
+        self.assertFalse(self.path.exists())
 
     def test_available_duplicate_tabs_keep_late_file_pending_and_explicit_retry_preserves_newer_work(self):
         self.save()
@@ -117,6 +189,90 @@ class PDFReturn(unittest.TestCase):
         self.assertEqual(self.states[frame["id"]], before)
         self.assertFalse(self.path.exists())
 
+    def test_matching_reads_each_process_once_and_verifies_each_window_separately(self):
+        self.late.touch()
+        second = {"tabs": [self.state["tabs"][1]], "active": 0}
+        self.save([second, self.state])
+        first_frame = self.add_live(self.state)
+        second_frame = self.add_live(second)
+        self.add_live(self.state, pid=80)
+        self.restore()
+        # The same two surface IDs must accompany each read. An unrelated
+        # process must not be queried once both matches have been found.
+        probes = [call.args for call in self.helper.capture_windows.call_args_list]
+        self.assertEqual(probes, [(88, [first_frame, second_frame])] * 3)
+        self.assertFalse(self.launches)
+        self.assertFalse(self.path.exists())
+
+    def test_pdf_windows_share_files_poll_and_retry_one_busy_compositor_reply(self):
+        self.late.touch()
+        files = r.files_helper()
+        folders = {"tabs": [{"folders": [str(self.root)], "active": 0}], "active": 0}
+        apps = [r.PDF, r.FILES]
+
+        def start_files(state):
+            self.windows.append({"app": r.FILES, "pid": 88, "id": "files"})
+            return Path("dolphin_monet-" + "a" * 32 + "_"), 88
+
+        def snapshot():
+            if 0 < r.time.sleep.call_count <= misses:
+                raise OSError("KWin busy")
+            return copy.deepcopy(self.windows)
+
+        for misses in (0, 1, 2):
+            self.windows.clear()
+            self.launches.clear()
+            self.helper.capture_windows.reset_mock()
+            r.window_snapshot.reset_mock()
+            r.window_snapshot.side_effect = snapshot
+            r.time.sleep.reset_mock()
+            self.save([self.state] * 3)
+            groups = {r.PDF: self.groups, r.FILES: [{"files": folders}]}
+            r.atomic_write(self.path, dict(r.read_state(self.path), apps=apps, groups=groups))
+            with self.subTest(misses=misses), patch.object(files, "start", side_effect=start_files) as start, \
+                    patch.object(files, "capture", return_value=folders), patch.object(files, "alive", return_value=True):
+                result = self.restore()
+                self.assertEqual(result, apps if misses < 2 else [])
+                start.assert_called_once()
+                self.assertEqual(len(self.launches), 3)
+                self.assertEqual(r.window_snapshot.call_count, 2 if not misses else 3)
+                if misses == 2:
+                    pending = r.read_state(self.path)["groups"]
+                    self.assertEqual([g["pdf_launch"] for g in pending[r.PDF]], self.launches)
+                    self.assertEqual(pending[r.FILES][0]["files_launch"]["pid"], 88)
+                    self.helper.capture_windows.assert_not_called()
+                else:
+                    self.assertFalse(self.path.exists())
+                    probes = [call.args for call in self.helper.capture_windows.call_args_list]
+                    self.assertEqual(probes, [(w["pid"], [w]) for w in self.windows if w["app"] == r.PDF])
+
+    def test_pdf_poll_refreshes_after_a_late_window_and_verifies_its_own_pages(self):
+        self.late.touch()
+        self.save([self.state] * 2)
+
+        def snapshot():
+            # Only the first window has mapped during the first poll.
+            if r.time.sleep.call_count == 1:
+                return copy.deepcopy(self.windows[:1])
+            return copy.deepcopy(self.windows)
+
+        def capture(pid, frames):
+            current = self.capture(pid, frames)
+            if r.time.sleep.call_count == 2:
+                current[frames[0]["id"]]["tabs"][0]["page"] = 1
+            return current
+
+        r.window_snapshot.side_effect = snapshot
+        self.helper.capture_windows.side_effect = capture
+        self.assertEqual(self.restore(), [r.PDF])
+        first, second = self.windows
+        self.assertEqual(r.time.sleep.call_count, 3)
+        self.assertEqual(r.window_snapshot.call_count, 4)
+        self.assertEqual([call.args for call in self.helper.capture_windows.call_args_list],
+                         [(w["pid"], [w]) for w in (first, second, second)])
+        self.assertEqual([call.args[1] for call in r.place_windows.call_args_list], [[first], [second]])
+        self.assertFalse(self.path.exists())
+
     def test_cancelled_original_window_keeps_newer_unsaved_tabs(self):
         self.save(boot="new")
         frame = self.add_live({"tabs": [{"path": str(self.late), "page": 1, "modified": True}], "active": 0}, frame=self.groups[0]["windows"][0])
@@ -124,7 +280,60 @@ class PDFReturn(unittest.TestCase):
         self.restore()
         self.assertEqual(self.states[frame["id"]], before)
         self.assertEqual(self.launches, [])
+        self.helper.capture_windows.assert_not_called()
         self.assertEqual(r.read_return(self.path)["items"][r.PDF]["status"], "already-running")
+
+    def test_interrupted_launch_only_checks_its_own_tabs_after_the_next_app_starts(self):
+        self.late.touch()
+        self.save()
+
+        def interrupted(receipt):
+            self.start(receipt)
+            raise OSError("Lost launch reply")
+
+        with patch.object(self.helper, "start", side_effect=interrupted):
+            self.restore()
+        apps = [r.PDF, "next.desktop"]
+        r.atomic_write(self.path, dict(r.read_state(self.path), apps=apps))
+        pid = self.windows[0]["pid"]
+        self.add_live(self.state, pid=80)
+        events = []
+
+        def capture(process, frames):
+            events.append(("capture", process))
+            return self.capture(process, frames)
+
+        def launch(app):
+            events.append(("launch", app))
+            self.windows.append(dict(self.window(82), app=app))
+
+        with patch.object(self.helper, "capture_windows", side_effect=capture):
+            self.assertEqual(r.restore(self.path, self.off, lambda: [r.PDF], lambda _: True, launch), apps)
+        self.assertEqual(events, [("launch", "next.desktop"), ("capture", pid)])
+        self.assertEqual(len(self.launches), 1)
+        self.assertFalse(self.path.exists())
+
+    def test_disabling_reopen_during_a_pdf_probe_prevents_a_launch_or_placement(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                self.off.unlink(missing_ok=True)
+                self.windows.clear()
+                self.launches.clear()
+                r.place_windows.reset_mock()
+                self.save()
+                if existing:
+                    self.add_live({"tabs": [], "active": -1})
+
+                def stop(pid, frames):
+                    self.off.touch()
+                    return self.capture(pid, frames)
+
+                with patch.object(self.helper, "capture_windows", side_effect=stop):
+                    self.restore()
+                self.assertEqual(len(self.launches), 0 if existing else 1)
+                r.place_windows.assert_not_called()
+                self.assertFalse(self.path.exists())
+                self.assertFalse(list((self.root / "config/session").glob("okular_monet-*")))
 
     def test_interruption_after_start_before_confirmation_rediscovers_same_process(self):
         self.save()
@@ -142,6 +351,14 @@ class PDFReturn(unittest.TestCase):
         self.assertEqual(self.states[self.windows[0]["id"]]["tabs"][0]["page"], 17)
         self.assertEqual(r.read_state(self.path)["groups"][r.PDF][0]["pending"], [1])
 
+    def test_disabling_reopen_during_process_discovery_stops_before_starting(self):
+        self.save()
+        with patch.object(self.helper, "discover", side_effect=lambda _: self.off.touch()):
+            self.restore()
+        self.assertFalse(self.launches)
+        self.assertFalse(self.path.exists())
+        self.assertFalse(list((self.root / "config/session").glob("okular_monet-*")))
+
     def test_pending_launch_lock_never_starts_another_process(self):
         self.save()
         with patch.object(self.helper, "launching", return_value=True), patch.object(self.helper, "start") as launch:
@@ -157,7 +374,9 @@ class PDFReturn(unittest.TestCase):
         with patch.object(self.helper, "start", side_effect=interrupted):
             self.restore()
         self.windows.clear()
+        self.helper.discover.reset_mock()
         self.restore()
+        self.helper.discover.assert_called_once()  # No existing window to reserve in a separate process scan.
         self.assertEqual(len(self.launches), 1)
         self.restore(manual=True)
         self.assertEqual(len(self.launches), 2)

@@ -9,14 +9,13 @@ from pathlib import Path
 import sys
 import tempfile
 import time
-from urllib.parse import urlencode
-from urllib.request import urlopen
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "monet/weather.json"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "monet/weather.json"
 DEFAULT = {"place": "", "latitude": 0, "longitude": 0, "places": [], "fahrenheit": False}
 FORECAST_SCHEMA = 2
+FORECAST_SECONDS = 1800
 
 
 def read(path, fallback):
@@ -91,6 +90,10 @@ def cache_key(config):
 
 
 def fetch(config):
+    # Cached status reads and offline retries inside the backoff need no HTTP client.
+    from urllib.parse import urlencode
+    from urllib.request import urlopen
+
     query = urlencode({"latitude": config["latitude"], "longitude": config["longitude"],
         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m",
         "hourly": "temperature_2m,weather_code,is_day,precipitation_probability,wind_speed_10m",
@@ -121,7 +124,7 @@ def due(entry, now):
     # Upgrade an old five-day cache promptly, but don't retry continuously offline.
     if entry.get("error"):
         return now - entry.get("attempt", 0) > 120
-    return entry.get("schema") != FORECAST_SCHEMA or now - entry.get("attempt", 0) > 1800
+    return entry.get("schema") != FORECAST_SCHEMA or now - entry.get("attempt", 0) > FORECAST_SECONDS
 
 
 def status(force=False):
@@ -150,7 +153,13 @@ def status(force=False):
     # A location may have changed while the request was in flight.
     config = dict(DEFAULT, **read(CONFIG, {}))
     entry = read(CACHE, {}).get(cache_key(config), {})
+    # Only a successful current-format forecast can skip background status reads.
+    # A busy writer, offline retry or location change keeps the usual minute check.
+    valid_until = 0
+    if config["place"] and entry.get("weather") and not entry.get("error") and entry.get("schema") == FORECAST_SCHEMA:
+        valid_until = entry.get("attempt", 0) + FORECAST_SECONDS
     return {"config": config, "weather": entry.get("weather"), "updated": entry.get("updated", 0),
+            "validUntil": valid_until,
             "stale": bool(entry.get("error")), "problem": bool(entry.get("error"))}
 
 

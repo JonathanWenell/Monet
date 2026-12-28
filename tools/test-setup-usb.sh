@@ -49,9 +49,11 @@ PY
     grep -aE 'MONET_VM_BOOT .*root=live:LABEL=MONETLIVE([[:space:]]|$)' "$run/vm-work/serial.log"
     if [[ $secure == enabled ]]; then
         grep -aE '^SecureBoot enabled[[:space:]]*$' "$run/vm-work/serial.log"
-    else
+    elif grep -aE "^This system doesn't support Secure Boot[[:space:]]*$" "$run/vm-work/serial.log"; then
         # Some plain OVMF builds lack Secure Boot support altogether.
-        grep -aE "^(SecureBoot disabled|This system doesn't support Secure Boot)[[:space:]]*$" "$run/vm-work/serial.log"
+        secure=unavailable
+    else
+        grep -aE '^SecureBoot disabled[[:space:]]*$' "$run/vm-work/serial.log"
     fi
     echo "Monet Setup reached Hello from a $capacity byte stick (Secure Boot $secure)"
     rm -- "$disk"

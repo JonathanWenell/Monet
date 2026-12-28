@@ -9,6 +9,8 @@ Flickable {
     MouseScroll { view: view }
     property var tone
     property var store
+    property bool windowShown: true
+    readonly property bool showing: visible && windowShown
     property var jobs: []
     property string issue: ""
     signal action(string id, string command)
@@ -16,14 +18,23 @@ Flickable {
     signal openApp(string id)
     // Keep delegates/focus alive as progress changes, rather than replacing every row.
     ListModel { id: rows; dynamicRoles: true }
+    // The window still updates badges and announces state changes while this
+    // view is hidden. Reconcile only the newest snapshot when it returns.
+    property bool rowsPending: true
     function syncJobs() {
-        const wanted = jobs.map(job => job.id)
+        if (!showing || !rowsPending) return
+        rowsPending = false
         // The row with the keys, if it goes (dismissed): the keys go to the one in its place.
         const holder = rowWithKeys()
+        // Build a screenful immediately. Keep any existing rows, including a
+        // focused row that moved further down the queue during an update.
+        const focusedIndex = holder ? jobs.findIndex(job => job.id === holder.key) : -1
+        const count = Math.max(6, Math.ceil(height / 120) + 1, rows.count, focusedIndex + 1)
+        const wanted = jobs.slice(0, count).map(job => job.id)
         const leaving = holder && !wanted.includes(holder.key) ? holder.index : -1
         for (let i = rows.count - 1; i >= 0; --i)
             if (!wanted.includes(rows.get(i).key)) rows.remove(i)
-        for (let i = 0; i < jobs.length; ++i) {
+        for (let i = 0; i < wanted.length; ++i) {
             let at = -1
             for (let j = i; j < rows.count; ++j)
                 if (rows.get(j).key === jobs[i].id) { at = j; break }
@@ -35,6 +46,20 @@ Flickable {
         }
         if (leaving >= 0) Qt.callLater(giveKeys, leaving)
     }
+    // Let the first rows paint before constructing the rest of a long history.
+    // Take each batch from the latest queue and stop as soon as we leave.
+    Timer {
+        interval: 16
+        repeat: true
+        running: view.showing && !view.rowsPending && rows.count < view.jobs.length
+        onTriggered: {
+            const end = Math.min(rows.count + 3, view.jobs.length)
+            for (let i = rows.count; i < end; ++i) {
+                const job = view.jobs[i]
+                rows.append({ key: job.id, value: job })
+            }
+        }
+    }
     function rowWithKeys() {
         for (let item = view.Window.activeFocusItem; item; item = item.parent)
             for (let i = 0; i < downloadRows.count; ++i)
@@ -43,6 +68,7 @@ Flickable {
     }
     // Whether the keys are on this download's row: its buttons, or the row itself.
     function holdsKeys(id) {
+        if (!showing) return false
         const row = rowWithKeys()
         return row !== null && row.key === id
     }
@@ -56,14 +82,43 @@ Flickable {
             if (entry) entry.forceActiveFocus(Qt.OtherFocusReason)
         }
     }
-    onJobsChanged: syncJobs()
+    onJobsChanged: {
+        if (rows.count >= jobs.length) endFrom = null
+        rowsPending = true
+        syncJobs()
+    }
+    onVisibleChanged: endFrom = null
+    onShowingChanged: if (showing) syncJobs()
     Component.onCompleted: syncJobs()
     contentHeight: content.implicitHeight + 64
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    ScrollInput { id: scrollInput; view: view; onScrollRequested: view.store.cancelFocusReveal(view) }
+    // End should reach the actual last row, even during the first batches.
+    // A new scroll or a change of focus always takes precedence.
+    property Item endFrom: null
+    // The last row and its wrapped text can each resize the layout
+    // after the model is already complete.
+    onContentHeightChanged: if (endFrom?.activeFocus)
+        contentY = scrollInput.boundedPosition(originY + contentHeight)
+    Connections {
+        target: view.endFrom
+        function onActiveFocusChanged() { view.endFrom = null }
+    }
+    onMovementStarted: endFrom = null
+    ScrollInput {
+        id: scrollInput
+        view: view
+        onScrollRequested: {
+            view.endFrom = null
+            view.store.cancelFocusReveal(view)
+        }
+    }
     Keys.priority: Keys.AfterItem
-    Keys.onPressed: event => scrollInput.key(event)
+    Keys.onPressed: event => {
+        scrollInput.key(event)
+        if (event.accepted && event.key === Qt.Key_End)
+            endFrom = view.Window.activeFocusItem
+    }
     ColumnLayout {
         id: content
         x: 32

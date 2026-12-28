@@ -54,7 +54,7 @@ class ArchiveApps(unittest.TestCase):
             d.findChild(QLabel, 'extractStatus').text() for d in self.dialogs))
 
     def fake_ark(self, script):
-        folder = self.root / 'bin'; folder.mkdir()
+        folder = self.root / 'bin'; folder.mkdir(exist_ok=True)
         executable = folder / 'ark'
         executable.write_text('#!/usr/bin/python3\n' + script); executable.chmod(0o700)
         env = patch.dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'])
@@ -151,6 +151,13 @@ class ArchiveApps(unittest.TestCase):
     def test_accepted_background_extraction_survives_the_dialog(self):
         from tests.test_files_qol import jobs_module
         self.fake_ark('import time\nfrom pathlib import Path\nPath("partial").write_text("keep")\ntime.sleep(.4)\nPath("complete").write_text("done")\n')
+        # A detached real Dolphin outlives both the test and its private bus.
+        # Keep dispatch in this environment and check exactly what Files receives.
+        opened = self.root / 'opened'
+        for name, script in (('systemd-run', 'exit 1'), ('dolphin', f'printf "%s" "$1" > "{opened}"')):
+            program = self.root / 'bin' / name
+            program.write_text('#!/bin/sh\n' + script + '\n')
+            program.chmod(0o700)
         with patch.dict(os.environ,XDG_STATE_HOME=str(self.root/'state')):
             dialog=self.tool.make_extract_dialog(self.source,background=True)
             self.dialogs.append(dialog);dialog.show()
@@ -161,6 +168,7 @@ class ArchiveApps(unittest.TestCase):
             queue=jobs_module().Queue();job=queue.status()[0]
             self.wait(lambda: queue.read(job['token'])['state']=='done')
             self.assertEqual((destination/'complete').read_text(),'done')
+            self.wait(lambda: opened.exists() and opened.read_text() == str(destination))
 
     def test_existing_folders_and_broken_links_are_never_overwritten(self):
         suggested = self.tool.archive_destination(self.source)
@@ -240,7 +248,22 @@ class ArchiveApps(unittest.TestCase):
         self.assertFalse((folder / 'SHOULD_NOT_RUN').exists())
         self.assertFalse((self.root / 'NO').exists())
 
-    def test_partial_failure_is_retained_and_retry_requires_another_folder(self):
+    def test_reconnected_drive_rechecks_archive_before_extracting(self):
+        saved = self.source.with_suffix('.offline')
+        self.source.rename(saved)
+        dialog = self.dialog()
+        button = dialog.findChild(QPushButton, 'extractApps')
+        self.assertEqual(button.text(), 'Try again')
+        self.assertIn('reconnect', dialog.findChild(QLabel, 'extractStatus').text())
+        saved.rename(self.source)
+        button.click()
+        self.wait(button.isEnabled)
+        target = self.tool.archive_destination(self.source)
+        self.assertEqual(dialog.findChild(QLineEdit, 'extractDestination').text(), str(target))
+        self.assertFalse(target.exists())
+        self.assertEqual(button.text(), 'Extract and find applications')
+
+    def test_partial_failure_retry_skips_existing_folders_and_links(self):
         self.fake_ark('from pathlib import Path\nPath("partial").write_text("keep")\nraise SystemExit(1)\n')
         dialog = self.dialog(); self.start(dialog)
         worker = dialog.findChild(QProcess, 'archiveExtractor')
@@ -248,10 +271,18 @@ class ArchiveApps(unittest.TestCase):
         self.assertIsNone(dialog.extracted)
         folder = Path(dialog.findChild(QLineEdit, 'extractDestination').text())
         self.assertEqual((folder / 'partial').read_text(), 'keep')
+        self.assertEqual(dialog.findChild(QPushButton, 'extractApps').text(), 'Retry in new folder')
+        occupied = folder.with_name(folder.name + ' (2)')
+        occupied.mkdir()
+        sibling = folder.with_name(folder.name + ' (3)')
+        sibling.symlink_to(self.root / 'absent')
+        self.fake_ark('from pathlib import Path\nPath("complete").touch()\n')
         self.start(dialog)
-        self.wait(lambda: dialog.findChild(QPushButton, 'extractApps').isEnabled())
-        self.assertIn('already exists', dialog.findChild(QLabel, 'extractStatus').text())
-        dialog.reject()
+        self.wait(lambda: dialog.extracted is not None)
+        self.assertEqual(dialog.extracted, folder.with_name(folder.name + ' (4)'))
+        self.assertEqual(list(occupied.iterdir()), [])
+        self.assertTrue((dialog.extracted / 'complete').is_file())
+        self.assertTrue(sibling.is_symlink())
         self.assertEqual((folder / 'partial').read_text(), 'keep')
 
     def test_replaced_output_is_not_cleaned_up_or_accepted_as_an_extracted_app(self):
@@ -274,6 +305,10 @@ class ArchiveApps(unittest.TestCase):
         self.assertIn('cancelled', dialog.findChild(QLabel, 'extractStatus').text())
         folder = Path(dialog.findChild(QLineEdit, 'extractDestination').text())
         self.assertEqual((folder / 'partial').read_text(), 'keep')
+        self.assertEqual(dialog.findChild(QPushButton, 'extractApps').text(), 'Retry in new folder')
+        # An explicitly edited target still requires a new folder.
+        dialog.findChild(QLineEdit, 'extractDestination').setText(str(self.root))
+        self.assertEqual(dialog.findChild(QPushButton, 'extractApps').text(), 'Extract and find applications')
         self.start(dialog)
         self.wait(lambda: dialog.findChild(QPushButton, 'extractApps').isEnabled())
         self.assertIn('already exists', dialog.findChild(QLabel, 'extractStatus').text())

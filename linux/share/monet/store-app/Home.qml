@@ -16,7 +16,7 @@ Flickable {
     property var tone
     // The Store's window: banner(), choose(), openApp(), working, rowWords.
     property var store
-    // shop.home(): {rows, today, top, fresh}.
+    // shop.updatedHome(): {rows, today, top, fresh}.
     property var shown: ({ rows: [], today: null, top: [], fresh: [] })
     // Cards across, in a list.
     property int columns: 2
@@ -33,6 +33,16 @@ Flickable {
 
     function updated(app) {
         return app.released > 0 ? i18n("Updated %1", new Date(app.released * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)) : ""
+    }
+
+    // Only a change of identity or order should replace a focused card.
+    // Install and download status changes update the data on the same item.
+    component Entries: Repeater {
+        required property var items
+        onItemsChanged: {
+            if (!model || items.length !== model.length || items.some((item, i) => item.id !== model[i]))
+                model = items.map(item => item.id)
+        }
     }
 
     Column {
@@ -69,7 +79,7 @@ Flickable {
 
             Item {
                 id: heroShot
-                visible: hero.wide
+                visible: hero.wide && featuredShot.status === Image.Ready
                 anchors.right: parent.right
                 anchors.rightMargin: 40
                 anchors.verticalCenter: parent.verticalCenter
@@ -95,9 +105,11 @@ Flickable {
                     shadowVerticalOffset: 14
                 }
                 Image {
+                    id: featuredShot
+                    objectName: "storeFeaturedShot"
                     anchors.fill: parent
                     anchors.margins: 8
-                    source: hero.app ? hero.app.picture : ""
+                    source: hero.app && hero.wide ? hero.app.picture : ""
                     fillMode: Image.PreserveAspectCrop
                     verticalAlignment: Image.AlignTop
                     sourceSize.width: 1280
@@ -238,40 +250,52 @@ Flickable {
         }
 
         // A room for each of Monet's picks; the chart after the first, Fresh paint after the third.
-        Repeater {
-            model: home.shown.rows
+        Entries {
+            id: rooms
+            items: home.shown.rows
             Column {
                 id: room
-                required property var modelData
                 required property int index
-                readonly property var hungApps: modelData.apps.slice(0, home.hung)
-                readonly property var listed: modelData.apps.slice(home.hung)
+                readonly property var row: rooms.items[index] || { id: "", apps: [] }
+                readonly property var hungApps: row.apps.slice(0, home.hung)
+                readonly property var listed: row.apps.slice(home.hung)
+                // Leave card sizes and tab order intact. Don't queue distant
+                // screenshots before the first screen can load. A room starts
+                // at y=0 until the column has positioned it.
+                property bool artwork: false
+                readonly property bool nearby: home.visible && home.height > 0
+                    && (index === 0 || y > 0)
+                    && column.y + y < home.contentY + home.height * 1.5
+                    && column.y + y + height > home.contentY - home.height * 0.5
+                onNearbyChanged: if (nearby) artwork = true
                 width: column.width
                 spacing: 26
 
                 Strip {
                     width: parent.width
                     tone: home.tone
-                    picture: home.store.banner(room.modelData.id)
-                    title: (home.store.rowWords[room.modelData.id] || [room.modelData.id])[0]
-                    subtitle: (home.store.rowWords[room.modelData.id] || ["", ""])[1]
+                    picture: room.artwork ? home.store.banner(room.row.id) : ""
+                    title: (home.store.rowWords[room.row.id] || [room.row.id])[0]
+                    subtitle: (home.store.rowWords[room.row.id] || ["", ""])[1]
                 }
                 GridLayout {
                     width: parent.width
                     columns: home.hung
                     columnSpacing: 26
                     rowSpacing: 26
-                    Repeater {
-                        model: room.hungApps
+                    Entries {
+                        id: frames
+                        items: room.hungApps
                         Framed {
-                            required property var modelData
+                            required property int index
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             Layout.alignment: Qt.AlignTop
                             tone: home.tone
-                            app: modelData
-                            painting: home.store.banner(room.modelData.id)
-                            onChosen: home.store.choose(modelData, "flathub")
+                            loadArtwork: room.artwork
+                            app: frames.items[index] || ({})
+                            painting: home.store.banner(room.row.id)
+                            onChosen: home.store.choose(app, "flathub")
                         }
                     }
                 }
@@ -282,15 +306,17 @@ Flickable {
                     columns: Math.max(2, Math.floor((width + 12) / 138))
                     columnSpacing: 12
                     rowSpacing: 12
-                    Repeater {
-                        model: room.listed
+                    Entries {
+                        id: tiles
+                        items: room.listed
                         Tile {
-                            required property var modelData
+                            required property int index
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             tone: home.tone
-                            app: modelData
-                            onChosen: home.store.choose(modelData, "flathub")
+                            loadArtwork: room.artwork
+                            app: tiles.items[index] || ({})
+                            onChosen: home.store.choose(app, "flathub")
                         }
                     }
                 }
@@ -330,12 +356,13 @@ Flickable {
                             flow: GridLayout.TopToBottom
                             columnSpacing: 28
                             rowSpacing: 2
-                            Repeater {
-                                model: home.shown.top
+                            Entries {
+                                id: chartEntries
+                                items: room.index === 0 ? home.shown.top : []
                                 Rectangle {
                                     id: ranked
-                                    objectName: "storeRanked-" + modelData.id
-                                    required property var modelData
+                                    objectName: "storeRanked-" + app.id
+                                    readonly property var app: chartEntries.items[index] || ({})
                                     required property int index
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
@@ -346,9 +373,9 @@ Flickable {
                                     border.width: activeFocus ? 2 : 0
                                     border.color: home.tone.lily
                                     activeFocusOnTab: true
-                                    Keys.onReturnPressed: home.store.choose(modelData, "flathub")
-                                    Keys.onEnterPressed: home.store.choose(modelData, "flathub")
-                                    Keys.onSpacePressed: home.store.choose(modelData, "flathub")
+                                    Keys.onReturnPressed: home.store.choose(app, "flathub")
+                                    Keys.onEnterPressed: home.store.choose(app, "flathub")
+                                    Keys.onSpacePressed: home.store.choose(app, "flathub")
                                     Behavior on color { ColorAnimation { duration: Math.round(140 * home.tone.speed) } }
                                     RowLayout {
                                         anchors.fill: parent
@@ -369,7 +396,7 @@ Flickable {
                                             visible: ranked.width >= 190
                                             Layout.preferredWidth: 42
                                             Layout.preferredHeight: 42
-                                            source: ranked.modelData.icon || ""
+                                            source: room.artwork ? (ranked.app.icon || "") : ""
                                             sourceSize: Qt.size(84, 84)
                                             fillMode: Image.PreserveAspectFit
                                             asynchronous: true
@@ -381,7 +408,7 @@ Flickable {
                                             Text {
                                                 horizontalAlignment: Text.AlignLeft
                                                 Layout.fillWidth: true
-                                                text: ranked.modelData.name
+                                                text: ranked.app.name
                                                 textFormat: Text.PlainText
                                                 color: home.tone.ink
                                                 font.pixelSize: 14
@@ -391,10 +418,10 @@ Flickable {
                                             Text {
                                                 horizontalAlignment: Text.AlignLeft
                                                 Layout.fillWidth: true
-                                                text: ranked.modelData.state === "installed" ? i18n("Installed")
-                                                    : ranked.modelData.state === "built-in" ? i18n("Part of Monet") : ranked.modelData.summary
+                                                text: ranked.app.state === "installed" ? i18n("Installed")
+                                                    : ranked.app.state === "built-in" ? i18n("Part of Monet") : ranked.app.summary
                                                 textFormat: Text.PlainText
-                                                color: ranked.modelData.state === "get" ? home.tone.dim : home.tone.lily
+                                                color: ranked.app.state === "get" ? home.tone.dim : home.tone.lily
                                                 font.pixelSize: 12
                                                 elide: Text.ElideRight
                                             }
@@ -405,11 +432,11 @@ Flickable {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: home.store.choose(ranked.modelData, "flathub")
+                                        onClicked: home.store.choose(ranked.app, "flathub")
                                     }
                                     Accessible.role: Accessible.Button
-                                    Accessible.name: (index + 1) + ". " + modelData.name
-                                    Accessible.onPressAction: home.store.choose(modelData, "flathub")
+                                    Accessible.name: (index + 1) + ". " + app.name
+                                    Accessible.onPressAction: home.store.choose(app, "flathub")
                                 }
                             }
                         }
@@ -460,18 +487,20 @@ Flickable {
                             columns: home.hung
                             columnSpacing: 26
                             rowSpacing: 26
-                            Repeater {
-                                model: home.shown.fresh.slice(0, home.hung * 2)
+                            Entries {
+                                id: freshEntries
+                                items: room.index === 2 ? home.shown.fresh.slice(0, home.hung * 2) : []
                                 Framed {
-                                    required property var modelData
+                                    required property int index
                                     Layout.fillWidth: true
                                     Layout.preferredWidth: 1
                                     Layout.alignment: Qt.AlignTop
                                     tone: home.tone
-                                    app: modelData
-                                    note: home.updated(modelData)
-                                    painting: home.store.banner(modelData.section)
-                                    onChosen: home.store.choose(modelData, "flathub")
+                                    loadArtwork: room.artwork
+                                    app: freshEntries.items[index] || ({})
+                                    note: home.updated(app)
+                                    painting: home.store.banner(app.section)
+                                    onChosen: home.store.choose(app, "flathub")
                                 }
                             }
                         }

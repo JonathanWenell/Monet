@@ -18,18 +18,48 @@ QQC2.Popup {
     signal showApp(string appId)
     signal searchFor(string name)
 
-    function review(value) {
+    property bool reading: false
+    property bool submitting: false
+    property bool startOptions: false
+    signal presented()
+
+    function review(value, options = false) {
+        if (reading || submitting) return
         selectedFile = value
         windowsState = ""
-        const info = shop.reviewInstaller(value)
+        reading = true
+        startOptions = options
+        request = {kind: "reading"}
+        // Let normal downloads open at their final size. A slow drive
+        // still gets a responsive dialog with a Close button.
+        waiting.restart()
+        shop.prepareInstaller(value)
+    }
+    Timer {
+        id: waiting
+        interval: 150
+        onTriggered: if (popup.reading) popup.present()
+    }
+    function present() {
+        open()
+        cancel.forceActiveFocus()
+        presented()
+    }
+    function received(info) {
+        if (!reading) return
+        waiting.stop()
         if (info.kind === "catalog") {
+            reading = false
+            selectedFile = ""
+            shop.discardInstaller()
             close()
             showApp(info.id)
             return
         }
         request = info
-        open()
-        cancel.forceActiveFocus()
+        present()
+        reading = false
+        if (startOptions) checkWindows()
     }
 
     function explain(id) {
@@ -49,17 +79,26 @@ QQC2.Popup {
     }
 
     function proceed(action) {
-        if (shop.continueInstaller(action)) {
+        if (reading || submitting || !visible) return
+        submitting = true
+        cancel.forceActiveFocus()
+        shop.submitInstaller(action)
+    }
+
+    function submitted(status) {
+        if (!submitting) return
+        submitting = false
+        if (status === "started") {
             close()
         } else {
             windowsState = ""
-            request = { kind: "failed", name: request.name, folder: request.folder }
+            request = { kind: status, name: request.name, folder: request.folder }
             cancel.forceActiveFocus()
         }
     }
 
     function checkWindows() {
-        if (!windows || settingsOnly || windowsState === "checking") return
+        if (reading || submitting || !windows || settingsOnly || windowsState === "checking") return
         windowsState = "checking"
         cancel.forceActiveFocus()
         shop.checkWindows()
@@ -67,11 +106,16 @@ QQC2.Popup {
 
     Connections {
         target: shop
+        function onInstallerReady(info) { popup.received(info) }
+        function onInstallerFinished(status) { popup.submitted(status) }
         function onWindowsChecked(state) {
             if (popup.windowsState === "checking") popup.windowsState = state
         }
     }
-    onClosed: {
+    onAboutToHide: {
+        waiting.stop()
+        reading = false
+        submitting = false
         windowsState = ""
         selectedFile = ""
         shop.discardInstaller()
@@ -107,6 +151,7 @@ QQC2.Popup {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: {
+                if (popup.reading || popup.submitting) return i18n("Checking…")
                 switch (popup.windowsState) {
                 case "checking": return i18n("Checking Windows…")
                 case "no-windows": return i18n("Windows isn’t set up on this PC.")
@@ -118,6 +163,8 @@ QQC2.Popup {
                 case "ok": return i18n("Save your work first. Monet will share this file with Windows, restart the PC and open the file there. Only open files you trust.")
                 }
                 switch (popup.request.kind) {
+                case "timeout": return i18n("The folder is taking too long to respond. Reconnect its drive or network, then try again.")
+                case "changed": return i18n("The download changed. Review it again before opening it.")
                 case "windows":
                     if (popup.request.usb) return i18n("Create a Windows 11 USB installer directly in Monet Settings. This opens Settings without running the downloaded program.")
                     if (popup.request.games) return i18n("Use Epic’s Linux launcher for Fortnite or Steam’s anti-cheat runtimes for supported games. Game setup opens Settings and leaves this download untouched.")
@@ -160,6 +207,7 @@ QQC2.Popup {
             }
             Pill {
                 objectName: "installerBack"
+                enabled: !popup.submitting
                 tone: popup.tone
                 visible: popup.windowsState !== "" && popup.windowsState !== "changed"
                 text: i18n("Back")
@@ -172,9 +220,10 @@ QQC2.Popup {
             }
             Pill {
                 objectName: "installerRetry"
+                enabled: !popup.submitting
                 tone: popup.tone
                 visible: !!popup.selectedFile && (["changed", "failed"].includes(popup.windowsState)
-                    || ["failed", "invalid"].includes(popup.request.kind))
+                    || ["failed", "invalid", "changed", "timeout"].includes(popup.request.kind))
                 text: popup.windowsState === "failed" ? i18n("Check again") : i18n("Review again")
                 onClicked: {
                     if (!visible) return
@@ -184,6 +233,7 @@ QQC2.Popup {
             }
             Pill {
                 objectName: "installerSettings"
+                enabled: !popup.submitting
                 tone: popup.tone
                 visible: ["no-windows", "closed", "full"].includes(popup.windowsState)
                 text: i18n("Windows settings")
@@ -191,6 +241,7 @@ QQC2.Popup {
             }
             Pill {
                 objectName: "installerWindows"
+                enabled: !popup.submitting
                 tone: popup.tone
                 visible: popup.windowsState === "ok"
                 text: i18n("Restart in Windows")
@@ -198,6 +249,7 @@ QQC2.Popup {
             }
             Pill {
                 objectName: "installerAlternative"
+                enabled: !popup.submitting
                 tone: popup.tone
                 kind: "lily"
                 visible: popup.alternative && !popup.windowsState
@@ -214,6 +266,7 @@ QQC2.Popup {
             }
             Pill {
                 objectName: "installerOptions"
+                enabled: !popup.submitting
                 tone: popup.tone
                 visible: popup.windows && !popup.settingsOnly && !popup.windowsState && !!popup.request.here
                 text: i18n("More options…")
@@ -221,6 +274,7 @@ QQC2.Popup {
             }
             Pill {
                 objectName: "installerContinue"
+                enabled: !popup.submitting
                 tone: popup.tone
                 kind: popup.alternative ? "plain" : "lily"
                 visible: !popup.windowsState && !popup.settingsOnly

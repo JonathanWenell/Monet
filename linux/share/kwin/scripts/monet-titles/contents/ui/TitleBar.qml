@@ -3,7 +3,7 @@
  * windows have no blur behind them), the app's icon and title, and the frames' buttons, signs
  * brushed in ink that swell into a dab of paint under the pointer. Drag it to move the window,
  * double-click it to fill the screen or give the window its size back, right-click it for the
- * window's menu. It lies over the window: the app keeps its size and place.
+ * window's menu. Fusion gets the same controls just above its design tools.
  */
 import QtQuick
 import QtQuick.Window
@@ -20,7 +20,18 @@ Window {
     property bool smoke: false
     property QtObject paletteProvider: null
     property var appColors: ({})
-    readonly property color surfaceColor: appColors.background ?? (smoke ? "#242725" : "#f3f3ef")
+    // KWin 6.8 exposes minimizable/maximizable without Q_PROPERTY NOTIFY.
+    // The change signals have a different spelling. Read the actual window
+    // on reveal, when its rules change, and again before committing a click.
+    property bool canMinimize: false
+    property bool canMaximize: false
+    function refreshActions() {
+        canMinimize = !!window && !window.deleted && window.minimizable
+        canMaximize = !!window && !window.deleted && window.maximizable
+    }
+    readonly property color surfaceColor: attached
+        ? (glassStyle.item?.color ?? (smoke ? "#1E1D1B" : "#ECE9E3"))
+        : (appColors.background ?? (smoke ? "#242725" : "#f3f3ef"))
     readonly property bool surfaceDark: surfaceColor.hslLightness < 0.5
     function refreshColors() { appColors = paletteProvider && window ? paletteProvider.colors(window) : ({}) }
     onPaletteProviderChanged: refreshColors()
@@ -28,23 +39,60 @@ Window {
         target: bar.window
         ignoreUnknownSignals: true
         function onColorSchemeChanged() { bar.refreshColors() }
+        function onMinimizeableChanged() { bar.refreshActions() }
+        function onMaximizeableChanged() { bar.refreshActions() }
+        function onMinimizableChanged() { bar.refreshActions() }
+        function onMaximizableChanged() { bar.refreshActions() }
     }
     // The frames' own buttons (tools/make-decoration.py; install.sh fills in where Monet's files are).
     property string art: "file://@DATADIR@/monet/window-buttons/"
     property var panels: []
     property bool compactControls: false
-    readonly property var layout: window && window.output ? Hover.windowLayout(window, panels, compactControls)
-                                                          : {main: Hover.rect(0, 0, 1, 1), side: null}
+    property bool attached: false
+    property QtObject designFrame: null
+    property bool overDesktop: false
+    // Only the attached title needs a background under the panel. Keep
+    // the mask out of normal hover titles and software-rendered sessions.
+    Loader {
+        active: bar.attached && bar.visible && !!bar.layout.panel?.internalId
+            && GraphicsInfo.api !== GraphicsInfo.Software
+        source: "NotchGlass.qml"
+        onLoaded: {
+            item.tint = Qt.binding(() => bar.surfaceColor)
+            item.span = Qt.binding(() => bar.layout.glass ?? Qt.rect(0, 0, 0, 0))
+            item.panel = Qt.binding(() => bar.layout.panel ?? null)
+        }
+    }
+    // Both sides of the notch use the same wash as Settings and Store.
+    // Only load the preference watcher while an attached frame needs it.
+    Loader {
+        id: glassStyle
+        visible: false
+    }
+    onAttachedChanged: {
+        // Supply the palette before creation so a dark title never animates
+        // from the default light paper on restore or after a menu closes.
+        if (attached) glassStyle.setSource("file://@DATADIR@/monet/games/WindowGlass.qml", {
+            dark: Qt.binding(() => bar.smoke),
+            blurred: Qt.binding(() => bar.overDesktop)
+        })
+        else glassStyle.source = ""
+    }
+    readonly property var layout: !window || !window.output ? {main: Hover.rect(0, 0, 1, 1), side: null}
+        : attached ? Hover.designLayout(window, panels) : Hover.windowLayout(window, panels, compactControls)
     readonly property var area: layout.main
     readonly property int sideButtonCount: layout.sideButtons ?? 0
-    readonly property real controlWidth: layout.buttonWidth ?? Math.min(Hover.BUTTON_WIDTH, bar.width / 4)
+    readonly property bool inset: attached && !filling && !layout.sideButtons && !layout.menu
+        && bar.width >= 172 && window && window.output && area.x + area.width < window.output.geometry.x + window.output.geometry.width - 1
+    readonly property real controlWidth: layout.buttonWidth ?? Math.min(inset ? 42 : Hover.BUTTON_WIDTH, bar.width / 4)
     readonly property bool dragHeld: grip.holding || sideGrip.holding
     readonly property point dragOrigin: sideGrip.holding ? sideGrip.origin : grip.origin
     readonly property var dragSurface: sideGrip.holding ? sideBar : bar
     readonly property bool held: visible && window !== null && (dragHeld || (grip.pressedButtons & Qt.RightButton) !== 0
         || (sideGrip.pressedButtons & Qt.RightButton) !== 0 || minimize.held || maximize.held || dismiss.held || menu.held)
     readonly property bool lit: window !== null && window.active
-    readonly property bool filling: window !== null && Hover.filling(window.maximizeMode)
+    readonly property bool filling: window !== null && (Hover.filling(window.maximizeMode)
+        || (attached && designFrame && designFrame.fills(window)))
     readonly property bool inputReady: visible && window !== null && !window.deleted
         && !window.minimized && !window.fullScreen
     readonly property color ink: appColors.text ?? (surfaceDark ? "#f0f3ef" : "#252a28")
@@ -72,14 +120,16 @@ Window {
     }
 
     // Out over w's top, or at once over another window's top if it's out already.
-    function openFor(w, stack) {
+    function openFor(w, stack, attach = false) {
         updatePanels(stack)
+        attached = attach
         compactControls = Hover.customHeader(w)
         settle.stop()
         if (!open || window !== w) {
             letGo()
         }
         window = w
+        refreshActions()
         refreshColors()
         if (!visible) {
             show()
@@ -105,6 +155,7 @@ Window {
         letGo()
         bar.hide()
         bar.window = null
+        bar.attached = false
     }
 
     // KWin consumes the physical release; its native bridge finishes Qt's press at handoff.
@@ -122,7 +173,8 @@ Window {
     }
 
     function toggleFilling() {
-        if (window && window.maximizable) {
+        if (inputReady && window.maximizable) {
+            if (attached && designFrame && designFrame.toggle(window)) return
             const fill = !filling
             window.setMaximize(fill, fill)
         }
@@ -145,6 +197,7 @@ Window {
         // Do not leave an invisible input window behind for another timer tick.
         onOpacityChanged: if (bar.visible && !bar.open && opacity === 0) bar.finishClosing()
         Behavior on opacity {
+            enabled: !bar.attached
             NumberAnimation {
                 duration: Math.round((bar.open ? 110 : 100) * bar.speed)
             }
@@ -167,7 +220,7 @@ Window {
             anchors.leftMargin: 14
             anchors.verticalCenter: parent.verticalCenter
             spacing: 9
-            visible: room > 40
+            visible: !bar.attached && room > 40
             Kirigami.Icon {
                 id: icon
                 anchors.verticalCenter: parent.verticalCenter
@@ -195,6 +248,7 @@ Window {
         Item {
             id: buttons
             anchors.right: parent.right
+            anchors.rightMargin: bar.inset ? 7 : 0
             anchors.top: parent.top
             width: bar.layout.menu ? 0 : (3 - bar.sideButtonCount) * bar.controlWidth
             height: bar.height
@@ -210,9 +264,10 @@ Window {
                 smoke: bar.surfaceDark
                 lit: bar.lit
                 ink: bar.ink
-                enabled: bar.inputReady && bar.window.minimizable
+                enabled: bar.inputReady && bar.canMinimize
                 onActivated: {
                     const target = bar.window
+                    if (!bar.inputReady || !target.minimizable) return
                     bar.close(true)
                     target.minimized = true
                 }
@@ -229,7 +284,7 @@ Window {
                 smoke: bar.surfaceDark
                 lit: bar.lit
                 ink: bar.ink
-                enabled: bar.inputReady && bar.window.maximizable
+                enabled: bar.inputReady && bar.canMaximize
                 onActivated: bar.toggleFilling()
             }
             BarButton {
@@ -285,7 +340,7 @@ Window {
             id: sideSheet
             anchors.fill: parent
             opacity: sheet.opacity
-            TitleGlass { anchors.fill: parent }
+            TitleGlass { anchors.fill: parent; leftPiece: true }
             TitleGrip {
                 id: sideGrip
                 anchors.fill: parent
@@ -303,13 +358,17 @@ Window {
     }
 
     component TitleGlass: Item {
+        id: piece
+        property bool leftPiece: false
         Rectangle {
             objectName: "titleGlass"
             anchors.fill: parent
-            anchors.margins: 2
-            radius: Math.min(10, height / 3)
-            color: Qt.rgba(bar.surfaceColor.r, bar.surfaceColor.g, bar.surfaceColor.b, 0.94)
-            border.width: 1
+            anchors.margins: bar.attached ? 0 : 2
+            radius: bar.attached ? 0 : Math.min(10, height / 3)
+            topLeftRadius: bar.inset && (bar.layout.side === null || piece.leftPiece) ? 14 : radius
+            topRightRadius: bar.inset && !piece.leftPiece ? 14 : radius
+            color: bar.attached ? bar.surfaceColor : Qt.rgba(bar.surfaceColor.r, bar.surfaceColor.g, bar.surfaceColor.b, 0.94)
+            border.width: bar.attached ? 0 : 1
             border.color: bar.surfaceDark ? Qt.rgba(1,1,1,0.12) : Qt.rgba(0,0,0,0.10)
         }
     }
@@ -390,6 +449,10 @@ Window {
             source: button.kind === "menu" ? "" : button.folder + (button.smoke ? "MonetSmoke" : "Monet")
                 + "-" + button.kind + "-" + appearance + ".svg"
             opacity: button.enabled ? 1 : 0.35
+            scale: !bar.attached ? 1 : press.pressed ? 0.92 : press.containsMouse ? 1.05 : 1
+            Behavior on scale {
+                NumberAnimation { duration: Math.round(Kirigami.Units.longDuration * 0.6); easing.type: Easing.OutCubic }
+            }
         }
         Canvas {
             id: sign

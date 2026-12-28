@@ -235,6 +235,39 @@ def normalize_launcher(raw):
     return sections[0] + b"".join(s if s.endswith(b"\n") else s + b"\n" for s in [main, *groups])
 
 
+def monitor_launcher(raw, helpers, private, system=Path("/usr")):
+    """Keep KWin's direct executable path when an OS upgrade outlives a native preview."""
+    monitor = "plasma-systemmonitor"
+    preview = helpers / monitor
+    entry = fields(raw)
+    command = entry.get("[Desktop Entry]\nExec", "")
+    executable = str(preview)
+    if (entry.get("[Desktop Entry]\nX-Monet") != "true"
+            or not (command == executable or command.startswith(executable + " "))):
+        return raw
+    installed = system / "bin" / monitor
+    if not installed.is_file() or not os.access(installed, os.X_OK):
+        return raw
+    # Compare the sealed runtimes without executing an old binary or querying RPM.
+    # The monitor uses private Qt APIs and ships its own page and process libraries.
+    try:
+        local = json.loads((private / "task-manager/runtime.json").read_bytes())
+        image = json.loads((system / "share/monet/task-manager/runtime.json").read_bytes())
+        payload = {"binary": preview, "page": helpers / "libPlasmaSystemMonitorPage.so",
+                   "core": helpers / "monet-monitor/libmonet-processcore.so"}
+        if (isinstance(local["packages"], list) and local["packages"] and local["packages"] == image["packages"]
+                and os.access(preview, os.X_OK)
+                and all(path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == local[key]
+                        for key, path in payload.items())):
+            return raw
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    # Only the main command belongs to this repair. Preserve custom actions and arguments.
+    key = "[Desktop Entry]\nExec"
+    wanted = f"[Desktop Entry]\nExec={installed}{command[len(executable):]}\n".encode()
+    return merge(raw, wanted, {key: command})
+
+
 def merge(current, wanted, old):
     """Retain customized, added and deliberately removed desktop-entry fields."""
     now = fields(current); new = fields(wanted); edits = {}
@@ -278,6 +311,9 @@ def file_update(target, candidate, alias=False):
                 return  # The user's own launcher is never claimed by a naming job.
             baseline = owner["fields"] if owner else fields(wanted)
             after = merge(before, wanted, baseline)
+            if path.name == "org.kde.plasma-systemmonitor.desktop":
+                after = monitor_launcher(after, Path.home() / ".local/libexec/monet-desktop-preview",
+                                         DATA / "monet-desktop-preview")
             if alias:
                 # Repair only known stale Store launchers; keep custom names/icons/shortcuts.
                 if stale:

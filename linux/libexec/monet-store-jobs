@@ -7,21 +7,22 @@ worker becomes Interrupted, never a guessed success or an automatic removal retr
 """
 from contextlib import contextmanager
 import fcntl
+from functools import cached_property
 import gettext
 import json
 import math
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
-import tempfile
 import time
-import uuid
 
 ACTIVE = {"queued", "running", "cancelling"}
 STATES = ACTIVE | {"done", "failed", "cancelled", "interrupted"}
 REF = re.compile(r"app/([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2,})/[\w]+/[\w.-]+\Z")
 LIMIT = 256 * 1024
+REQUEST_WAIT = 3  # Never queue an old click indefinitely behind a stalled writer.
 tr = gettext.translation("monet", localedir="@DATADIR@/locale", fallback=True).gettext
 
 
@@ -36,16 +37,20 @@ def watch_queue(queue, parent=None):
     because each durable write replaces downloads.json. If watching/reading fails,
     retry slowly instead of either spinning or silently losing future changes.
     """
-    from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal, Slot
+    import threading
+    from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Qt, Signal, Slot
 
     class QueueWatch(QObject):
         changed = Signal("QVariant")
         problem = Signal(str)
+        finished = Signal(object)
 
         def __init__(self):
             super().__init__(parent)
             self.items = []
             self.failed = False
+            self.reading = self.again = self.rechecking = False
+            self.finished.connect(self.finish, Qt.QueuedConnection)
             self.identity = None
             self.watcher = QFileSystemWatcher(self)
             self.watcher.directoryChanged.connect(self.wake)
@@ -69,6 +74,10 @@ def watch_queue(queue, parent=None):
             # Other Monet state changes must not cause queue reads.
             if path == str(queue.folder.parent) and self.identity_now() == self.identity:
                 return
+            if self.reading:
+                # The last job may have finished between the read and its reply.
+                self.again = True
+                return
             # Active transactions already refresh at the worker's progress rate.
             # Directory events must not double that rate or restart a debounce
             # indefinitely when several atomic writes arrive together.
@@ -77,9 +86,17 @@ def watch_queue(queue, parent=None):
             if not self.pending.isActive():
                 self.pending.start(75)
 
+        def recheck(self):
+            self.rechecking = True
+            self.poll()
+
         @Slot()
         def poll(self):
             self.pending.stop()
+            if self.reading:
+                self.again = True
+                return
+            self.reading = True
             watched = False
             try:
                 queue.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -94,20 +111,56 @@ def watch_queue(queue, parent=None):
                 parent_folder = str(queue.folder.parent)
                 parent_watched = parent_folder in self.watcher.directories() or self.watcher.addPath(parent_folder)
                 watched = watched and parent_watched
-                queue.recover()
-                items = queue.read()
+            except OSError:
+                self.finish((None, False))
+                return
+
+            # A brief read error should not interrupt browsing or switch pages.
+            # Only retry the status check, never the user's install or removal.
+            attempts = 1 if self.failed else 2
+
+            def read():
+                items = None
+                for attempt in range(attempts):
+                    if attempt:
+                        time.sleep(.075)
+                    try:
+                        items = queue.recover()
+                        break
+                    except OSError:
+                        continue
+                try:
+                    self.finished.emit((items, watched))
+                except RuntimeError:
+                    pass  # The Store closed during the read.
+
+            try:
+                threading.Thread(target=read, daemon=True, name="store-downloads").start()
+            except RuntimeError:
+                self.finish((None, watched))
+
+        @Slot(object)
+        def finish(self, result):
+            items, watched = result
+            self.reading = False
+            if items is not None:
+                if self.failed or self.rechecking:
+                    self.problem.emit("")
                 self.failed = False
                 if items != self.items:
                     self.items = items
                     self.changed.emit(items)
-            except OSError:
+            else:
                 if not self.failed:
                     self.problem.emit("storage")
                 self.failed = True
+            self.rechecking = False
             # Worker death produces no file event: keep recovery checks while
             # anything is active, including a queued worker that never started.
             active = any(item["state"] in ACTIVE for item in self.items)
-            interval = 750 if active else 30000 if self.failed or not watched else 0
+            interval = 30000 if self.failed or not watched else 0
+            if active and not self.failed:
+                interval = 750
             if interval:
                 if self.timer.interval() != interval:
                     self.timer.setInterval(interval)
@@ -115,6 +168,12 @@ def watch_queue(queue, parent=None):
                     self.timer.start()
             else:
                 self.timer.stop()
+            if self.again:
+                self.again = False
+                # An active transfer already has a timer. An idle list may
+                # have just missed the next submission, so check it once.
+                if interval != 750:
+                    self.pending.start(75)
 
     return QueueWatch()
 
@@ -124,19 +183,46 @@ class Queue:
         self.folder = Path(folder) if folder is not None else directory()
         self.path = self.folder / "downloads.json"
 
-    @contextmanager
-    def lock(self, name="queue", blocking=True):
-        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd = os.open(self.folder / (name + ".lock"), os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+    @cached_property
+    def boot(self):
+        # Empty and completed queues need no boot check. The first
+        # submission or queued-job recovery still reads the current ID.
+        import uuid
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            return uuid.UUID(Path("/proc/sys/kernel/random/boot_id").read_text().strip()).hex
+        except (OSError, ValueError):
+            return ""
+
+    @contextmanager
+    def lock(self, name="queue", blocking=True, *, timeout=None):
+        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self.folder / (name + ".lock"),
+                     os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("Invalid Store lock")
+            if timeout is None:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            else:
+                until = time.monotonic() + timeout
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= until:
+                            raise TimeoutError("Store queue is busy") from None
+                        time.sleep(.025)
             yield
         finally:
             os.close(fd)
 
     def read(self):
         try:
-            with self.path.open("rb") as stream:
+            with os.fdopen(os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
+                    raise OSError("Invalid Store downloads file")
                 raw = stream.read(LIMIT + 1)
         except FileNotFoundError:
             return []
@@ -145,25 +231,29 @@ class Queue:
             jobs = value["jobs"]
             if len(raw) > LIMIT or value["version"] != 1 or not isinstance(jobs, list) or len(jobs) > 100:
                 raise ValueError()
-            ids = set()
+            ids, tokens = set(), set()
             for job in jobs:
                 match = REF.fullmatch(job.get("ref", ""))
                 if (not match or match[1] != job.get("id") or job["id"] in ids
                         or job.get("action") not in ("install", "remove")
                         or job.get("installation") not in ("system", "user")
                         or job.get("state") not in STATES
+                        or not re.fullmatch(r"(?:[0-9a-f]{32})?", job.get("boot", ""))
                         or not isinstance(job.get("token"), str) or not re.fullmatch(r"[0-9a-f]{32}", job["token"])
+                        or job["token"] in tokens
                         or any(not isinstance(job.get(k), str) or len(job[k]) > 1024 for k in ("name", "error"))
                         or any(type(job.get(k)) not in (int, float) or not math.isfinite(job[k]) for k in ("updated", "progress"))
                         or not 0 <= job["progress"] <= 1):
                     raise ValueError()
                 ids.add(job["id"])
+                tokens.add(job["token"])
             return jobs
-        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError) as error:
             # Keep the original file. Never silently replace unreadable requests.
             raise OSError("The saved download list could not be read") from error
 
     def write(self, jobs):
+        import tempfile
         data = json.dumps({"version": 1, "jobs": jobs}, ensure_ascii=True).encode()
         if len(data) > LIMIT:
             raise OSError("The download list is full")
@@ -183,10 +273,11 @@ class Queue:
             Path(name).unlink(missing_ok=True)
 
     def submit(self, app, action, installation="system"):
+        import uuid
         match = REF.fullmatch(app.get("ref", ""))
         if not match or match[1] != app.get("id") or action not in ("install", "remove") or installation not in ("system", "user"):
             raise ValueError("Invalid Store request")
-        with self.lock():
+        with self.lock(timeout=REQUEST_WAIT):
             jobs = self.read()
             old = next((j for j in jobs if j["id"] == app["id"]), None)
             if old and old["state"] in ACTIVE:
@@ -199,22 +290,27 @@ class Queue:
                 jobs.remove(min(terminal, key=lambda j: j["updated"]))
             job = {"id": app["id"], "name": str(app.get("name") or app["id"])[:1024],
                    "ref": app["ref"], "action": action, "installation": installation,
-                   "token": uuid.uuid4().hex, "state": "queued", "progress": 0,
+                   "token": uuid.uuid4().hex, "boot": self.boot, "state": "queued", "progress": 0,
                    "error": "", "updated": time.time()}
             jobs.append(job)
             self.write(jobs)
             return job
 
-    def change(self, app_id, command):
-        with self.lock():
+    def change(self, app_id, command, *, token=None):
+        with self.lock(timeout=REQUEST_WAIT):
             jobs = self.read()
-            job = next((j for j in jobs if j["id"] == app_id), None)
+            # A new attempt of the same app may replace the displayed one.
+            if token is None and app_id is None:
+                return None
+            job = next((j for j in jobs if (token is None or j["token"] == token)
+                        and (app_id is None or j["id"] == app_id)), None)
             if job is None:
                 return None
             if command == "cancel" and job["state"] in ACTIVE:
                 job["state"] = "cancelled" if job["state"] == "queued" else "cancelling"
             elif command == "retry" and job["state"] in {"failed", "cancelled", "interrupted"}:
-                job.update(state="queued", progress=0, error="", token=uuid.uuid4().hex)
+                import uuid
+                job.update(state="queued", progress=0, error="", token=uuid.uuid4().hex, boot=self.boot)
             elif command == "dismiss" and job["state"] not in ACTIVE:
                 jobs.remove(job)
             else:
@@ -231,31 +327,56 @@ class Queue:
                 job.update(values, updated=time.time())
                 self.write(jobs)
 
+    def _recover_locked(self):
+        # Both locks are held. A new worker may get here before the Store
+        # window has read the saved list. Never let it replay a removal
+        # from a previous boot while handling an unrelated install.
+        jobs = self.read()
+        now = time.time()
+        changed = False
+        for job in jobs:
+            if job["state"] not in ACTIVE:
+                continue
+            if job["state"] == "queued":
+                previous_boot = job.get("boot") and job["boot"] != self.boot
+                if not previous_boot and abs(now - job["updated"]) <= 10:
+                    continue
+            job.update(state="cancelled" if job["state"] == "cancelling" else "interrupted",
+                       error="interrupted", updated=now)
+            changed = True
+        if changed:
+            self.write(jobs)
+        return jobs
+
     def recover(self):
+        """Return one atomic snapshot. Only an idle, unlocked queue can need recovery."""
         try:
-            with self.lock("worker", blocking=False), self.lock():
-                jobs = self.read()
-                changed = False
-                for job in jobs:
-                    if job["state"] in {"running", "cancelling"} or (job["state"] == "queued" and time.time() - job["updated"] > 10):
-                        job.update(state="cancelled" if job["state"] == "cancelling" else "interrupted",
-                                   error="interrupted", updated=time.time())
-                        changed = True
-                if changed:
-                    self.write(jobs)
+            with self.lock("worker", blocking=False), self.lock(blocking=False):
+                return self._recover_locked()
         except BlockingIOError:
-            pass  # The real worker is alive, even if progress has stalled.
+            return self.read()  # A writer publishes complete files by rename.
+
+    def launch(self, job, script):
+        if not job:
+            return
+        try:
+            start_worker(script)
+        except (OSError, subprocess.SubprocessError):
+            # A worker may have picked it up before the launch reply timed out.
+            with self.lock(timeout=REQUEST_WAIT):
+                jobs = self.read()
+                for current in jobs:
+                    if current["token"] == job["token"] and current["state"] == "queued":
+                        current.update(state="failed", error="worker", updated=time.time())
+                        self.write(jobs)
+                        break
 
     def run(self, execute):
         # A worker per submission waits here. This also closes the race between
         # the previous worker finding an empty queue and a newly submitted job.
         with self.lock("worker"):
             with self.lock():
-                jobs = self.read()
-                for job in jobs:
-                    if job["state"] in {"running", "cancelling"}:
-                        job.update(state="cancelled" if job["state"] == "cancelling" else "interrupted", error="interrupted")
-                self.write(jobs)
+                self._recover_locked()
             while True:
                 with self.lock():
                     jobs = self.read()
@@ -300,9 +421,11 @@ class Queue:
 
 
 def start_worker(script):
+    import uuid
     # A separate systemd unit survives the Store window and its service exiting.
     result = subprocess.run(["systemd-run", "--user", "--quiet", "--collect",
                              "--unit=monet-store-downloads-" + uuid.uuid4().hex,
+                             "--property=Type=exec", "--expand-environment=no",
                              "--property=TimeoutStopSec=30", "--setenv=LC_ALL=C",
                              "--setenv=XDG_STATE_HOME=" + str(directory().parent.parent.resolve()),
                              "systemd-inhibit", "--what=shutdown", "--mode=block", "--who=" + tr("Store"),

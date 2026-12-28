@@ -165,6 +165,39 @@ class EditorGroups(unittest.TestCase):
         self.restore(manual=True)
         self.assertEqual(len(self.launches), 1)
 
+    def test_sign_in_waits_for_the_whole_group_after_a_missed_window_poll(self):
+        self.saved.update(version=4, handed={"session": "new:1"})
+        r.atomic_write(self.path, self.saved)
+
+        def snapshot():
+            if r.time.sleep.call_count == 1:
+                raise OSError("KWin busy")
+            return copy.deepcopy(self.windows[:1] if r.time.sleep.call_count == 2 else self.windows)
+
+        r.window_snapshot.side_effect = snapshot
+        with patch.object(r.time, "time", return_value=110):
+            self.assertEqual(r.restore(self.path, self.off, lambda: [], lambda _: True, Mock()), [APP])
+        self.assertEqual(len(self.launches), 1)
+        self.assertEqual(e.capture.call_count, 2)
+        self.assertEqual(r.remember_placement.call_args.args[4], {ident(1): ident(2000), ident(2): ident(2001)})
+        self.assertFalse(self.path.exists())
+
+    def test_two_missed_window_polls_keep_the_group_for_retry(self):
+        self.saved.update(version=4, handed={"session": "new:1"})
+        r.atomic_write(self.path, self.saved)
+        r.window_snapshot.side_effect = [[], OSError("busy"), OSError("busy")]
+        with patch.object(r.time, "time", return_value=110):
+            self.assertEqual(r.restore(self.path, self.off, lambda: [], lambda _: True, Mock()), [])
+            group = r.read_state(self.path)["groups"][APP][0]
+            self.assertEqual(group["editor_launch"]["pid"], 20)
+            e.capture.assert_not_called()
+            r.remember_placement.assert_not_called()
+            r.window_snapshot.side_effect = lambda: copy.deepcopy(self.windows)
+            self.assertEqual(r.restore(self.path, self.off, lambda: [], lambda _: True, Mock(),
+                                       request=self.saved["id"]), [APP])
+        self.assertEqual(len(self.launches), 1)
+        self.assertFalse(self.path.exists())
+
     def test_missing_window_placeholder_then_retry_targets_only_its_owner(self):
         self.two.unlink()
         self.restore()

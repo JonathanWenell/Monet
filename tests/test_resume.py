@@ -79,6 +79,22 @@ URL=file:///home/j/already-closed.txt
             self.assertFalse(list(path.parent.glob(".trip-*")))
             path.write_text("not json")
             self.assertEqual(r.read_state(path), {})
+            path.write_text('{"apps":' + '[' * 4000 + ']' * 4000 + '}')
+            self.assertEqual(r.read_state(path), {})
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "Linux checkpoint files")
+    def test_checkpoint_reader_rejects_links_and_never_waits_for_a_pipe_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "work.json"
+            original = path.with_name("original")
+            r.atomic_write(original, {"apps": ["a.desktop"]})
+            path.symlink_to(original)
+            self.assertEqual(r.read_state(path), {})
+            path.unlink()
+            os.mkfifo(path)
+            subprocess.run([sys.executable, "-c",
+                            "from tests.test_resume import r, Path, sys; assert r.read_state(Path(sys.argv[1])) == {}",
+                            str(path)], cwd=ROOT, timeout=5, check=True)
 
     def test_only_next_boot_and_recent_checkpoint_is_eligible(self):
         state = {"version": 2, "time": 100, "boot": "old", "apps": []}
@@ -95,6 +111,11 @@ URL=file:///home/j/already-closed.txt
             r.atomic_write(path, original)
             with self.assertRaises(OSError):
                 r.atomic_write(path, {"metadata": "x" * 100})
+            nested = {}
+            for _ in range(70):
+                nested = {"other": nested}
+            with patch.object(r, "LIMIT", 10000), self.assertRaises(OSError):
+                r.atomic_write(path, nested)
             self.assertEqual(r.read_state(path), original)
             self.assertFalse(list(path.parent.glob(".trip-*")))
 
@@ -234,6 +255,29 @@ class RestoreReceipt(unittest.TestCase):
     def restore(self, launch, running=()):
         return r.restore(self.path, self.off, lambda: running, lambda _: True, launch)
 
+    def test_explicit_launch_rejection_does_not_poll_for_a_window_or_replay_a_sibling(self):
+        first, second = self.state["apps"]
+        r.atomic_write(self.path, dict(self.state, version=4, handed={"session": "new:1"}))
+        attempts = []
+
+        def launch(app):
+            attempts.append(app)
+            return app != first
+
+        r.window_snapshot.side_effect = lambda: [{"app": second, "id": "second"}] if second in attempts else []
+        self.assertEqual(self.restore(launch), [second])
+        self.assertEqual(attempts, [first, second])
+        self.assertEqual(r.time.sleep.call_count, 1)
+        self.assertEqual(r.window_snapshot.call_count, 2)
+        items = r.return_status(self.path, self.off)["items"]
+        self.assertEqual([(i["status"], i["retry"]) for i in items], [("unconfirmed", True), ("opened", False)])
+        # A late window after a lost response must be recognized on Retry.
+        r.window_snapshot.side_effect = None
+        r.window_snapshot.return_value = [{"app": first, "id": "late"}]
+        self.assertEqual(self.restore(launch), [])
+        self.assertEqual(attempts, [first, second])
+        self.assertFalse(self.path.exists())
+
     def test_failed_launch_keeps_snapshot_and_success_receipt_is_not_replayed(self):
         r.window_snapshot.side_effect = [[], [{"app": "a.desktop", "id": "new"}]] + [[]] * 20
         started = []
@@ -243,6 +287,76 @@ class RestoreReceipt(unittest.TestCase):
         self.assertEqual(self.restore(started.append), ["b.desktop"])
         self.assertEqual(started, ["a.desktop", "b.desktop", "b.desktop"])
         self.assertFalse(self.path.exists())
+
+    def test_missed_poll_retries_all_waiting_windows_without_relaunching(self):
+        apps = self.state["apps"]
+        windows = [{"app": app, "id": app, "rect": {"width": 500}} for app in apps]
+        r.atomic_write(self.path, dict(self.state, windows=windows))
+        r.window_snapshot.side_effect = [[], windows, OSError("busy"), windows, windows]
+        launched = []
+        with patch.object(r, "place_windows", return_value=[]) as place:
+            place.side_effect = lambda *_: self.assertEqual(r.window_snapshot.call_count, 5)
+            self.assertEqual(self.restore(launched.append), apps)
+        self.assertEqual(launched, apps)
+        place.assert_called_once_with(windows, windows, set())
+        self.assertEqual(r.window_snapshot.call_count, 5)
+        self.assertFalse(self.path.exists())
+
+    def test_only_stable_apps_join_each_placement(self):
+        first, second = self.state["apps"]
+        a = {"app": first, "id": "a", "rect": {"width": 500}}
+        b = {"app": second, "id": "b", "rect": {"width": 400}}
+        ready = dict(b, rect={"width": 600})
+        saved = [dict(a, id="old-a"), dict(b, id="old-b")]
+        r.atomic_write(self.path, dict(self.state, windows=saved))
+        r.window_snapshot.side_effect = [[], [a, b], [a, ready], [a, ready]]
+        launched = []
+        with patch.object(r, "place_windows", return_value=[]) as place:
+            self.assertEqual(self.restore(launched.append), [first, second])
+        self.assertEqual(launched, [first, second])
+        self.assertEqual([call.args[0] for call in place.call_args_list], [saved[:1], saved[1:]])
+        self.assertEqual(r.window_snapshot.call_count, 4)
+
+    def test_stable_windows_do_not_wait_for_compositor_list_order(self):
+        app = self.state["apps"][0]
+        windows = [{"app": app, "id": role, "role": role, "rect": {"width": 500}} for role in ("main", "tools")]
+        frames = [dict(w, id="old-" + w["id"]) for w in windows]
+        r.atomic_write(self.path, dict(self.state, version=4, handed={"session": "new:1"}, apps=[app], windows=frames))
+        r.window_snapshot.side_effect = [[]] + [windows, windows[::-1]] * 50
+        launches = []
+        with patch.object(r, "place_windows", return_value=[]) as place:
+            self.assertEqual(self.restore(launches.append), [app])
+        self.assertEqual(launches, [app])
+        self.assertEqual(r.window_snapshot.call_count, 3)
+        place.assert_called_once_with(frames, windows[::-1], set())
+        self.assertFalse(self.path.exists())
+
+    def test_unchanged_rectangle_does_not_hide_a_late_window_configuration(self):
+        app = self.state["apps"][0]
+        window = {"app": app, "id": "live", "role": "", "screen": "eDP-1", "area": {"height": 720},
+                  "rect": {"width": 500}, "maximizeMode": 0, "fullscreen": False}
+        frames = [dict(window, id="old")]
+        for key, value in (("role", "main"), ("screen", "DP-2"), ("area", {"height": 700}),
+                           ("maximizeMode", 3), ("fullscreen", True)):
+            with self.subTest(key=key), patch.object(r, "place_windows", return_value=[]) as place:
+                r.atomic_write(self.path, dict(self.state, apps=[app], windows=frames))
+                settled = dict(window, **{key: value})
+                r.window_snapshot.reset_mock()
+                r.window_snapshot.side_effect = [[], [window], [settled], [settled]]
+                self.assertEqual(self.restore(lambda _: True), [app])
+                self.assertEqual(r.window_snapshot.call_count, 4)
+                place.assert_called_once_with(frames, [settled], set())
+
+    def test_persistent_poll_failure_keeps_receipts_and_pending_retry(self):
+        apps = self.state["apps"]
+        r.window_snapshot.side_effect = [[], [{"app": apps[0], "id": "new"}], OSError("busy"), OSError("down")]
+        launched = []
+        self.assertEqual(self.restore(launched.append), apps[:1])
+        self.assertEqual(launched, apps)
+        self.assertEqual(r.window_snapshot.call_count, 4)
+        self.assertEqual(r.read_state(self.path)["done"], apps[:1])
+        items = r.return_status(self.path, self.off)["items"]
+        self.assertEqual([(i["status"], i["retry"]) for i in items], [("opened", False), ("unconfirmed", True)])
 
     def test_only_automatic_restore_marks_direct_launches(self):
         from unittest.mock import Mock
@@ -264,6 +378,19 @@ class RestoreReceipt(unittest.TestCase):
         self.assertEqual(started, [])
         self.assertFalse(self.path.exists())
 
+    def test_existing_windows_and_focus_guard_use_the_same_desktop_snapshot(self):
+        desktop = {"windows": [{"app": app, "id": app} for app in self.state["apps"]],
+                   "scene": {"activity": "current"}}
+        r.atomic_write(self.path, dict(self.state, scene={"activity": "old"}))
+        started = []
+        with patch.object(r, "desktop_snapshot", return_value=desktop) as capture, \
+                patch.object(r, "finish_desktop") as finish:
+            self.assertEqual(self.restore(started.append), [])
+        self.assertEqual(started, [])
+        capture.assert_called_once_with()
+        r.window_snapshot.assert_not_called()
+        self.assertEqual(finish.call_args.args[1:], (desktop["windows"], desktop["scene"]))
+
     def test_running_background_process_does_not_replace_a_saved_window(self):
         frame = {"app": "a.desktop", "id": "old"}
         r.atomic_write(self.path, dict(self.state, windows=[frame]))
@@ -277,6 +404,8 @@ class RestoreReceipt(unittest.TestCase):
         started = []
         self.assertEqual(self.restore(started.append), [])
         self.assertEqual(started, [])
+        self.assertEqual(r.window_snapshot.call_count, 2)
+        r.time.sleep.assert_called_once_with(r.RESTORE_POLL)
         self.assertEqual(r.read_state(self.path)["done"], [])
         self.assertTrue(all(item["status"] == "unconfirmed" for item in r.read_return(self.path)["items"].values()))
         r.window_snapshot.side_effect = None
@@ -284,6 +413,16 @@ class RestoreReceipt(unittest.TestCase):
         self.assertEqual(self.restore(started.append), [])
         self.assertEqual(started, [])
         self.assertFalse(self.path.exists())
+
+    def test_disable_while_waiting_for_initial_snapshot_cancels_the_retry(self):
+        r.window_snapshot.side_effect = [OSError("busy"), []]
+        r.time.sleep.side_effect = lambda _: self.off.touch()
+        started = []
+        self.assertEqual(self.restore(started.append), [])
+        self.assertEqual(started, [])
+        self.assertEqual(r.window_snapshot.call_count, 1)
+        self.assertFalse(self.path.exists())
+        self.assertFalse(r.return_path(self.path).exists())
 
     def test_off_switch_clears_checkpoint_without_launching(self):
         self.off.touch()

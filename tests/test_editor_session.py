@@ -28,6 +28,24 @@ def nested():
 
 
 class EditorFormat(unittest.TestCase):
+    def test_batch_positions_validate_once_and_prefer_the_active_pane(self):
+        state = nested()
+        first, active = state["views"][0], state["views"][2]
+        first["documents"] = ["/four"]
+        first["cursor"] = 4
+        active.update(cursor=28, scrolls=[[9, 8, 7, True]])
+        selected = {"block": False, "cursor": [0, 3], "range": [0, 0, 0, 3]}
+        folded = {"checksum": "a" * 40, "ranges": []}
+        state["views"][1].update(cursors=[14, None], selections=[selected, None], foldings=[None, folded])
+        paths = ["/three", "/four", "/missing", "/two"]
+        with patch.object(e, "valid", wraps=e.valid) as check:
+            self.assertEqual(e.document_positions(state, paths), (
+                [42, 28, None, 14], [None, [9, 8, 7, True], None, None],
+                [None, None, None, selected], [folded, None, None, None]))
+            check.assert_called_once_with(state)
+        active["cursor"] = -1
+        self.assertEqual(e.document_positions(state, paths), ([None] * 4,) * 4)
+
     def test_multicaret_selection_follows_its_document_and_window(self):
         selection = {"block": False, "cursor": [0, 4], "range": [0, 4, 0, 8], "anchor": [0, 8],
                      "secondary": [{"cursor": [2, 3], "range": [2, 3, 2, 7], "anchor": [2, 7]},
@@ -253,23 +271,23 @@ class EditorFormat(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Linux editor D-Bus")
     def test_window_cursor_requests_keep_identity_and_never_use_ambiguous_fallback(self):
-        from gi.repository import Gio, GLib
+        import dbus
         windows = [{"id": "{12345678-1234-1234-1234-123456789abc}", "editor": nested()}]
         connection = Mock()
-        connection.call_sync.return_value.unpack.return_value = [json.dumps(windows)]
-        with patch.object(Path, "read_text", return_value="kate"), patch.object(Gio, "bus_get_sync", return_value=connection):
+        connection.call_blocking.return_value = dbus.String(json.dumps(windows))
+        with patch.object(Path, "read_text", return_value="kate"), patch.object(dbus, "SessionBus", return_value=connection):
             self.assertEqual(e.capture_native(123, windows, windows=True), windows)
-            args = connection.call_sync.call_args.args
+            args = connection.call_blocking.call_args.args
             self.assertEqual(args[3], "monetEditorWindows")
-            expected = json.loads(args[4].unpack()[0])
+            self.assertEqual(args[4], "s")
+            expected = json.loads(args[5][0])
             self.assertEqual(expected[0]["id"], windows[0]["id"])
             self.assertEqual(expected[0]["editor"]["layout"], e.layout(nested(), False))
-            connection.call_sync.reset_mock()
+            connection.call_blocking.reset_mock()
             self.assertIsNone(e.capture_native(123, windows * 2, windows=True))
-            connection.call_sync.assert_not_called()
-            connection.call_sync.side_effect = GLib.Error("Unavailable")
-            with patch.object(Gio.DBusError, "get_remote_error", return_value="org.freedesktop.DBus.Error.UnknownMethod"), \
-                    patch.object(e, "capture_tree") as fallback:
+            connection.call_blocking.assert_not_called()
+            connection.call_blocking.side_effect = dbus.DBusException(name="org.freedesktop.DBus.Error.UnknownMethod")
+            with patch.object(e, "capture_tree") as fallback:
                 self.assertIsNone(e.capture_native(123, windows=True))
                 fallback.assert_not_called()
 
@@ -334,24 +352,30 @@ class EditorFormat(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Linux editor D-Bus")
     def test_native_capture_and_old_editor_fallback(self):
-        from gi.repository import Gio, GLib
+        import dbus
         connection = Mock()
-        connection.call_sync.return_value.unpack.return_value = [json.dumps(nested())]
-        with patch.object(Path, "read_text", return_value="kate"), patch.object(Gio, "bus_get_sync", return_value=connection):
+        connection.call_blocking.return_value = dbus.String(json.dumps(nested()))
+        with patch.object(Path, "read_text", return_value="kate"), patch.object(dbus, "SessionBus", return_value=connection):
             self.assertEqual(e.capture_native(123, nested()), nested())
-            args = connection.call_sync.call_args.args
+            args = connection.call_blocking.call_args.args
             self.assertEqual(args[0], "org.kde.kate-123")
             self.assertEqual(args[3], "monetEditorState")
-            expected = json.loads(args[4].unpack()[0])
+            self.assertEqual(connection.call_blocking.call_args.kwargs, {"timeout": 1.5})
+            expected = json.loads(args[5][0])
             self.assertEqual(expected["layout"], e.layout(nested(), False))
-            connection.call_sync.side_effect = GLib.Error("Unavailable")
-            with patch.object(Gio.DBusError, "get_remote_error", return_value="org.freedesktop.DBus.Error.UnknownMethod"), \
-                    patch.object(e, "capture_tree", return_value=state("/old")) as fallback:
+            with patch.object(e, "capture_tree") as fallback:
+                for reply in (dbus.Boolean(True), dbus.String(json.dumps(nested()), variant_level=1),
+                              (dbus.String("null"), dbus.String("null")), dbus.String("null")):
+                    connection.call_blocking.return_value = reply
+                    self.assertIsNone(e.capture_native(123))
+                fallback.assert_not_called()
+            connection.call_blocking.side_effect = dbus.DBusException(name="org.freedesktop.DBus.Error.UnknownMethod")
+            with patch.object(e, "capture_tree", return_value=state("/old")) as fallback:
                 self.assertEqual(e.capture_native(123), state("/old"))
                 fallback.assert_called_once_with(123, None)
-            with patch.object(Gio.DBusError, "get_remote_error", return_value="org.freedesktop.DBus.Error.NoReply"), \
-                    patch.object(e, "capture_tree") as fallback:
-                with self.assertRaises(GLib.Error): e.capture_native(123)
+            connection.call_blocking.side_effect = dbus.DBusException(name="org.freedesktop.DBus.Error.NoReply")
+            with patch.object(e, "capture_tree") as fallback:
+                with self.assertRaises(dbus.DBusException): e.capture_native(123)
                 fallback.assert_not_called()
 
     def test_background_active_pane_uses_current_file_and_rejects_ambiguity(self):
@@ -412,6 +436,22 @@ class EditorFormat(unittest.TestCase):
             with patch.object(Path, "read_bytes", return_value=command):
                 self.assertEqual(e.alive(receipt), expected)
 
+    def test_only_exact_editor_handoffs_keep_a_private_session_pending(self):
+        prefix = ("/usr/libexec/monet-restore-launch", "--exec")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}), \
+                patch.object(Path, "is_file", return_value=True), patch.object(e.subprocess, "Popen") as start:
+            start.return_value.pid = 42
+            for app in e.EDITORS:
+                receipt = e.start(app, state("/file.txt"), prefix=prefix)
+                args = start.call_args.args[0]
+                other = "kwrite" if app == APP else "kate"
+                other_token = args[-1][:-1] + ("1" if args[-1][-1] == "0" else "0")
+                for command in (args, ["/tmp/monet-restore-launch", *args[1:]], [*args[:2], other, *args[3:]],
+                                [*args[:-1], other_token], [*args, "other"], [args[0], *args[2:]]):
+                    with self.subTest(command=command), patch.object(Path, "read_bytes",
+                            return_value=b"\0".join(map(os.fsencode, command)) + b"\0"):
+                        self.assertEqual(e.alive(receipt), command == args)
+
     def test_checkpoint_captures_separate_editor_instances(self):
         frames = [{"app": APP, "pid": n, "id": str(n)} for n in (1, 2)]
         with patch.object(e, "capture", side_effect=lambda pid: state("/file"+str(pid))), \
@@ -429,6 +469,7 @@ class EditorRecovery(unittest.TestCase):
         self.one, self.two, self.other = [self.root/name for name in ("one.txt", "two.txt", "other.txt")]
         self.one.write_text("first", encoding="utf-8"); self.other.write_text("second", encoding="utf-8")
         self.windows, self.live, self.launches, self.opens = [], {}, [], []
+        self.check_alive = e.alive
         self.saved = {"version": 2, "id": "a"*32, "time": 100, "boot": "old", "apps": [APP], "done": [],
                       "groups": {APP: [{"editor": state(str(self.one), str(self.two)), "windows": []},
                                        {"editor": state(str(self.other)), "windows": []}]}}
@@ -533,7 +574,11 @@ class EditorRecovery(unittest.TestCase):
     def test_manually_reopened_missing_document_is_not_duplicated(self):
         self.restore(); self.two.write_text("returned", encoding="utf-8")
         self.live[10]["views"][0]["documents"].append(str(self.two))
+        self.windows.append({"id": "unrelated", "pid": 20, "app": APP})
+        self.live[20] = state(str(self.other))
+        e.capture.reset_mock()
         self.restore(retry=True)
+        e.capture.assert_called_once_with(10)
         self.assertFalse(self.path.exists()); self.assertEqual(self.opens, [])
 
     def test_all_missing_never_launches_blank_files_and_can_recover_later(self):
@@ -557,6 +602,238 @@ class EditorRecovery(unittest.TestCase):
         self.assertEqual(self.windows[0]["id"], "existing")
         self.assertFalse(self.path.exists())
 
+    def test_retry_cannot_count_one_manually_reopened_window_twice(self):
+        self.check_manual_retry([self.two], [self.two])
+
+    def test_retry_counts_a_reopened_window_with_extra_tabs_once(self):
+        self.check_manual_retry([self.two], [self.two, self.other])
+
+    def test_retry_counts_a_reopened_window_with_reordered_tabs_once(self):
+        self.check_manual_retry([self.one, self.two], [self.two, self.one])
+
+    def check_manual_retry(self, saved, reopened):
+        documents = list(map(str, saved))
+        for path in saved:
+            path.unlink(missing_ok=True)
+        self.saved["groups"][APP] = [{"editor": state(*documents), "windows": []} for _ in range(2)]
+        r.atomic_write(self.path, self.saved)
+        self.restore()
+        self.assertEqual(self.launches, [])
+        for path in saved:
+            path.write_text("returned", encoding="utf-8")
+        self.windows = [{"id": "manual", "pid": 9, "app": APP}]
+        self.live[9] = state(*map(str, reopened))
+        self.restore(retry=True)
+        self.assertEqual([w["pid"] for w in self.windows], [9, 10])
+        self.assertEqual(e.paths(self.live[9]), list(map(str, reopened)))
+        self.assertEqual([e.paths(s) for s in self.launches], [documents])
+        self.assertFalse(self.path.exists())
+
+    def test_retry_prefers_an_exact_match_over_a_window_needed_by_its_sibling(self):
+        self.other.unlink()
+        self.saved["groups"][APP] = [
+            {"editor": state(str(self.two)), "windows": []},
+            {"editor": state(str(self.two), str(self.other)), "windows": []}]
+        r.atomic_write(self.path, self.saved)
+        self.restore()
+        self.two.touch()
+        self.other.touch()
+        self.windows = [{"id": str(pid), "pid": pid, "app": APP} for pid in (8, 9)]
+        self.live[8] = state(str(self.two), str(self.other))
+        self.live[9] = state(str(self.two))
+        self.restore(retry=True)
+        self.assertEqual(self.launches, [])
+        self.assertFalse(self.path.exists())
+
+    def test_retry_does_not_count_the_same_tab_in_two_partially_restored_windows(self):
+        self.one.unlink()
+        tabs = [str(self.one), str(self.two)]
+        self.saved["groups"][APP] = [{"editor": state(*tabs), "windows": []} for _ in range(2)]
+        r.atomic_write(self.path, self.saved)
+        self.restore()
+        self.one.touch()
+        self.two.touch()
+        self.windows = [{"id": "manual", "pid": 9, "app": APP}]
+        self.live[9] = state(str(self.one))
+        self.restore(retry=True)
+        self.assertEqual([e.paths(s) for s in self.launches], [[str(self.two)], tabs])
+        self.assertEqual(e.paths(self.live[9]), [str(self.one)])
+        self.assertFalse(self.path.exists())
+
+    def test_closed_editor_owner_cannot_reserve_a_new_window_with_the_same_pid(self):
+        self.saved["groups"][APP] = [{"editor": state(str(p)), "windows": []} for p in (self.one, self.two)]
+        r.atomic_write(self.path, self.saved)
+        self.restore()
+        self.assertEqual(len(self.launches), 1)
+        self.two.write_text("returned", encoding="utf-8")
+        self.windows[0]["id"] = "replacement"
+        self.live[10] = state(str(self.two))
+        self.restore(retry=True)
+        self.assertEqual(len(self.launches), 1)
+        self.assertEqual(self.windows[0]["id"], "replacement")
+        self.assertFalse(self.path.exists())
+
+    def test_manual_match_keeps_the_unverified_final_documents_warning(self):
+        self.saved["groups"][APP] = [{"editor": state(str(self.two)), "windows": [], "final_unverified": True}]
+        r.atomic_write(self.path, self.saved)
+        self.restore()
+        self.two.write_text("returned", encoding="utf-8")
+        self.windows = [{"id": "manual", "pid": 9, "app": APP}]
+        self.live[9] = state(str(self.two))
+        self.restore(retry=True)
+        self.assertEqual(self.launches, [])
+        self.assertEqual(r.return_status(self.path, self.off)["items"][0]["status"], "documents-unconfirmed")
+
+    def test_completed_busy_editor_cannot_delay_another_app_at_sign_in(self):
+        self.saved.update(version=4, handed={"session": "new:1"}, apps=[APP, "next.desktop"])
+        self.windows = [{"id": "done", "pid": 9, "app": APP}]
+        group = self.saved["groups"][APP][1]
+        group.update(status="documents-opened", pending=[], editor_owner={"boot": "new", "pid": 9, "id": "done"})
+        self.saved["groups"][APP] = [group]
+        r.atomic_write(self.path, self.saved)
+        clock, launches = [0], []
+
+        def busy(pid):
+            clock[0] += 10  # Child process timeout.
+
+        def launch(app):
+            launches.append((app, clock[0]))
+            self.windows.append({"id": "new", "pid": 22, "app": app})
+
+        with patch.object(r.time, "monotonic", side_effect=lambda: clock[0]), patch.object(e, "capture", side_effect=busy):
+            r.restore(self.path, self.off, lambda: [APP], lambda _: True, launch)
+        self.assertEqual(launches, [("next.desktop", 0)])
+        self.assertFalse(self.path.exists())
+
+    def test_one_missed_window_poll_never_strands_the_next_editor_at_sign_in(self):
+        self.two.touch()
+        self.saved.update(version=4, handed={"session": "new:1"}, apps=[APP, "next.desktop"])
+        r.atomic_write(self.path, self.saved)
+
+        def snapshot():
+            if r.time.sleep.call_count == 1:
+                raise OSError("KWin busy")
+            return copy.deepcopy(self.windows)
+
+        def launch(app):
+            self.windows.append({"id": "next", "pid": 42, "app": app})
+
+        r.window_snapshot.side_effect = snapshot
+        result = r.restore(self.path, self.off, lambda: [], lambda _: True, launch)
+        self.assertCountEqual(result, self.saved["apps"])
+        self.assertEqual(len(self.launches), 2)
+        self.assertEqual(r.window_snapshot.call_count, 4)  # Initial, missed, first pair, second editor.
+        self.assertEqual(e.capture.call_count, 4)  # One tab read and one cursor check per window.
+        self.assertFalse(self.path.exists())
+
+    def test_editor_waits_for_matching_frames_before_probing_documents(self):
+        self.two.touch()
+
+        def snapshot():
+            if 0 < r.time.sleep.call_count <= 3:
+                return [{"app": APP, "pid": 999, "id": "other"}]
+            return copy.deepcopy(self.windows)
+
+        r.window_snapshot.side_effect = snapshot
+        self.assertEqual(self.restore(), [APP])
+        self.assertEqual(len(self.launches), 2)
+        self.assertEqual(e.capture.call_count, 4)
+        self.assertFalse(self.path.exists())
+
+    def test_pending_identical_sibling_owns_its_window_before_an_earlier_retry(self):
+        self.saved["groups"][APP] = [{"editor": state(str(self.one)), "windows": []} for _ in range(2)]
+        r.atomic_write(self.path, self.saved)
+        with patch.object(e, "capture", return_value=None):
+            self.restore()
+        del self.live[10]
+        self.windows = [w for w in self.windows if w["pid"] == 11]
+        self.restore(retry=True)
+        self.assertEqual([w["pid"] for w in self.windows], [11, 12])
+        self.assertFalse(self.path.exists())
+
+    def test_cancelled_switch_reserves_a_later_survivor_before_matching_documents(self):
+        self.saved.update(version=3, boot="new", cancelled_boot="new")
+        self.windows = [{"id": "stayed", "pid": 9, "app": APP}]
+        self.live[9] = state(str(self.one))
+        self.saved["groups"][APP] = [{"editor": self.live[9], "windows": [dict(self.windows[0], id="closed", pid=8)]},
+                                     {"editor": self.live[9], "windows": self.windows}]
+        r.atomic_write(self.path, self.saved)
+        self.restore(retry=True)
+        self.assertEqual([w["pid"] for w in self.windows], [9, 10])
+        self.assertNotIn(9, [call.args[0] for call in e.capture.call_args_list])
+        self.assertFalse(self.path.exists())
+
+    def test_expired_launch_cannot_reserve_a_reused_editor_pid(self):
+        self.windows = [{"id": "existing", "pid": 9, "app": APP}]
+        self.live[9] = state(str(self.one))
+        groups = [{"editor": self.live[9], "windows": []} for _ in range(2)]
+        groups[1].update(attempted=True, editor_launch={"pid": 9, "boot": "new"})
+        self.saved["groups"][APP] = groups
+        r.atomic_write(self.path, self.saved)
+        with patch.object(e, "alive", return_value=False):
+            self.restore(retry=True)
+        self.assertEqual(len(self.launches), 1)
+        self.assertFalse(self.path.exists())
+
+    def test_disabling_reopen_during_editor_matching_stops_before_launch(self):
+        self.windows = [{"id": "busy", "pid": 9, "app": APP}]
+        with patch.object(e, "capture", side_effect=lambda pid: self.off.touch()):
+            self.restore()
+        e.start.assert_not_called()
+        r.remember_placement.assert_not_called()
+
+    def test_disabling_reopen_during_cursor_confirmation_does_not_move_the_window(self):
+        def capture(pid, cursors=None):
+            if cursors:
+                self.off.touch()
+            return copy.deepcopy(self.live[pid])
+
+        with patch.object(e, "capture", side_effect=capture):
+            self.restore()
+        self.assertTrue(self.off.exists())
+        self.assertEqual(len(self.launches), 1)
+        r.remember_placement.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_disabling_reopen_during_legacy_retry_stops_before_the_next_tab(self):
+        self.other.unlink()
+        self.saved["groups"][APP] = [{"editor": state(str(self.one), str(self.two), str(self.other)), "windows": []}]
+        r.atomic_write(self.path, self.saved)
+        self.restore()
+        self.two.touch()
+        self.other.touch()
+
+        def stop(*args):
+            self.off.touch()
+            return self.open(*args)
+
+        with patch.object(r, "dbus", side_effect=stop):
+            self.restore(retry=True)
+        self.assertEqual(self.opens, [str(self.two)])
+        self.assertFalse(self.path.exists())
+
+    def test_many_tabs_verify_the_captured_document_list_once(self):
+        documents = [self.root / f"note-{i}.txt" for i in range(50)]
+        for doc in documents:
+            doc.touch()
+        paths = list(map(str, documents))
+        self.saved["groups"][APP] = [{"editor": state(*paths), "windows": []}]
+        r.atomic_write(self.path, self.saved)
+        captured = []
+
+        def capture(pid, cursors=None):
+            result = copy.deepcopy(self.live[pid])
+            if not cursors:
+                captured.append(result)
+            return result
+
+        with patch.object(e, "capture", side_effect=capture), patch.object(e, "paths", wraps=e.paths) as reads:
+            self.restore()
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(sum(call.args[0] is captured[0] for call in reads.call_args_list), 1)
+        self.assertEqual(e.paths(self.launches[0]), paths)
+        self.assertFalse(self.path.exists())
+
     def test_completed_identical_sibling_cannot_consume_a_failed_windows_retry(self):
         self.saved["groups"][APP] = [{"editor": state(str(self.one)), "windows": []} for _ in range(2)]
         r.atomic_write(self.path, self.saved)
@@ -573,6 +850,32 @@ class EditorRecovery(unittest.TestCase):
         self.restore(retry=True)
         self.assertEqual(len(self.launches), 2)
         self.assertEqual(r.return_status(self.path, self.off)["items"][0]["missing"], [self.two.name])
+
+    def test_retry_reuses_a_slow_automatic_handoff_and_waits_for_document_confirmation(self):
+        group = self.saved["groups"][APP][1]
+        receipt = {"boot": "new", "pid": 42, "session": "kate_monet-" + "a" * 32 + "_", "expected": group["editor"]}
+        group.update(attempted=True, editor_launch=receipt)
+        self.saved["groups"][APP] = [group]
+        r.atomic_write(self.path, self.saved)
+        read_bytes = Path.read_bytes
+
+        def read(path):
+            if path != Path("/proc/42/cmdline"):
+                return read_bytes(path)
+            return b"/usr/libexec/monet-restore-launch\0--exec\0kate\0--block\0--new\0--session\0monet-" + b"a"*32 + b"\0"
+
+        with patch.object(e, "alive", self.check_alive), patch.object(Path, "read_bytes", read):
+            result = self.restore(retry=True)
+            e.start.assert_not_called()
+            self.assertEqual(result, [])
+            self.assertEqual(r.read_state(self.path)["groups"][APP][0]["editor_launch"], receipt)
+            e.capture.assert_not_called()
+            e.cleanup.assert_not_called()
+        self.live[42] = group["editor"]
+        self.windows = [{"app": APP, "pid": 42, "id": "ready"}]
+        self.assertEqual(self.restore(retry=True), [APP])
+        e.start.assert_not_called()
+        self.assertFalse(self.path.exists())
 
     def test_unconfirmed_cursor_restore_keeps_its_launch_for_retry(self):
         self.two.write_text("returned", encoding="utf-8")

@@ -32,7 +32,10 @@ def player(name):
     class Service(dbus.service.Object):
         track_id = "/sample"
         title = "Fixture"
+        artwork = ""
         state = "Playing" if name in ("Video", "Monitor") else "Paused"
+        position = 0
+        position_reads = 0
 
         @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s", out_signature="a{sv}")
         def GetAll(self, interface):
@@ -42,13 +45,25 @@ def player(name):
                         "SupportedMimeTypes": dbus.Array([], signature="s")}
             return {"PlaybackStatus": self.state, "CanControl": name != "Monitor", "CanPlay": name != "Monitor", "CanPause": name != "Monitor",
                     "CanSeek": True, "CanGoNext": True, "CanGoPrevious": True, "Volume": .5, "Rate": 1.,
-                    "MinimumRate": 1., "MaximumRate": 1., "Position": dbus.Int64(0),
+                    "MinimumRate": 1., "MaximumRate": 1., "Position": dbus.Int64(self.position),
                     "Metadata": dbus.Dictionary({"xesam:title": self.title, "mpris:trackid": dbus.ObjectPath(self.track_id),
+                                                 **({"mpris:artUrl": self.artwork} if self.artwork else {}),
                                                  "mpris:length": dbus.Int64(120_000_000)}, signature="sv")}
 
         @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")
         def Get(self, interface, key):
+            if interface == PLAYER and key == "Position":
+                self.position_reads += 1
             return self.GetAll(interface)[key]
+
+        @dbus.service.method("org.monet.TestPlayer", in_signature="x")
+        def SetReportedPosition(self, value):
+            # Time passes without a seek or a PropertiesChanged signal.
+            self.position = int(value)
+
+        @dbus.service.method("org.monet.TestPlayer", out_signature="u")
+        def PositionReads(self):
+            return self.position_reads
 
         @dbus.service.signal("org.freedesktop.DBus.Properties", signature="sa{sv}as")
         def PropertiesChanged(self, interface, props, invalid):
@@ -57,6 +72,11 @@ def player(name):
         @dbus.service.method("org.monet.TestPlayer", in_signature="s")
         def SetTitle(self, title):
             self.title = str(title)
+            self.PropertiesChanged(PLAYER, {"Metadata": self.GetAll(PLAYER)["Metadata"]}, [])
+
+        @dbus.service.method("org.monet.TestPlayer", in_signature="s")
+        def SetArtwork(self, url):
+            self.artwork = str(url)
             self.PropertiesChanged(PLAYER, {"Metadata": self.GetAll(PLAYER)["Metadata"]}, [])
 
         def change(self, action, state):

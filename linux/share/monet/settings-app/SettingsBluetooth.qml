@@ -48,9 +48,13 @@ ColumnLayout {
             checked: sheet.info.bluetooth === true
             tone: look
             divider: false
-            tappable: typeof sheet.info.bluetooth === "boolean"
+            objectName: "bluetoothPower"
+            tappable: !sheet.radioBusy && !sheet.busyDevice && (sheet.connectionUnavailable || typeof sheet.info.bluetooth === "boolean")
             title: i18n("Bluetooth")
-            detail: typeof sheet.info.bluetooth === "boolean" ? "" : i18n("This PC has no Bluetooth")
+            detail: sheet.connectionUnavailable ? i18n("Unavailable") + " · " + i18n("Try again")
+                : sheet.radioFailed === "bluetooth" ? i18n("Could not save this setting. Try again.")
+                : sheet.radioBusy === "bluetooth" || sheet.info.bluetooth === undefined ? i18n("Checking…")
+                : sheet.info.bluetooth === null ? i18n("This PC has no Bluetooth") : ""
             onTapped: sheet.flip("bluetooth", "bluetooth")
             SettingsControls.Switch {
                 tone: look
@@ -76,7 +80,9 @@ ColumnLayout {
                 tone: look
                 divider: index > 0
                 title: modelData.name
-                detail: modelData.connected ? i18n("Connected") : i18n("Not connected")
+                detail: sheet.deviceFailed === modelData.address
+                    ? i18n("That didn't work. Check the device or connection and try again.")
+                    : modelData.connected ? i18n("Connected") : i18n("Not connected")
                 // What it is, in a lily chip while it's connected (like Quick Settings).
                 lead: Rectangle {
                     width: 34
@@ -96,7 +102,8 @@ ColumnLayout {
                     tone: look
                     text: sheet.busyDevice === modelData.address ? (modelData.connected ? i18n("Disconnecting…") : i18n("Connecting…"))
                         : modelData.connected ? i18n("Disconnect") : i18n("Connect")
-                    enabledPill: sheet.busyDevice === ""
+                    objectName: "bluetoothConnect-" + modelData.address
+                    enabledPill: !sheet.busyDevice && sheet.radioBusy !== "bluetooth" && !sheet.connectionUnavailable
                     onClicked: sheet.connectDevice(modelData)
                 }
             }

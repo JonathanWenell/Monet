@@ -56,7 +56,7 @@ PlasmoidItem {
     }
 
     Timer {
-        // The day turns at midnight; and a look at the notes, for ones written at the clock.
+        // Keep midnight rollover independent of the shared notes watcher.
         interval: 60 * 1000
         running: activity.active
         repeat: true
@@ -65,7 +65,7 @@ PlasmoidItem {
             if (now.getDate() !== root.today.getDate()) {
                 root.today = now;
             }
-            noteStore.refresh();
+            noteStore.refresh(true);
         }
     }
 

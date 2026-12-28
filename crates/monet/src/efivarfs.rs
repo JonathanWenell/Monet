@@ -78,12 +78,32 @@ fn make_path_mutable(path: &Path) -> Result<()> {
     }
 }
 
+/// Even an EOF read on efivarfs can enter firmware again. Request one
+/// byte beyond the reported size so a growing entry can't be truncated.
+/// On a short read, stale size or unusually large entry, finish normally.
+fn read_variable(mut file: impl Read, boot_size: Option<u64>) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    if let Some(size @ 4..=65536) = boot_size {
+        data.resize(size as usize + 1, 0);
+        let count = file.read(&mut data)?;
+        data.truncate(count);
+        if count == size as usize {
+            return Ok(data);
+        }
+    }
+    file.read_to_end(&mut data)?;
+    Ok(data)
+}
+
 impl EfiVars for EfiVarFs {
     fn get(&self, guid: &str, name: &str) -> Result<Vec<u8>> {
-        let mut data = Vec::new();
-        File::open(self.path(guid, name))
-            .and_then(|mut f| f.read_to_end(&mut data))
-            .map_err(map_io)?;
+        let file = File::open(self.path(guid, name)).map_err(map_io)?;
+        let boot_size = if self.real && guid == GLOBAL_GUID && efi::parse_boot_var_name(name).is_some() {
+            file.metadata().ok().map(|m| m.len())
+        } else {
+            None
+        };
+        let mut data = read_variable(file, boot_size).map_err(map_io)?;
         if data.len() < 4 {
             return Err(EfiError::Invalid(format!("{name} is too short")));
         }
@@ -123,15 +143,43 @@ impl EfiVars for EfiVarFs {
 
     fn boot_entry_numbers(&self) -> Result<Vec<u16>> {
         let suffix = format!("-{GLOBAL_GUID}");
-        let mut numbers: Vec<u16> = fs::read_dir(&self.dir)
-            .map_err(map_io)?
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                efi::parse_boot_var_name(name.strip_suffix(&suffix)?)
-            })
-            .collect();
+        let mut numbers = Vec::new();
+        for item in fs::read_dir(&self.dir).map_err(map_io)? {
+            let name = item.map_err(map_io)?.file_name();
+            let variable = name.to_str().and_then(|s| s.strip_suffix(&suffix));
+            if let Some(number) = variable.and_then(efi::parse_boot_var_name) {
+                numbers.push(number);
+            }
+        }
         numbers.sort_unstable();
         Ok(numbers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_boot_entry_needs_just_one_read() {
+        struct Once;
+        impl Read for Once {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                assert_eq!(buf.len(), 9);
+                buf[..8].copy_from_slice(b"variable");
+                Ok(8)
+            }
+        }
+        assert_eq!(read_variable(Once, Some(8)).unwrap(), b"variable");
+    }
+
+    #[test]
+    fn stale_sizes_and_short_reads_preserve_all_bytes() {
+        let bytes = b"variable contents";
+        for size in [None, Some(0), Some(5), Some(16), Some(300), Some(u64::MAX)] {
+            assert_eq!(read_variable(&bytes[..], size).unwrap(), bytes);
+        }
+        let chunks = bytes[..3].chain(&bytes[3..]);
+        assert_eq!(read_variable(chunks, Some(bytes.len() as u64)).unwrap(), bytes);
     }
 }

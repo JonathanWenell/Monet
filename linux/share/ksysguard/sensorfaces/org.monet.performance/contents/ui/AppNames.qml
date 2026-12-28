@@ -12,6 +12,7 @@ QtObject {
     // KDE's ApplicationDataModel (org.kde.ksysguard.process).
     property QtObject model
     property bool active: false
+    property var windows: []
     property string helper: "@LIBEXECDIR@/monet-quick"
     // {id: {name, icon}}, and every id asked (answered or not), so none is asked twice.
     property var found: ({})
@@ -20,9 +21,32 @@ QtObject {
     // {row id: {attribute: value}}: rows with the processes they gained.
     property var numbers: ({})
     property bool busy: false
+    property bool pending: true
     property int serial: 0
     // Roles of KDE's model, from org.kde.ksysguard.process's ProcessDataModel.
     property int valueRole: Qt.UserRole
+
+    // Collect arrivals without postponing the first lookup whenever another
+    // app starts. A change during an in-flight lookup gets one follow-up.
+    property Timer lookup: Timer {
+        interval: 400
+        running: names.active && names.model !== null && names.pending && !names.busy
+        onTriggered: names.look(names.windows)
+    }
+    property Connections arrivals: Connections {
+        target: names.model
+        function onRowsInserted() { names.pending = true }
+        function onModelReset() { names.pending = true }
+    }
+    onActiveChanged: if (active) pending = true
+    onModelChanged: pending = true
+    onWindowsChanged: {
+        // A new document title, window order or focused app needs no lookup.
+        if (active && !pending && windows.some(window => {
+            const id = String(window.appId || "").replace(/\.desktop$/, "")
+            return Names.webAppId(id) && !(id in asked)
+        })) pending = true
+    }
 
     function column(attribute) {
         return model && model.enabledAttributes ? model.enabledAttributes.indexOf(attribute) : -1
@@ -31,17 +55,20 @@ QtObject {
     function unnamed() {
         const ids = [], nameColumn = column("appName"), menuColumn = column("menuId"), iconColumn = column("iconName")
         if (!model || nameColumn < 0 || menuColumn < 0 || iconColumn < 0) return ids
-        const named = Object.values(found).map(f => f && f.name)
-        for (let row = 0; row < model.rowCount(); ++row) {
+        const named = new Set(Object.values(found).map(f => f && f.name))
+        const count = model.rowCount()
+        for (let row = 0; row < count; ++row) {
             const value = c => model.data(model.index(row, c), valueRole)
             const name = String(value(nameColumn) || "")
             // A name Monet gave already (one without an icon still has no menu entry or icon).
-            if (Names.unresolved(name, value(menuColumn), value(iconColumn)) && !named.includes(name)) ids.push(name)
+            if (name && !(name in asked) && !named.has(name) && Names.unresolved(name, value(menuColumn), value(iconColumn)))
+                ids.push(name)
         }
         return ids
     }
     function look(windows) {
         if (!active || busy || !model) return
+        pending = false
         const ids = unnamed()
         for (const window of windows || []) {
             // A web app's window, whatever KDE called it (it may say its browser's name).
@@ -50,6 +77,8 @@ QtObject {
         const wanted = Names.toAsk(ids, asked)
         if (!wanted.length) return
         busy = true
+        // monet-quick accepts at most 64 IDs. Drain any overflow on the next pass.
+        pending = wanted.length === 64
         const now = Object.assign({}, asked)
         for (const id of wanted) now[id] = true
         asked = now

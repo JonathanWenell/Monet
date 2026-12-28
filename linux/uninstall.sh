@@ -23,6 +23,11 @@ if [ "$(id -u)" -ne 0 ]; then
     rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/monet"
     rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/monet/trip-apps.json" \
         "${XDG_STATE_HOME:-$HOME/.local/state}/monet/trip-apps.lock"
+    # Release the pending search copy using the same scoped cleanup as Settings.
+    if [ -f "${XDG_STATE_HOME:-$HOME/.local/state}/monet/compact-search-index" ]; then
+        systemctl --user stop monet-search-prepare.service >/dev/null 2>&1 || true
+        "$PREFIX/libexec/monet-quick" storage-index cancel >/dev/null 2>&1 || true
+    fi
     # Stop this account's independent Store workers before removing their helpers/state.
     systemctl --user stop 'monet-store-downloads-*.service' >/dev/null 2>&1 || true
     systemctl --user disable --now monet-user-update.timer >/dev/null 2>&1 || true
@@ -142,6 +147,8 @@ rm -f /etc/systemd/system/monet-guest-wipe.service /etc/systemd/logind.conf.d/50
 rm -f "/etc/systemd/user/app-steam@autostart.service.d/monet-steam-share.conf"
 rm -f /etc/systemd/user/plasma-foreground-booster.service.d/monet-session.conf
 rm -f /etc/systemd/user/mpris-proxy.service.d/monet-shutdown.conf
+rm -f /etc/systemd/user/monet-input-bus.service /etc/systemd/user/ibus-portal.service.d/monet-input.conf "$PREFIX/libexec/monet-input-cache"
+rm -f /etc/systemd/user/monet-search-{compact,prepare}.service /etc/systemd/user/kde-baloo.service.d/monet-search.conf
 rm -f '/etc/systemd/user/app-nvidia\x2dsettings\x2dload@autostart.service.d/monet-saved-settings.conf'
 systemctl disable monet-windows-drive.service monet-windows-files.service monet-windows-network.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/monet-windows-drive.service /etc/systemd/system/monet-windows-files.service \
@@ -152,6 +159,7 @@ systemctl daemon-reload
 systemctl --global disable monet-screenshot-ready.timer monet-brightness.service monet-secure-boot-result.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-this-pc.service monet-files-place.path >/dev/null 2>&1 || true
 rm -f /etc/systemd/user/monet-screenshot-ready.timer /etc/systemd/user/app-org.kde.spectacle.service.d/monet.conf
 rm -f /etc/systemd/user/monet-light.service /etc/systemd/user/monet-light.timer \
+    /etc/systemd/user/monet-light.path /etc/systemd/user/monet-light-retry.timer \
     /etc/systemd/user/monet-password-offers.service \
     /etc/systemd/user/monet-light-sync.service /etc/systemd/user/monet-light-sync.path /etc/systemd/user/monet-fresh.service /etc/systemd/user/monet-keys.service \
     /etc/systemd/user/monet-names.path /etc/systemd/user/monet-names.service \
@@ -194,10 +202,14 @@ rm -f "$PREFIX/libexec/monet-measure"
 rm -f "$PREFIX/bin/monet" "$PREFIX/libexec/monet-switch"
 rm -f "$PREFIX/bin/monet-files" "$PREFIX/libexec/monet-file-jobs"
 rm -f "$PREFIX/libexec/monet_quick.py" "$PREFIX/libexec/__pycache__"/monet_quick.*.pyc
+rm -f "$PREFIX/libexec/monet_store.py" "$PREFIX/libexec/__pycache__"/monet_store.*.pyc
+rm -f "$PREFIX/libexec/monet_settings.py" "$PREFIX/libexec/__pycache__"/monet_settings.*.pyc
+rm -f "$PREFIX/libexec/monet_games.py" "$PREFIX/libexec/__pycache__"/monet_games.*.pyc
+rm -f "$PREFIX/libexec/monet_window.py" "$PREFIX/libexec/__pycache__"/monet_window.*.pyc
 rm -f "$PREFIX/libexec/monet-steam-game"
 rm -f "$PREFIX/libexec/monet-monitor/nvidia-smi"
 rmdir "$PREFIX/libexec/monet-monitor" 2>/dev/null || true
-for tool in monet-region monet_region.py monet-session monet-look monet-profile monet-light monet-daylight monet-quick monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-ready monet-keep monet-boot monet-reset monet-seal monet-pairings monet-secure monet-windows-drive monet-paint monet-guest monet-prepare-windows monet-windows-usb monet-games monet-settings monet-passwords monet-passwords-browser monet-store monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
+for tool in monet-region monet_region.py monet-session monet-look monet-profile monet-light monet-daylight monet-quick monet-weather monet-resume monet-work monet-leave monet-files-tools monet-system-info monet-graphics-use monet-boot-network monet-rest monet-rest-check monet-priority monet-game-keys monet-on-power monet-files-session monet-browser-session monet-editor-session monet-pdf-session monet-bookmarks monet-fresh monet-widgets monet-apps monet-charge monet-ready monet-keep monet-boot monet-reset monet-seal monet-pairings monet-secure monet-windows-drive monet-paint monet-guest monet-prepare-windows monet-windows-usb monet-games monet-settings monet-passwords monet-passwords-browser monet-store monet-store-jobs monet-keep-awake monet-brightness monet-login-brightness; do
     rm -f "$PREFIX/libexec/$tool"
 done
 for icon in monet monet-windows monet-quick-symbolic; do

@@ -1,0 +1,8 @@
+[Unit]
+Description=Retry daylight scheduling when the sun alarm was unavailable
+PartOf=monet-light.timer
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Unit=monet-light.service

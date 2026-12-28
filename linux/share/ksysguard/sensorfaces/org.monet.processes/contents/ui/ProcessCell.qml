@@ -20,15 +20,21 @@ Table.FirstCellDelegate {
     readonly property bool flat: table ? table.flatList : true
     // The process and the one that started it, as the tree shows them.
     readonly property var place: {
-        cell.name
+        // A reused row can acquire a different PID with exactly the same name.
+        // Observe the delegate role itself, before the string binding drops equal values.
+        model.display
         const processes = table ? table.processModel : null
-        if (!processes || processes.pidColumn < 0) return {pid: 0, parent: 0}
+        const empty = {pid: 0, parent: 0}
+        if (!processes || processes.pidColumn < 0 || !treeView || !treeView.model || model.row < 0 || model.row >= treeView.rows) return empty
         let index = treeView.index(model.row, 0)
-        if (treeView.model !== table.model) index = treeView.model.mapToSource(index)
-        // KDE's proxies: its filter, its chart cache and its column display, then the processes.
-        let proxy = table.model
-        for (let step = 0; proxy && proxy !== processes && step < 6; ++step, proxy = proxy.sourceModel) index = proxy.mapToSource(index)
-        if (proxy !== processes) return {pid: 0, parent: 0}
+        // Follow the index's own proxies, including mirrored columns. The view and
+        // table can detach in either order when closing or rebuilding the page.
+        for (let step = 0; index.valid && index.model !== processes && step < 6; ++step) {
+            const proxy = index.model
+            if (!proxy || typeof proxy.mapToSource !== "function") return empty
+            index = proxy.mapToSource(index)
+        }
+        if (!index.valid || index.model !== processes) return empty
         const pid = processes.data(processes.index(index.row, processes.pidColumn, index.parent), Process.ProcessDataModel.Value)
         const parent = index.parent.valid
             ? processes.data(processes.index(index.parent.row, processes.pidColumn, index.parent.parent), Process.ProcessDataModel.Value) : 0

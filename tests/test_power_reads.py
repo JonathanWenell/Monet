@@ -1,4 +1,5 @@
 """Foreground power reads retain native KConfig policy and bound their work."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -10,8 +11,107 @@ from unittest.mock import patch
 
 from tests.test_look import quick_helper
 
+READER = os.environ.get("MONET_POWER_READER_FIXTURE")
+
 
 class PowerReads(unittest.TestCase):
+    def test_overview_keeps_working_when_another_read_stalls_or_fails(self):
+        q = quick_helper()
+        published = threading.Event()
+        rows = []
+
+        def capture(line, *, flush):
+            self.assertTrue(flush)
+            rows.append(json.loads(line))
+            if rows[-1]["section"] == "keep-awake-status":
+                published.set()
+
+        def policy():
+            return {"received": published.wait(2)}
+
+        with patch.object(q, "power_state", side_effect=policy) as read, \
+                patch.object(q, "keep_awake_status", return_value={"active": False}), \
+                patch.object(q, "return_status", side_effect=OSError), \
+                patch.object(q, "program_igpu_available", return_value=False), \
+                patch.object(q, "print", create=True, side_effect=capture):
+            for args in ([], ["power", "keep-awake"], ["program-graphics", "on"]):
+                self.assertEqual(q.main(["power-overview", *args]), 1)
+            read.assert_not_called()
+            self.assertEqual(q.main(["power-overview", "power", "keep-awake-status", "power",
+                                     "return-status", "program-graphics"]), 0)
+            read.assert_called_once_with()
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({row.pop("section"): row for row in rows}, {
+            "power": {"received": True}, "keep-awake-status": {"active": False},
+            "return-status": {"failed": True}, "program-graphics": {"failed": True}})
+
+    def test_power_overview_reports_an_unavailable_worker_per_read(self):
+        q = quick_helper()
+        with patch.object(threading.Thread, "start", side_effect=RuntimeError), \
+                patch.object(q, "power_state", side_effect=RuntimeError), \
+                patch.object(q, "return_status", return_value={"enabled": True}), \
+                patch.object(q, "print", create=True) as output:
+            self.assertEqual(q.power_overview(["return-status", "power"]), 0)
+        self.assertEqual([json.loads(call.args[0]) for call in output.call_args_list], [
+            {"section": "power", "failed": True},
+            {"section": "return-status", "enabled": True}])
+
+    def test_incomplete_or_invalid_power_reads_fall_back_as_one_request(self):
+        q = quick_helper()
+        requests = q.POWER_POLICY_KEYS
+        expected = [item[-1] for item in requests]
+        with patch.object(q, "POWER_READER", Path(__file__)), \
+                patch.object(q, "kread_values", return_value=expected) as fallback, \
+                patch.object(q, "run") as run:
+            for output in (None, "", "{", "{}", '["automatic"]', json.dumps([None] * len(requests))):
+                with self.subTest(output=output):
+                    run.return_value = output
+                    fallback.reset_mock()
+                    self.assertEqual(q.power_values(requests), expected)
+                    fallback.assert_called_once_with(requests)
+            run.return_value = json.dumps(expected)
+            fallback.reset_mock()
+            self.assertEqual(q.power_values(requests), expected)
+            fallback.assert_not_called()
+
+    @unittest.skipUnless(READER, "built Monet power reader")
+    def test_native_snapshot_matches_individual_queries_and_sees_next_edit(self):
+        q = quick_helper()
+        with tempfile.TemporaryDirectory() as tmp:
+            config, system = Path(tmp)/"user", Path(tmp)/"system"
+            config.mkdir()
+            system.mkdir()
+            (system/"powerdevilrc").write_text(
+                "[AC][Display][$i]\nTurnOffDisplayIdleTimeoutSec=888\n"
+                "[Battery][Performance]\nPowerProfile=power-saver\n"
+                "[BatteryManagement]\nBatteryLowLevel=37\n")
+            (config/"powerdevilrc").write_text(
+                "[AC][Display]\nTurnOffDisplayIdleTimeoutSec=999\n"
+                "[Battery][SuspendAndShutdown]\nAutoSuspendAction=0\n"
+                "[Monet]\nAutomaticBatterySaver=false\n")
+            (config/"kdeglobals").write_text("[Daemon]\nLockOnResume=false\n")
+            locker = config/"kscreenlockerrc"
+            with patch.dict(os.environ, XDG_CONFIG_HOME=str(config), XDG_CONFIG_DIRS=str(system)), \
+                    patch.object(q, "virtual_machine", return_value=False), \
+                    patch.object(q, "power_mode", return_value=("balanced", ["balanced"])):
+                for minutes in (11, 19):
+                    locker.write_text(f"[Daemon]\nTimeout={minutes}\nAutolock=true\n")
+                    with patch.object(q, "POWER_READER", config/"absent"):
+                        expected = q.power_state()
+                    with patch.object(q, "POWER_READER", Path(READER)), \
+                            patch.object(q, "kread_values", side_effect=AssertionError("unexpected fallback")), \
+                            patch.object(q, "run", wraps=q.run) as run:
+                        actual = q.power_state()
+                        self.assertEqual(run.call_count, 1)
+                        self.assertEqual(actual, expected)
+                        self.assertEqual(actual["ac"]["screen"], 888)
+                        self.assertEqual(actual["lockAfter"], minutes)
+                        self.assertEqual(actual["batterySaverThreshold"], 37)
+                        self.assertTrue(actual["lockOnResume"])
+                        self.assertEqual(q.power_policy()["batteryMode"], "power-saver")
+                for invalid in ("[]", "broken", '[["other","A","B",""]]'):
+                    self.assertIsNone(q.run(READER, invalid))
+
     def test_foreground_workers_are_bounded_and_results_keep_request_order(self):
         q = quick_helper()
         active = peak = 0

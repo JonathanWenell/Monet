@@ -9,6 +9,7 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import org.kde.kirigami as Kirigami
 import "../games"
 
 Flickable {
@@ -18,6 +19,7 @@ Flickable {
     // The Store's window: install, remove, open, openApp, showPicture.
     property var store
     property var tone
+    property bool windowShown: true
     property var app: ({})
     // From Flatpak, once known: {reach: [...], download, installed, known}.
     property var facts: ({})
@@ -40,7 +42,7 @@ Flickable {
 
     // The keys on what can be done now; with nothing (installing, cancelling), on how it's going.
     function focusFirst() {
-        const button = [cancelPill, retryPill, action, openPill, removePill, dismissPill].find(b => b.visible && b.enabled)
+        const button = [cancelPill, retryPill, checkPill, action, openPill, removePill, dismissPill].find(b => b.visible && b.enabled)
         if (button) button.forceActiveFocus()
         else if (status.visible) status.forceActiveFocus()
         else backPill.forceActiveFocus()
@@ -48,14 +50,16 @@ Flickable {
     // When the button with the keys goes (Install becomes Cancel, Cancel becomes Retry or Open),
     // the one in its place has them.
     function keepKeys() {
-        if (page.visible && [action, openPill, repairPill, removePill, cancelPill, retryPill, dismissPill, status].some(b => b.activeFocus && !b.visible))
+        if (page.visible && [action, checkPill, openPill, repairPill, removePill, cancelPill, retryPill, dismissPill, status].some(b => b.activeFocus && !b.visible))
             focusFirst()
     }
     // Whether the keys are on its download's buttons, or on how it's going.
     function holdsKeys() {
-        return [action, openPill, repairPill, removePill, cancelPill, retryPill, dismissPill, status].some(b => b.activeFocus)
+        return [action, checkPill, openPill, repairPill, removePill, cancelPill, retryPill, dismissPill, status].some(b => b.activeFocus)
     }
-    onAppChanged: shown = 0
+    // showApp resets the gallery on navigation. A background refresh can
+    // replace the same app while the reader is browsing its screenshots.
+    onShotsChanged: if (shown >= shots.length) shown = 0
 
     contentHeight: column.implicitHeight + 48
     clip: true
@@ -119,6 +123,7 @@ Flickable {
 
         // The app: its picture on a tile of paper over the painting's edge, then the rest.
         Item {
+            id: appHeader
             width: parent.width
             height: header.implicitHeight - 64
             RowLayout {
@@ -151,10 +156,17 @@ Flickable {
                     Image {
                         anchors.fill: parent
                         anchors.margins: 12
-                        source: page.app.icon || ""
+                        source: page.app.installedIcon ? "" : (page.app.icon || "")
                         sourceSize: Qt.size(216, 216)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
+                    }
+                    Kirigami.Icon {
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        visible: !!page.app.installedIcon
+                        source: visible ? page.app.id : ""
+                        fallback: "application-x-executable"
                     }
                 }
                 ColumnLayout {
@@ -215,6 +227,23 @@ Flickable {
                         Layout.fillWidth: true
                         Layout.topMargin: 12
                         spacing: 10
+                        Text {
+                            visible: page.app.state === "checking" || page.app.state === "unavailable"
+                            text: page.app.state === "checking" ? i18n("Finding installed apps…") : i18n("Could not read the app list")
+                            color: page.tone.dim
+                            font.pixelSize: 14
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Pill {
+                            id: checkPill
+                            objectName: "appCheckInstalled"
+                            visible: page.app.state === "unavailable"
+                            tone: page.tone
+                            text: i18n("Check again")
+                            onVisibleChanged: if (!visible && activeFocus) Qt.callLater(page.keepKeys)
+                            onClicked: page.store.checkInstalled()
+                        }
                         SunButton {
                             id: action
                             visible: page.app.state === "get" && !page.working && !page.retryable
@@ -246,7 +275,8 @@ Flickable {
                         }
                         Pill {
                             id: removePill
-                            visible: page.app.state === "installed" && !page.working && !page.retryable
+                            objectName: "appRemove"
+                            visible: page.app.state === "installed" && !page.app.localOnly && !page.working && !page.retryable
                             tone: page.tone
                             text: i18n("Remove")
                             onVisibleChanged: if (!visible && activeFocus) Qt.callLater(page.keepKeys)
@@ -294,6 +324,10 @@ Flickable {
                             }
                             T.ProgressBar {
                                 id: meter
+                                // The header can scroll out of a long description
+                                // without changing the progress bar's visible flag.
+                                readonly property bool inView: visible && page.windowShown
+                                    && page.contentY < appHeader.y + appHeader.height
                                 Layout.preferredWidth: Math.min(260, header.width - 158)
                                 implicitHeight: 6
                                 from: 0
@@ -316,12 +350,12 @@ Flickable {
                                         color: page.tone.lily
                                         opacity: meter.indeterminate && still ? 0.4 : 1
                                         Behavior on width {
-                                            enabled: !sweep.still
+                                            enabled: !sweep.still && meter.inView
                                             NumberAnimation { duration: Math.round(200 * page.tone.speed) }
                                         }
                                         SequentialAnimation on shift {
                                             objectName: "appMeterSweep"
-                                            running: meter.indeterminate && meter.visible && !sweep.still
+                                            running: meter.indeterminate && meter.inView && !sweep.still
                                             loops: Animation.Infinite
                                             NumberAnimation { from: 0; to: meter.width * 0.7; duration: 900; easing.type: Easing.InOutSine }
                                             NumberAnimation { from: meter.width * 0.7; to: 0; duration: 900; easing.type: Easing.InOutSine }
@@ -576,7 +610,8 @@ Flickable {
             rowSpacing: 18
             Item { Layout.columnSpan: parent.columns; Layout.preferredHeight: 16 }
 
-                        ColumnLayout {
+            ColumnLayout {
+                visible: !page.facts.paused
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
                 spacing: 8

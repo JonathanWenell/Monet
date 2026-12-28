@@ -1,9 +1,13 @@
 [Unit]
 Description=Follow sunrise and sunset for Monet's light
 ConditionUser=!@system
+Wants=monet-light.path
 
 [Timer]
-OnCalendar=*-*-* *:*:00
+OnActiveSec=15s
+OnCalendar=*-*-* 00/6:00:00 UTC
+OnClockChange=true
+OnTimezoneChange=true
 AccuracySec=5s
 Persistent=true
 

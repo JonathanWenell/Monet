@@ -13,12 +13,40 @@ Item {
     readonly property var graphicsPolicy: gpuPolicy
     onEnabledChanged: if (!enabled) history = [[], [], [], []]
     onVisibleChanged: if (!visible) history = [[], [], [], []]
-    readonly property var metrics: [
-        {title:i18n("CPU"), glyph:"cpu", amount:cpu.shown, detail:clock.shown, value:cpu.valid ? Number(cpu.value) : null},
-        {title:i18n("Memory"), glyph:"memory", amount:memory.shown, detail:used.valid && total.valid ? i18n("%1 of %2",used.shown,total.shown) : used.shown, value:memory.valid ? Number(memory.value) : null},
-        {title:i18n("Graphics"), glyph:"display", amount:gpu.shown, detail:gpuName.valid ? String(gpuName.value) : "", value:gpu.valid ? Number(gpu.value) : null},
-        {title:i18n("Network"), glyph:"network", amount:down.shown, detail:up.valid ? i18n("↑ %1",up.shown) : "", value:down.valid ? Number(down.value) : null}
-    ]
+    // Keep each button and its focus while individual readings change.
+    component Metric: QtObject {
+        required property string title
+        required property string glyph
+        required property string amount
+        required property string detail
+        required property var value
+    }
+    readonly property var metrics: [processor, ram, graphics, network]
+    Metric {
+        id: processor
+        title: i18n("CPU"); glyph: "cpu"
+        amount: cpu.shown; detail: clock.shown
+        value: cpu.valid ? Number(cpu.value) : null
+    }
+    Metric {
+        id: ram
+        title: i18n("Memory"); glyph: "memory"
+        amount: memory.shown
+        detail: used.valid && total.valid ? i18n("%1 of %2", used.shown, total.shown) : used.shown
+        value: memory.valid ? Number(memory.value) : null
+    }
+    Metric {
+        id: graphics
+        title: i18n("Graphics"); glyph: "display"
+        amount: gpu.shown; detail: gpuName.valid ? String(gpuName.value) : ""
+        value: gpu.valid ? Number(gpu.value) : null
+    }
+    Metric {
+        id: network
+        title: i18n("Network"); glyph: "network"
+        amount: down.shown; detail: up.valid ? i18n("↑ %1", up.shown) : ""
+        value: down.valid ? Number(down.value) : null
+    }
     component Reading: Loader {
         id: reading
         required property string sensorId

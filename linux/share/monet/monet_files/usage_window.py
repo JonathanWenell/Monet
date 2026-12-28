@@ -1,19 +1,25 @@
 """Monet Disk Usage, an on-demand Files window."""
+from collections import deque
+import errno
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
+from threading import Event, Thread
+import time
 from typing import NamedTuple
+from weakref import WeakSet
 
 from PySide6.QtCore import (QFile, QLocale, QModelIndex, QRect, QRectF,
-                            QSignalBlocker, QStandardPaths, Qt, QThread, QUrl, Signal)
+                            QSignalBlocker, QSocketNotifier, QStandardPaths, Qt, QTimer, QUrl)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QMenu, QMessageBox, QProgressBar, QSizePolicy, QStyle, QStyledItemDelegate, QStylePainter,
                                QTabBar, QTableView, QVBoxLayout)
 
-from .computer import tr
 from .controls import FileButton, FileRows, FileTable, FileWindow
+from .strings import tr
 from .usage import Report, scan, can_trash
 
 
@@ -34,7 +40,7 @@ class View(NamedTuple):
 
 
 def location(key):
-    return Path(QStandardPaths.writableLocation(key)).resolve()
+    return Path(QStandardPaths.writableLocation(key))
 
 
 def amount(value):
@@ -58,32 +64,87 @@ class Location(QLineEdit):
                              self.fontMetrics().elidedText(self.text(), Qt.ElideMiddle, area.width()))
 
 
-class Scan(QThread):
-    updated = Signal(object)
-    capacity = Signal(object)
-    failed = Signal()
+class Worker(Thread):
+    """A mount may hold a system call past window destruction. Keep Qt and
+    the window out of the reader threads, even when signalling completion."""
+    def __init__(self, owner):
+        super().__init__(daemon=True)
+        self.sender = owner.sender
+        self.finished = False
+
+    def notify(self):
+        try:
+            self.sender.send(b'1')
+        except OSError:
+            pass  # The window closed or a wakeup is already buffered.
+
+    def run(self):
+        try:
+            self.read()
+        finally:
+            # Even a retired worker can free a slot for a queued refresh.
+            self.finished = True
+            self.notify()
+
+
+class Scan(Worker):
+    timeout = 30
 
     def __init__(self, path, owner):
         super().__init__(owner)
         self.args = (path, owner.downloads, owner.cache, owner.trash)
+        self.stop = Event()
+        self.active = time.monotonic()
+        self.drive = None
+        self.results = deque(maxlen=1)
+        self.error = None
 
-    def run(self):
+    def cancelled(self):
+        self.active = time.monotonic()
+        return self.stop.is_set()
+
+    def progress(self, report):
+        self.results.append(report)
+        self.notify()
+
+    def read(self):
+        report = None
         try:
             os.nice(10)
             path = self.args[0]
             if path in (Path('/'), Path('/usr')) and Path('/run/ostree-booted').exists():
                 path = Path('/var')
             try:
-                self.capacity.emit(os.statvfs(path))
+                self.drive = os.statvfs(path)
+                self.notify()
             except OSError:
                 pass  # A missing capacity estimate shouldn't prevent a scan.
-            if self.isInterruptionRequested():
-                return
-            report = scan(*self.args, cancelled=self.isInterruptionRequested, progress=self.updated.emit)
-            if report:
-                self.updated.emit(report)
+            for attempt in range(2):
+                if self.cancelled():
+                    return
+                try:
+                    report = scan(*self.args, cancelled=self.cancelled, progress=self.progress)
+                    break
+                except OSError as error:
+                    if (attempt or error.errno not in (errno.EINTR, errno.EAGAIN, errno.ETIMEDOUT, errno.EIO)
+                            or self.stop.wait(.25)):
+                        self.error = error.errno
+                        break
         except (OSError, RuntimeError):
-            self.failed.emit()
+            pass
+        finally:
+            self.results.append(report)
+
+
+class TrashCheck(Worker):
+    def __init__(self, item, owner):
+        super().__init__(owner)
+        self.args = (item, owner.home, owner.trash, owner.protected)
+        self.allowed = False
+        self.started = time.monotonic()
+
+    def read(self):
+        self.allowed = can_trash(*self.args)
 
 
 class Rows(FileRows):
@@ -211,14 +272,23 @@ class Usage(FileWindow):
         self.setWindowTitle(tr('Disk Usage'))
         self.setWindowIcon(QIcon.fromTheme('filelight'))
         self.resize(900, 690)
-        self.home = Path.home().resolve()
+        self.home = Path.home()
         self.trash = location(QStandardPaths.GenericDataLocation) / 'Trash'
         self.cache = location(QStandardPaths.GenericCacheLocation)
         self.downloads = location(QStandardPaths.DownloadLocation)
         self.protected = {location(k) for k in (QStandardPaths.DownloadLocation, QStandardPaths.DocumentsLocation,
                          QStandardPaths.DesktopLocation, QStandardPaths.MusicLocation,
                          QStandardPaths.PicturesLocation, QStandardPaths.MoviesLocation)}
-        self.worker = self.report = None
+        self.worker = self.report = self.check = self.checked = None
+        self.running = WeakSet()
+        self.events, self.sender = socket.socketpair()
+        self.events.setblocking(False)
+        self.sender.setblocking(False)
+        self.ready = QSocketNotifier(self.events.fileno(), QSocketNotifier.Read, self)
+        self.ready.activated.connect(self.read_updates)
+        self.poll = QTimer(self, singleShot=True)
+        self.poll.setTimerType(Qt.PreciseTimer)
+        self.poll.timeout.connect(self.check_workers)
         self.history, self.future = [], []
         self.folder = root
         dark = self.palette().window().color().lightness() < 128
@@ -428,8 +498,10 @@ class Usage(FileWindow):
 
     def interrupt(self):
         if self.worker:
-            self.worker.requestInterruption()
+            self.worker.stop.set()
             self.worker = None
+            if not self.check:  # Keep a pending selection check on its short timer.
+                self.poll.stop()
             self.stop.hide()
             self.reload.show()
             self.total.setText(tr('Scan stopped') + ('  ·  ' + amount(self.report.size) if self.report else ''))
@@ -446,34 +518,98 @@ class Usage(FileWindow):
 
     def show_view(self, view):
         if self.worker:
-            self.worker.requestInterruption()
+            self.worker.stop.set()
             self.worker = None
-        self.folder, self.report, self.mode = view.folder, view.report, view.mode
+        self.checked = self.check = None
+        self.poll.stop()
+        self.report, self.mode = view.report, view.mode
         self.pages = list(view.pages)
         with QSignalBlocker(self.tabs):
             self.tabs.setCurrentIndex(self.mode)
         self.back.setEnabled(bool(self.history))
         self.forward.setEnabled(bool(self.future))
-        self.up.setEnabled(self.folder != self.folder.parent)
+        self.set_folder(view.folder)
         self.reload.setVisible(bool(self.report))
         self.stop.setVisible(not self.report)
-        self.path.setText(str(self.folder))
-        self.path.setToolTip(str(self.folder))
         self.show_drive(view.drive)
         self.show_page(self.pages[self.mode])
         if self.report:
             return
-        work = Scan(self.folder, self)
-        work.capacity.connect(self.receive_drive)
-        work.updated.connect(self.receive)
-        work.failed.connect(self.failure)
-        work.finished.connect(work.deleteLater)
-        self.worker = work
-        work.start()
+        self.worker = Scan(self.folder, self)
+        self.start_worker(self.worker)
+        self.arm_timeout()
 
-    def receive_drive(self, stats):
-        if self.worker is not None and self.sender() == self.worker:
-            self.show_drive(stats)
+    def set_folder(self, path):
+        self.folder = path
+        self.up.setEnabled(path != path.parent)
+        self.path.setText(str(path))
+        self.path.setToolTip(str(path))
+
+    def start_worker(self, work):
+        # Allow navigation past a stalled read. Repeated Refresh or a held
+        # arrow key must not create an unbounded queue of blocked readers.
+        if work.ident is None:
+            tasks = [task for task in self.running if type(task) is type(work) and not task.finished]
+            # Keep one scan available for a different location, e.g. Home.
+            if isinstance(work, Scan):
+                if len(tasks) >= 3 or sum(task.args[0] == work.args[0] for task in tasks) >= 2:
+                    return False
+            elif len(tasks) >= 2:
+                return False
+            try:
+                work.start()
+            except RuntimeError:
+                if work is self.worker:
+                    self.failure()
+                else:
+                    self.check = self.checked = None
+                return False
+            self.running.add(work)
+        return True
+
+    def read_updates(self):
+        if not self.ready.isEnabled():
+            return
+        try:
+            self.events.recv(4096)
+        except BlockingIOError:
+            return
+        self.check_workers()
+
+    def arm_timeout(self):
+        deadlines = []
+        if self.worker:
+            deadlines.append(self.worker.active + self.worker.timeout)
+        if self.check:
+            deadlines.append(self.check.started + Scan.timeout)
+        if deadlines:
+            self.poll.start(max(1, round(1000 * (min(deadlines) - time.monotonic()))))
+        else:
+            self.poll.stop()
+
+    def check_workers(self):
+        work = self.worker
+        if work:
+            if time.monotonic() - work.active > work.timeout:
+                work.stop.set()
+                self.failure()
+            elif self.start_worker(work):
+                if work.drive is not None and self.drive is not work.drive:
+                    self.show_drive(work.drive)
+                if work.results:
+                    report = work.results.popleft()
+                    if report is None:
+                        self.failure(work.error)
+                    else:
+                        self.receive(report)
+        check = self.check
+        if check:
+            if time.monotonic() - check.started > Scan.timeout:
+                self.check = self.checked = None
+            elif self.start_worker(check) and check.finished:
+                self.check = None
+                self.set_allowed(check.allowed)
+        self.arm_timeout()
 
     def show_drive(self, stats):
         self.drive = stats
@@ -486,8 +622,8 @@ class Usage(FileWindow):
                               .replace('%2', amount(stats.f_blocks * stats.f_frsize)))
 
     def receive(self, result):
-        if self.worker is None or self.sender() != self.worker:
-            return
+        if self.folder != result.folder:
+            self.set_folder(result.folder)
         page = self.page()
         self.report = result
         if result.complete:
@@ -496,13 +632,19 @@ class Usage(FileWindow):
             self.worker = None
         self.populate(page)
 
-    def failure(self):
-        if self.worker is not None and self.sender() == self.worker:
-            self.worker = None
-            self.stop.hide()
-            self.reload.show()
-            self.total.setText(tr('Could not read this folder'))
+    def failure(self, error=None):
+        self.worker = self.report = None
+        self.stop.hide()
+        self.reload.show()
+        self.show_drive(None)
+        self.populate(Page())
+        self.total.setText(tr('Could not read this folder'))
+        if error in (errno.EACCES, errno.EPERM):
             self.status.setText(tr('Check permissions or choose another folder.'))
+        elif error in (errno.ENODEV, errno.ENXIO):
+            self.status.setText(tr('The drive is unavailable. Reconnect it and try again.'))
+        else:
+            self.status.setText(tr('These results are incomplete. Refresh to scan again.'))
 
     def populate(self, page, *, reveal=False):
         report, mode = self.report, self.mode
@@ -572,7 +714,17 @@ class Usage(FileWindow):
         self.preview_button.setVisible(bool(item and not item.folder))
         self.explore.setVisible(not item or item.folder)
         self.explore.setEnabled(bool(item and item.folder))
-        allowed = bool(item and can_trash(item, self.home, self.trash, self.protected))
+        if item is not None and item == self.checked:
+            return
+        self.checked = item
+        self.set_allowed(False)
+        self.check = TrashCheck(item, self) if item and not item.partial else None
+        if self.check:
+            self.poll.start(32)  # Coalesce rapid keyboard selection changes.
+        else:
+            self.arm_timeout()
+
+    def set_allowed(self, allowed):
         self.remove.setEnabled(allowed)
         self.remove.setToolTip('' if allowed else tr('Select a personal file or a folder with a complete size.'))
 
@@ -627,9 +779,13 @@ class Usage(FileWindow):
         self.refresh()
 
     def closeEvent(self, event):
-        for worker in self.findChildren(Scan):
-            worker.requestInterruption()
-            worker.wait()
+        self.poll.stop()
+        self.ready.setEnabled(False)
+        self.events.close()
+        self.sender.close()
+        if self.worker:
+            self.worker.stop.set()
+        self.worker = self.check = None
         super().closeEvent(event)
 
 
@@ -644,6 +800,6 @@ def show(target=None):
             QMessageBox.warning(None, tr('Disk Usage'), tr('Choose a local folder to check its size.'))
             return 1
         path = Path(url.toLocalFile() if url.isLocalFile() else target)
-    window = Usage(path.resolve())
+    window = Usage(path.absolute())
     window.show()
     return app.exec()

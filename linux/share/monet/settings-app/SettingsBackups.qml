@@ -15,22 +15,24 @@ import "FocusNavigation.js" as FocusNavigation
 ColumnLayout {
     id: backupsColumn
     readonly property var versions: sheet.earlier.versions || []
+    readonly property var issues: sheet.backup.issues || []
+    readonly property bool canChange: !sheet.backupLoading && !sheet.diskRefreshPending
+        && !sheet.backupProblem && !sheet.diskBusy && !sheet.backup.copying
     spacing: 20
     // A copy in progress: how far along, every two seconds.
     Timer {
         interval: 2000
         repeat: true
-        triggeredOnStart: true
-        running: sheet.pollingActive && sheet.backup.copying === true
-        onTriggered: sheet.loadBackup()
+        running: sheet.pollingActive && sheet.backup.copying === true && !sheet.backupProblem
+        onTriggered: sheet.backupProgress()
     }
     SettingsControls.PageTitle {
         tone: look
         entry: sheet.entry("backups")
         art: sheet.art
         text: i18n("Backups")
-        detail: sheet.backup.versions === false ? i18n("Copies of your files, for when something goes wrong.")
-            : i18n("Monet keeps your files as they were, every hour.")
+        detail: sheet.backup.versions === true ? i18n("Monet keeps your files as they were, every hour.")
+            : i18n("Copies of your files, for when something goes wrong.")
     }
 
     GuidedRestore { tone: look }
@@ -100,29 +102,61 @@ ColumnLayout {
         tone: look
         text: i18n("Earlier versions")
     }
+    SettingsModal {
+        id: stopVersions
+        objectName: "stopVersionsDialog"
+        tone: look
+        width: Math.min(460, parent ? parent.width - 32 : 460)
+        title: i18n("Turn off earlier versions?")
+        standardButtons: QQC2.Dialog.Ok | QQC2.Dialog.Cancel
+        contentItem: QQC2.Label {
+            text: i18n("This permanently deletes saved versions for every account on this PC. Current files and copies on external drives stay where they are.")
+            wrapMode: Text.Wrap
+        }
+        onAboutToShow: {
+            const confirm = standardButton(QQC2.Dialog.Ok)
+            confirm.objectName = "confirmStopVersions"
+            confirm.text = i18n("Turn off and delete")
+            confirm.enabled = Qt.binding(() => !sheet.backupLoading && sheet.backup.versions === true)
+            const cancel = standardButton(QQC2.Dialog.Cancel)
+            cancel.objectName = "cancelStopVersions"
+            cancel.text = i18n("Cancel")
+        }
+        onOpened: standardButton(QQC2.Dialog.Cancel).forceActiveFocus()
+        onAccepted: sheet.setKeep(false)
+    }
     SettingsControls.Card {
         tone: look
         SettingsControls.SettingRow {
-            checkable: true
-            checked: sheet.backup.versions !== false
             tone: look
             divider: false
-            tappable: true
+            visible: sheet.keepMessage !== ""
+            title: sheet.keepMessage
+            wrapTitle: true
+        }
+        SettingsControls.SettingRow {
+            objectName: "keepVersions"
+            checkable: typeof sheet.backup.versions === "boolean"
+            checked: sheet.backup.versions === true
+            tone: look
+            divider: false
+            tappable: checkable && !sheet.backupLoading
             title: i18n("Keep earlier versions")
             detail: i18n("Every hour, for two months. Only what changed takes room.")
             onTapped: {
-                const on = sheet.backup.versions === false
-                sheet.backup = sheet.changed(sheet.backup, ["versions"], on)
-                sheet.ask("keep " + (on ? "on" : "off"), out => sheet.backup = sheet.json(out, sheet.backup))
+                if (!tappable) return
+                if (checked) stopVersions.open()
+                else sheet.setKeep(true)
             }
             SettingsControls.Switch {
                 tone: look
-                active: sheet.backup.versions !== false
+                visible: typeof sheet.backup.versions === "boolean"
+                active: sheet.backup.versions === true
             }
         }
         SettingsControls.SettingRow {
             tone: look
-            visible: sheet.backup.versions !== false
+            visible: sheet.backup.versions === true
             title: i18n("Your files as they were")
             detail: (sheet.backup.kept || 0) > 0 ? i18n("Opens in Files: copy back what you need.")
                 : i18n("The first one is kept within the hour.")
@@ -149,6 +183,19 @@ ColumnLayout {
     }
     SettingsControls.Card {
         tone: look
+        SettingsControls.SettingRow {
+            tone: look
+            divider: false
+            visible: sheet.backupProblem || sheet.backupMessage !== ""
+            title: sheet.backupProblem ? i18n("Couldn't read the drives. Try refreshing.") : sheet.backupMessage
+            SettingsControls.Pill {
+                tone: look
+                objectName: "backupRefresh"
+                text: i18n("Refresh")
+                enabledPill: !sheet.backupLoading
+                onClicked: sheet.loadBackup()
+            }
+        }
         // The drive chosen for copies.
         SettingsControls.SettingRow {
             tone: look
@@ -156,6 +203,7 @@ ColumnLayout {
             visible: !!sheet.backup.drive
             title: sheet.backup.label || i18n("Your backup drive")
             detail: sheet.backup.copying ? i18n("Copying… %1%", sheet.backup.percent || 0)
+                : sheet.backup.interrupted ? i18n("The last backup was interrupted. Reconnect the drive and choose Copy now.")
                 : (sheet.backup.error || "") !== "" ? sheet.backup.error
                 : sheet.backup.last ? i18n("Last copy: %1", sheet.moment(sheet.backup.last))
                 : sheet.backup.plugged ? i18n("Not copied yet") : i18n("Plug it in to copy your files")
@@ -163,18 +211,19 @@ ColumnLayout {
                 spacing: 8
                 SettingsControls.Pill {
                     tone: look
+                    objectName: "backupCopy"
                     visible: sheet.backup.plugged === true && !sheet.backup.copying
+                    enabledPill: backupsColumn.canChange
                     text: i18n("Copy now")
-                    onClicked: {
-                        sheet.backup = sheet.changed(sheet.backup, ["copying"], true)
-                        sheet.ask("backup-now")
-                    }
+                    onClicked: sheet.copyBackup()
                 }
                 SettingsControls.Pill {
                     tone: look
+                    objectName: "backupOpen"
                     visible: sheet.backup.plugged === true
+                    enabledPill: !sheet.backupLoading && !sheet.backupProblem && !sheet.diskRefreshPending
                     text: i18n("Open")
-                    onClicked: sheet.ask("backup-open-drive")
+                    onClicked: sheet.openBackupDrive()
                 }
             }
         }
@@ -185,8 +234,10 @@ ColumnLayout {
             detail: i18n("What's on it stays there")
             SettingsControls.Pill {
                 tone: look
+                objectName: "backupStop"
+                enabledPill: backupsColumn.canChange
                 text: i18n("Stop")
-                onClicked: sheet.ask("backup-drive none", out => sheet.backup = sheet.json(out, sheet.backup))
+                onClicked: sheet.readBackup("backup-drive none", false)
             }
         }
         // No drive chosen: the ones plugged in, or how to start.
@@ -201,17 +252,28 @@ ColumnLayout {
                 detail: sheet.bytes(modelData.size)
                 SettingsControls.Pill {
                     tone: look
+                    objectName: "backupChoose-" + modelData.uuid
+                    enabledPill: backupsColumn.canChange
                     text: i18n("Copy to this drive")
-                    onClicked: sheet.ask("backup-drive " + modelData.uuid, out => sheet.backup = sheet.json(out, sheet.backup))
+                    onClicked: sheet.readBackup("backup-drive " + modelData.uuid, false)
                 }
             }
         }
         SettingsControls.SettingRow {
             tone: look
             divider: false
-            visible: !sheet.backup.drive && (sheet.backup.drives || []).length === 0
-            title: i18n("Plug in a USB drive")
-            detail: i18n("Monet copies your files to it whenever it's plugged in, at most once a day.")
+            objectName: "backupDriveHint"
+            visible: !sheet.backupProblem && !sheet.backup.plugged
+                && (!sheet.backup.drive && (sheet.backup.drives || []).length === 0 || backupsColumn.issues.length > 0)
+            title: sheet.backupLoading || sheet.diskRefreshPending ? i18n("Checking connected drives…")
+                : backupsColumn.issues.includes("ambiguous") ? i18n("Connect just one backup drive at a time")
+                : backupsColumn.issues.includes("setup") ? i18n("Use a separate USB drive for backups")
+                : backupsColumn.issues.includes("readonly") ? i18n("This drive is read-only")
+                : i18n("Plug in a USB drive")
+            detail: backupsColumn.issues.includes("ambiguous") ? i18n("Two volumes have the same ID or a volume is mounted twice. Disconnect the extra copy and try again.")
+                : backupsColumn.issues.includes("setup") ? i18n("Setup sticks are reserved for installing Monet or Windows.")
+                : backupsColumn.issues.includes("readonly") ? i18n("Choose a writable drive or turn off write protection.")
+                : i18n("Monet copies your files to it whenever it's plugged in, at most once a day.")
         }
     }
     Text {

@@ -59,13 +59,14 @@ def wayland_display(output):
 def stage(destination, revision=None):
     destination.mkdir()
     if revision:
-        archive = subprocess.check_output(['git', 'archive', revision, 'linux'], cwd=ROOT)
+        archive = subprocess.check_output(['git', 'archive', revision, 'linux', 'RELEASE_NOTES.md'], cwd=ROOT)
         with tarfile.open(fileobj=io.BytesIO(archive)) as source:
             source.extractall(destination, filter='data')
     else:
         shutil.copytree(ROOT / 'linux', destination / 'linux', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     helpers = destination / 'libexec'; helpers.mkdir()
     share = destination / 'linux/share'
+    shutil.copyfile((destination if revision else ROOT) / 'RELEASE_NOTES.md', share / 'monet/release-notes.md')
     for source in (destination / 'linux/libexec').iterdir():
         if not source.is_file(): continue
         text = source.read_text().replace('@BINDIR@', '/usr/bin').replace('@DATADIR@', str(share)).replace('@LIBEXECDIR@', str(helpers))
@@ -75,9 +76,51 @@ def stage(destination, revision=None):
     return helpers
 
 
-def sample(app, helpers, env, timeout, probe=None):
+CATALOG_SUFFIX = Path('appstream/flathub/x86_64/active')
+USER_CATALOG = Path('.local/share/flatpak') / CATALOG_SUFFIX
+
+
+def local_user_catalog():
+    data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    return Path(os.environ.get('FLATPAK_USER_DIR') or data / 'flatpak') / CATALOG_SUFFIX
+
+
+def store_profiles(folder, variants, source):
+    """Reproduce two Flatpak scopes without exposing a real home or repository.
+
+    The folder name is part of the parsed cache key. Keep it stable on warm
+    runs, while using independent home directories for each variant.
+    """
+    snapshot = folder / 'appstream'
+    snapshot.mkdir()
+    shutil.copyfile(source / 'appstream.xml', snapshot / 'appstream.xml')
+    if (source / 'icons').is_dir():
+        (snapshot / 'icons').symlink_to((source / 'icons').resolve())
+    profiles = {}
+    for variant in variants:
+        home = folder / (variant + '-store-home')
+        active = home / USER_CATALOG
+        active.parent.mkdir(parents=True)
+        active.symlink_to(snapshot.resolve())
+        profiles[variant] = str(home)
+    return profiles
+
+
+def app_source(command):
+    """Follow cached app launchers while keeping older standalone scripts measurable."""
+    script = command.resolve()
+    if script.name in ('monet-store', 'monet-settings', 'monet-games'):
+        module = script.name.replace('-', '_') + '.py'
+        if module in script.read_text():
+            return script.with_name(module)
+    return script
+
+
+def sample(app, helpers, env, timeout, probe=None, *, settings_page='power'):
     command = [sys.executable, str(probe or ROOT / 'tests/fixtures/app-readiness-probe.py'), app, str(helpers / ('monet-' + app))]
-    await_cache = app == 'store' and 'CATALOG_CACHE_SCHEMA' in (helpers / 'monet-store').read_text()
+    if app == 'settings':
+        command.extend(['--settings-page', settings_page])
+    await_cache = app == 'store' and 'CATALOG_CACHE_SCHEMA' in app_source(helpers / 'monet-store').read_text()
     cache_settled = False
     capture_complete = not env.get('MONET_READINESS_CAPTURE')
     started = time.monotonic()
@@ -125,12 +168,19 @@ def main():
     parser.add_argument('--samples', type=int, default=3)
     parser.add_argument('--timeout', type=float, default=30)
     parser.add_argument('--apps', nargs='+', choices=('settings', 'store'), default=['settings', 'store'])
+    parser.add_argument('--settings-page', choices=('power', 'light', 'updates'), default='power',
+                        help='Measure Power & Sleep, Light & Wallpaper or Updates')
     parser.add_argument('--reuse-cache', action='store_true')
+    parser.add_argument('--include-user-catalog', action='store_true',
+                        help='Also stage the local user Flathub catalog for Store samples')
     parser.add_argument('--wayland', action='store_true', help='Use a private virtual KWin/OpenGL display and native KDE controls')
     parser.add_argument('--candidate-helpers',type=Path,help='Measure already-installed helpers as the candidate, using a private profile')
     parser.add_argument('--capture',action='store_true',help='Retain a ready-frame image from the first sample of each app/variant')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    user_catalog = local_user_catalog().resolve() if args.include_user_catalog else None
+    if args.include_user_catalog and ('store' not in args.apps or not (user_catalog / 'appstream.xml').is_file()):
+        parser.error('--include-user-catalog requires Store samples and a local user Flathub catalog')
     args.output.parent.mkdir(parents=True,exist_ok=True)
     if not 1 <= args.samples <= 30 or not 1 <= args.timeout <= 60: parser.error('samples: 1–30; timeout: 1–60')
     revision = subprocess.check_output(['git', 'rev-parse', args.baseline + '^{commit}'], cwd=ROOT, text=True).strip()
@@ -138,9 +188,16 @@ def main():
         'scope': 'Source apps, common observation probe, first/initial-data-ready submitted frames; excludes remote artwork and whole-OS readiness',
         'rendering': 'offscreen/software', 'cache': 'OS cache uncontrolled; '+('per-variant app cache shared after first sample' if args.reuse_cache else 'empty per-sample app cache'),
         'services': 'private session/system buses; cached system catalog and installed Flatpaks read; refresh and optional Python network disabled', 'apps': {}}
+    report['include_user_catalog'] = args.include_user_catalog
+    if 'settings' in args.apps:
+        report['settings_page'] = args.settings_page
     report['source_hashes'] = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in (
-        'tools/bench-app-readiness.py', 'tests/fixtures/app-readiness-probe.py', 'linux/libexec/monet-games',
-        'linux/libexec/monet-settings', 'linux/libexec/monet-store', 'linux/share/monet/settings-app/MonetSettings.qml', 'linux/share/monet/store-app/Store.qml')}
+        'tools/bench-app-readiness.py', 'tests/fixtures/app-readiness-probe.py', 'linux/libexec/monet-games', 'linux/libexec/monet_window.py',
+        'linux/libexec/monet-settings', 'linux/libexec/monet-quick', 'linux/share/monet/monet_runtime/settings_reads.py',
+        'linux/share/monet/settings-app/SettingsLight.qml', 'linux/share/monet/settings-app/NotchPreferences.qml',
+        'linux/share/monet/settings-app/SettingsUpdates.qml', 'RELEASE_NOTES.md',
+        'linux/libexec/monet-store', 'linux/share/monet/settings-app/MonetSettings.qml',
+        'linux/share/monet/store-app/Store.qml', 'linux/share/monet/store-app/AppPage.qml')}
     with tempfile.TemporaryDirectory(prefix='monet-readiness-') as temporary, contextlib.ExitStack() as stack:
         folder = Path(temporary)
         display = stack.enter_context(wayland_display(args.output)) if args.wayland else None
@@ -151,25 +208,48 @@ def main():
             import ast
             report['candidate']='installed helpers in '+str(args.candidate_helpers)
             report['installed_hashes']={}
-            for name in ('monet-settings','monet-store','monet-games','monet-quick','monet_native_preview.py','native-preview.json'):
+            for name in ('monet-settings','monet-store','monet-games','monet_window.py','monet-quick','monet_native_preview.py','native-preview.json'):
                 path=args.candidate_helpers/name
                 if path.is_file():report['installed_hashes'][str(path)]=hashlib.sha256(path.read_bytes()).hexdigest()
-            for name in ('settings','store'):
-                tree=ast.parse((args.candidate_helpers/('monet-'+name)).read_text())
+            for name in ('monet-settings', 'monet-store', 'monet-games'):
+                program = args.candidate_helpers / name
+                if program.is_file():
+                    source = app_source(program)
+                    report['installed_hashes'][str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
+                module = program.resolve().with_name('monet_window.py')
+                if module.is_file():
+                    report['installed_hashes'][str(module)] = hashlib.sha256(module.read_bytes()).hexdigest()
+            for name in args.apps:
+                source = app_source(args.candidate_helpers / ('monet-' + name))
+                report['installed_hashes'][str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
+                tree=ast.parse(source.read_text())
                 value=next(node.value for node in tree.body if isinstance(node,ast.Assign) and
                     any(isinstance(target,ast.Name) and target.id=='DATADIR' for target in node.targets))
                 data=Path(ast.literal_eval(value))/'monet'
+                if name == 'settings':
+                    for part in (data / 'monet_runtime/settings_reads.py', source.parent / 'monet_quick.py',
+                                 data / 'release-notes.md'):
+                        if part.is_file():
+                            report['installed_hashes'][str(part)] = hashlib.sha256(part.read_bytes()).hexdigest()
                 for kind in (name+'-app','games'):
                     for path in (data/kind).rglob('*'):
                         if path.is_file() and path.suffix in ('.qml','.js'):
                             report['installed_hashes'][str(path)]=hashlib.sha256(path.read_bytes()).hexdigest()
         caches = {name: folder / (name + '-cache') for name in helpers}
         for path in caches.values(): path.mkdir(mode=0o700)
+        store_homes = store_profiles(folder, helpers, user_catalog) if args.include_user_catalog else {}
         for app in args.apps:
             readings = {name: [] for name in helpers}
             for index in range(args.samples):
                 for variant in (['baseline', 'candidate'] if index % 2 == 0 else ['candidate', 'baseline']):
                     with private_session() as env:
+                        env.pop('FLATPAK_USER_DIR', None)
+                        if app == 'store' and store_homes:
+                            env['HOME'] = store_homes[variant]
+                            # The private XDG_DATA_HOME lives outside this
+                            # stable home. Point both Store versions at the
+                            # same disposable user catalog.
+                            env['FLATPAK_USER_DIR'] = str(Path(env['HOME']) / '.local/share/flatpak')
                         if display:
                             env.update(QT_QPA_PLATFORM='wayland', WAYLAND_DISPLAY=display, QSG_RHI_BACKEND='opengl',
                                 QT_QPA_PLATFORMTHEME='kde', QSG_INFO='1')
@@ -177,7 +257,7 @@ def main():
                         if args.reuse_cache: env['XDG_CACHE_HOME'] = str(caches[variant])
                         if args.capture and index==0:
                             env['MONET_READINESS_CAPTURE']=str(args.output.with_name(args.output.stem+'-'+app+'-'+variant+'.png').resolve())
-                        result = sample(app, helpers[variant], env, args.timeout, probe)
+                        result = sample(app, helpers[variant], env, args.timeout, probe, settings_page=args.settings_page)
                         result.update(sample=index, variant=variant)
                         readings[variant].append(result)
             report['apps'][app] = {}
