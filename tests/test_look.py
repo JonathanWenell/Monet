@@ -6126,10 +6126,39 @@ class SecurityAtAGlance(unittest.TestCase):
         image = install[install.index("# The firewall's Monet zone"):install.index("install -D -m 644 \"$SRC/firewalld/monet.xml\" /etc")]
         self.assertIn('install -D -m 644 "$SRC/firewalld/monet.xml" /usr/lib/firewalld/zones/monet.xml', image)
         self.assertIn('echo "$before" > "$DATADIR/monet/firewall-zone-before"', image)
-        # A firewall that won't take it never stops the image's build.
-        self.assertIn("firewall-offline-cmd --set-default-zone=monet >/dev/null \\\n            || echo", image)
         uninstall = (ROOT / "linux/uninstall.sh").read_text(encoding="utf-8")
         self.assertLess(uninstall.index("--set-default-zone="), uninstall.index("rm -f /etc/firewalld/zones/monet.xml"))
+
+    def test_image_firewall_reinstall_keeps_the_rollback_zone_and_warns_only_on_failure(self):
+        install = (ROOT / "linux/install.sh").read_text(encoding="utf-8")
+        start = install.index("    if command -v firewall-offline-cmd")
+        block = install[start:install.index("\nelse\n", start)]
+        script = """
+set -eu
+DATADIR=$1
+firewall-offline-cmd() {
+    case "$1" in
+        --get-default-zone) echo "$previous" ;;
+        --set-default-zone=monet) echo set >> "$DATADIR/writes"; return "$result" ;;
+        *) exit 2 ;;
+    esac
+}
+previous=$2
+result=$3
+""" + block
+        with tempfile.TemporaryDirectory() as tmp:
+            writes = Path(tmp) / "writes"
+            backup = Path(tmp) / "monet/firewall-zone-before"
+            for previous, result, count in (("public", 0, 1), ("monet", 1, 1), ("public", 1, 2)):
+                with self.subTest(previous=previous, result=result):
+                    proc = subprocess.run(["bash", "-c", script, "bash", tmp, previous, str(result)],
+                                          check=True, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(backup.read_text().strip(), "public")
+                    self.assertEqual(writes.read_text().splitlines(), ["set"] * count)
+                    if result and previous != "monet":
+                        self.assertIn("warning: the firewall keeps", proc.stderr)
+                    else:
+                        self.assertEqual(proc.stderr, "")
 
     def test_the_switch_remembers_the_zone_before(self):
         from unittest import mock

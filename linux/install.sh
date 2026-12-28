@@ -189,12 +189,16 @@ if [ "$IMAGE" = 1 ]; then
     install -D -m 644 "$SRC/firewalld/monet.xml" /usr/lib/firewalld/zones/monet-shared.xml
     if command -v firewall-offline-cmd >/dev/null; then
         before="$(firewall-offline-cmd --get-default-zone 2>/dev/null || :)"
-        if [ -n "$before" ] && [ "$before" != monet ]; then
-            install -d "$DATADIR/monet"
-            echo "$before" > "$DATADIR/monet/firewall-zone-before"
+        # A repeat image install must keep the original rollback zone.
+        # firewalld reports ZONE_ALREADY_SET as a failed write.
+        if [ "$before" != monet ]; then
+            if [ -n "$before" ]; then
+                install -d "$DATADIR/monet"
+                echo "$before" > "$DATADIR/monet/firewall-zone-before"
+            fi
+            firewall-offline-cmd --set-default-zone=monet >/dev/null \
+                || echo "warning: the firewall keeps the system's own zone" >&2
         fi
-        firewall-offline-cmd --set-default-zone=monet >/dev/null \
-            || echo "warning: the firewall keeps the system's own zone" >&2
     fi
 else
     install -D -m 644 "$SRC/firewalld/monet.xml" /etc/firewalld/zones/monet.xml
