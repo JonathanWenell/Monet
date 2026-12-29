@@ -82,13 +82,17 @@ class Shortcuts final : public QStyledItemDelegate
 {
 public:
     explicit Shortcuts(QListView *places)
-        : QStyledItemDelegate(places), m_places(places), m_original(places->itemDelegate())
+        : QStyledItemDelegate(places), m_places(places), m_original(places->itemDelegate()),
+          m_previousColumnDelegate(places->itemDelegateForColumn(places->modelColumn()))
     {
     }
 
     void setExplorer(bool enabled)
     {
-        m_places->setItemDelegate(enabled ? this : m_original);
+        // KFilePlacesEventWatcher casts itemDelegate() to its private
+        // KFilePlacesViewDelegate on mouse press. Keep that default intact
+        // and customize only the displayed column's painting and sizing.
+        m_places->setItemDelegateForColumn(m_places->modelColumn(), enabled ? this : m_previousColumnDelegate.data());
         m_places->doItemsLayout();
     }
 
@@ -179,6 +183,7 @@ private:
     }
     QListView *m_places;
     QAbstractItemDelegate *m_original;
+    QPointer<QAbstractItemDelegate> m_previousColumnDelegate;
 };
 
 // Keep the single native tab bar, including its close, pin, drag and new-tab

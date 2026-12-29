@@ -37,6 +37,16 @@ def check_explorer(home, config, find, window, output, reopen, custom):
         box = wait(lambda: find(label))
         key('mousemove', str(box.x + box.width // 2), str(box.y + box.height // 2), 'click', '1')
 
+    def click_places():
+        # Exercise the actual sidebar mouse handler while Explorer is active.
+        # The first item's accessible rectangle may include a section header.
+        for label, marker in [('Desktop', 'desktop-only.txt'), ('Downloads', 'download-only.txt')]:
+            box = wait(lambda: find(label, 'list item'))
+            pane = wait(lambda: find('Places', 'panel'))
+            assert pane.x <= box.x < pane.x + pane.width, (label, pane, box)
+            key('mousemove', str(box.x + box.width // 2), str(box.y + box.height * 3 // 4), 'click', '1')
+            wait(lambda: find(marker, 'list item'))
+
     def capture(name):
         time.sleep(.35)
         subprocess.run([sys.executable, '-c',
@@ -60,6 +70,7 @@ def check_explorer(home, config, find, window, output, reopen, custom):
     assert find('download-only.txt') and (find('Sort By') or find('Sort'))
     assert find('Places', 'panel') and not find('Folders', 'panel')
     capture('explorer.png')
+    click_places()
     key('windowsize', '--sync', window, '604', '510')
     capture('explorer-narrow.png')
     assert find('Search Downloads') and find('Open Menu') and find('Layout')
@@ -91,6 +102,7 @@ def check_explorer(home, config, find, window, output, reopen, custom):
     assert find('Places', 'panel') and not find('Folders', 'panel')
     key('windowsize', window, '1010', '690')
     capture('explorer-reopened.png')
+    click_places()
     (home / 'Downloads/Designs/scoped-result.txt').write_text('inside')
     (home / 'Desktop/scoped-unrelated.txt').write_text('outside')
     key('key', 'ctrl+f')
@@ -371,7 +383,7 @@ def main(output):
         (home / 'Desktop/desktop-only.txt').write_text('Leave this file here.')
         (home / 'Downloads/download-only.txt').write_text('A downloaded document.')
         (home / 'Downloads/Designs').mkdir()
-        if '--explorer' in sys.argv:
+        if '--explorer' in sys.argv or '--explorer-if-present' in sys.argv:
             (home / 'Travel photographs and documents from past summers').mkdir()
             for name in ('Photographs', 'Receipts', 'Projects'):
                 (home / 'Downloads' / name).mkdir()
@@ -452,7 +464,11 @@ def main(output):
                 toolbar = any(name == 'Files' and role == 'tool bar' for name, role, _ in tree)
                 if '--toolbar' in sys.argv:
                     assert toolbar, 'Missing Files toolbar'
-                if '--explorer' in sys.argv:
+                # The stock Dolphin used before packaging has no layout switch.
+                # Once the preview exposes it, exercise real clicks in both layouts.
+                explorer = '--explorer' in sys.argv or ('--explorer-if-present' in sys.argv
+                    and any(name == 'Windows Explorer' and role == 'menu item' for name, role, _ in tree))
+                if explorer:
                     window = check_explorer(home, config, find, window, output, open_window, custom)
                 if toolbar and not custom:
                     check_toolbar(home, bookmark, find, window)
@@ -466,7 +482,7 @@ def main(output):
                     check_running(home, data, find, window)
                 result = dict(all_passed=True, downloads_clicks=1, desktop_unchanged=True, columns=columns, toolbar=toolbar,
                     destinations='--destinations' in sys.argv, running='--remove-running' in sys.argv,
-                    drives=bool(child), custom_toolbar=custom, preview='--preview' in sys.argv, explorer='--explorer' in sys.argv,
+                    drives=bool(child), custom_toolbar=custom, preview='--preview' in sys.argv, explorer=explorer,
                     scope='Actual Dolphin, private X server and accessibility bus, disposable profile')
                 (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
                 print(json.dumps(result))

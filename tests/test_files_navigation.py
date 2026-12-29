@@ -165,6 +165,6 @@ class NativeNavigation(unittest.TestCase):
             root = Path(temp)
             log = root / 'fixture.log'
             with log.open('w') as stream:
-                result = subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/files-navigation-native.py'), str(root / 'files')],
-                    stdout=stream, stderr=stream, timeout=60)
+                result = subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/files-navigation-native.py'),
+                    str(root / 'files'), '--explorer-if-present'], stdout=stream, stderr=stream, timeout=120)
             self.assertEqual(result.returncode, 0, log.read_text())
