@@ -4,8 +4,11 @@
 #include <QStandardPaths>
 
 #include <QDialog>
+#include <QActionGroup>
+#include <QDockWidget>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPointer>
 #include <QShortcut>
 #include <QVBoxLayout>
 
@@ -19,16 +22,200 @@ void DolphinMainWindow::setupMonetNavigation(QToolBar *bar)
     }
     if (names.join(' ') == QStringLiteral("create_dir monet_pin_folder show_folders_panel toggle_filter edit_cut edit_copy edit_paste renamefile view_settings show_information_panel split_view split_stash")) {
         bar->clear();
-        for (const auto &name : QStringLiteral("monet_jump | show_folders_panel toggle_filter monet_pin_folder | create_dir monet_space | view_settings split_view").split(' ')) {
+        for (const auto &name : QStringLiteral("monet_jump | show_folders_panel toggle_filter monet_pin_folder | create_dir monet_space | view_settings split_view monet_layout").split(' ')) {
             if (name == QStringLiteral("|")) bar->addSeparator();
             else if (auto *action = actionCollection()->action(name)) bar->addAction(action);
         }
     }
+    if (names.join(' ') == QStringLiteral("monet_jump show_folders_panel toggle_filter monet_pin_folder create_dir monet_space view_settings split_view"))
+        bar->addAction(actionCollection()->action(QStringLiteral("monet_layout")));
     bar->setStyleSheet(QStringLiteral(
         "QToolBar#monetFileActions { spacing: 3px; padding: 3px 6px; border: 0; }"
         "QToolBar#monetFileActions QToolButton { color: palette(window-text); border: 0; border-radius: 6px; padding: 5px 7px; }"
         "QToolBar#monetFileActions QToolButton:hover { background: palette(midlight); }"
         "QToolBar#monetFileActions QToolButton:checked, QToolBar#monetFileActions QToolButton:focus { background: palette(highlight); color: palette(highlighted-text); }"));
+}
+
+void DolphinMainWindow::setupMonetLayout()
+{
+    auto *actions = actionCollection();
+    auto *layout = qobject_cast<KActionMenu *>(actions->action(QStringLiteral("monet_layout")));
+    auto *navigation = toolBar();
+    QToolBar *files = findChild<KToolBar *>(QStringLiteral("monetFileActions"));
+    const bool custom = !files;
+    if (custom) {
+        // Profiles without a Files row get a temporary one in Explorer.
+        // Leave the user's KXMLGUI definition untouched.
+        files = new QToolBar(i18nd("monet", "Files"), this);
+        files->setObjectName(QStringLiteral("monetFileActions"));
+        files->setMovable(false);
+        files->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        setupMonetNavigation(files);
+        files->hide();
+    }
+    const auto normalStyle = files->styleSheet();
+    const auto tabStyle = m_tabWidget->styleSheet();
+    auto *tree = findChild<QDockWidget *>(QStringLiteral("foldersDock"));
+    auto *places = findChild<QDockWidget *>(QStringLiteral("placesDock"));
+    auto *styles = new QActionGroup(layout);
+    auto choice = [styles, layout](const QString &name, const QString &icon) {
+        auto *action = styles->addAction(QIcon::fromTheme(icon), name);
+        action->setCheckable(true);
+        layout->addAction(action);
+        return action;
+    };
+    auto *monet = choice(i18nd("monet", "Monet"), QStringLiteral("folder"));
+    auto *explorer = choice(QStringLiteral("Windows Explorer"), QStringLiteral("view-list-details"));
+
+    // Keep Dolphin's own actions, shortcuts, selection tracking and KIO confirmation
+    // dialogs. Switching layouts must not edit a user's KXMLGUI toolbar definition.
+    QList<QPointer<QAction>> original;
+    for (auto *action : files->actions()) original.append(action);
+    QList<std::pair<QPointer<QToolButton>, Qt::ToolButtonStyle>> navigationStyles;
+    for (const auto &name : {QStringLiteral("go_back"), QStringLiteral("go_forward"), QStringLiteral("view_settings")}) {
+        auto *action = actions->action(name);
+        if (!action || !navigation->actions().contains(action)) continue;
+        if (auto *button = qobject_cast<QToolButton *>(navigation->widgetForAction(action)))
+            navigationStyles.append({button, button->toolButtonStyle()});
+    }
+    auto *viewMenu = new KActionMenu(QIcon::fromTheme(QStringLiteral("view-list-details")), i18ndc("kxmlgui6", "@title:menu", "&View"), this);
+    viewMenu->setPopupMode(QToolButton::InstantPopup);
+    for (const auto &name : QStringLiteral("icons details compact | additional_info group_by show_preview show_hidden_files").split(' ')) {
+        if (name == QStringLiteral("|")) viewMenu->addSeparator();
+        else if (auto *action = actions->action(name)) viewMenu->addAction(action);
+    }
+    auto *more = new KActionMenu(QIcon::fromTheme(QStringLiteral("view-more-symbolic")), i18nd("monet", "More"), this);
+    more->setPriority(QAction::LowPriority);
+    more->setPopupMode(QToolButton::InstantPopup);
+    for (const auto &name : QStringLiteral("monet_jump monet_pin_folder toggle_filter monet_space monet_transfers monet_preview split_view properties").split(' ')) {
+        if (auto *action = actions->action(name)) more->addAction(action);
+    }
+    auto *reload = actions->action(KStandardAction::name(KStandardAction::Redisplay));
+    const bool addReload = reload && !navigation->actions().contains(reload);
+    auto *search = new QLineEdit(navigation);
+    search->setObjectName(QStringLiteral("monetExplorerSearch"));
+    search->setClearButtonEnabled(true);
+    search->setMinimumWidth(160);
+    search->setMaximumWidth(260);
+    search->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
+    auto *find = actions->action(QStringLiteral("toggle_search"));
+    const int position = navigation->actions().indexOf(find);
+    const QPointer<QAction> next = navigation->actions().value(position + 1);
+    auto *glass = search->addAction(QIcon::fromTheme(QStringLiteral("edit-find")), QLineEdit::LeadingPosition);
+    glass->setToolTip(find->toolTip());
+    connect(glass, &QAction::triggered, find, &QAction::trigger);
+    auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), search);
+    escape->setContext(Qt::WidgetShortcut);
+    connect(escape, &QShortcut::activated, search, [this, search] {
+        search->clear();
+        if (m_activeViewContainer) m_activeViewContainer->view()->setFocus();
+    });
+    auto *field = navigation->insertWidget(position >= 0 ? find : nullptr, search);
+    field->setVisible(false);
+    auto updateSearch = [this, field, search, explorer, navigation, position, find, next] {
+        const auto url = m_activeViewContainer ? m_activeViewContainer->url() : QUrl();
+        const bool available = explorer->isChecked() && MonetComputer::plainFolder(url) && !MonetComputer::isLanding(url);
+        if (position >= 0 && available != field->isVisible()) {
+            if (available) navigation->removeAction(find);
+            else navigation->insertAction(next, find);
+        }
+        field->setVisible(available);
+        search->clear();
+        if (!available) return;
+        const auto name = url.adjusted(QUrl::StripTrailingSlash).fileName();
+        const auto label = i18nd("monet", "Search") + QLatin1Char(' ') + (name.isEmpty() ? url.path() : name);
+        search->setPlaceholderText(label);
+        search->setAccessibleName(label);
+    };
+    connect(this, &DolphinMainWindow::urlChanged, search, updateSearch);
+    connect(search, &QLineEdit::returnPressed, this, [this, search] {
+        const auto term = search->text().trimmed();
+        if (!m_activeViewContainer || term.isEmpty()) return;
+        const auto url = m_activeViewContainer->url();
+        if (!MonetComputer::plainFolder(url) || MonetComputer::isLanding(url)) return;
+        Search::DolphinQuery query(url, url);
+        query.setSearchLocations(Search::SearchLocations::FromHere);
+        query.setSearchThrough(Search::SearchThrough::FileNames);
+        query.setSearchTerm(term);
+        changeUrl(query.toUrl());
+    });
+
+    auto apply = [=, this](bool initial) {
+        const bool enabled = MonetComputer::explorerLayout();
+        if (!initial && enabled == property("monetExplorerLayout").toBool()) return;
+        setProperty("monetExplorerLayout", enabled);
+        (enabled ? explorer : monet)->setChecked(true);
+        if (initial && !enabled) return;
+        m_tabWidget->setStyleSheet(enabled ? tabStyle + QStringLiteral(
+            "QTabWidget::tab-bar { alignment: left; }"
+            "QTabBar::tab { padding: 6px 12px; margin-right: 2px; min-width: 90px; border-top-left-radius: 6px; border-top-right-radius: 6px; }"
+            "QTabBar::tab:selected { background: palette(base); color: palette(text); }"
+            "QTabBar::tab:!selected:hover { background: palette(midlight); }") : tabStyle);
+        for (const auto &[button, style] : navigationStyles) {
+            if (button) button->setToolButtonStyle(enabled ? Qt::ToolButtonIconOnly : style);
+        }
+        if (custom && enabled && toolBarArea(files) == Qt::NoToolBarArea) {
+            addToolBar(Qt::TopToolBarArea, files);
+            insertToolBarBreak(files);
+        }
+        files->clear();
+        files->setStyleSheet(enabled ? normalStyle + QStringLiteral(
+            "QToolBar#monetFileActions::separator { width: 1px; margin: 8px 4px; background: palette(mid); }"
+            "QToolBar#monetFileActions QToolButton { padding: 5px 6px; }") : normalStyle);
+        if (enabled) {
+            for (const auto &name : QStringLiteral("create_dir | edit_cut edit_copy edit_paste renamefile movetotrash | sort view_mode | show_folders_panel show_information_panel").split(' ')) {
+                if (name == QStringLiteral("|")) {
+                    files->addSeparator();
+                    continue;
+                }
+                auto *action = name == QStringLiteral("view_mode") ? viewMenu : actions->action(name);
+                if (!action) continue;
+                files->addAction(action);
+                if (auto *button = qobject_cast<QToolButton *>(files->widgetForAction(action))) {
+                    const bool label = name == QStringLiteral("create_dir") || name == QStringLiteral("sort") || name == QStringLiteral("view_mode");
+                    button->setToolButtonStyle(label ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+                }
+            }
+            files->addAction(more);
+            files->addAction(layout);
+        } else {
+            for (const auto &action : original) if (action) files->addAction(action);
+        }
+        const auto group = KSharedConfig::openConfig()->group(QStringLiteral("Monet"));
+        files->setVisible(enabled || (!custom && group.readEntry("ActionsVisible", true)));
+        if (addReload) {
+            if (enabled) {
+                navigation->insertAction(actions->action(QStringLiteral("url_navigators")), reload);
+                if (auto *button = qobject_cast<QToolButton *>(navigation->widgetForAction(reload)))
+                    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            } else navigation->removeAction(reload);
+        }
+        updateSearch();
+        m_tabWidget->setTabBarAutoHide(!enabled && !GeneralSettings::alwaysShowTabBar());
+        if (!initial) {
+            if (tree) tree->setVisible(enabled || group.readEntry("FoldersVisible", false));
+            if (places) places->setVisible(enabled || group.readEntry("PlacesVisible", true));
+            for (auto *view : findChildren<DolphinView *>()) view->readSettings();
+        }
+    };
+    connect(styles, &QActionGroup::triggered, this, [=](QAction *choice) {
+        const bool enabled = choice == explorer;
+        if (enabled == MonetComputer::explorerLayout()) return;
+        auto group = KSharedConfig::openConfig()->group(QStringLiteral("Monet"));
+        if (enabled) {
+            if (tree) group.writeEntry("FoldersVisible", !tree->isHidden());
+            if (places) group.writeEntry("PlacesVisible", !places->isHidden());
+            if (!custom) group.writeEntry("ActionsVisible", !files->isHidden());
+        }
+        group.writeEntry("ExplorerLayout", enabled, KConfig::Notify);
+        group.sync();
+        apply(false);
+    });
+    const auto watcher = KConfigWatcher::create(KSharedConfig::openConfig());
+    connect(watcher.data(), &KConfigWatcher::configChanged, this, [watcher, apply](const KConfigGroup &group, const QByteArrayList &keys) {
+        if (group.name() == QStringLiteral("Monet") && keys.contains("ExplorerLayout")) apply(false);
+    });
+    apply(true);
 }
 
 static void monetJump(DolphinMainWindow *window, const QUrl &current, KFilePlacesModel *places)
@@ -154,6 +341,10 @@ void DolphinMainWindow::setupMonetParents()
 
 void DolphinMainWindow::setupMonetFiles()
 {
+    auto *layout = actionCollection()->add<KActionMenu>(QStringLiteral("monet_layout"));
+    layout->setText(i18nd("monet", "Layout"));
+    layout->setIcon(QIcon::fromTheme(QStringLiteral("view-sidetree")));
+    layout->setPopupMode(QToolButton::InstantPopup);
     // The toolbar pins the open folder even when files are selected. Use
     // Dolphin's live Places model, including its hidden and renamed entries.
     auto *places = DolphinPlacesModelSingleton::instance().placesModel();

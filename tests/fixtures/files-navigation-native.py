@@ -28,6 +28,69 @@ def wait(check, timeout=15):
     raise AssertionError('Native Files navigation did not finish')
 
 
+def check_explorer(home, config, find, window, output, reopen, custom):
+    """Switch the running desktop window in both directions without changing the open folder."""
+    def key(*args):
+        subprocess.run(['xdotool', *args], check=True)
+
+    def click(label):
+        box = wait(lambda: find(label))
+        key('mousemove', str(box.x + box.width // 2), str(box.y + box.height // 2), 'click', '1')
+
+    def capture(name):
+        time.sleep(.35)
+        subprocess.run([sys.executable, '-c',
+            'from PySide6.QtGui import QGuiApplication;import sys;a=QGuiApplication([]);'
+            'assert a.primaryScreen().grabWindow(int(sys.argv[1])).save(sys.argv[2])',
+            window, str(output / name)], check=True)
+
+    key('windowsize', '--sync', window, '1010', '690')
+    if custom:
+        # This profile only has a main toolbar. Qt's temporary hamburger
+        # popup is outside the accessible widget tree. Reach Layout via
+        # the keyboard, above Panels, Configure, Help and More.
+        click('Open Menu')
+        key('key', '--delay', '90', 'End', 'Up', 'Up', 'Up', 'Up', 'Right', 'End', 'Return')
+    else:
+        wait(lambda: find('Go to', 'button'))
+        click('Layout')
+        click('Windows Explorer')
+    wait(lambda: find('Search Downloads'))
+    assert 'ExplorerLayout=true' in (config / 'dolphinrc').read_text()
+    assert find('download-only.txt') and find('Sort By')
+    capture('explorer.png')
+    key('windowsize', window, '720', '530')
+    capture('explorer-small.png')
+    window = reopen(home / 'Downloads')
+    wait(lambda: find('Search Downloads'))
+    key('windowsize', window, '1010', '690')
+    capture('explorer-reopened.png')
+    (home / 'Downloads/Designs/scoped-result.txt').write_text('inside')
+    (home / 'Desktop/scoped-unrelated.txt').write_text('outside')
+    key('key', 'ctrl+f')
+    key('type', 'discard this')
+    key('key', 'Escape')
+    key('key', 'ctrl+f')
+    key('type', 'scoped-')
+    key('key', 'Return')
+    wait(lambda: find('scoped-result.txt'))
+    assert not find('scoped-unrelated.txt') and not find('download-only.txt')
+    key('key', 'alt+Left')
+    wait(lambda: find('Search Downloads'))
+    click('Layout')
+    if custom:
+        key('key', 'Home', 'Return')
+        wait(lambda: find('Personal toolbar', 'tool bar'))
+        wait(lambda: not find('Files', 'tool bar'))
+    else:
+        click('Monet')
+        wait(lambda: find('Go to', 'button'))
+    assert not find('Search Downloads') and wait(lambda: find('download-only.txt'))
+    assert 'ExplorerLayout=false' in (config / 'dolphinrc').read_text()
+    capture('monet-restored.png')
+    return window
+
+
 def check_toolbar(home, bookmark, find, window):
     """Use only the disposable desktop. Pin the current folder, not its selected child."""
     def key(*args):
@@ -282,6 +345,11 @@ def main(output):
         (home / 'Desktop/desktop-only.txt').write_text('Leave this file here.')
         (home / 'Downloads/download-only.txt').write_text('A downloaded document.')
         (home / 'Downloads/Designs').mkdir()
+        if '--explorer' in sys.argv:
+            for name in ('Photographs', 'Receipts', 'Projects'):
+                (home / 'Downloads' / name).mkdir()
+            for name in ('Budget.ods', 'Itinerary.pdf', 'Garden.jpg', 'Meeting notes.odt'):
+                (home / 'Downloads' / name).write_text('Example document')
         if '--destinations' in sys.argv: (home / 'Downloads/Incoming').mkdir()
         (config / 'user-dirs.dirs').write_text('XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
         # Reproduce the old Desktop redirect, including a localized label.
@@ -309,10 +377,17 @@ def main(output):
                             stack.extend(node[i] for i in reversed(range(min(node.childCount, 200))))
                         except Exception:
                             continue
-                app = subprocess.Popen(['dolphin', '--new-window', str(home / 'Desktop')], stdout=log, stderr=log, start_new_session=True)
-                wait(lambda: find('desktop-only.txt'))
-                windows = wait(lambda: subprocess.run(['xdotool', 'search', '--onlyvisible', '--pid', str(app.pid)], capture_output=True, text=True).stdout.splitlines())
-                subprocess.run(['xdotool', 'windowfocus', '--sync', windows[0]], check=True)
+                def open_window(folder):
+                    nonlocal app
+                    if app is not None:
+                        subprocess.run(['xdotool', 'key', 'ctrl+q'], check=True)
+                        assert app.wait(timeout=10) == 0
+                    app = subprocess.Popen(['dolphin', '--new-window', str(folder)], stdout=log, stderr=log, start_new_session=True)
+                    wait(lambda: find('desktop-only.txt' if folder.name == 'Desktop' else 'download-only.txt'))
+                    ids = wait(lambda: subprocess.run(['xdotool', 'search', '--onlyvisible', '--pid', str(app.pid)], capture_output=True, text=True).stdout.splitlines())
+                    subprocess.run(['xdotool', 'windowfocus', '--sync', ids[0]], check=True)
+                    return ids[0]
+                window = open_window(home / 'Desktop')
                 bounds = wait(lambda: find('Downloads'))
                 # The first Places item's accessible rectangle includes its
                 # section heading. Click within the lower (item) part.
@@ -321,7 +396,7 @@ def main(output):
                 subprocess.run([sys.executable, '-c',
                     'from PySide6.QtGui import QGuiApplication;import sys;a=QGuiApplication([]);'
                     'assert a.primaryScreen().grabWindow(int(sys.argv[1])).save(sys.argv[2])',
-                    windows[0], str(output / 'after-click.png')], check=True)
+                    window, str(output / 'after-click.png')], check=True)
                 (output / 'places.xbel').write_text(bookmark.read_text())
                 wait(lambda: find('download-only.txt'))
                 assert not find('desktop-only.txt'), 'Downloads still displays Desktop contents'
@@ -343,26 +418,28 @@ def main(output):
                 subprocess.run([sys.executable, '-c',
                     'from PySide6.QtGui import QGuiApplication;import sys;a=QGuiApplication([]);'
                     'assert a.primaryScreen().grabWindow(int(sys.argv[1])).save(sys.argv[2])',
-                    windows[0], str(output / 'downloads.png')], check=True)
+                    window, str(output / 'downloads.png')], check=True)
                 assert (home / 'Desktop/desktop-only.txt').read_text() == 'Leave this file here.'
                 # The stock desktop test image also runs this fixture before
                 # the native Monet build. Require the new toolbar on request.
                 toolbar = any(name == 'Files' and role == 'tool bar' for name, role, _ in tree)
                 if '--toolbar' in sys.argv:
                     assert toolbar, 'Missing Files toolbar'
+                if '--explorer' in sys.argv:
+                    window = check_explorer(home, config, find, window, output, open_window, custom)
                 if toolbar and not custom:
-                    check_toolbar(home, bookmark, find, windows[0])
+                    check_toolbar(home, bookmark, find, window)
                     if '--destinations' in sys.argv:
-                        check_destinations(config, find, windows[0], output)
+                        check_destinations(config, find, window, output)
                 if child:
                     check_drives(child, find, custom)
                 if '--preview' in sys.argv:
-                    check_preview(home, find, windows[0])
+                    check_preview(home, find, window)
                 if '--remove-running' in sys.argv:
-                    check_running(home, data, find, windows[0])
+                    check_running(home, data, find, window)
                 result = dict(all_passed=True, downloads_clicks=1, desktop_unchanged=True, columns=columns, toolbar=toolbar,
                     destinations='--destinations' in sys.argv, running='--remove-running' in sys.argv,
-                    drives=bool(child), custom_toolbar=custom, preview='--preview' in sys.argv,
+                    drives=bool(child), custom_toolbar=custom, preview='--preview' in sys.argv, explorer='--explorer' in sys.argv,
                     scope='Actual Dolphin, private X server and accessibility bus, disposable profile')
                 (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
                 print(json.dumps(result))

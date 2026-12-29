@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <KConfigGroup>
+#include <KSharedConfig>
 #include <KLocalizedString>
 #include <KFormat>
 #include <QDir>
@@ -15,6 +17,11 @@
 
 namespace MonetComputer
 {
+inline bool explorerLayout()
+{
+    return KSharedConfig::openConfig()->group(QStringLiteral("Monet")).readEntry("ExplorerLayout", false);
+}
+
 enum Group { Ordinary = -1, Folders, Pinned, Drives, Other };
 
 inline bool isLanding(const QUrl &url)

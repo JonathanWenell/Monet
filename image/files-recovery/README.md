@@ -8,6 +8,18 @@ the current local folder even when an item inside it is selected. It
 respects existing names, reveals a hidden place on request and avoids
 duplicate entries. Filter narrows the current folder by name.
 
+Choose **Layout → Windows Explorer** in the Files toolbar or the window
+menu. This layout shows tabs, a folder tree, a command bar and a search
+box beside the current path. Ctrl+F focuses the box. Enter searches
+filenames in this folder and its subfolders, Escape clears the box and
+the magnifier opens the full search controls. Alt+Left goes back.
+
+With the default global view preferences, Explorer starts in Details with
+folders first and Name, Modified, Type and Size columns. Its view preferences
+are saved separately. Per-folder preferences and the This PC drive view
+still apply. Choose **Layout → Monet** to return to the original toolbar
+and panels. The layout choice persists in the user's `dolphinrc`.
+
 Right-click a local folder to choose Set as download path or Scan this folder.
 The status bar and This PC use the same decimal units as Settings. On OSTree
 the system drive opens at / and free space is measured on writable /var.

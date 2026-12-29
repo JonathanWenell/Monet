@@ -17,6 +17,15 @@ def patch(name, before, after):
 patch('src/dolphinmainwindow.h','    bool isUrlOpen(const QString &url);',
       '    bool isUrlOpen(const QString &url);\n    QString monetFilesState() const;\n    QString monetFilesWindows() const;\n    void setupMonetFiles();\n    void setupMonetParents();\n    void setupMonetNavigation(QToolBar *bar);')
 patch('src/dolphinmainwindow.cpp', '    setupActions();', '    setupActions();\n    setupMonetFiles();')
+patch('src/dolphinmainwindow.h', '    void setupMonetFiles();',
+      '    void setupMonetFiles();\n    void setupMonetLayout();')
+patch('src/dolphinmainwindow.cpp', '    menu->addAction(ac->action(QStringLiteral("panels")));',
+      '    menu->addAction(ac->action(QStringLiteral("monet_layout")));\n'
+      '    menu->addAction(ac->action(QStringLiteral("panels")));')
+patch('src/dolphinui.rc', '            <Action name="view_mode" />',
+      '            <Action name="view_mode" />\n            <Action name="monet_layout" />')
+patch('src/dolphinmainwindow.cpp', '    m_tabWidget->setTabBarAutoHide(!GeneralSettings::alwaysShowTabBar());',
+      '    m_tabWidget->setTabBarAutoHide(!MonetComputer::explorerLayout() && !GeneralSettings::alwaysShowTabBar());')
 # Qt dispatches this window shortcut before the focused view receives
 # KeyPress. Leave Selection Mode in the menu and let Monet's existing
 # view-only Space handler distinguish previews from inline editing.
@@ -49,7 +58,8 @@ patch('src/dolphinui.rc', '''        <Action name="view_settings" />
         <Action name="monet_space" />
         <Separator/>
         <Action name="view_settings" />
-        <Action name="split_view" />''')
+        <Action name="split_view" />
+        <Action name="monet_layout" />''')
 patch('src/dolphinui.rc', '<Action priority="0" name="go_home"/>',
       '<Action priority="128" name="go_home"/>\n        <Action priority="128" name="create_dir"/>\n'
       '        <Action priority="128" name="show_folders_panel"/>\n        <Action priority="0" name="show_information_panel"/>\n'
@@ -64,11 +74,25 @@ patch('src/dolphinmainwindow.cpp', '    hamburgerMenu->setMenuBar(menuBar());', 
         }
     }
     setupMonetParents();
+    if (!usePhoneUi) setupMonetLayout();
     hamburgerMenu->setMenuBar(menuBar());''')
 # This PC is a navigation root. Its physical parent contains private app
 # data and is never the destination of Up, including keyboard requests.
 patch('src/dolphinmainwindow.cpp', '#include "dolphinmainwindow.h"',
-      '#include "dolphinmainwindow.h"\n#include "this-pc.h"')
+      '#include "dolphinmainwindow.h"\n#include "this-pc.h"\n#include <QLineEdit>')
+# Ctrl+F focuses the folder field. Keep the magnifier's separate toggle
+# action wired to the full Dolphin search controls.
+patch('src/dolphinmainwindow.cpp',
+      'KStandardAction::find(this, &DolphinMainWindow::find, actionCollection());',
+      '''KStandardAction::find(this, [this] {
+        auto *field = findChild<QLineEdit *>(QStringLiteral("monetExplorerSearch"));
+        if (field && field->isVisible()) {
+            field->setFocus(Qt::ShortcutFocusReason);
+            field->selectAll();
+        } else {
+            find();
+        }
+    }, actionCollection());''')
 patch('src/dolphinmainwindow.cpp', "    // setup 'Tools' menu", '''    if (MonetComputer::isLanding(Dolphin::homeUrl())) {
         const auto label = i18nd("monet", "This PC");
         homeAction->setText(label);
@@ -116,10 +140,20 @@ setGroupedSorting(true);
 # Dolphin 26.12 uses the same style switch on first open and on Reset.
 # Keep the existing private preference paths when upgrading from 26.08.
 if 'enum class OwnDefaultStyle {' in (root/'src/views/viewproperties.h').read_text():
-    patch('src/views/viewproperties.h', '        Downloads,', '        Downloads,\n        ThisPC,')
+    patch('src/views/viewproperties.h', '        Downloads,', '        Downloads,\n        ThisPC,\n        Explorer,')
     props = 'src/views/viewproperties.cpp'
     patch(props, '    case OwnDefaultStyle::Trash:',
-          '    case OwnDefaultStyle::ThisPC:\n' + indent(computer_style, ' ' * 8) + '        break;\n    case OwnDefaultStyle::Trash:')
+          '    case OwnDefaultStyle::ThisPC:\n' + indent(computer_style, ' ' * 8) + '''        break;
+    case OwnDefaultStyle::Explorer:
+        setViewMode(DolphinView::DetailsView);
+        setVisibleRoles({"text", "modificationtime", "type", "size"});
+        setSortRole(QByteArrayLiteral("text"));
+        setSortOrder(Qt::AscendingOrder);
+        setSortFoldersFirst(true);
+        setGroupedSorting(false);
+        setPreviewsShown(false);
+        break;
+    case OwnDefaultStyle::Trash:''')
     downloads_style = '''    case OwnDefaultStyle::Downloads:
         setSortOrder(Qt::DescendingOrder);
         setSortFoldersFirst(false);
@@ -131,6 +165,10 @@ if 'enum class OwnDefaultStyle {' in (root/'src/views/viewproperties.h').read_te
     patch(props, global_view, '''    } else if (MonetComputer::isLanding(url)) {
         m_filePath = destinationDir(QStringLiteral("monet-this-pc"));
         m_ownDefaultStyle = OwnDefaultStyle::ThisPC;
+    } else if (useGlobalViewProps && MonetComputer::plainFolder(url) && MonetComputer::explorerLayout()) {
+        // Keep Explorer's columns and any subsequent View choices separate from Monet.
+        m_filePath = destinationDir(QStringLiteral("monet-explorer"));
+        m_ownDefaultStyle = OwnDefaultStyle::Explorer;
     } else if (useGlobalViewProps && m_ownDefaultStyle == OwnDefaultStyle::Downloads) {
         m_filePath = destinationDir(QStringLiteral("downloads"));
 ''' + global_view)
@@ -353,6 +391,15 @@ else:
         }
         return data->values;''')
 widget = 'src/kitemviews/kstandarditemlistwidget.cpp'
+# Only replace the generic folder icon. Keep thumbnails, custom icons and
+# overlays intact. The resource name has its own existing Dolphin cache key.
+(root/'src/explorer-folder.svg').write_bytes((here/'explorer-folder.svg').read_bytes())
+patch('src/dolphin.qrc', '</RCC>', '<qresource prefix="/monet"><file>explorer-folder.svg</file></qresource>\n</RCC>')
+patch(widget, '            QString iconName = values["iconName"].toString();', '''            QString iconName = values["iconName"].toString();
+            if ((iconName == QStringLiteral("folder") || iconName == QStringLiteral("inode-directory"))
+                && scene()->views().first()->window()->property("monetExplorerLayout").toBool()) {
+                iconName = QStringLiteral(":/monet/explorer-folder.svg");
+            }''')
 patch(widget, '        textHeight += additionalRolesSpacing;', '''        textHeight += additionalRolesSpacing;
         if (view->model()->data(index).contains("monetUsed")) textHeight += option.fontMetrics.height() + 14;''')
 patch(widget, '    painter->drawStaticText(textInfo->pos, textInfo->staticText);\n\n    bool clipAdditionalInfoBounds = false;', '''    painter->drawStaticText(textInfo->pos, textInfo->staticText);

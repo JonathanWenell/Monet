@@ -137,6 +137,31 @@ private Q_SLOTS:
         QVERIFY(!global.groupedSorting());
     }
 
+    void explorerChoicesAreSeparateFromMonetAndThisPC() {
+        GeneralSettings::setGlobalViewProps(true);
+        auto config = KSharedConfig::openConfig()->group(QStringLiteral("Monet"));
+        QVERIFY(!MonetComputer::explorerLayout());
+        const auto folder = QUrl::fromLocalFile(QDir::homePath() + "/Documents");
+        const auto start = QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/monet/This PC");
+        const auto previous = ViewProperties(folder).visibleRoles();
+        const auto landingMode = ViewProperties(start).viewMode();
+        config.writeEntry("ExplorerLayout", true);
+        {
+            ViewProperties explorer(folder);
+            QCOMPARE(explorer.viewMode(), DolphinView::DetailsView);
+            QCOMPARE(explorer.visibleRoles(), QList<QByteArray>({"text", "modificationtime", "type", "size"}));
+            QVERIFY(explorer.sortFoldersFirst());
+            QVERIFY(!explorer.groupedSorting());
+            explorer.setViewMode(DolphinView::CompactView);
+            explorer.save();
+        }
+        QCOMPARE(ViewProperties(start).viewMode(), landingMode);
+        QCOMPARE(ViewProperties(folder).viewMode(), DolphinView::CompactView);
+        config.writeEntry("ExplorerLayout", false);
+        QCOMPARE(ViewProperties(folder).visibleRoles(), previous);
+        QVERIFY(!QFile::exists(folder.toLocalFile() + "/.directory"));
+    }
+
     void dateDefaultDoesNotChangeOtherFolders() {
         GeneralSettings::setGlobalViewProps(true);
         GeneralSettings::self()->save();
