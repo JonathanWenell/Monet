@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "explorer-metrics.h"
+#include "explorer-tabs.h"
 #include "dolphintabbar.h"
 #include "this-pc.h"
 #include <QDockWidget>
@@ -31,6 +32,7 @@ inline QIcon symbol(const QString &name, const QPalette &palette)
         {"go_up", "M12 20V4m-7 7 7-7 7 7"},
         {"refresh", "M20 10a8 8 0 1 0-1 6M20 4v6h-6"},
         {"new", "M12 7v10M7 12h10M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"},
+        {"new_tab", "M12 4v16M4 12h16"},
         {"edit_cut", "M9 15 18 3M6 3l12 12M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0"},
         {"edit_copy", "M10 3h8a2 2 0 0 1 2 2v10H10a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M4 8v10a3 3 0 0 0 3 3h9"},
         {"edit_paste", "M9 4H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3M9 2h6v5H9z"},
@@ -209,22 +211,21 @@ class TabStrip final : public QWidget
 public:
     TabStrip(QMainWindow *window, QTabWidget *tabs, QToolBar *navigation)
         : QWidget(), m_tabs(tabs), m_navigation(navigation), m_row(new QToolBar(window)),
-          m_placement(new TabPlacement(this)), m_add(new QToolButton(this))
+          m_placement(new TabPlacement(this)), m_tabStyle(new TabStyle(tabs->tabBar())), m_add(new QToolButton(this))
     {
         m_placement->setParent(tabs);
         m_row->setObjectName(QStringLiteral("monetExplorerTabs"));
         m_row->setMovable(false);
         m_row->setFloatable(false);
         m_row->setWindowTitle(i18nd("monet", "Tabs"));
-        m_row->setStyleSheet(QStringLiteral("QToolBar#monetExplorerTabs { border: none; padding: 3px 8px 0; spacing: 0; margin:0; }"));
         m_row->addWidget(this);
         m_row->hide();
-        m_add->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::ListAdd));
+        m_add->setIconSize(QSize(18, 18));
         m_add->setToolTip(i18nd("monet", "Open a new tab"));
         m_add->setAccessibleName(m_add->toolTip());
         m_add->setAutoRaise(true);
-        m_add->setStyleSheet(QStringLiteral("QToolButton { border: none; border-radius: 5px; }"
-                                           "QToolButton:hover { background: palette(midlight); }"));
+        m_add->setStyleSheet(QStringLiteral("QToolButton { border: none; border-radius: 6px; background:transparent; }"
+                                           "QToolButton:hover { background: palette(base); }"));
         connect(m_add, &QToolButton::clicked, static_cast<DolphinTabBar *>(tabs->tabBar()), &DolphinTabBar::newTabRequested);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
@@ -236,9 +237,10 @@ public:
         if (!window) return;
         // Keep the new-tab target outside the scrolling region so that
         // it cannot cover the last tab's close button.
+        bar->setProperty("monetExplorerTabs", enabled);
         bar->setNewTabButtonVisible(!enabled);
         if (enabled) {
-            m_oldStyle = bar->styleSheet();
+            m_oldBase = bar->drawBase();
             m_oldWidth = bar->maximumWidth();
             m_oldExpanding = bar->expanding();
             m_oldScroll = bar->usesScrollButtons();
@@ -246,16 +248,21 @@ public:
             window->insertToolBar(m_navigation, m_row);
             window->insertToolBarBreak(m_navigation);
             bar->setParent(this);
+            bar->setDrawBase(false);
             bar->setExpanding(false);
             bar->setUsesScrollButtons(true);
-            const int height = qMax(34, fontMetrics().height() + 15);
+            const int height = TabStyle::tabHeight(bar->fontMetrics());
             setFixedHeight(height);
-            bar->setStyleSheet(QStringLiteral(
-                "QTabBar { alignment: left; background: transparent; }"
-                "QTabBar::tab { border: none; padding: 0 12px; margin-right: 3px; min-width: 158px; max-width: 216px;"
-                "height: %1px; text-align:left; border-top-left-radius: 8px; border-top-right-radius: 8px; }"
-                "QTabBar::tab:selected { background: palette(base); color: palette(text); }"
-                "QTabBar::tab:!selected:hover { background: palette(midlight); }").arg(height));
+            m_row->setFixedHeight(height + 7);
+            const auto base = palette().color(QPalette::Base);
+            const bool dark = base.lightness() < 128;
+            const auto strip = dark ? base.lighter(145) : base.darker(107);
+            m_row->setStyleSheet(QStringLiteral("QToolBar#monetExplorerTabs { background: %1; border:none; padding:7px 8px 0; spacing:0; margin:0; }")
+                                    .arg(strip.name()));
+            m_add->setIcon(symbol(QStringLiteral("new_tab"), palette()));
+            m_oldStyle = bar->styleSheet();
+            bar->setStyle(m_tabStyle);
+            bar->setStyleSheet(TabStyle::buttonSheet(dark));
             m_tabs->setStyle(m_placement);
             m_row->show();
             bar->show();
@@ -264,6 +271,8 @@ public:
             bar->setMaximumWidth(m_oldWidth);
             bar->setParent(m_tabs);
             bar->setStyleSheet(m_oldStyle);
+            bar->setStyle(nullptr);
+            bar->setDrawBase(m_oldBase);
             bar->setExpanding(m_oldExpanding);
             bar->setUsesScrollButtons(m_oldScroll);
             m_tabs->setStyle(nullptr);
@@ -294,8 +303,8 @@ private:
         if (bar->parentWidget() != this) return;
         const int room = qMin(qMax(0, width() - height() - 4), bar->sizeHint().width());
         if (bar->maximumWidth() != room) bar->setMaximumWidth(room);
-        bar->setGeometry(0, 0, room, height());
-        m_add->setGeometry(room + 4, 0, height(), height());
+        bar->setGeometry(QStyle::visualRect(layoutDirection(), rect(), QRect(0, 0, room, height())));
+        m_add->setGeometry(QStyle::visualRect(layoutDirection(), rect(), QRect(room + 4, (height() - 30) / 2, 30, 30)));
     }
 
     int m_oldWidth = QWIDGETSIZE_MAX;
@@ -303,9 +312,10 @@ private:
     QToolBar *m_navigation;
     QToolBar *m_row;
     TabPlacement *m_placement;
+    TabStyle *m_tabStyle;
     QToolButton *m_add;
     QString m_oldStyle;
-    bool m_oldExpanding = false, m_oldScroll = false, m_newBreak = false;
+    bool m_oldBase = false, m_oldExpanding = false, m_oldScroll = false, m_newBreak = false;
 };
 
 // A single pane is visible at a time. Both are still Dolphin docks with

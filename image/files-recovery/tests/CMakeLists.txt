@@ -9,6 +9,9 @@ find_package(KF6KIO REQUIRED)
 find_package(KF6I18n REQUIRED)
 find_package(KF6Config REQUIRED)
 add_executable(files-experience-test experience-test.cpp)
+qt_add_resources(files-experience-test tab_icons
+    PREFIX "/monet" BASE "${CMAKE_CURRENT_SOURCE_DIR}/.."
+    FILES ../close-dark.svg ../close-light.svg)
 target_link_libraries(files-experience-test PRIVATE Qt6::Widgets Qt6::Test KF6::KIOWidgets KF6::KIOFileWidgets KF6::I18n)
 enable_testing()
 add_test(NAME files-experience COMMAND files-experience-test)

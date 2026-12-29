@@ -218,7 +218,7 @@ void DolphinMainWindow::setupMonetLayout()
         }
         navigation->setIconSize(enabled ? QSize(20, 20) : navigationIconSize);
         navigation->setStyleSheet(enabled ? QStringLiteral(
-            "QToolBar { padding: 2px 7px; spacing: 4px; border: 0; background: palette(base); }"
+            "QToolBar { padding: 2px 8px; spacing: 5px; border: 0; background: palette(base); }"
             "QToolBar > QToolButton { padding: 7px 5px; border-radius: 5px; border: 0; }"
             "QToolBar > QToolButton:hover { background: palette(midlight); }"
             "QToolBar > QToolButton::menu-indicator { image:none; width:0px; }"
@@ -236,9 +236,9 @@ void DolphinMainWindow::setupMonetLayout()
         files->clear();
         files->setIconSize(enabled ? QSize(20, 20) : normalIconSize);
         files->setStyleSheet(enabled ? QStringLiteral(
-            "QToolBar#monetFileActions { spacing: 4px; padding: 3px 9px; border: none;"
-            "border-top: 1px solid palette(midlight); border-bottom: 1px solid palette(midlight); }"
-            "QToolBar#monetFileActions::separator { width: 1px; margin: 6px 6px; background: palette(mid); }"
+            "QToolBar#monetFileActions { spacing: 4px; padding: 1px 9px; border: none; background: palette(base);"
+            "border-bottom: 1px solid palette(midlight); }"
+            "QToolBar#monetFileActions::separator { width: 1px; margin: 8px 6px; background: palette(midlight); }"
             "QToolBar#monetFileActions QToolButton { color: palette(window-text); border: 0; border-radius: 5px; padding: 6px; }"
             "QToolBar#monetFileActions QToolButton::menu-indicator { image:none; width:0px; }"
             "QToolBar#monetFileActions QToolButton:hover { background: palette(midlight); }"

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../experience.h"
 #include "../explorer-metrics.h"
+#include "../explorer-tabs.h"
 #include <QFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -14,6 +15,62 @@ class ExperienceTest : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void explorerCloseButtonsStayInsideTheirOwnTab()
+    {
+        using MonetExplorer::TabStyle;
+        MonetFilesExperience filter(this, [] {});
+        for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+            QTabBar bar;
+            bar.setProperty("monetExplorerTabs", true);
+            bar.setLayoutDirection(direction);
+            bar.setTabsClosable(true);
+            bar.setExpanding(false);
+            bar.setUsesScrollButtons(true);
+            bar.addTab(QStringLiteral("Desktop"));
+            bar.setStyle(new TabStyle(&bar));
+            bar.setStyleSheet(TabStyle::buttonSheet(false));
+            bar.addTab(QString(120, QLatin1Char('x')));
+            bar.addTab(QStringLiteral("Desktop"));
+            bar.resize(800, TabStyle::tabHeight(bar.fontMetrics()));
+            bar.show();
+            QSignalSpy closed(&bar, &QTabBar::tabCloseRequested);
+            const auto side = static_cast<QTabBar::ButtonPosition>(bar.style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition, nullptr, &bar));
+            for (int current : {1, 0, 2}) {
+                bar.resize(current == 1 ? 800 : 450, bar.height());
+                bar.setCurrentIndex(current);
+                QCoreApplication::processEvents();
+                for (int i = 0; i < bar.count(); ++i) {
+                    auto *button = bar.tabButton(i, side);
+                    QVERIFY(button);
+                    const auto tab = bar.tabRect(i);
+                    const auto hit = button->geometry();
+                    QVERIFY(hit.width() >= 24 && hit.height() >= 24);
+                    QVERIFY(tab.adjusted(6, 3, -6, -3).contains(hit));
+                    QVERIFY(qAbs(hit.center().y() - tab.center().y()) <= 1);
+                    QCOMPARE(bar.tabAt(hit.center()), i);
+                    QPoint beside = hit.center();
+                    beside.setX(hit.center().x() > tab.center().x() ? hit.left() - 3 : hit.right() + 3);
+                    QTest::mouseClick(&bar, Qt::LeftButton, {}, beside);
+                    QCOMPARE(bar.currentIndex(), i);
+                    QVERIFY(closed.isEmpty());
+                    QTest::mouseClick(button, Qt::LeftButton);
+                    QCOMPARE(closed.size(), 1);
+                    QCOMPARE(closed.takeFirst().first().toInt(), i);
+                }
+            }
+            bar.resize(554, bar.height());
+            while (bar.count() < 8) bar.addTab(QStringLiteral("Downloads"));
+            bar.setCurrentIndex(bar.count() - 1);
+            QCoreApplication::processEvents();
+            for (int i = bar.count() - 3; i < bar.count(); ++i) {
+                const auto tab = bar.tabRect(i);
+                QVERIFY(bar.rect().contains(tab));
+                QVERIFY(tab.adjusted(6, 3, -6, -3).contains(bar.tabButton(i, side)->geometry()));
+            }
+            const auto first = QStyle::visualRect(direction, bar.rect(), bar.tabRect(bar.count() - 3));
+            QVERIFY(first.left() >= 0 && first.left() < 6);
+        }
+    }
     void explorerSizesFollowTheAvailablePane()
     {
         for (const int line : {14, 18, 24, 32}) {

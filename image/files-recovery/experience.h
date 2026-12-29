@@ -174,8 +174,12 @@ private:
             if (widget == m_closeBar) closeHover(nullptr);
             return false;
         }
+        // Explorer already has a padded native close button. Extending it
+        // again would turn clicks on the title or scroller into closes.
+        if (bar && bar->property("monetExplorerTabs").toBool()) bar = nullptr;
+        if (!bar && !m_closeHover && !m_closePressed) return false;
         auto mouse = static_cast<QMouseEvent *>(event);
-        const auto point = bar ? bar->mapFrom(widget, mouse->position().toPoint()) : QPoint();
+        const auto point = bar ? widget->mapTo(bar, mouse->position().toPoint()) : QPoint();
         auto button = bar ? closeAt(bar, point) : nullptr;
         if (bar || m_closeHover) { closeHover(button); m_closeBar = bar; }
         if (type == QEvent::MouseButtonRelease && m_closePressed) {

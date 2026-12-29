@@ -127,6 +127,14 @@ patch('src/views/dolphinview.h','    int selectedItemsCount() const;',
 # Give This PC its own native icon view. Like Downloads, it remembers changes
 # independently of the global Details preset and does not write into the folder.
 (root/'src/this-pc.h').write_bytes((here/'this-pc.h').read_bytes())
+# Dolphin's full-width mode divides the strip down to 25px per tab and
+# disables scrolling on startup. Let Explorer's style provide both widths.
+for signature, body in [
+    ('QSize DolphinTabBar::tabSizeHint(int index) const', 'return QTabBar::tabSizeHint(index);'),
+    ('void DolphinTabBar::slotTabBarChanged()', 'setExpanding(false);\n        setUsesScrollButtons(true);\n        updateGeometry();\n        return;'),
+]:
+    start = signature + '\n{\n'
+    patch('src/dolphintabbar.cpp', start, start + '    if (window()->property("monetExplorerLayout").toBool()) {\n        ' + body + '\n    }\n')
 patch('src/dolphintabwidget.cpp', '        if (tabBar()->isVisible()) {', '''        if (url.isLocalFile() && window()->property("monetExplorerLayout").toBool()) {
             tabBar()->setTabIcon(index, QIcon(QStringLiteral(":/monet/explorer-folder.svg")));
         } else if (tabBar()->isVisible()) {''')
@@ -138,7 +146,7 @@ patch('src/dolphintabwidget.cpp', '            if (tabBar()->tabIcon(i).isNull()
             } else if (tabBar()->tabIcon(i).isNull()) {''')
 # Keep the layout local to Dolphin's main file list. Places, the folder
 # tree, search results with custom roles and manual columns stay independent.
-for header in ('explorer.h', 'explorer-metrics.h'):
+for header in ('explorer.h', 'explorer-metrics.h', 'explorer-tabs.h'):
     (root/'src'/header).write_bytes((here/header).read_bytes())
 items = 'src/views/dolphinitemlistview.cpp'
 patch(items, '#include "dolphinitemlistview.h"', '#include "dolphinitemlistview.h"\n#include "../this-pc.h"')
@@ -493,8 +501,10 @@ patch(widget, '''        QString text = roleText(role, values);
         // Elide the text in case it does not fit into the available column-width''')
 # Only replace the generic folder icon. Keep thumbnails, custom icons and
 # overlays intact. The resource name has its own existing Dolphin cache key.
-(root/'src/explorer-folder.svg').write_bytes((here/'explorer-folder.svg').read_bytes())
-patch('src/dolphin.qrc', '</RCC>', '<qresource prefix="/monet"><file>explorer-folder.svg</file></qresource>\n</RCC>')
+resources = ['explorer-folder.svg', 'close-dark.svg', 'close-light.svg']
+for name in resources:
+    (root/'src'/name).write_bytes((here/name).read_bytes())
+patch('src/dolphin.qrc', '</RCC>', '<qresource prefix="/monet">' + ''.join(f'<file>{name}</file>' for name in resources) + '</qresource>\n</RCC>')
 patch(widget, '            QString iconName = values["iconName"].toString();', '''            QString iconName = values["iconName"].toString();
             if ((iconName == QStringLiteral("folder") || iconName == QStringLiteral("inode-directory"))
                 && scene()->views().first()->window()->property("monetExplorerLayout").toBool()) {
