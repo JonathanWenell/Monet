@@ -1206,19 +1206,34 @@ def on_external_power(supplies=Path("/sys/class/power_supply")):
     return False if battery and offline and not uncertain else None
 
 
-def launch_graphics(root, apps):
-    """Only a reviewed, unmodified Monet shortcut can request an override."""
+def launch_graphics(root, apps, *, new_session=True):
+    """Choose rendering for a new editor. Only switch GPUs on a cold start."""
     try:
         entry = small(apps / APP)
-        if not entry.endswith(AUTO_GRAPHICS) or not direct_entry(root, entry):
+        if not direct_entry(root, entry):
             return None
         raw = small(root / "bottle.yml")
         profile(raw)
-        current = controls(raw)["dedicated"]
-        if current is not None:
+        settings = controls(raw)
+        mode = "saved"
+        if new_session and entry.endswith(AUTO_GRAPHICS) and settings["dedicated"] is not None:
             desired = on_external_power()
-            if desired != current:
-                return desired
+            if desired is not None and desired != settings["dedicated"]:
+                mode = "dedicated" if desired else "integrated"
+        # Respect custom environments and DXVK config files. Restrict these
+        # defaults to the verified X11/DXVK 3 path, independent of GPU choice.
+        params = parameters(raw)
+        versions = re.findall(rb"(?m)^DXVK:(.*)$", raw)
+        render = (settings["canWeb"] and len(versions) == 1
+                  and re.fullmatch(rb" dxvk-3(?:\.[0-9]+)+", versions[0]) is not None
+                  and len(re.findall(rb"(?m)^Parameters:", raw)) == 1
+                  and re.findall(rb"(?m)^    dxvk:(.*)$", params) == [b" true"]
+                  and re.findall(rb"(?m)^    wayland:(.*)$", params) == [b" false"]
+                  and not os.path.lexists(root / "dxvk.conf")
+                  and not os.path.lexists(root / "drive_c/dxvk.conf")
+                  and not any((root / PRODUCTION).glob("*/dxvk.conf")))
+        if render or mode != "saved":
+            return mode, render
     except (OSError, ValueError):
         pass
     return None
@@ -1229,7 +1244,7 @@ def launch_graphics(root, apps):
 # copy of the profile. Never persist an AC/battery switch in bottle.yml.
 GPU_LAUNCH = """
 import os, sys
-mode, name, path = sys.argv[1:]
+mode, name, path = sys.argv[-3:]
 try:
     sys.path.insert(0, "/app/share/bottles")
     import gi
@@ -1247,8 +1262,23 @@ try:
             not isinstance(params.discrete_gpu, bool)):
         raise ValueError("Unsupported graphics setting")
     config.Parameters = params
-    config.Parameters.discrete_gpu = mode == "dedicated"
-    executor = WineExecutor(config, exec_path=path, args="")
+    if mode != "saved":
+        config.Parameters.discrete_gpu = mode == "dedicated"
+    overrides = {}
+    if sys.argv[1:-3] == ["--render"]:
+        web = {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--disable-gpu"}
+        # Recheck the actual configuration loaded by Bottles before overriding it.
+        if (params.dxvk is True and params.wayland is False and config.DXVK.startswith("dxvk-3.")
+                and config.Environment_Variables in ({}, web)
+                and not any(k in os.environ for k in ("DXVK_CONFIG", "DXVK_CONFIG_FILE"))):
+            # Multiple D3D11 devices each create a compiler pool. Keep CPU
+            # headroom for the UI and prefer mailbox presentation with a
+            # short queue for interactive CAD. Leave web rendering alone.
+            workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+            overrides["environment"] = {
+                "DXVK_CONFIG": f"dxvk.numCompilerThreads={workers};dxvk.tearFree=True;dxgi.maxFrameLatency=1"
+            }
+    executor = WineExecutor(config, exec_path=path, args="", **overrides)
     launch = executor.run_cli
 except Exception:
     # Older Bottles versions can still open the app with its saved choice.
@@ -1279,11 +1309,14 @@ def bottles_command(root, executable, *, returning=False, apps=None, second=None
     args = ["/usr/bin/flatpak", "run"]
     if pid:
         args += ["--parent-pid=" + pid, "--parent-share-pids"]
-    elif apps is not None:
-        choice = launch_graphics(root, apps)
+    # Autodesk background services can outlive the editor. A reopened editor
+    # still needs the render settings when joining that Wine namespace.
+    if not returning and apps is not None:
+        choice = launch_graphics(root, apps, new_session=not pid)
         if choice is not None:
+            mode, render = choice
             return [*args, "--env=LOG_LEVEL=CRITICAL", "--command=python3", BOTTLES, "-I", "-c",
-                    GPU_LAUNCH, "dedicated" if choice else "integrated", NAME, str(executable)]
+                    GPU_LAUNCH, *(["--render"] if render else []), mode, NAME, str(executable)]
     return [*args, "--env=LOG_LEVEL=CRITICAL", "--command=bottles-cli", BOTTLES,
             "run", "-b", NAME, "-e", str(executable)]
 
@@ -1429,6 +1462,51 @@ def open_second_window(home, apps):
         return "Monet couldn’t confirm a second window. Check Fusion for a message."
 
 
+def startup_power(cancel, deadline):
+    """Borrow Performance during loading only. Never set the user's power profile."""
+    try:
+        import dbus
+    except ImportError:
+        return
+    name = "net.hadess.PowerProfiles"
+    props = "org.freedesktop.DBus.Properties"
+    bus = None
+    try:
+        if cancel.is_set() or on_external_power() is not True:
+            return
+        # Pin the service owner and use a private connection. Even if a call
+        # times out or the launcher dies the service can release our hold.
+        bus = dbus.SystemBus(private=True)
+        profiles = bus.get_object(bus.get_name_owner(name), "/net/hadess/PowerProfiles", introspect=False)
+        power = bus.get_object(bus.get_name_owner("org.freedesktop.UPower"),
+                               "/org/freedesktop/UPower", introspect=False)
+
+        def available(profile):
+            state = profiles.GetAll(name, dbus_interface=props, timeout=1)
+            return (state.get("ActiveProfile") == profile
+                    and state.get("PerformanceDegraded") == "" and not state.get("PerformanceInhibited")
+                    and (profile != "balanced" or state.get("ActiveProfileHolds") == [])
+                    and any(p.get("Profile") == "performance" for p in state.get("Profiles", ()))
+                    and not power.Get("org.freedesktop.UPower", "OnBattery", dbus_interface=props, timeout=1)
+                    and on_external_power() is True)
+
+        if not available("balanced") or cancel.is_set() or time.monotonic() >= deadline:
+            return
+        cookie = profiles.HoldProfile("performance", "Starting Autodesk Fusion", "monet-autodesk-fusion",
+                                      dbus_interface=name, timeout=3)
+        try:
+            while (remaining := deadline - time.monotonic()) > 0:
+                if cancel.wait(min(1, remaining)) or not available("performance"):
+                    break  # Unplug, thermal limit or manual switch. Never reacquire.
+        finally:
+            profiles.ReleaseProfile(cookie, dbus_interface=name, timeout=3)
+    except (dbus.DBusException, OSError):
+        pass  # Optional. Bottles has already been dispatched.
+    finally:
+        if bus is not None:
+            bus.close()
+
+
 def open_fusion(home, apps):
     root = bottle(home)
     # One launcher owns the request even if it has to wait for setup.
@@ -1463,7 +1541,23 @@ def open_fusion(home, apps):
                 return
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL)
             deadline = time.monotonic() + 25
-            wait_for_handoff(root, process, deadline)
+            cancel = None
+            if "--render" in command and command[-3] != "integrated":
+                # The window appears well before add-ins and the UI are ready.
+                # Keep the optional hold off the launch path and out of both locks.
+                import threading
+                cancel = threading.Event()
+                try:
+                    threading.Thread(target=startup_power, args=(cancel, time.monotonic() + 40),
+                                     name="Fusion startup power", daemon=False).start()
+                except RuntimeError:
+                    pass
+            try:
+                wait_for_handoff(root, process, deadline)
+            except Exception:
+                if cancel is not None:
+                    cancel.set()
+                raise
     # A mapped window owns subsequent clicks. Reap a long-lived CLI within
     # the original startup budget without blocking settings or a new launch.
     if process.returncode is None:

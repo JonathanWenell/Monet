@@ -92,6 +92,61 @@ d.close()
             self.assertIsNone(self.worker.poll(), (actual, expected))
             time.sleep(.01)
 
+    def redraws(self, duration):
+        from Xlib import X
+        deadline = time.monotonic() + duration
+        received = []
+        while True:
+            while self.d.pending_events():
+                event = self.d.next_event()
+                if event.type == X.Expose and event.send_event:
+                    received.append((event.window, event.x, event.y, event.width, event.height, event.count))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.d], [], [], remaining)[0]:
+                self.assertIsNone(self.worker.poll())
+                return received
+
+    def test_restore_and_resize_repaint_once_without_polling_or_feedback(self):
+        from Xlib import X
+        from Xlib.protocol import event
+        tool = self.panel()
+        self.design.change_attributes(event_mask=X.ExposureMask)
+        self.start()
+        self.layout(None)
+        self.wait_shape(tool, [])
+        self.assertEqual(self.redraws(.2), [])
+        self.layout([])
+        self.wait_shape(tool, None)
+        for width in range(960, 980):
+            self.design.configure(width=width)
+            self.layout([])
+        self.d.sync()
+        self.assertEqual(self.redraws(.45), [(self.design, 0, 0, 979, 800, 0)])
+        self.layout([])
+        self.design.send_event(event.Expose(window=self.design, x=1, y=2, width=3, height=4, count=0),
+                               event_mask=X.ExposureMask)
+        self.d.sync()
+        self.assertEqual(self.redraws(.3), [(self.design, 1, 2, 3, 4, 0)])
+        tool.unmap()
+        self.d.sync()
+        self.assertEqual(self.redraws(.4), [(self.design, 0, 0, 979, 800, 0)])
+
+    def test_hidden_editor_and_disappearing_window_cancel_pending_redraw(self):
+        tool = self.panel()
+        self.start()
+        self.layout(None)
+        self.wait_shape(tool, [])
+        self.layout([])
+        self.wait_shape(tool, None)
+        self.layout(None)
+        self.wait_shape(tool, [])
+        self.assertEqual(self.redraws(.3), [])
+        self.layout([])
+        self.wait_shape(tool, None)
+        self.design.unmap()
+        self.d.sync()
+        self.assertEqual(self.redraws(.3), [])
+
     def test_partial_cover_preserves_holes_and_wine_updates_and_restores_on_disconnect(self):
         from Xlib.ext import shape
         tool = self.panel()

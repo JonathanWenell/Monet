@@ -11,10 +11,12 @@ from pathlib import Path
 import select
 import signal
 import sys
+import time
 
 from cairo import RectangleInt, Region
 from Xlib import X, Xatom, error
 from Xlib.ext import res, shape
+from Xlib.protocol import event as xevent
 
 
 def palettes(display, designs, pid):
@@ -162,18 +164,37 @@ def ordered_designs(display, designs):
     return windows if len(windows) == len(designs) and set(windows) == set(designs) else []
 
 
+def repaint(window):
+    """Ask Wine to invalidate the whole editor without clearing it or faking input."""
+    if window.get_attributes().map_state != X.IsViewable:
+        return
+    g = window.get_geometry()
+    # NoEventMask delivers only to the client that created this window.
+    window.send_event(xevent.Expose(window=window, x=0, y=0, width=g.width, height=g.height,
+                                    count=0), event_mask=X.NoEventMask)
+
+
 def watch(display, pid, pipe, discover):
     marker = display.intern_atom("_MONET_FUSION_PANEL_SHAPE")
     stacking = display.intern_atom("_NET_CLIENT_LIST_STACKING")
     panels, parents = {}, {}
     designs = set()
     ordered = []
+    layouts = {}
+    redraws = {}
+
+    def invalidate(w):
+        # Wine can finish swapping surfaces after the last native expose.
+        # Coalesce a burst of window changes, then go back to sleeping.
+        redraws[w] = time.monotonic() + 0.1
+
     revision = layout = None
     pending = b""
     root = display.screen().root
     try:
         while True:
-            ready, _, _ = select.select([pipe, display], [], [], 0 if display.pending_events() else None)
+            timeout = max(0, min(redraws.values()) - time.monotonic()) if redraws else None
+            ready, _, _ = select.select([pipe, display], [], [], 0 if display.pending_events() else timeout)
             changed = restacked = False
             if pipe in ready:
                 chunk = os.read(pipe, 65536)
@@ -186,19 +207,40 @@ def watch(display, pid, pipe, discover):
                     changed = True
             while display.pending_events():
                 event = display.next_event()
-                if event.type == X.DestroyNotify:
-                    if event.window in designs:
+                if event.type in (X.DestroyNotify, X.UnmapNotify):
+                    if event.window in parents:
+                        invalidate(parents[event.window])
+                        parents.pop(event.window)
                         revision = None
                         changed = True
-                    panels.pop(event.window, None)
-                elif event.type == X.UnmapNotify and event.window in panels:
-                    revision = None
-                    changed = True
+                    if event.type == X.DestroyNotify and event.window in designs:
+                        redraws.pop(event.window, None)
+                        revision = None
+                        changed = True
+                    if event.type == X.DestroyNotify:
+                        panels.pop(event.window, None)
+                elif event.type in (X.MapNotify, X.FocusIn, X.Expose) and event.window in designs:
+                    if not event.send_event and (event.type != X.Expose or not event.count):
+                        invalidate(event.window)
                 elif event.type == X.PropertyNotify and event.atom == stacking:
                     restacked = True
                 elif event.type == X.ConfigureNotify or getattr(event, "shape_kind", None) == shape.SK.Bounding:
                     changed = True
-            if layout is None or not (changed or restacked):
+            if not (changed or restacked):
+                due = {w for w, deadline in redraws.items() if deadline <= time.monotonic()}
+                for w in due:
+                    del redraws[w]
+                # The editor may have closed or its XID been reused during the delay.
+                visible = {w for w in due if w in layouts and layouts[w][2] == []}
+                if visible:
+                    for w in visible.intersection(discover()):
+                        try:
+                            repaint(w)
+                        except error.XError:
+                            pass
+                    display.flush()
+                continue
+            if layout is None:
                 continue
             version, frames = layout
             if revision != version:
@@ -206,7 +248,7 @@ def watch(display, pid, pipe, discover):
                 revision = version
                 current = set(discover())
                 for w in current - designs:
-                    w.change_attributes(event_mask=X.StructureNotifyMask)
+                    w.change_attributes(event_mask=X.StructureNotifyMask | X.FocusChangeMask | X.ExposureMask)
                 if (len(current) > 1) != (len(designs) > 1):
                     root.change_attributes(event_mask=X.PropertyChangeMask if len(current) > 1 else 0)
                 designs = current
@@ -230,7 +272,11 @@ def watch(display, pid, pipe, discover):
                 ordered = new_order
             # A mapping/close can race the compositor. Never guess which
             # parent owns a clip if the two window lists disagree.
+            previous = layouts
             layouts = dict(zip(ordered, frames)) if len(ordered) == len(frames) else {}
+            for w, frame in layouts.items():
+                if frame[2] == [] and w in previous and previous[w] != frame:
+                    invalidate(w)
             if not layouts:
                 revision = None
             geometry = {}

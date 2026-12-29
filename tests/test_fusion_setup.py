@@ -412,6 +412,87 @@ class MinimizedFusion(unittest.TestCase):
                     self.assertEqual(writes, 0)
 
 
+class FusionStartupPower(unittest.TestCase):
+    def setUp(self):
+        self.state = dict(ActiveProfile="balanced", Profiles=[dict(Profile="performance")],
+                          PerformanceDegraded="", ActiveProfileHolds=[])
+        self.profiles, self.upower = Mock(), Mock()
+        self.profiles.GetAll.return_value = self.state
+        self.upower.Get.return_value = False
+        self.bus = Mock()
+        self.bus.get_object.side_effect = [self.profiles, self.upower]
+        self.dbus = SimpleNamespace(SystemBus=Mock(return_value=self.bus), DBusException=OSError)
+        self.enterContext(patch.dict(sys.modules, dbus=self.dbus))
+        self.ac = self.enterContext(patch.object(fusion, "on_external_power", return_value=True))
+        self.clock = 0
+        self.enterContext(patch.object(fusion, "time", SimpleNamespace(monotonic=lambda: self.clock)))
+        self.cancel = threading.Event()
+
+        def acquire(*args, **kwargs):
+            self.state["ActiveProfile"] = "performance"
+            return 123
+
+        def advance(seconds):
+            self.clock += seconds
+            return False
+
+        self.profiles.HoldProfile.side_effect = acquire
+        self.cancel.wait = Mock(side_effect=advance)
+
+    def test_temporary_hold_expires_and_only_releases_its_own_cookie(self):
+        fusion.startup_power(self.cancel, 40)
+        self.dbus.SystemBus.assert_called_once_with(private=True)
+        self.assertEqual(self.clock, 40)
+        self.assertEqual(self.profiles.HoldProfile.call_args.args[0], "performance")
+        self.assertEqual(self.profiles.ReleaseProfile.call_args.args, (123,))
+        self.profiles.Set.assert_not_called()
+        self.bus.close.assert_called_once()
+
+    def test_does_not_override_another_hold_a_user_choice_or_throttling(self):
+        for state in [dict(ActiveProfileHolds=[{}]), dict(ActiveProfile="power-saver"),
+                      dict(ActiveProfile="performance"), dict(PerformanceDegraded="high-operating-temperature"),
+                      dict(PerformanceInhibited="lap-detected"), dict(Profiles=[])]:
+            with self.subTest(state=state), patch.dict(self.state, state):
+                self.bus.get_object.side_effect = [self.profiles, self.upower]
+                fusion.startup_power(self.cancel, 40)
+                self.profiles.HoldProfile.assert_not_called()
+
+    def test_battery_unknown_power_or_cancelled_launch_does_not_request_a_hold(self):
+        for value in (False, None):
+            self.ac.return_value = value
+            fusion.startup_power(self.cancel, 40)
+        self.ac.return_value = True
+        self.cancel.set()
+        fusion.startup_power(self.cancel, 40)
+        self.dbus.SystemBus.assert_not_called()
+        self.cancel.clear()
+        self.upower.Get.return_value = True
+        fusion.startup_power(self.cancel, 40)
+        self.profiles.HoldProfile.assert_not_called()
+
+    def test_unplug_disengages_without_reacquiring(self):
+        self.upower.Get.side_effect = [False, True]
+        fusion.startup_power(self.cancel, 40)
+        self.assertEqual(self.clock, 1)
+        self.profiles.HoldProfile.assert_called_once()
+        self.profiles.ReleaseProfile.assert_called_once()
+        self.bus.close.assert_called_once()
+
+    def test_manual_switch_ends_the_hold_and_never_resets_the_user_choice(self):
+        self.profiles.GetAll.side_effect = [self.state, dict(self.state, ActiveProfile="power-saver")]
+        fusion.startup_power(self.cancel, 40)
+        self.assertEqual(self.clock, 1)
+        self.profiles.HoldProfile.assert_called_once()
+        self.profiles.Set.assert_not_called()
+        self.bus.close.assert_called_once()
+
+    def test_timeout_drops_the_private_connection(self):
+        self.profiles.HoldProfile.side_effect = OSError("timeout")
+        fusion.startup_power(self.cancel, 40)
+        self.bus.close.assert_called_once()
+        self.profiles.ReleaseProfile.assert_not_called()
+
+
 class FusionHandoff(unittest.TestCase):
     def setUp(self):
         self.root = Path("/fixture")
@@ -752,7 +833,7 @@ class FusionSetup(unittest.TestCase):
                     self.assertIn("--parent-pid=42", command)
                     self.assertIn("--command=bottles-cli", command)
             power.assert_not_called()
-            self.assertIs(fusion.launch_graphics(self.root, self.apps), True)
+            self.assertEqual(fusion.launch_graphics(self.root, self.apps), ("dedicated", False))
             with patch.object(fusion, "graphics_pair", return_value=False):
                 self.assertIsNone(fusion.launch_graphics(self.root, self.apps))
             raw = self.config.read_bytes()
@@ -762,6 +843,44 @@ class FusionSetup(unittest.TestCase):
             entry = self.apps / fusion.APP
             entry.write_bytes(b"Name=Personal\n" + entry.read_bytes())
             self.assertIsNone(fusion.launch_graphics(self.root, self.apps))
+
+    def test_managed_render_profile_survives_lingering_wine_without_switching_gpus(self):
+        self.standard_profile()
+        self.assertEqual(self.finish(), "ready")
+        raw = self.config.read_bytes() + b"DXVK: dxvk-3.1.1\n"
+        self.config.write_bytes(raw)
+        with patch.object(fusion, "wine_session", return_value=None), \
+                patch.object(fusion, "on_external_power") as power:
+            cmd = fusion.launch_command(self.home, apps=self.apps)
+            self.assertEqual(cmd[-4:], ["--render", "saved", fusion.NAME, str(self.launch)])
+            power.assert_not_called()
+            self.assertEqual(self.config.read_bytes(), raw)
+        with patch.object(fusion, "wine_session", return_value="42"), \
+                patch.object(fusion, "fusion_clients", return_value={}), \
+                patch.object(fusion, "on_external_power") as power:
+            entry = self.apps / fusion.APP
+            entry.write_bytes(entry.read_bytes() + fusion.AUTO_GRAPHICS)
+            cmd = fusion.launch_command(self.home, apps=self.apps)
+            self.assertIn("--parent-pid=42", cmd)
+            self.assertEqual(cmd[-4:], ["--render", "saved", fusion.NAME, str(self.launch)])
+            power.assert_not_called()
+            callback = fusion.launch_command(self.home)
+            self.assertIn("--parent-pid=42", callback)
+            self.assertNotIn("--render", callback)
+            entry.write_bytes(entry.read_bytes().removesuffix(fusion.AUTO_GRAPHICS))
+        for variant in (raw.replace(b"dxvk: true", b"dxvk: false"),
+                        raw.replace(b"wayland: false", b"wayland: true"),
+                        raw.replace(b"dxvk-3.1.1", b"dxvk-2.0"),
+                        raw.replace(fusion.EMPTY, b"Environment_Variables:\n    DXVK_CONFIG: personal"),
+                        raw + b"DXVK: dxvk-3.1.1\n", raw + b"Parameters: {}\n"):
+            self.config.write_bytes(variant)
+            self.assertIsNone(fusion.launch_graphics(self.root, self.apps))
+        self.config.write_bytes(raw)
+        for folder in (self.root, self.build, self.launch.parent, self.root / "drive_c"):
+            custom = folder / "dxvk.conf"
+            custom.write_text("dxgi.maxFrameLatency = 2")
+            self.assertIsNone(fusion.launch_graphics(self.root, self.apps))
+            custom.unlink()
 
     def test_graphics_executor_falls_back_only_before_dispatch(self):
         manager = Mock()
@@ -801,6 +920,43 @@ class FusionSetup(unittest.TestCase):
                                              ["bottles-cli", "run", "-b", fusion.NAME, "-e", str(self.launch)])
             self.assertTrue(original.Parameters.discrete_gpu)
             self.assertEqual(run.call_count, 3)
+
+    def test_render_settings_are_temporary_and_respect_web_choice_and_custom_overrides(self):
+        manager, executor = Mock(), Mock()
+        params = SimpleNamespace(discrete_gpu=True, dxvk=True, wayland=False)
+        original = Mock()
+        original.copy.return_value.DXVK = "dxvk-3.1.1"
+        original.Parameters.copy.return_value = params
+        manager.return_value.local_bottles = {fusion.NAME: original}
+        modules = {
+            "gi": Mock(), "gi.repository": Mock(),
+            "bottles.backend.managers.manager": SimpleNamespace(Manager=manager),
+            "bottles.backend.wine.executor": SimpleNamespace(WineExecutor=executor),
+            "bottles.frontend.params": SimpleNamespace(APP_ID=fusion.BOTTLES),
+        }
+        argv = ["-c", "--render", "saved", fusion.NAME, str(self.launch)]
+        web = {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--disable-gpu"}
+        with patch.dict(sys.modules, modules), patch.object(sys, "argv", argv), \
+                patch.object(sys, "path", list(sys.path)), patch.dict(os.environ, {}, clear=True), \
+                patch.object(os, "cpu_count", return_value=20):
+            for values in ({}, web, {"DXVK_CONFIG": "custom"}):
+                original.copy.return_value.Environment_Variables = values.copy()
+                exec(fusion.GPU_LAUNCH, {})
+                self.assertEqual(original.copy.return_value.Environment_Variables, values)
+                self.assertTrue(params.discrete_gpu)
+                options = executor.call_args.kwargs
+                if "DXVK_CONFIG" in values:
+                    self.assertNotIn("environment", options)
+                    continue
+                env = options["environment"]
+                self.assertIn("dxvk.numCompilerThreads=4", env["DXVK_CONFIG"])
+                self.assertIn("dxvk.tearFree=True", env["DXVK_CONFIG"])
+                self.assertIn("dxgi.maxFrameLatency=1", env["DXVK_CONFIG"])
+                self.assertEqual(set(env), {"DXVK_CONFIG"})
+            original.copy.return_value.Environment_Variables = web
+            os.environ["DXVK_CONFIG_FILE"] = "custom"
+            exec(fusion.GPU_LAUNCH, {})
+            self.assertNotIn("environment", executor.call_args.kwargs)
 
     def test_graphics_switch_stays_out_of_custom_or_ambiguous_profiles(self):
         raw = self.standard_profile()
@@ -1373,6 +1529,24 @@ class FusionSetup(unittest.TestCase):
             fusion.open_fusion(self.home, self.apps)
             self.assertEqual(start.call_count, 2)
             self.handoff.assert_called_once()
+
+    def test_only_dispatched_managed_launch_gets_a_boost_and_failure_cancels_it(self):
+        self.standard_profile()
+        self.assertEqual(self.finish(), "ready")
+        with patch.object(fusion, "wine_session", return_value=None), \
+                patch.object(fusion.subprocess, "Popen") as start, patch.object(threading, "Thread") as worker:
+            start.return_value.wait.side_effect = [0, 1, 0]
+            fusion.open_fusion(self.home, self.apps)
+            worker.assert_not_called()
+            self.config.write_bytes(self.config.read_bytes() + b"DXVK: dxvk-3.1.1\n")
+            with self.assertRaises(OSError):
+                fusion.open_fusion(self.home, self.apps)
+            self.assertIs(worker.call_args.kwargs["target"], fusion.startup_power)
+            self.assertTrue(worker.call_args.kwargs["args"][0].is_set())
+            worker.return_value.start.side_effect = RuntimeError("unavailable")
+            fusion.open_fusion(self.home, self.apps)
+            self.assertEqual(start.call_count, 3)
+            self.assertEqual(worker.call_count, 2)
 
     def test_long_lived_cli_releases_both_locks_once_the_window_is_ready(self):
         def wait(timeout):

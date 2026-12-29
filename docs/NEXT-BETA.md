@@ -4,6 +4,28 @@ This beta builds on [0.9.9-5 beta 7](https://github.com/JonathanWenell/Monet/act
 When the [beta downloads](https://github.com/JonathanWenell/Monet/releases) are available,
 open **Settings → Updates**, enable **Show beta versions** and choose **Install beta**.
 
+## Fusion local preview after Beta 8
+
+The Monet shortcut limits shader compilation to four workers per graphics
+device at most and requests a short, synchronized frame queue. This applies
+to the standard X11 and DXVK 3 setup. Custom rendering settings and the
+saved Bottles profile stay intact.
+
+On AC power the launcher can request Performance for up to 40 seconds
+while Fusion loads. It starts only from Balanced with no other profile
+hold. Unplugging, a thermal warning or a manual power change ends the
+request. Opening an existing window or returning from sign-in skips it.
+
+On 29 December 2026 the full interface took 54.5 seconds before tuning,
+59.9 seconds in the first graphics trial and 32.7 seconds with the revised
+graphics settings and temporary boost. Sign-in time also varied between
+runs. These were individual launches on one laptop.
+
+When floating tools are in use, Monet asks Wine to repaint the visible
+editor after a window change, including a restore or a tool closing.
+The live window responded to repaint requests. The intermittent black
+window during editing still needs confirmation with a real design.
+
 ## Beta 8 storage changes on 29 December 2026
 
 Files, Disk Usage and Settings use one decimal place for drive capacities
