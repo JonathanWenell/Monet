@@ -131,6 +131,28 @@ class AppRemoval(Profile):
                                   (['','','org.example.App\n'], 'unconfirmed')):
             self.assertEqual(self.m.uninstall(plan, 'review', True, Mock(side_effect=replies))['problem'], problem)
 
+    def test_reviewed_flatpak_is_stopped_and_verified_before_uninstall(self):
+        plan = dict(kind='flatpak', token='review', app='org.example.App', installation='user', entry=str(self.apps/'test.desktop'))
+        for remaining in ('org.example.App\n', 'org.example.Other\n', None):
+            run = Mock(side_effect=['org.example.App\norg.example.Other\n', '', remaining, '', ''])
+            result = self.m.uninstall(plan, 'review', False, run, close_programs=Mock())
+            self.assertEqual(run.call_args_list[1].args, ('flatpak', 'kill', 'org.example.App'))
+            self.assertEqual(run.call_args_list[2].args, ('flatpak', 'ps', '--columns=application'))
+            self.assertEqual(result['ok'], remaining == 'org.example.Other\n')
+            self.assertEqual(run.call_count, 5 if result['ok'] else 3)
+
+    def test_portable_close_cannot_delete_a_replacement_program(self):
+        program, sidecar, path, entry = self.portable()
+        plan = self.m.review(path, entry, self.home, self.data)
+        def replace(paths):
+            self.assertEqual(paths, [program])
+            program.write_bytes(b'changed')
+            return True
+        with patch.object(self.m, 'portable_running', return_value=False):
+            result = self.m.uninstall(plan, plan['token'], True, Mock(), close_programs=replace)
+        self.assertEqual(result['problem'], 'changed')
+        self.assertTrue(program.exists() and sidecar.exists() and path.exists())
+
     def test_named_installations_are_resolved_and_ambiguous_aliases_are_refused(self):
         path = self.apps/'org.example.App.desktop'
         installed = Mock(return_value='org.example.App\textra-disk\n')

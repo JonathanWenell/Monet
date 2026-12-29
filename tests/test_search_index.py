@@ -60,6 +60,52 @@ class SearchIndex(unittest.TestCase):
         self.assertGreater(info['estimated'], 8192)
         return ['schedule', info['token']]
 
+    def stage(self):
+        stage = self.index.parent.with_name(".monet-baloo-stage")
+        stage.mkdir(mode=0o700)
+        magic = b"\xde\xc0\xef\xbe"
+        self.index.write_bytes(bytes(16) + magic + self.original)
+        self.lock.write_bytes(magic + bytes(8192))
+        # CI may run on tmpfs where FICLONE is unavailable.
+        def clone(out, _, fd):
+            os.write(out.fileno(), os.pread(fd, os.fstat(fd).st_size, 0))
+        self.enterContext(patch.object(search.fcntl, "ioctl", side_effect=clone))
+        return stage
+
+    def test_isolation_swaps_verified_cache_and_keeps_search_data(self):
+        stage = self.stage()
+        original = self.index.read_bytes(), self.lock.read_bytes()
+        with search.idle(self.index, both=True) as handles:
+            search.migrate_cache(self.index.parent, stage, handles)
+        self.assertEqual((self.index.read_bytes(), self.lock.read_bytes()), original)
+        self.assertFalse(stage.exists())
+
+    def test_isolation_failure_keeps_originals(self):
+        stage = self.stage()
+        original = self.index.read_bytes(), self.lock.read_bytes()
+        with patch.object(search, "exchange", side_effect=OSError), search.idle(self.index, both=True) as handles:
+            with self.assertRaises(OSError):
+                search.migrate_cache(self.index.parent, stage, handles)
+        self.assertEqual((self.index.read_bytes(), self.lock.read_bytes()), original)
+        self.assertEqual(list(stage.iterdir()), [])
+
+    def test_isolation_aborts_on_extra_files_or_unexpected_database(self):
+        stage = self.stage()
+        extra = self.index.with_name('notes')
+        extra.write_bytes(b'keep')
+        with search.idle(self.index, both=True) as handles:
+            with self.assertRaises(OSError):
+                search.migrate_cache(self.index.parent, stage, handles)
+        self.assertEqual(extra.read_bytes(), b'keep')
+        self.assertEqual(list(stage.iterdir()), [])
+        extra.unlink()
+        self.lock.write_bytes(b'unknown')
+        with search.idle(self.index, both=True) as handles:
+            with self.assertRaises(ValueError):
+                search.migrate_cache(self.index.parent, stage, handles)
+        self.assertEqual(self.lock.read_bytes(), b'unknown')
+        self.assertEqual(list(stage.iterdir()), [])
+
     def schedule(self):
         result = search.change(self.offer())
         self.assertTrue(result['ok'])

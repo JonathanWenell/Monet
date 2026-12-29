@@ -1,4 +1,4 @@
-"""Prepare a search cache snapshot on request. Only replace an idle index at sign-in."""
+"""Keep Baloo out of Home snapshots and optionally compact its idle index at sign-in."""
 import contextlib
 import fcntl
 import hashlib
@@ -149,7 +149,7 @@ def change(args):
 
 
 @contextlib.contextmanager
-def idle(index):
+def idle(index, *, both=False):
     # LMDB clients share a POSIX lock. Also require exclusive file leases
     # on both files so even a client still opening the database blocks us.
     lock = index.with_name("index-lock")
@@ -168,7 +168,114 @@ def idle(index):
             if (stamp(checked(path)) != stamp(os.fstat(fd))
                     or fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_WRLCK):
                 raise OSError("Search cache busy")
-        yield handles[index]
+        yield handles if both else handles[index]
+
+
+def exchange(first, second):
+    """Keep the live path valid even across interruption. No two-rename fallback."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(-100, os.fsencode(first), -100, os.fsencode(second), 2):  # RENAME_EXCHANGE
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
+
+def cache_attributes(source, destination):
+    # Subvolumes created with an ioctl can lack the SELinux label a normal
+    # directory inherits. Baloo also commonly uses +C (NOCOW). Btrfs refuses
+    # to reflink between files with different data checksum policies.
+    if "security.selinux" in os.listxattr(source):
+        os.setxattr(destination, "security.selinux", os.getxattr(source, "security.selinux"))
+    import struct
+    getflags, setflags, nocow = 0x80086601, 0x40086602, 0x00800000  # linux/fs.h
+    with contextlib.ExitStack() as stack:
+        def flags(path):
+            fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            return fd, struct.unpack("=I", fcntl.ioctl(fd, getflags, bytes(4)))[0]
+        _, old = flags(source)
+        fd, new = flags(destination)
+        if (old ^ new) & nocow:
+            fcntl.ioctl(fd, setflags, struct.pack("=I", new ^ nocow))
+
+
+def migrate_cache(folder, staged, handles):
+    # An ordinary rename can't move files between subvolumes. Reflink both
+    # leased inodes without copying the database or starting a full reindex.
+    copies = {}
+    try:
+        for path, fd in handles.items():
+            source = os.fstat(fd)
+            if os.pread(fd, 4, 16 if path.name == "index" else 0) != b"\xde\xc0\xef\xbe":
+                raise ValueError("Unrecognized LMDB files")
+            with (staged / path.name).open("xb") as out:
+                copies[path.name] = os.fstat(out.fileno())
+                fcntl.ioctl(out, getattr(fcntl, "FICLONE", 0x40049409), fd)
+                os.fchmod(out.fileno(), source.st_mode & 0o777)
+                os.utime(out.fileno(), ns=(source.st_atime_ns, source.st_mtime_ns))
+                os.fsync(out)
+                if os.fstat(out.fileno()).st_size != source.st_size:
+                    raise OSError("Incomplete search cache")
+        if (set(folder.iterdir()) != set(handles) or {p.name for p in staged.iterdir()} != copies.keys()
+                or any(not os.path.samestat(checked(staged / name), info) for name, info in copies.items())
+                or any(not os.path.samestat(checked(path), os.fstat(fd))
+                       or fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_WRLCK for path, fd in handles.items())):
+            raise OSError("Search cache changed")
+        originals = {path.name: os.fstat(fd) for path, fd in handles.items()}
+        exchange(folder, staged)
+        copies = originals
+    finally:
+        # After the swap, staged is the old directory. Never recurse, even
+        # if a different application put something there during migration.
+        for name, info in copies.items():
+            path = staged / name
+            if os.path.samestat(path.lstat(), info):
+                path.unlink()
+    staged.rmdir()
+
+
+def isolate():
+    """Run before Baloo. Btrfs snapshots of /var/home stop at a nested subvolume."""
+    index, request = paths()
+    folder = index.parent
+    home = Path.home().resolve()
+    if (home.parent != Path("/var/home") or folder != home / ".local/share/baloo"
+            or folder.resolve() != folder or request.exists()):
+        return
+    root = home.parent.stat()
+    if root.st_ino != 256 or home.stat().st_dev != root.st_dev:
+        return
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    for path in (home, home / ".local", folder.parent, folder):
+        if not path.exists():
+            continue
+        info = path.lstat()
+        if (info.st_dev != root.st_dev or not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.getuid() or info.st_mode & 0o022):
+            return
+    if subprocess.check_output(["stat", "-f", "-c", "%T", home], timeout=3).strip() != b"btrfs":
+        return
+    if not folder.exists():
+        subprocess.run(["btrfs", "subvolume", "create", folder], check=True, timeout=10)
+        cache_attributes(folder.parent, folder)
+        return
+    names = {path.name for path in folder.iterdir()}
+    if names and names != {"index", "index-lock"}:
+        return
+    with contextlib.ExitStack() as stack:
+        previous = signal.signal(signal.SIGIO, signal.SIG_IGN)
+        stack.callback(signal.signal, signal.SIGIO, previous)
+        handles = stack.enter_context(idle(index, both=True)) if names else {}
+        staged = folder.with_name(".monet-baloo-stage")
+        if not staged.exists():
+            subprocess.run(["btrfs", "subvolume", "create", staged], check=True, timeout=10)
+            staged.chmod(0o700)
+        info = staged.lstat()
+        if (info.st_dev == root.st_dev or info.st_ino != 256 or not private_folder(staged)
+                or any(staged.iterdir())):
+            raise ValueError("Unexpected search cache staging folder")
+        cache_attributes(folder, staged)
+        migrate_cache(folder, staged, handles)
 
 
 def copy_lmdb(index, staged, *, background):
@@ -427,7 +534,13 @@ if __name__ == "__main__":
             raise SystemExit(0)
         raise TimeoutError
     signal.signal(signal.SIGTERM, stop)
-    if sys.argv[1:] == ["--prepare"]:
+    if sys.argv[1:] == ["--isolate"]:
+        try:
+            isolate()
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
+            print(f"Could not exclude the search cache from Home snapshots: {error}", file=sys.stderr)
+            sys.exit(1)
+    elif sys.argv[1:] == ["--prepare"]:
         main(prepare)
     elif sys.argv[1:] == ["--prepare", "--refresh-once"]:
         main(lambda: prepare(refresh=True))

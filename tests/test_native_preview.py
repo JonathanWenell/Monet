@@ -769,8 +769,9 @@ for n in (1, 2):
             self.assertIn(b'ConditionPathExists=%S/monet/compact-search-index', files[prepare][0])
             self.assertIn(b'IOSchedulingClass=idle', files[prepare][0])
             self.assertNotIn(b'WantedBy=', files[prepare][0])
-            self.assertEqual(files[notice.parent / 'kde-baloo.service.d/monet-search.conf'][0].splitlines(),
-                             [b'[Unit]', b'Wants=monet-search-compact.service'])
+            baloo = files[notice.parent / 'kde-baloo.service.d/monet-search.conf'][0].decode()
+            self.assertIn('[Unit]\nWants=monet-search-compact.service', baloo)
+            self.assertIn(f'[Service]\nExecStartPre=-/usr/bin/python3 -I -B "{worker}" --isolate', baloo)
             self.assertIn(b'ConditionPathExists=%S/monet/secure-boot-request.json', files[notice][0])
             self.assertIn(f'ExecStart="{private}/libexec/monet-quick" secure-boot-result'.encode(), files[notice][0])
             self.assertEqual(files[notice.parent / 'graphical-session.target.wants' / notice.name], (notice, None))

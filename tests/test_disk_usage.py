@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get('MONET_FIND_TEST_SOURCE', str(ROOT / 'linux/share/monet')))
-from monet_files.usage import PREVIEW, can_trash, scan
+from monet_files.usage import PREVIEW, ScanIndex, can_trash, scan
 
 try:
     from PySide6.QtCore import Qt, QTimer
@@ -32,6 +32,12 @@ class DiskUsageTests(unittest.TestCase):
 
     def read(self, **kwargs):
         return scan(self.root, self.downloads, self.cache, self.trash, **kwargs)
+
+    @unittest.skipUnless(QApplication, 'requires Qt')
+    def test_capacity_keeps_the_same_decimal_as_settings_for_large_drives(self):
+        from monet_files.usage_window import amount, capacity_amount
+        for value in (9_800_000_000, 10_400_000_000, 268_900_000_000, 1_500_000_000_000):
+            self.assertEqual(capacity_amount(value), amount(value))
 
     def show_folder(self, folder):
         from monet_files.usage_window import Usage
@@ -291,6 +297,168 @@ class DiskUsageTests(unittest.TestCase):
         self.assertFalse(window.forward.isEnabled())
 
     @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_drill_down_reuses_one_walk_including_partial_folders_and_all_tabs(self):
+        share = self.downloads / 'share'
+        large = share / '90'
+        small = share / '10'
+        locked = large / 'unreadable'
+        locked.mkdir(parents=True)
+        small.mkdir()
+        (small / 'small').write_bytes(b'x' * 4096)
+        film = large / 'old movie'
+        film.write_bytes(b'x' * 36864)
+        os.utime(film, (1, 1))
+        original_open = os.open
+
+        def guarded(path, *args, **kwargs):
+            if str(path) == str(locked):
+                raise PermissionError(errno.EACCES, 'private')
+            return original_open(path, *args, **kwargs)
+
+        def walk_downloads(path, downloads, *args, **kwargs):
+            return scan(path, self.downloads, *args, **kwargs)
+
+        with patch('monet_files.usage_window.scan', side_effect=walk_downloads) as walk, \
+                patch('monet_files.usage.os.open', guarded):
+            window = self.show_folder(self.root)
+            self.wait_for_scan(window)
+            with patch('monet_files.usage.os.scandir', side_effect=AssertionError('second directory walk')):
+                for path in (self.downloads, share, large):
+                    row = window.rows.rows[0]
+                    self.assertEqual(row.path, path)
+                    self.assertTrue(row.partial)
+                    window.activate(window.rows.index(0, 0))
+                    self.assertIsNone(window.worker)
+                    self.assertEqual(window.folder, path)
+                    self.assertEqual(window.report.skipped, 1)
+                    self.assertEqual(window.report.size, sum(r.size for r in window.rows.rows))
+                    self.assertEqual(window.report.largest[0].path, film)
+                    self.assertEqual(window.report.suggestions[0].reason, 'old')
+                window.up.click()
+                self.assertEqual(window.folder, share)
+                window.open(small)
+                self.assertEqual(window.report.skipped, 0)
+                self.assertEqual(window.report.largest[0].path, small / 'small')
+                window.previous()
+                window.next_folder()
+                self.assertEqual(window.folder, small)
+                self.assertEqual(walk.call_count, 1)
+            (small / 'new file').touch()
+            window.refresh()
+            self.wait_for_scan(window)
+            self.assertEqual(walk.call_count, 2)
+            self.assertEqual(window.rows.rowCount(), 2)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_entering_a_live_partial_folder_keeps_the_same_scan_and_selection(self):
+        inside = self.downloads / 'share'
+        inside.mkdir()
+        for i in range(530):
+            (inside / str(i)).write_bytes(b'x')
+        release = threading.Event()
+
+        def paused(*args, progress, **kwargs):
+            def preview(report):
+                progress(report)
+                release.wait(5)
+            return scan(*args, progress=preview, **kwargs)
+
+        with patch('monet_files.usage.time', wraps=time) as clock, \
+                patch('monet_files.usage_window.scan', side_effect=paused) as walk:
+            clock.monotonic.side_effect = range(1000)
+            window = self.show_folder(self.root)
+            worker = window.worker
+            try:
+                deadline = time.monotonic() + 2
+                while not window.report and time.monotonic() < deadline:
+                    time.sleep(.01)
+                    self.app.processEvents()
+                self.assertIsNotNone(window.report)
+                self.assertFalse(window.report.complete)
+                for folder in (self.downloads, inside):
+                    window.activate(window.rows.index(0, 0))
+                    self.assertEqual(window.folder, folder)
+                    self.assertIs(window.worker, worker)
+                    self.assertFalse(worker.stop.is_set())
+                window.list.setCurrentIndex(window.rows.index(4, 0))
+                selected = window.current().path
+            finally:
+                release.set()
+            self.wait_for_scan(window)
+            self.assertEqual(window.folder, inside)
+            self.assertEqual(window.rows.rowCount(), 530)
+            self.assertEqual(window.current().path, selected)
+            window.previous()
+            self.assertTrue(window.report.complete)
+            window.previous()
+            self.assertTrue(window.report.complete)
+            self.assertEqual(window.folder, self.root)
+            self.assertEqual(walk.call_count, 1)
+
+    def test_cached_rankings_include_files_outside_the_parents_top_hundred(self):
+        sub = self.downloads / 'nested'
+        sub.mkdir()
+        for i in range(110):
+            (self.root / str(i)).write_bytes(b'x' * 16384)
+            child = sub / str(i)
+            child.write_bytes(b'y')
+            os.utime(child, (1, 1))
+        index = ScanIndex()
+        result = self.read(index=index)
+        self.assertTrue(all(item.path.parent == self.root for item in result.largest))
+        for path in (self.downloads, sub):
+            expected = scan(path, self.downloads, self.cache, self.trash)
+            self.assertEqual(index.lookup(path), expected)
+            self.assertEqual(len(expected.largest), 100)
+            self.assertEqual(len(expected.suggestions), 100)
+        self.assertIsNone(index.lookup(self.root.parent))
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_wide_cached_listing_cannot_replace_the_view_after_back(self):
+        for i in range(2600):
+            (self.downloads / f'cached entry {i:04}').touch()
+        window = self.show_folder(self.root)
+        self.wait_for_scan(window)
+        self.assertTrue(window.index.large(self.downloads))
+        entered, release = threading.Event(), threading.Event()
+        lookup = window.index.lookup
+
+        def delayed(folder):
+            if folder == self.downloads:
+                entered.set()
+                release.wait(5)
+            return lookup(folder)
+
+        with patch.object(window.index, 'lookup', delayed):
+            window.open(self.downloads)
+            listing = window.listing
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertIsNone(window.worker)
+                window.previous()
+            finally:
+                release.set()
+                listing.join(2)
+        self.app.processEvents()
+        self.assertEqual(window.report.folder, self.root)
+        window.next_folder()
+        self.assertIsNone(window.worker)
+        window.listing.join(2)
+        self.app.processEvents()
+        self.assertEqual(window.report.folder, self.downloads)
+        self.assertEqual(window.rows.rowCount(), 2600)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_changed_mount_cannot_reuse_old_folder_sizes(self):
+        window = self.show_folder(self.root)
+        self.wait_for_scan(window)
+        (self.downloads / 'on new drive').touch()
+        with patch.object(window.index, 'mount_at', return_value=('changed', '/dev/new', 'ext4')):
+            window.open(self.downloads)
+            self.wait_for_scan(window)
+        self.assertEqual([row.path.name for row in window.rows.rows], ['on new drive'])
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
     def test_late_drive_response_cannot_overwrite_another_folder(self):
         from monet_files.usage_window import Scan
         entered, release = threading.Event(), threading.Event()
@@ -474,6 +642,8 @@ class DiskUsageTests(unittest.TestCase):
             self.wait_for_scan(window)
             try:
                 window.open(self.downloads)
+                self.assertIsNone(window.worker)  # Already measured by the parent.
+                window.refresh()
                 self.assertTrue(entered.wait(1))
                 for _ in range(25):
                     window.refresh()

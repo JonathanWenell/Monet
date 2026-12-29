@@ -1,8 +1,38 @@
 # Monet 0.9.9-5 beta development
 
-This beta builds on the [0.9.9-4 beta 5 build](https://github.com/JonathanWenell/Monet/actions/runs/51220259094).
+This beta builds on [0.9.9-5 beta 7](https://github.com/JonathanWenell/Monet/actions/runs/52353706576).
 When the [beta downloads](https://github.com/JonathanWenell/Monet/releases) are available,
 open **Settings → Updates**, enable **Show beta versions** and choose **Install beta**.
+
+## Beta 8 storage changes on 29 December 2026
+
+Files, Disk Usage and Settings use one decimal place for drive capacities
+in GB and TB. A folder scan reads the snapshot list once for both the
+dates and the search exclusion status. Opening a measured subfolder in
+Disk Usage reuses the scan results.
+
+Both OS images use the same hourly backup job. It skips the desktop search
+database, app caches and Trash for every account. This also covers a busy
+index during an upgrade and accounts with file search turned off. There is
+no migration command to run. The job leaves old recovery points intact
+and uses the existing retention schedule.
+
+After the first hourly copy, **Settings → Backups** confirms which data
+the new version skipped. **Settings → Storage** still counts any search
+index blocks held by older versions. These can take up to nine weeks to
+expire. Reducing the live index is a separate, optional action.
+
+The image build checks the installed backup helper against sample
+documents, app data, settings and disposable files. It also checks the
+hourly timer and Baloo startup hook in the assembled image.
+
+On 29 December, the image installer passed these checks in disposable
+AMD/Intel and NVIDIA containers using the local 0.9.9-5 binaries. Both
+copies of Settings showed the backup change under What’s New. All 173
+targeted tests passed. A separate Btrfs VM verified that after remounting,
+the new version was read-only and the original files and older version
+still held their data. These checks cover the candidate package. The
+signed beta images still need release qualification.
 
 ## Beta 7 candidate checks on 28 December 2026
 

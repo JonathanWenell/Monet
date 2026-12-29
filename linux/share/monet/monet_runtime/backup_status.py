@@ -7,6 +7,15 @@ from pathlib import Path
 import stat
 
 
+def cache_filtered(snapshot):
+    """The hourly job records both Btrfs UUIDs only after filtering the draft."""
+    try:
+        marker = os.getxattr(snapshot, "user.monet.cache-filtered", follow_symlinks=False)
+    except OSError:
+        return False  # Older versions predate the filter.
+    return len(marker) == 32 and bytes(16) not in (marker[:16], marker[16:])
+
+
 def preferences(path):
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as source:

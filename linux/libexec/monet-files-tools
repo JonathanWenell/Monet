@@ -838,7 +838,7 @@ def make_shortcut_dialog(path, name=None, parent=None, *, appimage_only=False):
 
 def make_dialog(mode, path):
     # Qt is loaded only for the short-lived window, never by the scan worker.
-    from PySide6.QtCore import QProcess, QTimer, Qt
+    from PySide6.QtCore import QLocale, QProcess, QTimer, Qt
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
                                   QLabel, QLineEdit, QMessageBox, QProgressBar,
@@ -880,7 +880,9 @@ def make_dialog(mode, path):
                 result = drive_space(path)
                 location.setText(result["path"])
                 for key, value in values.items():
-                    value.setText(tr("%1 GiB", f'{result[key] / 2**30:,.1f}'))
+                    size = result[key]
+                    precision = int(size >= 10**9)
+                    value.setText(QLocale().formattedDataSize(size, precision, QLocale.DataSizeSIFormat))
                     value.setToolTip(tr("%1 bytes", f'{result[key]:,}'))
                 percent = round(100 * (result["total"] - result["free"]) / max(1, result["total"]))
                 bar.setValue(percent); bar.setFormat(tr("%1% occupied", percent))

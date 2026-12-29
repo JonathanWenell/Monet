@@ -434,6 +434,10 @@ class SettingsHelper(games.Helper):
             return self.queue_section("power-overview", args[0], ticket)
         if tuple(args) in self.UPDATE_SECTIONS:
             return self.queue_section("updates-overview", self.UPDATE_SECTIONS[tuple(args)], ticket)
+        if len(args) == 2 and args[0] == "storage":
+            return super().start(ticket, "/usr/bin/timeout", ["--signal=KILL", "195", program, *args])
+        if (len(args) == 2 and args[0] == "storage-history") or (len(args) == 3 and args[0] == "storage-snapshot"):
+            return super().start(ticket, "/usr/bin/timeout", ["--signal=KILL", "160", program, *args])
         if args == ["storage"]:
             # du has its own 8s budget, plus two 2s filesystem probes.
             return super().start(ticket, "/usr/bin/timeout", ["--signal=KILL", "16", program, *args])

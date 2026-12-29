@@ -19,7 +19,10 @@ def portable_running(target, proc=Path('/proc')):
                 if folder.stat().st_uid != os.getuid(): continue
                 if Path(os.readlink(folder / 'exe')) == target: return True
                 command = (folder / 'cmdline').read_bytes()[:8192].split(b'\0')
-                if os.fsencode(target) in command[:4]: return True
+                if command[0] == os.fsencode(target): return True
+                if len(command) > 1 and command[1] == os.fsencode(target) and Path(os.fsdecode(command[0])).name in (
+                        'sh', 'bash', 'dash', 'python', 'python3', 'node', 'perl', 'ruby'):
+                    return True
             except OSError:
                 continue
     except OSError:
@@ -91,7 +94,7 @@ def review(path, entry, home, data_home, run=None):
     return result
 
 
-def uninstall(plan, expected, erase, run):
+def uninstall(plan, expected, erase, run, *, close_programs=None):
     if plan.get('token') != expected or type(erase) is not bool:
         return dict(ok=False, problem='changed')
     if plan['kind'] == 'flatpak':
@@ -100,7 +103,11 @@ def uninstall(plan, expected, erase, run):
         if running is None:
             return dict(ok=False, problem='unavailable')
         if app in running.splitlines():
-            return dict(ok=False, problem='running')
+            if close_programs is None or run('flatpak', 'kill', app, timeout=10) is None:
+                return dict(ok=False, problem='running')
+            remaining = run('flatpak', 'ps', '--columns=application')
+            if remaining is None or app in remaining.splitlines():
+                return dict(ok=False, problem='running')
         scope = '--' + installation if installation in ('user','system') else '--installation=' + installation
         args = ['flatpak', 'uninstall', scope, '--noninteractive', '-y']
         if erase: args.append('--delete-data')
@@ -116,13 +123,19 @@ def uninstall(plan, expected, erase, run):
         return dict(ok=True, removed=True)
     if plan['kind'] == 'portable':
         target = Path(plan['program'])
-        if portable_running(target): return dict(ok=False, problem='running')
         stat = target.stat()
         if target.is_symlink() or stat.st_uid != os.getuid() \
                 or plan.get('identity') != [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]:
             return dict(ok=False, problem='changed')
         # Only the reviewed program file and its portable data, never its parent folder.
         if not os.access(target.parent, os.W_OK): return dict(ok=False, problem='permission')
+        if close_programs or portable_running(target):
+            if not close_programs or not close_programs([target]) or portable_running(target):
+                return dict(ok=False, problem='running')
+            current = target.lstat()
+            if target.is_symlink() or current.st_uid != os.getuid() or plan['identity'] != [
+                    current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns]:
+                return dict(ok=False, problem='changed')
         if erase:
             for value in plan['data']:
                 folder = Path(value)

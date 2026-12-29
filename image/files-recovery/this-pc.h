@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <KLocalizedString>
+#include <KFormat>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -37,16 +38,14 @@ inline Group group(const QString &path, QUrl *drive = nullptr)
     if (length <= 0) return Other;
     const QByteArray header(data, length);
     const auto prefix = QByteArrayLiteral("[Desktop Entry]\nType=Link\nX-Monet-ThisPC=1\nX-Monet-Group=");
+    if (drive && header.startsWith(prefix)) {
+        for (const auto &line : header.split('\n')) {
+            if (line.startsWith("URL=file:///")) *drive = QUrl::fromEncoded(line.mid(4), QUrl::StrictMode);
+        }
+    }
     if (header.startsWith(QByteArray(prefix + "folders\n"))) return Folders;
     if (header.startsWith(QByteArray(prefix + "pinned\n"))) return Pinned;
-    if (header.startsWith(QByteArray(prefix + "drives\n"))) {
-        if (drive) {
-            for (const auto &line : header.split('\n')) {
-                if (line.startsWith("URL=file:///")) *drive = QUrl::fromEncoded(line.mid(4), QUrl::StrictMode);
-            }
-        }
-        return Drives;
-    }
+    if (header.startsWith(QByteArray(prefix + "drives\n"))) return Drives;
     return Other;
 }
 
@@ -88,6 +87,29 @@ inline DriveLabels driveLabels(const QUrl &url, const QUrl &start)
         }
     }
     return drives;
+}
+
+inline DriveLabels drives()
+{
+    const auto landing = QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                                             + QStringLiteral("/monet/This PC"));
+    auto result = driveLabels(QUrl::fromLocalFile(QDir::homePath()), landing);
+    if (!result.contains(QStringLiteral("/"))) result.insert(QStringLiteral("/"), i18nd("monet", "System drive"));
+    return result;
+}
+
+inline QUrl capacityUrl(const QUrl &url)
+{
+    if (plainFolder(url) && (url.path() == QStringLiteral("/") || url.path() == QStringLiteral("/usr")
+        || url.path().startsWith(QStringLiteral("/usr/"))) && QFile::exists(QStringLiteral("/run/ostree-booted")))
+        return QUrl::fromLocalFile(QStringLiteral("/var"));
+    return url;
+}
+
+inline QString capacity(quint64 bytes)
+{
+    const int precision = bytes >= 1000000000ULL ? 1 : 0;
+    return KFormat().formatByteSize(bytes, precision, KFormat::MetricBinaryDialect);
 }
 
 inline bool systemRoot(const QUrl &url, const QUrl &start)

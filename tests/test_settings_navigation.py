@@ -2455,6 +2455,191 @@ class SettingsNavigation(unittest.TestCase):
             self.assertEqual(helper.commands.count(["helper", "empty-trash"]), count)
         self.assertNotIn(["helper", "storage"], helper.commands)
 
+    def test_storage_picker_targets_the_selected_mount_and_discards_late_results(self):
+        helper = self.helper
+        first = dict(name="System drive", key="70", root="/var", total=874000000000, free=300000000000,
+                     occupied=574000000000, used=559000000000, reserved=15000000000)
+        second = dict(name="Studio", key="99", root="/mnt/Studio 1", total=200000000000, free=56000000000,
+                      occupied=144000000000)
+        helper.replies["storage-capacity"] = json.dumps(dict(first, measured=False, volumes=[first, second],
+                                                              downloadsPath="/home/me/Incoming"))
+        helper.held_commands.add("storage")
+        self.open("storage")
+        self.window.resize(1000, 780)
+        picker = self.item("storageDrivePicker")
+        self.assertEqual(picker.property("count"), 2)
+        self.assertEqual(self.window.property("storageKey"), "70")
+        self.assertIn("300", self.item("storageFreeSpace").property("text"))
+        self.window.measureStorage()
+        late = helper.pending_commands.pop()
+        self.window.chooseVolume(1)
+        self.assertIn("56", self.item("storageFreeSpace").property("text"))
+        self.window.measureStorage()
+        self.assertIn(["helper", "storage", "99"], helper.commands)
+        helper.complete(late, json.dumps(dict(first, measured=True)))
+        self.assertTrue(self.window.property("storageBusy"))
+        folder = "/mnt/Studio 1/Films & photos"
+        helper.complete(helper.pending_commands.pop(), json.dumps(dict(second, measured=True, rows=[
+            dict(path=folder, size=53000000000, folder=True),
+            dict(path="/mnt/Studio 1/Music", size=15000000000, folder=True)])))
+        self.wait_for(lambda: not self.window.property("storageBusy"))
+        QTest.qWait(450)
+        self.capture("storage-volumes")
+        QMetaObject.invokeMethod(self.item("storageItem-0"), "clicked")
+        self.assertIn(["helper", "storage-map", "99", folder.encode().hex()], helper.commands)
+        self.assertEqual(self.window.property("downloadsPath"), "/home/me/Incoming")
+        self.window.chooseVolume(0)
+        self.assertNotIn("rows", self.window.property("storageInfo").toVariant())
+
+    def test_storage_balances_scan_and_updates_index_without_blocking_navigation(self):
+        helper = self.helper
+        gb = 10**9
+        first = dict(name="System drive", key="70", root="/var", total=874*gb, free=292*gb,
+                     occupied=582*gb, used=568*gb, reserved=14*gb)
+        second = dict(name="USB", key="91", root="/mnt/USB", total=200*gb, free=90*gb,
+                      occupied=110*gb, used=110*gb)
+        scan = dict(first, measured=True, scanUsed=568*gb, versions=29, unreadable=True, checkIndex=True,
+                    blocked=["/var/roothome"], systemFiles=34*gb, metadata=24*gb, referenced=277*gb, rows=[
+                        dict(path="/var/home/me/.local", folder=True, size=121*gb),
+                        dict(path="/var/home/me/Documents", folder=True, size=73*gb)])
+        helper.replies["storage-capacity"] = json.dumps(dict(first, measured=False, volumes=[first, second]))
+        helper.replies["storage"] = json.dumps(scan)
+        helper.held_commands.add("storage-history")
+        self.open("storage")
+        self.assertNotIn(["helper", "storage-history", "70"], helper.commands)
+        self.window.measureStorage()
+        self.wait_for(lambda: helper.pending_commands)
+        self.assertFalse(self.window.property("storageBusy"))
+        balance = self.item("storageBreakdown")
+        self.assertEqual(balance.property('listed'), 194*gb)
+        self.assertEqual(balance.property('smaller'), 83*gb)
+        self.assertEqual(balance.property('remaining'), 233*gb)
+        self.assertAlmostEqual(self.item("storageItem-0").property("share"), 121 / 568)
+        details = self.item("storageScanDetails")
+        details.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Space)
+        self.assertTrue(balance.property("detailsOpen"))
+        reply = json.dumps(dict(key="70", savedIndex=148*gb, versions=29))
+        helper.complete(helper.pending_commands.pop(), reply)
+        self.wait_for(lambda: balance.property('remaining') == 85*gb)
+        self.assertTrue(balance.property("detailsOpen"))
+        self.assertEqual(balance.property('measured') + balance.property('remaining'), 568*gb)
+        self.window.measureStorage()
+        self.wait_for(lambda: helper.pending_commands)
+        self.window.chooseVolume(1)
+        helper.complete(helper.pending_commands.pop(), reply)
+        self.assertNotIn('savedIndex', self.window.property('storageInfo').toVariant())
+        self.assertFalse(balance.isVisible())
+
+    def test_storage_other_details_keep_folder_estimates_separate_and_reuse_comparisons(self):
+        helper = self.helper
+        volume = dict(name="System drive", key="70", root="/var", total=8000, used=5000, free=2000,
+                      occupied=6000, reserved=1000)
+        date = '2026-12-28 01.15'
+        helper.replies['storage-capacity'] = json.dumps(dict(volume, measured=False, volumes=[volume]))
+        helper.replies['storage'] = json.dumps(dict(volume, measured=True, versions=1, checkIndex=True,
+            snapshotDates=[date], protectedFolders=['/var/roothome'], held=dict(size=50, count=1,
+            rows=[dict(path='/var/tmp/held', apps=['player'], size=50)]),
+            rows=[dict(path='/var/lib/test', folder=True, size=3000)]))
+        helper.held_commands.update(['storage-history', 'storage-protected', 'storage-snapshot'])
+        self.open('storage')
+        self.window.measureStorage()
+        self.wait_for(lambda: helper.pending_commands)
+        history = helper.pending_commands.pop()
+        button = self.item('storageCategory-other')
+        button.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Space)
+        panel = self.item('storageOtherSpace')
+        self.assertTrue(panel.isVisible())
+        self.assertEqual(panel.property('unknown'), 1950)
+        self.assertFalse(any(c[1] in ('storage-protected', 'storage-snapshot') for c in helper.commands))
+        self.item('compareStorageSnapshot').clicked.emit()
+        self.assertIn(['helper', 'storage-snapshot', '70', '202612280115'], helper.commands)
+        ticket = helper.pending_commands.pop()
+        helper.complete(history, json.dumps(dict(key='70', versions=1, savedIndex=1200,
+            indexPath='/var/home/me/index', indexRows=[dict(date=date, size=1200, path='/var/old/index')])))
+        self.wait_for(lambda: panel.property('unknown') == 750)
+        self.assertTrue(panel.isVisible())
+        helper.complete(ticket, json.dumps(dict(key='70', date=date, ok=True, count=1,
+            rows=[dict(path='/var/old/file', original='/var/home/me/file', size=5000, missing=True)])))
+        self.assertEqual(panel.property('unknown'), 750)
+        self.window.inspectOtherSpace(date)
+        self.assertEqual(sum(c[1] == 'storage-snapshot' for c in helper.commands), 1)
+        self.item('storageIndexDates').clicked.emit()
+        self.item('storageHeldFiles').clicked.emit()
+        self.item('measureProtectedFolders').clicked.emit()
+        helper.complete(helper.pending_commands.pop(), json.dumps(dict(key='70', date=None, ok=True,
+            rows=[dict(path='/var/roothome', size=100)])))
+        self.wait_for(lambda: panel.property('unknown') == 650)
+        self.assertEqual(self.item('storageBreakdown').property('remaining'), 800)
+
+    def test_storage_only_lists_existing_indexes_after_exclusion(self):
+        helper = self.helper
+        volume = dict(name='System drive', key='70', root='/var', total=8000, used=5000, free=2000,
+                      occupied=6000, reserved=1000)
+        dates = ['2026-12-29 01.00', '2026-12-28 22.00']
+        helper.replies['storage-capacity'] = json.dumps(dict(volume, measured=False, volumes=[volume]))
+        helper.replies['storage'] = json.dumps(dict(volume, measured=True, versions=2, checkIndex=True,
+            indexExcluded=True, snapshotDates=dates, rows=[dict(path='/var/lib/test', folder=True, size=3000)]))
+        helper.held_commands.add('storage-history')
+        self.open('storage')
+        self.window.measureStorage()
+        self.wait_for(lambda: helper.pending_commands)
+        self.item('storageCategory-indexes').clicked.emit()
+        self.assertTrue(self.item('storageIndexExclusion').isVisible())
+        self.assertFalse(self.item('storageIndexDates').isVisible())
+        helper.complete(helper.pending_commands.pop(), json.dumps(dict(key='70', versions=2, savedIndex=1200,
+            indexRows=[dict(date=dates[0], size=0, present=False, path='/var/new/index'),
+                       dict(date=dates[1], size=1200, present=True, path='/var/old/index')])))
+        self.wait_for(lambda: self.item('storageIndexDates').isVisible())
+        panel = self.item('storageOtherSpace')
+        self.assertEqual(len(panel.property('indexes').toVariant()), 1)
+        self.assertEqual(panel.property('dates').toVariant(), dates)
+
+    def test_storage_history_error_preserves_unmeasured_space_and_overlap_hides_chart(self):
+        helper = self.helper
+        volume = dict(name="System drive", key="70", root="/var", total=8000, used=5000, free=2000,
+                      occupied=6000, reserved=1000)
+        helper.replies["storage-capacity"] = json.dumps(dict(volume, measured=False, volumes=[volume]))
+        helper.replies["storage"] = json.dumps(dict(volume, measured=True, versions=7, checkIndex=True,
+            rows=[dict(path="/var/lib/test", folder=True, size=3000)]))
+        helper.held_commands.add("storage-history")
+        self.open("storage")
+        self.window.measureStorage()
+        self.wait_for(lambda: helper.pending_commands)
+        helper.complete(helper.pending_commands.pop(), "{}", 1)
+        balance = self.item("storageBreakdown")
+        self.assertEqual(balance.property('remaining'), 2000)
+        self.assertIsNone(self.window.property('storageInfo').toVariant()['savedIndex'])
+        self.window.setProperty("storageInfo", dict(volume, measured=True,
+            rows=[dict(path="/var/lib/test", folder=True, size=5700)]))
+        self.assertEqual(balance.property('remaining'), -700)
+        self.assertFalse(self.item('storageEstimateBar').isVisible())
+
+    def test_storage_unmounted_selection_requires_review_and_targets_the_selected_volume(self):
+        first = dict(name="System drive", key="70", root="/var", total=8000000000, free=4000000000, occupied=4000000000)
+        helper = self.helper
+        helper.replies["storage-capacity"] = json.dumps(dict(first, measured=False, volumes=[first]))
+        part = dict(name="Windows", format="ntfs", size=5000000000, path="/dev/demo4", mounts=[], inspectable=True)
+        drive = dict(path="/dev/demo", name="Demo", size=20000000000, system=True, locked=True, gaps=[],
+                     table="gpt", token="reviewed", partitions=[part])
+        helper.replies["storage-disks"] = json.dumps(dict(ok=True, disks=[drive]))
+        self.open("storage")
+        picker = self.item("storageDrivePicker")
+        self.wait_for(lambda: picker.property("count") == 2)
+        self.assertTrue(QMetaObject.invokeMethod(picker, "activated", Q_ARG(int, 1)))
+        dialog = self.window.findChild(QObject, "mountForScanDialog")
+        self.wait_for(lambda: dialog.property("visible"))
+        self.assertFalse(any("inspect" in cmd for cmd in helper.commands))
+        helper.held_commands.add("storage-disks")
+        self.assertTrue(QMetaObject.invokeMethod(dialog, "accept"))
+        self.assertIn(["helper", "storage-disks", "inspect", "reviewed", part["path"].encode().hex(), "-", "0", "-"], helper.commands)
+        root = "/run/media/me/Windows"
+        mounted = dict(first, name="Windows", root=root, key="104")
+        helper.replies["storage-capacity"] = json.dumps(dict(first, measured=False, volumes=[first, mounted]))
+        helper.complete(helper.pending_commands.pop(), json.dumps(dict(ok=True, root=root)))
+        self.wait_for(lambda: self.window.property("storageKey") == "104")
+
     def test_storage_capacity_retry_never_overrides_new_measurement_or_reuses_review(self):
         h = self.helper
         h.held_commands.update(["storage-capacity", "storage"])

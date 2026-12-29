@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -68,6 +69,64 @@ def check_toolbar(home, bookmark, find, window):
     wait(lambda: find('download-only.txt') and not find('one.txt'))
     key('key', 'alt+Left')
     wait(lambda: find('one.txt') and find('two.txt'))
+
+
+def check_destinations(config, find, window, output):
+    """Use the jump list and folder context menu in this isolated profile."""
+    def key(*args):
+        subprocess.run(['xdotool', *args], check=True, timeout=5)
+
+    def capture(name):
+        subprocess.run([sys.executable, '-c',
+            'from PySide6.QtGui import QGuiApplication;import sys;a=QGuiApplication([]);'
+            'assert a.primaryScreen().grabWindow(0).save(sys.argv[1])', str(output / name)], check=True)
+
+    key('key', 'ctrl+j')
+    time.sleep(.4)
+    capture('jump.png')
+    key('type', 'Downloads')
+    key('key', 'Return')
+    wait(lambda: find('download-only.txt') and not find('one.txt'))
+    box = wait(lambda: find('Incoming', 'list item'))
+    key('mousemove', str(box.x + 90), str(box.y + box.height // 2), 'click', '3')
+    time.sleep(.6)
+    capture('menu.png')
+    # Qt exposes the file list through AT-SPI but not this popup. Exercise
+    # the direct action after Dolphin's four Open actions, without Advanced.
+    key('key', 'Home', 'Down', 'Down', 'Down', 'Down', 'Return')
+    wait(lambda: 'XDG_DOWNLOAD_DIR="$HOME/Downloads/Incoming"' in (config / 'user-dirs.dirs').read_text())
+    dialog = wait(lambda: subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', 'Download path changed'],
+                      capture_output=True, text=True).stdout.splitlines())
+    key('windowfocus', dialog[0], 'key', 'Return')
+    key('windowfocus', window)
+
+
+def check_running(home, data, find, window):
+    """Only the disposable copy should close when Delete sends it to Trash."""
+    def key(*args):
+        subprocess.run(['xdotool', *args], check=True, timeout=5)
+
+    folder = home / 'Running'
+    folder.mkdir()
+    program = folder / 'Sample'
+    shutil.copy(shutil.which('sleep'), program)
+    with subprocess.Popen([program, '60']) as sample, subprocess.Popen(['sleep', '60']) as neighbor:
+        try:
+            key('windowfocus', window, 'key', 'ctrl+l')
+            key('type', str(folder))
+            key('key', 'Return')
+            box = wait(lambda: find('Sample', 'list item'))
+            key('mousemove', str(box.x + 82), str(box.y + box.height // 2), 'click', '1', 'key', 'Delete')
+            accept = wait(lambda: find('Close and continue', 'button'))
+            assert program.exists() and sample.poll() is None
+            key('mousemove', str(accept.x + accept.width // 2), str(accept.y + accept.height // 2), 'click', '1')
+            wait(lambda: sample.poll() is not None)
+            wait(lambda: not program.exists())
+            assert neighbor.poll() is None
+            assert (data / 'Trash/files/Sample').is_file()
+        finally:
+            sample.terminate()
+            neighbor.terminate()
 
 
 def prepare_drives(home, config, data, custom):
@@ -223,6 +282,7 @@ def main(output):
         (home / 'Desktop/desktop-only.txt').write_text('Leave this file here.')
         (home / 'Downloads/download-only.txt').write_text('A downloaded document.')
         (home / 'Downloads/Designs').mkdir()
+        if '--destinations' in sys.argv: (home / 'Downloads/Incoming').mkdir()
         (config / 'user-dirs.dirs').write_text('XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
         # Reproduce the old Desktop redirect, including a localized label.
         bookmark = data / 'user-places.xbel'
@@ -292,11 +352,16 @@ def main(output):
                     assert toolbar, 'Missing Files toolbar'
                 if toolbar and not custom:
                     check_toolbar(home, bookmark, find, windows[0])
+                    if '--destinations' in sys.argv:
+                        check_destinations(config, find, windows[0], output)
                 if child:
                     check_drives(child, find, custom)
                 if '--preview' in sys.argv:
                     check_preview(home, find, windows[0])
+                if '--remove-running' in sys.argv:
+                    check_running(home, data, find, windows[0])
                 result = dict(all_passed=True, downloads_clicks=1, desktop_unchanged=True, columns=columns, toolbar=toolbar,
+                    destinations='--destinations' in sys.argv, running='--remove-running' in sys.argv,
                     drives=bool(child), custom_toolbar=custom, preview='--preview' in sys.argv,
                     scope='Actual Dolphin, private X server and accessibility bus, disposable profile')
                 (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')

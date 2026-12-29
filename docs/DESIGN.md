@@ -1832,10 +1832,20 @@ shim, GRUB and kernel, so it starts with Secure Boot on.
 ## Backups
 
 **Earlier versions.** Every hour `monet-keep` (root, `monet-keep.timer`)
-takes a read-only btrfs snapshot of the homes into
-`/var/lib/monet/snapshots/"2026-10-23 14.00"`: all from the last day, then the
-newest of each day for two weeks and of each week for two months, and the
-oldest go first when the disk is over 90% full. Each person reaches only their
+takes a private Btrfs snapshot of the homes in `/var/lib/monet/keep-work`.
+It removes the Baloo database and its staging copies, `~/.cache`, Flatpak
+cache directories and the home Trash from this draft alone. Baloo normally
+uses a separate subvolume. The draft filter also covers accounts where
+search has never started or the database was busy during migration.
+
+The job takes a read-only snapshot of that draft in
+`/var/lib/monet/snapshots/2026-10-23 14.00` and discards the draft.
+The `user.monet.cache-filtered` attribute on the version records the Home
+and draft UUIDs. Settings checks the newest version for this marker.
+Only after verifying a read-only copy does the job retire older versions.
+It keeps all copies for a day, then the newest of each day for two weeks
+and of each week for up to nine weeks. The oldest go first when the
+disk is over 90% full. Each person reaches only their
 own home in them. The homes become a subvolume of their own once, before the
 sign-in screen (`monet-keep-prepare.service`: a reflinked copy, then a swap).
 Settings → Backups opens your files as they were an hour, a day or a week

@@ -23,7 +23,7 @@ if(MONET_DOLPHIN_SOURCE)
         ${MONET_DOLPHIN_SOURCE}/src/statusbar/mountpointobservercache.cpp
         ${MONET_DOLPHIN_SOURCE}/src/statusbar/spaceinfoobserver.cpp)
     target_include_directories(files-loading-test PRIVATE ${MONET_DOLPHIN_SOURCE}/src/statusbar)
-    target_link_libraries(files-loading-test PRIVATE Qt6::Widgets Qt6::Test KF6::KIOCore KF6::Solid ${CMAKE_DL_LIBS})
+    target_link_libraries(files-loading-test PRIVATE Qt6::Widgets Qt6::Test KF6::KIOCore KF6::I18n KF6::Solid ${CMAKE_DL_LIBS})
     add_test(NAME files-loading COMMAND files-loading-test)
     set_tests_properties(files-loading PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;LD_PRELOAD=$<TARGET_FILE:slow-space>")

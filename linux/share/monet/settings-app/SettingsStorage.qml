@@ -14,7 +14,33 @@ import "FocusNavigation.js" as FocusNavigation
 
 ColumnLayout {
     id: storageColumn
-    readonly property bool modalVisible: storageDetailsDialog.visible || diskChange.visible
+    readonly property bool modalVisible: storageDetailsDialog.visible || diskChange.visible || mountReview.visible
+    readonly property var partitions: {
+        const result = []
+        for (const drive of sheet.disks)
+            for (const volume of (drive.table ? drive.partitions : [drive]))
+                result.push({drive: drive, volume: volume})
+        return result
+    }
+    readonly property var unmounted: partitions.filter(p => p.volume.inspectable)
+    readonly property var inspected: sheet.inspectedRoot && sheet.inspectedRoot === sheet.storageInfo.root
+        ? partitions.find(p => p.volume.mounts?.includes(sheet.inspectedRoot)) : null
+    SettingsModal {
+        id: mountReview
+        objectName: "mountForScanDialog"
+        tone: look
+        property var choice: null
+        width: Math.min(460, parent ? parent.width - 32 : 460)
+        title: i18n("Mount read-only?")
+        standardButtons: QQC2.Dialog.Ok | QQC2.Dialog.Cancel
+        contentItem: QQC2.Label {
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: mountReview.choice ? i18n("Mount %1 to check its free space and scan folders. Files on this volume cannot be changed while it is mounted read-only.", mountReview.choice.volume.path) : ""
+        }
+        onAboutToShow: standardButton(QQC2.Dialog.Ok).text = i18n("Mount read-only")
+        onAccepted: sheet.inspectVolume(choice.drive, choice.volume, false)
+    }
     function cancelConfirmation() {
         if (sheet.retainedReview !== null) {
             if (!sheet.retainedBusy) {
@@ -34,13 +60,24 @@ ColumnLayout {
     readonly property var parts: sheet.storageInfo.breakdown ? [
         ["games", i18n("Games"), "#F2552C"], ["apps", i18n("Apps"), "#5C88D0"],
         ["files", i18n("Your files"), "#357F72"], ["system", i18n("Other or unmeasured"), "#9C7BC0"]
+    ] : sheet.storageInfo.reserved > 0 ? [
+        ["used", i18n("Used"), "#357F72"], ["reserved", i18n("Reserved"), "#9C7BC0"]
     ] : [["occupied", i18n("Used"), "#357F72"]]
     readonly property real total: sheet.storageInfo.total || 0
+    // Keep folder percentages on the same basis as the scan after a live
+    // capacity refresh. Reserved space is unavailable but isn't used data.
+    readonly property real scanUsed: sheet.storageInfo.scanUsed ?? sheet.storageInfo.used
+        ?? Math.max(0, (sheet.storageInfo.occupied || 0) - (sheet.storageInfo.reserved || 0))
+    function scanBytes(n) {
+        return n >= 1e10 && n < 1e12 ? i18n("%1 GB", (n / 1e9).toFixed(1)) : sheet.bytes(n)
+    }
     // Emptying the Trash asks once more.
     property bool askingTrash: false
+    property bool showSizes: true
     Connections {
         target: sheet
         function onStorageRequestChanged() { storageColumn.askingTrash = false }
+        function onStorageBusyChanged() { if (sheet.storageBusy) storageColumn.showSizes = true }
     }
     function fileUrl(path) {
         return "file://" + path.split("/").map(part => encodeURIComponent(part)).join("/")
@@ -54,6 +91,416 @@ ColumnLayout {
         art: sheet.art
         text: i18n("Storage")
         detail: i18n("What fills this PC, and room to make.")
+    }
+    SettingsControls.Card {
+        tone: look
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.margins: 20
+            spacing: 12
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                QQC2.ComboBox {
+                    id: drivePicker
+                    objectName: "storageDrivePicker"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: 40
+                    Accessible.name: i18n("Drive to scan")
+                    leftPadding: 14
+                    rightPadding: 34
+                    background: Rectangle {
+                        color: drivePicker.hovered || drivePicker.down ? look.wash2 : "transparent"
+                        radius: 11
+                        border.color: drivePicker.activeFocus ? look.lily : look.wash2
+                        border.width: drivePicker.activeFocus ? 2 : 1
+                    }
+                    contentItem: Text {
+                        text: drivePicker.displayText
+                        color: look.ink
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    indicator: Text {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 13
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: drivePicker.down ? "▴" : "▾"
+                        font.pixelSize: 18
+                        color: look.ink
+                    }
+                    model: sheet.storageVolumes.map(v => v.name + "  ·  " + v.root + "  ·  "
+                        + (sheet.validCapacity(v) ? i18n("%1 free", storageColumn.scanBytes(v.free)) + " " + i18n("of %1", storageColumn.scanBytes(v.total)) : i18n("Unavailable")))
+                        .concat(storageColumn.unmounted.map(p => (p.volume.name || p.volume.path)
+                            + "  ·  " + sheet.bytes(p.volume.size) + "  ·  " + i18n("Not mounted")))
+                    delegate: QQC2.ItemDelegate {
+                        required property int index
+                        required property string modelData
+                        width: drivePicker.popup.availableWidth
+                        highlighted: index === drivePicker.highlightedIndex
+                        contentItem: Text {
+                            text: parent.modelData
+                            textFormat: Text.PlainText
+                            color: parent.highlighted ? parent.palette.highlightedText : parent.palette.text
+                            font.pixelSize: 15
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    displayText: sheet.storageInfo.name ? sheet.storageInfo.name + "  ·  " + sheet.storageInfo.root
+                        : sheet.storageLoaded ? i18n("Home") : i18n("Checking connected drives…")
+                    currentIndex: sheet.storageVolumes.findIndex(v => v.key === sheet.storageKey)
+                    enabled: count > 0 && !sheet.emptyingTrash && !sheet.mountingVolume && !sheet.diskRefreshPending
+                    onActivated: index => {
+                        if (index < sheet.storageVolumes.length) {
+                            sheet.mountProblem = ""
+                            sheet.chooseVolume(index)
+                            return
+                        }
+                        currentIndex = Qt.binding(() => sheet.storageVolumes.findIndex(v => v.key === sheet.storageKey))
+                        if (!sheet.disksReady || sheet.storageBusy) return
+                        mountReview.choice = storageColumn.unmounted[index - sheet.storageVolumes.length]
+                        if (mountReview.choice) mountReview.open()
+                    }
+                }
+                SettingsControls.Pill {
+                    objectName: "refreshStorageSpace"
+                    tone: look
+                    text: i18n("Refresh")
+                    enabledPill: !sheet.storageBusy && !sheet.emptyingTrash && !sheet.checkingDisks && !sheet.mountingVolume
+                    onClicked: { sheet.loadStorage(); sheet.loadDisks() }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text {
+                    objectName: "storageFreeSpace"
+                    Layout.fillWidth: storageColumn.total <= 0
+                    Layout.minimumWidth: 0
+                    horizontalAlignment: Text.AlignLeft
+                    wrapMode: Text.Wrap
+                    text: storageColumn.total > 0 ? i18n("%1 free", storageColumn.scanBytes(sheet.storageInfo.free))
+                        : sheet.storageLoaded ? i18n("Free space couldn't be read.") : i18n("Measuring…")
+                    color: look.ink
+                    font.family: "Fraunces 72pt SuperSoft"
+                    font.weight: Font.Light
+                    font.pixelSize: 32
+                }
+                Text {
+                    horizontalAlignment: Text.AlignLeft
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignBaseline
+                    visible: storageColumn.total > 0
+                    text: i18n("of %1", storageColumn.scanBytes(storageColumn.total))
+                    color: look.dim
+                    font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)
+                }
+                SettingsControls.Pill {
+                    objectName: "retryStorageCapacity"
+                    tone: look
+                    visible: sheet.storageLoaded && storageColumn.total <= 0 && !sheet.storageBusy
+                    text: i18n("Try again")
+                    onClicked: sheet.loadStorage()
+                }
+            }
+            // The disk as one bar: each part its share, free space left plain.
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 14
+                radius: 7
+                color: look.wash2
+                Row {
+                    anchors.fill: parent
+                    Repeater {
+                        model: storageColumn.parts
+                        Rectangle {
+                            required property var modelData
+                            required property int index
+                            topLeftRadius: index === 0 ? 7 : 0
+                            bottomLeftRadius: topLeftRadius
+                            width: parent.width * (sheet.storageInfo[modelData[0]] || 0) / Math.max(1, storageColumn.total)
+                            height: parent.height
+                            color: modelData[2]
+                            Behavior on width { NumberAnimation { duration: Math.round(400 * sheet.speed); easing.type: Easing.OutCubic } }
+                        }
+                    }
+                }
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 18
+                visible: storageColumn.total > 0
+                Repeater {
+                    model: storageColumn.parts
+                    Row {
+                        required property var modelData
+                        spacing: 7
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 10
+                            height: 10
+                            radius: 5
+                            color: parent.modelData[2]
+                        }
+                        Text {
+                            horizontalAlignment: Text.AlignLeft
+                            text: parent.modelData[1] + "  " + storageColumn.scanBytes(sheet.storageInfo[parent.modelData[0]])
+                            color: look.dim
+                            font.pixelSize: Math.max(15, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) - 1)
+                        }
+                    }
+                }
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                SettingsControls.Pill {
+                    objectName: "measureStorageButton"
+                    tone: look
+                    kind: "lily"
+                    text: sheet.storageBusy ? i18n("Scanning…") : sheet.storageInfo.measured ? i18n("Scan again") : i18n("Scan selected drive")
+                    enabledPill: !sheet.storageBusy && !sheet.emptyingTrash && !sheet.diskRefreshPending && !sheet.mountingVolume
+                        && (!sheet.storageKey || storageColumn.total > 0)
+                    onClicked: sheet.measureStorage()
+                }
+                SettingsControls.Pill {
+                    objectName: "openDriveMap"
+                    tone: look
+                    visible: !!sheet.storageKey
+                    enabledPill: storageColumn.total > 0 && !sheet.diskRefreshPending
+                    text: i18n("Explore in Disk Usage")
+                    onClicked: sheet.exploreVolume()
+                }
+                SettingsControls.Pill {
+                    tone: look
+                    visible: !!storageColumn.inspected
+                    enabledPill: sheet.disksReady && !sheet.storageBusy && !sheet.emptyingTrash
+                    text: i18n("Unmount")
+                    onClicked: sheet.inspectVolume(storageColumn.inspected.drive, storageColumn.inspected.volume, true)
+                }
+                SettingsControls.Pill {
+                    tone: look
+                    visible: !!sheet.storageInfo.rows && !sheet.storageBusy
+                    text: storageColumn.showSizes ? i18n("Hide folders") + "  ▴" : i18n("Show folders") + "  ▾"
+                    onClicked: storageColumn.showSizes = !storageColumn.showSizes
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: text !== ""
+                text: sheet.mountProblem || sheet.storageProblem || (sheet.mountingVolume ? i18n("Working on the disk…")
+                    : sheet.storageBusy ? i18n("Measuring folder sizes…")
+                    : sheet.storageInfo.overcounted ? i18n("Some files are shared between folders, so the folders add up to more than the space in use. The bar shows only what is in use.")
+                    : sheet.storageInfo.rows ? ""
+                    : i18n("Choose a mounted drive to see its largest folders and files."))
+                color: look.dim
+                font.pixelSize: 15
+                wrapMode: Text.Wrap
+            }
+            StorageBreakdown {
+                Layout.fillWidth: true
+                visible: !sheet.storageBusy && !!sheet.storageInfo.rows
+                host: sheet
+                info: sheet.storageInfo
+                used: storageColumn.scanUsed
+                tone: look
+                formatSize: storageColumn.scanBytes
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: storageColumn.showSizes && !sheet.storageBusy && !!sheet.storageInfo.rows
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 5
+                    Text {
+                        Layout.fillWidth: true
+                        text: i18n("Largest items")
+                        color: look.ink; font.bold: true; font.pixelSize: 16
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        text: i18n("Share of used space")
+                        color: look.dim; font.pixelSize: 14
+                        visible: storageColumn.scanUsed > 0
+                    }
+                }
+                Repeater {
+                    model: sheet.storageInfo.rows || []
+                    QQC2.AbstractButton {
+                        id: result
+                        required property var modelData
+                        required property int index
+                        objectName: "storageItem-" + index
+                        Layout.fillWidth: true
+                        padding: 10
+                        hoverEnabled: true
+                        readonly property real share: storageColumn.scanUsed > 0 ? modelData.size / storageColumn.scanUsed : 0
+                        readonly property string percent: share < 0.01 ? i18n("<1%") : i18n("%1%", Math.round(share * 100))
+                        Accessible.name: modelData.path + ", " + storageColumn.scanBytes(modelData.size)
+                            + (storageColumn.scanUsed > 0 ? ", " + percent : "")
+                        onClicked: sheet.exploreVolume(modelData.path)
+                        background: Rectangle {
+                            radius: 10
+                            color: result.hovered || result.activeFocus ? look.wash2 : "transparent"
+                            border.color: look.lily
+                            border.width: result.activeFocus ? 2 : 0
+                        }
+                        contentItem: ColumnLayout {
+                            spacing: 7
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Kirigami.Icon {
+                                    source: result.modelData.folder ? "folder" : "text-x-generic"
+                                    implicitWidth: 22; implicitHeight: 22
+                                }
+                                Text {
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                                    text: result.modelData.path
+                                    textFormat: Text.PlainText
+                                    color: look.ink; font.pixelSize: 15
+                                    elide: Text.ElideMiddle
+                                }
+                                Text {
+                                    visible: storageColumn.scanUsed > 0
+                                    text: result.percent
+                                    color: look.dim; font.pixelSize: 14
+                                }
+                                Text {
+                                    Layout.minimumWidth: 88
+                                    horizontalAlignment: Text.AlignRight
+                                    text: storageColumn.scanBytes(result.modelData.size)
+                                    color: look.ink; font.bold: true; font.pixelSize: 15
+                                }
+                                Kirigami.Icon { source: "go-next"; implicitWidth: 16; implicitHeight: 16 }
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true; Layout.leftMargin: 28
+                                implicitHeight: 5; radius: 3; color: look.wash2
+                                Rectangle {
+                                    height: parent.height; radius: 3
+                                    width: parent.width * Math.min(1, result.share)
+                                    color: look.lily
+                                }
+                            }
+                            Text {
+                                visible: !!result.modelData.shared
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 28
+                                text: i18n("%1 shared, counted once", sheet.bytes(result.modelData.shared))
+                                color: look.dim
+                                font.pixelSize: 14
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.text: modelData.path + "\n" + (modelData.folder ? i18n("Explore in Disk Usage") : i18n("Show in Files"))
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true; wrapMode: Text.Wrap; color: look.dim
+                    visible: sheet.storageInfo.rows?.length === 0
+                    text: i18n("No items with a measured size.")
+                }
+            }
+        }
+    }
+    SettingsControls.Caption {
+        tone: look
+        text: i18n("Make room")
+    }
+    SettingsControls.Card {
+        tone: look
+        SettingsControls.SettingRow {
+            tone: look
+            visible: sheet.storageInfo.versions > 0
+            divider: false
+            title: i18n("Earlier versions")
+            detail: i18n("%1 snapshots can keep deleted files on this drive. Their shared files are excluded from folder sizes.", sheet.storageInfo.versions || 0)
+            SettingsControls.Pill {
+                tone: look
+                text: i18n("Backups")
+                onClicked: sheet.open("backups")
+            }
+        }
+        SettingsControls.SettingRow {
+            id: trashRow
+            tone: look
+            divider: sheet.storageInfo.versions > 0
+            objectName: "storageTrash"
+            minimumTextWidth: storageColumn.askingTrash ? 340 : 180
+            function revealReview() {
+                if (visible && storageColumn.askingTrash) sheet.revealRow(trashRow)
+            }
+            onHeightChanged: if (storageColumn.askingTrash) Qt.callLater(revealReview)
+            title: i18n("Trash")
+            detail: storageColumn.askingTrash ? i18n("Permanently delete all items in Trash?")
+                    + " " + i18n("Items in Trash on connected drives will also be deleted.")
+                : sheet.emptyingTrash ? i18n("Working…")
+                : sheet.trashStatus === "failed" ? i18n("Some items may still be in Trash.")
+                : sheet.trashStatus === "done" ? i18n("Trash emptied.")
+                : !sheet.trashMeasured ? i18n("Not measured")
+                : sheet.hasTrashItems ? sheet.bytes(sheet.storageInfo.trash) + " · " + i18n("Empty Trash to free space.") : i18n("Empty")
+            Row {
+                spacing: 8
+                SettingsControls.Pill {
+                    tone: look
+                    objectName: "openTrash"
+                    visible: !storageColumn.askingTrash
+                    text: i18n("Open Trash")
+                    onClicked: Qt.openUrlExternally("trash:/")
+                }
+                SettingsControls.Pill {
+                    tone: look
+                    visible: storageColumn.askingTrash
+                    text: i18n("Keep it")
+                    onClicked: storageColumn.cancelConfirmation()
+                }
+                SettingsControls.Pill {
+                    id: emptyTrashButton
+                    tone: look
+                    visible: sheet.canEmptyTrash
+                    confirmationButton: storageColumn.askingTrash ? null : emptyTrashButton
+                    text: storageColumn.askingTrash ? i18n("Empty for good") : i18n("Empty Trash")
+                    objectName: "emptyTrash"
+                    onClicked: {
+                        if (storageColumn.askingTrash) {
+                            storageColumn.askingTrash = false
+                            sheet.emptyTrash()
+                        } else {
+                            storageColumn.askingTrash = true
+                            Qt.callLater(trashRow.revealReview)
+                        }
+                    }
+                }
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            objectName: "search-downloads"
+            title: i18n("Downloads")
+            detail: (sheet.downloadsPath || i18n("Checking…")) + (sheet.downloadProblem ? "\n" + sheet.downloadProblem : "")
+            Row {
+                spacing: 8
+                SettingsControls.Pill {
+                    tone: look
+                    objectName: "changeDownloads"
+                    text: i18n("Change…")
+                    enabledPill: !sheet.settingDownloads
+                    onClicked: downloadsFolder.open()
+                }
+                SettingsControls.Pill {
+                    tone: look
+                    visible: sheet.downloadsPath !== ""
+                    text: i18n("Show")
+                    onClicked: Qt.openUrlExternally(storageColumn.fileUrl(sheet.downloadsPath))
+                }
+            }
+        }
     }
     // Physical drives and their volumes are independent of the folder-size scan.
     SettingsControls.Pill {
@@ -103,6 +550,7 @@ ColumnLayout {
                     sheet.diskProblem = ""
                     sheet.setupUsbMessage = ""
                     sheet.loadDisks()
+                    sheet.loadStorage()
                 }
             }
         }
@@ -198,7 +646,8 @@ ColumnLayout {
                             title: modelData.name || i18n("Unnamed volume")
                             detail: sheet.bytes(modelData.size) + " · " + modelData.path
                                 + (modelData.format ? " · " + modelData.format : "")
-                                + (modelData.mounts.length > 0 ? "\n" + modelData.mounts.join(", ") : "")
+                                + (modelData.mounts.length > 0 ? "\n" + modelData.mounts.join(", ")
+                                    : modelData.format && !modelData.container ? " · " + i18n("Not mounted") : "")
                             SettingsControls.Pill {
                                 objectName: "diskVolume-" + volumeRow.modelData.path
                                 tone: look
@@ -435,115 +884,6 @@ ColumnLayout {
             }
         }
     }
-    SettingsControls.Card {
-        tone: look
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.margins: 20
-            spacing: 12
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Text {
-                    objectName: "storageFreeSpace"
-                    Layout.fillWidth: storageColumn.total <= 0
-                    Layout.minimumWidth: 0
-                    horizontalAlignment: Text.AlignLeft
-                    wrapMode: Text.Wrap
-                    text: storageColumn.total > 0 ? i18n("%1 free", sheet.bytes(sheet.storageInfo.free))
-                        : sheet.storageLoaded ? i18n("Free space couldn't be read.") : i18n("Measuring…")
-                    color: look.ink
-                    font.family: "Fraunces 72pt SuperSoft"
-                    font.weight: Font.Light
-                    font.pixelSize: 32
-                }
-                Text {
-                    horizontalAlignment: Text.AlignLeft
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignBaseline
-                    visible: storageColumn.total > 0
-                    text: i18n("of %1", sheet.bytes(storageColumn.total))
-                    color: look.dim
-                    font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)
-                }
-                SettingsControls.Pill {
-                    objectName: "retryStorageCapacity"
-                    tone: look
-                    visible: sheet.storageLoaded && storageColumn.total <= 0 && !sheet.storageBusy
-                    text: i18n("Try again")
-                    onClicked: sheet.loadStorage()
-                }
-            }
-            // The disk as one bar: each part its share, free space left plain.
-            SettingsControls.Rounded {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 14
-                radius: 7
-                Rectangle {
-                    anchors.fill: parent
-                    color: look.wash2
-                }
-                Row {
-                    anchors.fill: parent
-                    Repeater {
-                        model: storageColumn.parts
-                        Rectangle {
-                            required property var modelData
-                            width: parent.width * (sheet.storageInfo[modelData[0]] || 0) / Math.max(1, storageColumn.total)
-                            height: parent.height
-                            color: modelData[2]
-                            Behavior on width { NumberAnimation { duration: Math.round(400 * sheet.speed); easing.type: Easing.OutCubic } }
-                        }
-                    }
-                }
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: 18
-                visible: storageColumn.total > 0
-                Repeater {
-                    model: storageColumn.parts
-                    Row {
-                        required property var modelData
-                        spacing: 7
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 10
-                            height: 10
-                            radius: 5
-                            color: parent.modelData[2]
-                        }
-                        Text {
-                            horizontalAlignment: Text.AlignLeft
-                            text: parent.modelData[1] + "  " + sheet.bytes(sheet.storageInfo[parent.modelData[0]])
-                            color: look.dim
-                            font.pixelSize: Math.max(15, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) - 1)
-                        }
-                    }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Text {
-                    Layout.fillWidth: true
-                    text: sheet.storageProblem || (sheet.storageBusy ? i18n("Measuring folder sizes…")
-                        : sheet.storageInfo.overcounted ? i18n("Some files are shared between folders, so the folders add up to more than the space in use. The bar shows only what is in use.")
-                        : sheet.storageInfo.limited || sheet.storageInfo.unreadable ? i18n("Partial measurement. Some folders could not be measured within this scan. Other or unmeasured space includes them.")
-                        : i18n("Folder sizes are measured only when you ask, to keep disk activity low."))
-                    color: look.dim
-                    font.pixelSize: Math.max(15, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) - 1)
-                    wrapMode: Text.Wrap
-                }
-                SettingsControls.Pill {
-                    objectName: "measureStorageButton"
-                    tone: look
-                    text: sheet.storageBusy ? i18n("Measuring…") : i18n("Measure folder sizes")
-                    enabledPill: !sheet.storageBusy && !sheet.emptyingTrash
-                    onClicked: sheet.measureStorage()
-                }
-            }
-        }
-    }
     SettingsControls.Caption { tone: look; text: i18n("Unfinished installations") }
     SettingsControls.Card {
         tone: look
@@ -637,85 +977,14 @@ ColumnLayout {
             }
         }
     }
-    SettingsControls.Caption {
-        tone: look
-        text: i18n("Make room")
-    }
-    SettingsControls.Card {
-        tone: look
-        SettingsControls.SettingRow {
-            id: trashRow
-            tone: look
-            divider: false
-            objectName: "storageTrash"
-            minimumTextWidth: storageColumn.askingTrash ? 340 : 180
-            function revealReview() {
-                if (visible && storageColumn.askingTrash) sheet.revealRow(trashRow)
-            }
-            onHeightChanged: if (storageColumn.askingTrash) Qt.callLater(revealReview)
-            title: i18n("Trash")
-            detail: storageColumn.askingTrash ? i18n("Permanently delete all items in Trash?")
-                    + " " + i18n("Items in Trash on connected drives will also be deleted.")
-                : sheet.emptyingTrash ? i18n("Working…")
-                : sheet.trashStatus === "failed" ? i18n("Some items may still be in Trash.")
-                : sheet.trashStatus === "done" ? i18n("Trash emptied.")
-                : !sheet.trashMeasured ? i18n("Not measured")
-                : sheet.hasTrashItems ? sheet.bytes(sheet.storageInfo.trash) : i18n("Empty")
-            Row {
-                spacing: 8
-                SettingsControls.Pill {
-                    tone: look
-                    objectName: "openTrash"
-                    visible: !storageColumn.askingTrash
-                    text: i18n("Open Trash")
-                    onClicked: Qt.openUrlExternally("trash:/")
-                }
-                SettingsControls.Pill {
-                    tone: look
-                    visible: storageColumn.askingTrash
-                    text: i18n("Keep it")
-                    onClicked: storageColumn.cancelConfirmation()
-                }
-                SettingsControls.Pill {
-                    id: emptyTrashButton
-                    tone: look
-                    visible: sheet.canEmptyTrash
-                    confirmationButton: storageColumn.askingTrash ? null : emptyTrashButton
-                    text: storageColumn.askingTrash ? i18n("Empty for good") : i18n("Empty Trash")
-                    objectName: "emptyTrash"
-                    onClicked: {
-                        if (storageColumn.askingTrash) {
-                            storageColumn.askingTrash = false
-                            sheet.emptyTrash()
-                        } else {
-                            storageColumn.askingTrash = true
-                            Qt.callLater(trashRow.revealReview)
-                        }
-                    }
-                }
-            }
+    FolderDialog {
+        id: downloadsFolder
+        title: i18n("Choose a download folder")
+        currentFolder: sheet.downloadsPath ? storageColumn.fileUrl(sheet.downloadsPath) : StandardPaths.writableLocation(StandardPaths.HomeLocation)
+        onAccepted: {
+            const url = selectedFolder.toString()
+            if (url.startsWith("file:///")) sheet.changeDownloads(decodeURIComponent(url.slice(7)))
         }
-        SettingsControls.SettingRow {
-            tone: look
-            objectName: "search-downloads"
-            title: i18n("Downloads")
-            detail: sheet.storageInfo.downloadsPath || i18n("Desktop")
-            SettingsControls.Pill {
-                tone: look
-                visible: (sheet.storageInfo.downloadsPath || "") !== ""
-                text: i18n("Show")
-                onClicked: Qt.openUrlExternally(storageColumn.fileUrl(sheet.storageInfo.downloadsPath))
-            }
-        }
-    }
-    Text {
-        horizontalAlignment: Text.AlignLeft
-        Layout.fillWidth: true
-        text: i18n("What apps leave behind when they update is cleared away with each update, by itself.")
-        color: look.dim
-        font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)
-        lineHeight: 1.3
-        wrapMode: Text.Wrap
     }
     // OneDrive in Files (monet-quick onedrive-connect: rclone, signed in once in the browser).
     SettingsControls.Caption {

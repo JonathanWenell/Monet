@@ -55,6 +55,37 @@ class DesktopPackage(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'revision'):
             CHECK['check_spotify'](self.share)
 
+    def test_backup_check_requires_both_packaged_protections_and_preserves_personal_files(self):
+        helper = self.work / 'usr/libexec/monet-keep'
+        units = self.work / 'usr/lib/systemd'
+        hook = 'user/kde-baloo.service.d/monet-search.conf'
+        sources = {
+            helper: 'libexec/monet-keep',
+            units / 'system/monet-keep.service': 'systemd/monet-keep.service',
+            units / hook: 'systemd/' + hook,
+        }
+        for module in ('search_index.py', 'backup_status.py'):
+            sources[self.share / 'monet/monet_runtime' / module] = 'share/monet/monet_runtime/' + module
+        for dest, source in sources.items():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            text = (ROOT / 'linux' / source).read_text()
+            dest.write_text(text.replace('@LIBEXECDIR@', '/usr/libexec').replace('@DATADIR@', '/usr/share'))
+        helper.chmod(0o755)
+        CHECK['check_backups'](self.work)
+        before = (units / hook).read_text()
+        (units / hook).write_text(before.replace('--isolate', '--run'))
+        with self.assertRaisesRegex(RuntimeError, 'isolation'):
+            CHECK['check_backups'](self.work)
+        (units / hook).write_text(before)
+        source = helper.read_text()
+        helper.write_text('def filter_snapshot(folder): pass')
+        with self.assertRaisesRegex(RuntimeError, 'retained disposable data'):
+            CHECK['check_backups'](self.work)
+        helper.write_text(source + '\n_original = filter_snapshot\ndef filter_snapshot(folder):\n'
+                          '    _original(folder)\n    (folder / "person/Documents/report").write_text("lost")\n')
+        with self.assertRaisesRegex(RuntimeError, 'lost personal data'):
+            CHECK['check_backups'](self.work)
+
     def stage_boot(self):
         helper = self.share / 'monet/monet_runtime/secure_boot.py'
         helper.parent.mkdir(parents=True)

@@ -178,7 +178,12 @@
     monet-quick ring TITLE TEXT          the timer is up: a notification (both as hex of their UTF-8) and the alarm
     monet-quick crash INSTANCE BOOT      (as root, monet-crash@.service) pass systemd-coredump@INSTANCE's crash to its person
     monet-quick crashed UNIT             an app closed unexpectedly: say so, and offer to open it again (UNIT as hex)
-    monet-quick storage                  what fills the disk (games, apps, files, system, free), Trash, Downloads, as JSON
+    monet-quick storage-capacity         available space and mount IDs for local data volumes
+    monet-quick storage [MOUNT_ID]       largest items on a volume, or the Home breakdown when omitted
+    monet-quick storage-history MOUNT_ID  extra search index blocks in earlier versions of Home
+    monet-quick storage-snapshot MOUNT_ID DATE  large changes since one saved version
+    monet-quick storage-protected MOUNT_ID      request read-only protected folder totals
+    monet-quick storage-map ID [HEX]     explore a volume or folder, or select a file in Files
     monet-quick empty-trash              empty the Trash for good (Settings asks first)
     monet-quick defaults                 what opens web pages, mail, folders, music, video, photos, PDFs and text, as JSON
     monet-quick default KIND ID          set it (ID, a menu entry's file name, as hex of its UTF-8)
@@ -2992,7 +2997,9 @@ def app_management(app_id, token=None, erase=True):
             entry = desktop_entry(raw)
             plan = module.review(path, entry, HOME, DATA_HOME, run=run)
             if token is None: return plan
-            return module.uninstall(plan, token, erase, run)
+            sys.path.insert(0, str(Path(DATADIR) / 'monet'))
+            from monet_files.removal import close_programs
+            return module.uninstall(plan, token, erase, run, close_programs=close_programs)
         return {'ok': False, 'problem': 'gone'}
     except (OSError, ValueError, UnicodeError, ImportError):
         return {'ok': False, 'problem': 'unavailable'}
@@ -5296,6 +5303,10 @@ def storage_command(cmd, args):
         if not args:
             result = manage_storage_disks([])
             result["setupJob"] = setup_usb_inventory_status(jobs.status(), result.get("disks", []))
+            for disk in result.get("disks", []):
+                for volume in disk["partitions"] if disk["table"] else [disk]:
+                    if inspectable(disk, volume) and not volume["mounts"]:
+                        volume["inspectable"] = True
             return result
         with jobs.lock():
             return manage_storage_disks(args)
@@ -5389,6 +5400,15 @@ def reset_usb(bus, disk, options, fmt):
     return {"ok": True, "target": result}
 
 
+def inspectable(disk, volume):
+    """Only offer known data filesystems. Leave boot, setup and recovery partitions alone."""
+    return (not disk.get('installer') and not disk.get('setupUsb') and not disk.get('backup')
+            and not volume['busy'] and not volume['container'] and bool(volume['filesystemUuid'])
+            and volume['format'] in {'ext4', 'btrfs', 'xfs', 'exfat', 'ntfs', 'f2fs', 'vfat'}
+            and volume['name'].lower() not in ('efi', 'boot', 'recovery', 'monetefi')
+            and (not disk['system'] or (volume['format'] in ('ntfs', 'exfat') and volume['size'] >= 2**30)))
+
+
 def manage_storage_disks(args):
     """All writes go through UDisks with normal authorization and fresh device checks."""
     import dbus
@@ -5402,6 +5422,23 @@ def manage_storage_disks(args):
         disk = next((row for row in disks if row["token"] == token), None)
         if disk is None:
             return {"ok": False, "message": tr("The disk changed. Refresh the list and choose it again.")}
+        if action in ('inspect', 'release'):
+            path = bytes.fromhex(target).decode()
+            volumes = disk['partitions'] if disk['table'] else [disk]
+            part = next((p for p in volumes if p['path'] == path), None)
+            if not part or not inspectable(disk, part):
+                return {"ok": False}
+            obj = bus.get_object(DISK_SERVICE, part["object"], introspect=False)
+            if action == 'inspect' and not part['mounts']:
+                root = str(obj.Mount({'options': 'ro'}, signature="a{sv}", dbus_interface=DISK_FILESYSTEM, timeout=60))
+                return {"ok": True, "root": root}
+            if action == 'release':
+                root = bytes.fromhex(fmt).decode()
+                if (part['mounts'] == [root] and Path(root).is_relative_to('/run/media')
+                        and os.statvfs(root).f_flag & os.ST_RDONLY):
+                    obj.Unmount({}, signature="a{sv}", dbus_interface=DISK_FILESYSTEM, timeout=45)
+                    return {"ok": True}
+            return {"ok": False}
         if disk["locked"]:
             return {"ok": False, "message": tr("This drive is in use by the system or is read-only.")}
         options = {"auth.no_user_interaction": dbus.Boolean(False)}
@@ -5472,9 +5509,52 @@ def storage_capacity():
                 measured=False, downloadsPath=str(downloads_dir()))
 
 
+def storage_drives():
+    shared = Path(DATADIR) / 'monet' if Path(DATADIR).is_absolute() else Path(__file__).resolve().parents[1] / 'share/monet'
+    sys.path.insert(0, str(shared))
+    from monet_files import drives
+    return drives
+
+
+def drive_capacity():
+    # Keep ordinary status reads and the low-space warning scoped to Home.
+    result = storage_capacity()
+    if result.get("measured") is not False:
+        return result
+    try:
+        drives = storage_drives()
+        choices = drives.volumes()
+        rows = [volume.summary() for volume in choices]
+        current = drives.containing(HOME.resolve(), choices)
+        if current:
+            result.update(volumes=rows, key=current.key)
+    except (OSError, ValueError):
+        pass
+    return result
+
+
+def measure_drive(key):
+    drives = storage_drives()
+    volume = drives.selected(key)
+    trash = DATA_HOME / 'Trash'
+    result = drives.breakdown(volume, HOME, trash)
+    if result.pop('includesTrash'):
+        present = trash_has_items()
+        result.update(trashHasItems=present, trash=0 if present is False else None)
+        if present:
+            try:
+                output = subprocess.run(['du', '-sx', '-B1', '--', str(trash)], capture_output=True, timeout=4)
+                if output.returncode == 0:
+                    result['trash'] = int(output.stdout.split()[0])
+            except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+                pass
+    return dict(result, downloadsPath=str(downloads_dir()),
+                overcounted=result['referenced'] > result.get('used', 0))
+
+
 def storage_overview(sections):
     """Deliver local space first. Never wait for a cloud quota to show it."""
-    checks = {"storage-capacity": storage_capacity, "shared-files": shared_files_status,
+    checks = {"storage-capacity": drive_capacity, "shared-files": shared_files_status,
               "onedrive": onedrive_state}
     if not sections or not set(sections) <= checks.keys():
         return 1
@@ -13831,7 +13911,8 @@ SNAP_STAMP = "%Y-%m-%d %H.%M"
 BACKUP = CONFIG / "monet" / "backup.json"
 EARLIER = RUNTIME / "monet-earlier"  # the file Files asked about
 # Not copied: what comes back by itself, and games (their stores download them again).
-NOT_COPIED = ("/.cache/", "/.local/share/Trash/", "/.local/share/baloo/", "/.local/share/flatpak/",
+NOT_COPIED = ("/.cache/", "/.local/share/Trash/", "/.local/share/baloo/", "/.local/share/.monet-baloo-stage/",
+              "/.local/share/flatpak/",
               "/.local/share/Steam/steamapps/", "/.var/app/*/cache/",
               "/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/", "/.local/share/monet/from-windows/")
 BACKUP_FILESYSTEMS = {"ext4", "btrfs", "xfs", "f2fs", "vfat", "exfat", "ntfs", "ntfs3"}
@@ -14062,7 +14143,9 @@ def save_backup(**changes):
 
 def earlier_state():
     names = snapshot_names()
-    return dict(versions=not KEEP_OFF.exists(), kept=len(names), lookBack=look_back(names))
+    filtered = bool(names) and backup_status_module().cache_filtered(SNAPSHOTS / names[0])
+    return dict(versions=not KEEP_OFF.exists(), kept=len(names), lookBack=look_back(names),
+                cacheFiltered=filtered)
 
 
 def backup_state():
@@ -15192,16 +15275,60 @@ def main(argv):
     elif cmd == "storage-unused-clean" and len(args) == 1 and re.fullmatch('[0-9a-f]{64}', args[0]):
         result = storage_details(args[0]); emit(result)
         return 0 if result.get('ok') else 1
-    elif cmd == "storage-map" and args in (['home'], ['disk']):
-        path = str(HOME) if args[0] == 'home' else '/'
+    elif cmd == 'downloads-set' and len(args) == 1:
         try:
-            subprocess.Popen(['@BINDIR@/monet-files', 'usage', path], start_new_session=True,
+            path = Path(bytes.fromhex(args[0]).decode())
+            if not path.is_absolute():
+                raise ValueError()
+            emit(dict(ok=True, path=str(set_download_path(path))))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            emit(dict(ok=False)); return 1
+    elif cmd == "storage-map" and len(args) in (1, 2):
+        try:
+            drives = storage_drives()
+            if args == ['home']:
+                path = HOME
+            elif args == ['disk']:
+                path = drives.volumes()[0].root
+            else:
+                volume = drives.selected(args[0])
+                path = volume.root
+                if len(args) == 2:
+                    path = Path(bytes.fromhex(args[1]).decode())
+                    if (not path.is_absolute() or path.resolve(strict=True) != path or not (path.is_dir() or path.is_file())
+                            or drives.containing(path, drives.volumes()) != volume):
+                        raise ValueError()
+            command = (['dolphin', '--select'] if len(args) == 2 and path.is_file()
+                       else ['@BINDIR@/monet-files', 'usage'])
+            subprocess.Popen([*command, str(path)], start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             emit({'ok': True})
-        except OSError:
+        except (OSError, ValueError, RuntimeError):
             emit({'ok': False}); return 1
-    elif cmd == "storage":
+    elif cmd == "storage" and not args:
         emit(storage())
+    elif cmd == "storage" and len(args) == 1:
+        try:
+            emit(measure_drive(args[0]))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            emit({'ok': False}); return 1
+    elif cmd == "storage-history" and len(args) == 1 and args[0].isdigit():
+        try:
+            os.nice(12)
+            emit(storage_drives().saved_index_size(args[0], HOME, DATA_HOME))
+        except (OSError, ValueError, RuntimeError):
+            emit({'ok': False}); return 1
+    elif ((cmd == "storage-snapshot" and len(args) == 2 and re.fullmatch(r"[0-9]{12}", args[1]))
+          or (cmd == "storage-protected" and len(args) == 1)) and args[0].isdigit():
+        try:
+            stamp = None
+            if cmd == "storage-snapshot":
+                os.nice(12)
+                s = args[1]
+                stamp = f"{s[:4]}-{s[4:6]}-{s[6:8]} {s[8:10]}.{s[10:]}"
+            emit(storage_drives().other_details(args[0], HOME, DATA_HOME, stamp))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            emit({'ok': False}); return 1
     elif cmd == "setup-usb-worker" and len(args) == 3:
         shared = Path(DATADIR) / "monet" if Path(DATADIR).is_absolute() else Path(__file__).resolve().parents[1] / "share/monet"
         sys.path.insert(0, str(shared))
@@ -15211,7 +15338,7 @@ def main(argv):
         emit(result)
         return 0 if result["ok"] else 1
     elif cmd == "storage-capacity":
-        emit(storage_capacity())
+        emit(drive_capacity())
     elif cmd == 'storage-recovery':
         emit(storage_recovery(args))
     elif cmd == 'troubleshooting':

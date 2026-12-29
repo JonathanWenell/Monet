@@ -4,5 +4,6 @@ Description=Monet: earlier versions of your files
 [Service]
 Type=oneshot
 ExecStart=@LIBEXECDIR@/monet-keep snap
+TimeoutStartSec=15min
 Nice=19
 IOSchedulingClass=idle

@@ -62,6 +62,43 @@ def check_spotify(share):
         raise RuntimeError('Spotify rebuild inputs do not match the shipped revision')
 
 
+def check_backups(root):
+    """Exercise the packaged cache filter without touching Home or real snapshots."""
+    units = root / 'usr/lib/systemd'
+    helper = root / 'usr/libexec/monet-keep'
+    service = (units / 'system/monet-keep.service').read_text().splitlines()
+    if not os.access(helper, os.X_OK) or 'ExecStart=/usr/libexec/monet-keep snap' not in service:
+        raise RuntimeError('The hourly backup service must use the packaged Monet helper')
+    job = runpy.run_path(str(helper))
+    if not callable(job.get('filter_snapshot')):
+        raise RuntimeError('The packaged hourly backup job lacks the cache filter')
+    runtime = root / 'usr/share/monet/monet_runtime'
+    hook = units / 'user/kde-baloo.service.d/monet-search.conf'
+    before = [shlex.split(line.split('=', 1)[1]) for line in hook.read_text().splitlines()
+              if line.startswith('ExecStartPre=')]
+    if (['-/usr/bin/python3', '-I', '-B', '/usr/share/monet/monet_runtime/search_index.py', '--isolate']
+            not in before or not callable(runpy.run_path(str(runtime / 'search_index.py')).get('isolate'))):
+        raise RuntimeError('Missing search index isolation before Baloo starts')
+    if not callable(runpy.run_path(str(runtime / 'backup_status.py')).get('cache_filtered')):
+        raise RuntimeError('Missing backup coverage information for Settings')
+
+    with tempfile.TemporaryDirectory(prefix='monet-backup-check-') as folder:
+        draft = Path(folder)
+        home = draft / 'person'
+        disposable = ('.local/share/baloo/index', '.local/share/baloo/index-lock',
+                      '.cache/download', '.var/app/demo/cache/temp', '.local/share/Trash/files/deleted')
+        saved = ('Documents/report', '.var/app/demo/data/save', '.config/baloofilerc')
+        for name in disposable + saved:
+            path = home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        job['filter_snapshot'](draft)
+        if any((home / name).exists() for name in disposable):
+            raise RuntimeError('The packaged backup job retained disposable data')
+        if any((home / name).read_text() != name for name in saved):
+            raise RuntimeError('The packaged backup job lost personal data')
+
+
 def check_nvidia(root, modules, pem):
     """Verify the shipped driver offline, without loading it or probing a GPU."""
     folder = modules / 'extra/nvidia'
@@ -143,6 +180,9 @@ def main():
                           XDG_CACHE_HOME=directory + '/cache', PYTHONDONTWRITEBYTECODE='1')
         check_office(share, Path(directory))
         check_spotify(share)
+        check_backups(Path('/'))
+        subprocess.run(['systemctl', '--root=/', 'is-enabled', '--quiet', 'monet-keep.timer'],
+                       check=True, timeout=10)
         check_secure_boot(Path('/'))
         version = subprocess.check_output(['/usr/bin/monet', '--version'], text=True, timeout=10).split()[1]
         notes = json.loads(subprocess.check_output(['/usr/libexec/monet-quick', 'whats-new'], timeout=15))

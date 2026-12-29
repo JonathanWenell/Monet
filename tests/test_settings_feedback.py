@@ -2923,6 +2923,17 @@ class LookFeedback(unittest.TestCase):
         self.assertEqual(self.window.property("backup").toVariant()["drive"], "ABCD-1234")
         self.assertEqual(self.helper.commands.count(["helper", "keep", "off"]), 1)
 
+    def test_backups_report_exclusions_only_on_filtered_versions(self):
+        state = dict(ok=True, drives=[], versions=True, kept=1, cacheFiltered=True)
+        self.helper.replies["backup"] = json.dumps(state)
+        select_settings_page(self.window, "backups")
+        self.wait_for(lambda: self.window.property("backup").toVariant().get("cacheFiltered"))
+        row = self.item("backupCoverage")
+        self.assertEqual(row.property("detail"), self.words.i18n(
+            "The latest backup skipped the search index, app caches and Trash."))
+        self.window.setProperty("backup", dict(state, cacheFiltered=False))
+        self.wait_for(lambda: row.property("detail") == self.words.i18n("Opens in Files: copy back what you need."))
+
     def test_backups_local_versions_remain_available_when_drive_scan_fails(self):
         self.helper.replies["backup"] = '{"ok":false,"versions":false,"kept":0,"lookBack":{}}'
         select_settings_page(self.window, "backups")

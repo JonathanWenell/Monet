@@ -3,6 +3,14 @@ import sys
 
 
 def main(args):
+    if args == ['prepare-remove']:
+        import json
+        from pathlib import Path
+        from .removal import prepare
+        paths = json.load(sys.stdin)
+        if not isinstance(paths, list) or not all(isinstance(p, str) and Path(p).is_absolute() for p in paths):
+            return 2
+        return 0 if prepare(paths) else 3
     if args and args[0] == 'find' and len(args) <= 2:
         from .find_window import show
         return show(*args[1:])

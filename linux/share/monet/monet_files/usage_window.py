@@ -11,7 +11,7 @@ import time
 from typing import NamedTuple
 from weakref import WeakSet
 
-from PySide6.QtCore import (QFile, QLocale, QModelIndex, QRect, QRectF,
+from PySide6.QtCore import (QEvent, QFile, QLocale, QModelIndex, QRect, QRectF,
                             QSignalBlocker, QSocketNotifier, QStandardPaths, Qt, QTimer, QUrl)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (QApplication, QBoxLayout, QFileDialog, QFrame, QH
 
 from .controls import FileButton, FileRows, FileTable, FileWindow
 from .strings import tr
-from .usage import Report, scan, can_trash
+from . import drives
+from .usage import Report, ScanIndex, scan, can_trash
 
 
 class Page(NamedTuple):
@@ -41,6 +42,17 @@ class View(NamedTuple):
 
 def location(key):
     return Path(QStandardPaths.writableLocation(key))
+
+
+def capacity_amount(value):
+    precision = int(value >= 10**9)
+    return QLocale().formattedDataSize(value, precision, QLocale.DataSizeSIFormat)
+
+
+def capacity_path(path):
+    if (path == Path('/') or path.is_relative_to('/usr')) and Path('/run/ostree-booted').exists():
+        return Path('/var')
+    return path
 
 
 def amount(value):
@@ -87,12 +99,38 @@ class Worker(Thread):
             self.notify()
 
 
+class Capacity(Worker):
+    def __init__(self, path, owner):
+        super().__init__(owner)
+        self.path = path
+        self.drive = None
+
+    def read(self):
+        try:
+            self.drive = os.statvfs(capacity_path(self.path))
+        except OSError:
+            pass
+
+
+class Listing(Worker):
+    """Rebuild unusually wide listings off the GUI thread, entirely from memory."""
+    def __init__(self, path, owner):
+        super().__init__(owner)
+        self.path = path
+        self.index = owner.index
+        self.report = None
+
+    def read(self):
+        self.report = self.index.lookup(self.path)
+
+
 class Scan(Worker):
     timeout = 30
 
     def __init__(self, path, owner):
         super().__init__(owner)
         self.args = (path, owner.downloads, owner.cache, owner.trash)
+        self.index = ScanIndex()
         self.stop = Event()
         self.active = time.monotonic()
         self.drive = None
@@ -111,9 +149,7 @@ class Scan(Worker):
         report = None
         try:
             os.nice(10)
-            path = self.args[0]
-            if path in (Path('/'), Path('/usr')) and Path('/run/ostree-booted').exists():
-                path = Path('/var')
+            path = capacity_path(self.args[0])
             try:
                 self.drive = os.statvfs(path)
                 self.notify()
@@ -123,7 +159,7 @@ class Scan(Worker):
                 if self.cancelled():
                     return
                 try:
-                    report = scan(*self.args, cancelled=self.cancelled, progress=self.progress)
+                    report = scan(*self.args, cancelled=self.cancelled, progress=self.progress, index=self.index)
                     break
                 except OSError as error:
                     if (attempt or error.errno not in (errno.EINTR, errno.EAGAIN, errno.ETIMEDOUT, errno.EIO)
@@ -279,7 +315,8 @@ class Usage(FileWindow):
         self.protected = {location(k) for k in (QStandardPaths.DownloadLocation, QStandardPaths.DocumentsLocation,
                          QStandardPaths.DesktopLocation, QStandardPaths.MusicLocation,
                          QStandardPaths.PicturesLocation, QStandardPaths.MoviesLocation)}
-        self.worker = self.report = self.check = self.checked = None
+        self.worker = self.report = self.check = self.checked = self.capacity_worker = None
+        self.index = self.listing = None
         self.running = WeakSet()
         self.events, self.sender = socket.socketpair()
         self.events.setblocking(False)
@@ -320,7 +357,10 @@ class Usage(FileWindow):
         nav.addWidget(self.up)
         nav.addStretch()
         nav.addWidget(FileButton(tr('Home'), 'user-home', lambda: self.open(self.home)))
-        nav.addWidget(FileButton(tr('Whole disk'), 'drive-harddisk', lambda: self.open(Path('/'))))
+        self.drive_button = FileButton(tr('Scan drive'), 'drive-harddisk', self.choose_drive)
+        self.drive_menu = QMenu(self)
+        self.drive_button.setText(self.drive_button.text() + '  ▾')
+        nav.addWidget(self.drive_button)
         nav.addWidget(FileButton(tr('Choose folder…'), 'folder-open', self.browse))
         self.reload = FileButton(tr('Refresh'), 'view-refresh', self.refresh)
         self.stop = FileButton(tr('Stop'), 'process-stop', self.interrupt)
@@ -340,6 +380,8 @@ class Usage(FileWindow):
         self.path.setAccessibleName(tr('Location'))
         self.path.setReadOnly(True)
         self.capacity = label('')
+        self.capacity.setWordWrap(True)
+        self.capacity.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         summary.addWidget(self.total)
         summary.addWidget(self.path)
         self.meter = QProgressBar()
@@ -378,6 +420,7 @@ class Usage(FileWindow):
         self.list.verticalHeader().setDefaultSectionSize(max(58, self.list.fontMetrics().height() * 2 + 16))
         self.list.setShowGrid(False)
         self.menu = QMenu(self.list)
+        self.menu.addAction(QIcon.fromTheme('folder-open'), tr('Show in Files'), self.show_file)
         self.list.add_preview_action(self.menu, self.preview)
         self.menu.addSeparator()
         self.list.add_copy_actions(self.menu)
@@ -401,6 +444,8 @@ class Usage(FileWindow):
         self.explore = FileButton(tr('Explore'), 'go-next', lambda: self.activate(self.list.currentIndex()))
         self.preview_button = FileButton(tr('Preview'), 'document-preview', self.preview)
         self.remove = FileButton(tr('Move to Trash…'), 'user-trash', self.confirm)
+        self.menu.addSeparator()
+        self.trash_action = self.menu.addAction(self.remove.icon(), self.remove.text(), self.confirm)
         for action in (self.reveal, self.explore, self.preview_button, self.remove):
             actions.addWidget(action)
         self.list.selectionModel().currentChanged.connect(self.selection)
@@ -439,6 +484,33 @@ class Usage(FileWindow):
         self.layout().setSpacing(5 if compact else 8)
         self.summary.setContentsMargins(margin + 4, margin - 2, margin + 4, margin - 2)
         self.summary.setSpacing(2 if compact else 4)
+
+    def choose_drive(self):
+        self.drive_menu.clear()
+        for volume in drives.volumes():
+            text = volume.name + '  ·  ' + str(volume.root)
+            action = self.drive_menu.addAction(QIcon.fromTheme('drive-harddisk'), text.replace('&', '&&'))
+            action.triggered.connect(lambda checked=False, target=volume: self.scan_drive(target))
+        self.drive_menu.popup(self.drive_button.mapToGlobal(self.drive_button.rect().bottomLeft()))
+
+    def scan_drive(self, volume):
+        if volume not in drives.volumes():
+            self.status.setText(tr('The drive is unavailable. Reconnect it and try again.'))
+        elif self.folder == volume.root:
+            self.refresh()
+        else:
+            self.open(volume.root)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow() and getattr(self, 'report', None):
+            self.refresh_capacity()
+
+    def refresh_capacity(self):
+        if not self.capacity_worker:
+            reader = Capacity(self.folder, self)
+            if self.start_worker(reader):
+                self.capacity_worker = reader
 
     def browse(self):
         path = QFileDialog.getExistingDirectory(self, tr('Choose folder'), str(self.folder))
@@ -500,6 +572,7 @@ class Usage(FileWindow):
         if self.worker:
             self.worker.stop.set()
             self.worker = None
+            self.index = None
             if not self.check:  # Keep a pending selection check on its short timer.
                 self.poll.stop()
             self.stop.hide()
@@ -514,12 +587,29 @@ class Usage(FileWindow):
             for index, view in enumerate(stack):
                 if self.folder.is_relative_to(view.folder) or view.folder.is_relative_to(self.folder):
                     stack[index] = view._replace(report=None, drive=None)
+        self.index = None
         self.show_view(self.view()._replace(report=None, drive=None))
 
     def show_view(self, view):
-        if self.worker:
+        # A folder already measured by this walk is a new view of the same
+        # scan. Keep the walker going if other parts are still being counted.
+        self.listing = None
+        cached = None
+        if self.index and self.index.root and view.folder.is_relative_to(self.index.root):
+            if self.index.mount_at(view.folder) == self.index.mount:
+                if self.index.large(view.folder) and not view.report:
+                    self.listing = Listing(view.folder, self)
+                else:
+                    cached = view.report or self.index.lookup(view.folder)
+                if cached or self.listing:
+                    view = view._replace(report=cached, drive=self.drive)
+            else:
+                view = view._replace(report=None, drive=None)
+        if self.worker and not cached and not self.listing:
             self.worker.stop.set()
             self.worker = None
+            self.index = None
+        self.capacity_worker = None
         self.checked = self.check = None
         self.poll.stop()
         self.report, self.mode = view.report, view.mode
@@ -529,19 +619,27 @@ class Usage(FileWindow):
         self.back.setEnabled(bool(self.history))
         self.forward.setEnabled(bool(self.future))
         self.set_folder(view.folder)
-        self.reload.setVisible(bool(self.report))
-        self.stop.setVisible(not self.report)
+        done = bool(self.report and self.report.complete)
+        self.reload.setVisible(done)
+        self.stop.setVisible(not done and not self.listing)
         self.show_drive(view.drive)
         self.show_page(self.pages[self.mode])
-        if self.report:
+        if self.report or self.listing:
+            if self.listing:
+                self.start_worker(self.listing)
+            self.refresh_capacity()
+            self.arm_timeout()
             return
         self.worker = Scan(self.folder, self)
+        self.index = self.worker.index
         self.start_worker(self.worker)
         self.arm_timeout()
 
     def set_folder(self, path):
         self.folder = path
-        self.up.setEnabled(path != path.parent)
+        self.volume = drives.containing(capacity_path(path), drives.volumes())
+        self.up.setEnabled(path != path.parent and (not self.volume or self.volume.root != path))
+        self.setWindowTitle(tr('Disk Usage') + '  ·  ' + (self.volume.name if self.volume else str(path)))
         self.path.setText(str(path))
         self.path.setToolTip(str(path))
 
@@ -559,7 +657,7 @@ class Usage(FileWindow):
             try:
                 work.start()
             except RuntimeError:
-                if work is self.worker:
+                if work is self.worker or work is self.listing:
                     self.failure()
                 else:
                     self.check = self.checked = None
@@ -602,6 +700,18 @@ class Usage(FileWindow):
                         self.failure(work.error)
                     else:
                         self.receive(report)
+        listing = self.listing
+        if listing and self.start_worker(listing) and listing.finished:
+            self.listing = None
+            if listing.report is not None:
+                self.display_report(listing.report)
+            else:
+                self.failure()
+        reader = self.capacity_worker
+        if reader and reader.finished:
+            self.capacity_worker = None
+            if reader.path == self.folder:
+                self.show_drive(reader.drive)
         check = self.check
         if check:
             if time.monotonic() - check.started > Scan.timeout:
@@ -618,22 +728,48 @@ class Usage(FileWindow):
             self.capacity.clear()
             return
         self.meter.setValue(round(1000 * (stats.f_blocks - stats.f_bavail) / max(1, stats.f_blocks)))
-        self.capacity.setText(tr('%1 free of %2 on this drive').replace('%1', amount(stats.f_bavail * stats.f_frsize))
-                              .replace('%2', amount(stats.f_blocks * stats.f_frsize)))
+        free = capacity_amount(stats.f_bavail * stats.f_frsize)
+        total = capacity_amount(stats.f_blocks * stats.f_frsize)
+        name = self.volume.name if self.volume else tr('Drive')
+        text = name + '  ·  ' + tr('%1 free of %2').replace('%1', free).replace('%2', total)
+        self.capacity.setText(text)
+        self.capacity.setToolTip(text + ('  ·  ' + str(self.volume.root) if self.volume else ''))
+        self.meter.setAccessibleName(text)
 
     def receive(self, result):
-        if self.folder != result.folder:
+        finished = result.complete
+        browsing = self.worker and self.folder != self.worker.args[0] and self.folder != result.folder
+        if finished:
+            self.worker = None
+        if browsing:
+            # Progress always arrives from the scan root. Never navigate back
+            # there or replace a completed child while its siblings finish.
+            if self.listing or (self.report and self.report.complete):
+                return
+            if self.index.large(self.folder):
+                self.listing = Listing(self.folder, self)
+                self.stop.hide()
+                self.start_worker(self.listing)
+                return
+            result = self.index.lookup(self.folder)
+            if result is None:
+                self.failure()
+                return
+        elif self.folder != result.folder:
             self.set_folder(result.folder)
+        self.display_report(result)
+
+    def display_report(self, result):
         page = self.page()
         self.report = result
         if result.complete:
             self.stop.hide()
             self.reload.show()
-            self.worker = None
+            self.refresh_capacity()
         self.populate(page)
 
     def failure(self, error=None):
-        self.worker = self.report = None
+        self.worker = self.report = self.index = self.listing = None
         self.stop.hide()
         self.reload.show()
         self.show_drive(None)
@@ -657,6 +793,8 @@ class Usage(FileWindow):
             self.tabs.setTabText(2, tr('Cleanup ideas'))
         if report:
             size = report.size
+            if mode == 0 and report.complete and self.index and report.folder != self.index.root:
+                hint = tr('Showing sizes from this scan. Press F5 to refresh.')
             entries = (report.items, report.largest, report.suggestions)[mode]
             self.tabs.setTabText(2, tr('Cleanup ideas') + (f' ({len(report.suggestions)})' if report.suggestions else ''))
         self.fit_filter()
@@ -687,18 +825,26 @@ class Usage(FileWindow):
         if report and report.complete:
             self.pending = None
         self.actions_for_selection()
+        if self.listing:
+            self.total.setText(tr('Loading scan results…'))
+            self.status.clear()
+            return
         if self.worker is None and (not report or not report.complete) and self.stop.isHidden():
             return
-        self.total.setText((amount(size) + '  ·  ' if report else '') +
-                           (tr('Space in this folder') if report and report.complete else tr('Scanning…')))
+        scope = tr('Home') if self.folder == self.home else tr('Folder')
+        if self.volume and self.folder == self.volume.root:
+            scope = self.volume.name
+        self.total.setText(scope + '  ·  ' + (tr('%1 in files').replace('%1', amount(size)) if report else tr('Scanning…')))
         if not report or not report.complete:
             self.status.setText(tr('Checking files and folders…') + (f'  {report.visited:,}' if report else ''))
         elif not entries:
             self.status.setText(tr('No cleanup suggestions here.') if mode == 2 and not query else tr('No matching items.'))
         else:
-            self.status.setText(tr('Sizes are estimates on disk. Space is freed when Trash is emptied.'))
+            self.status.setText(tr('Shared files can count more than once. Empty Trash to free space.'))
         if report and report.skipped:
             self.status.setText(self.status.text() + '  ' + tr('Some items could not be read.'))
+        if report and report.complete and report.versions:
+            self.status.setText(self.status.text() + '  ' + tr('Earlier versions can keep deleted files on disk. Manage them in Settings → Backups.'))
 
     def current(self):
         idx = self.list.currentIndex()
@@ -726,6 +872,7 @@ class Usage(FileWindow):
 
     def set_allowed(self, allowed):
         self.remove.setEnabled(allowed)
+        self.trash_action.setEnabled(allowed)
         self.remove.setToolTip('' if allowed else tr('Select a personal file or a folder with a complete size.'))
 
     def activate(self, index):
@@ -773,6 +920,9 @@ class Usage(FileWindow):
         dialog.exec()
         if dialog.clickedButton() != accept:
             return
+        from .removal import prepare
+        if can_trash(item, self.home, self.trash, self.protected) and not prepare([item.path], self):
+            return
         if not can_trash(item, self.home, self.trash, self.protected) or not QFile(str(item.path)).moveToTrash():
             QMessageBox.warning(self, tr('Item was kept'), tr('The item changed or could not be moved to Trash. Refresh and try again.'))
             return
@@ -785,7 +935,7 @@ class Usage(FileWindow):
         self.sender.close()
         if self.worker:
             self.worker.stop.set()
-        self.worker = self.check = None
+        self.worker = self.check = self.index = self.listing = None
         super().closeEvent(event)
 
 
@@ -800,6 +950,8 @@ def show(target=None):
             QMessageBox.warning(None, tr('Disk Usage'), tr('Choose a local folder to check its size.'))
             return 1
         path = Path(url.toLocalFile() if url.isLocalFile() else target)
+    if path == Path('/') and Path('/run/ostree-booted').exists():
+        path = Path('/var')
     window = Usage(path.absolute())
     window.show()
     return app.exec()

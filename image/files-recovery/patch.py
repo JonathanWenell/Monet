@@ -15,7 +15,7 @@ def patch(name, before, after):
     path.write_text(text.replace(before,after))
 
 patch('src/dolphinmainwindow.h','    bool isUrlOpen(const QString &url);',
-      '    bool isUrlOpen(const QString &url);\n    QString monetFilesState() const;\n    QString monetFilesWindows() const;\n    void setupMonetFiles();\n    void setupMonetParents();')
+      '    bool isUrlOpen(const QString &url);\n    QString monetFilesState() const;\n    QString monetFilesWindows() const;\n    void setupMonetFiles();\n    void setupMonetParents();\n    void setupMonetNavigation(QToolBar *bar);')
 patch('src/dolphinmainwindow.cpp', '    setupActions();', '    setupActions();\n    setupMonetFiles();')
 # Qt dispatches this window shortcut before the focused view receives
 # KeyPress. Leave Selection Mode in the menu and let Monet's existing
@@ -39,21 +39,17 @@ patch('src/dolphinui.rc', '''        <Action name="view_settings" />
     </ToolBar>
     <ToolBar noMerge="1" name="monetFileActions">
         <text>Files</text>
-        <Action name="create_dir" />
-        <Action name="monet_pin_folder" />
+        <Action name="monet_jump" />
         <Separator/>
         <Action name="show_folders_panel" />
         <Action name="toggle_filter" />
+        <Action name="monet_pin_folder" />
         <Separator/>
-        <Action name="edit_cut" />
-        <Action name="edit_copy" />
-        <Action name="edit_paste" />
-        <Action name="renamefile" />
+        <Action name="create_dir" />
+        <Action name="monet_space" />
         <Separator/>
         <Action name="view_settings" />
-        <Action name="show_information_panel" />
-        <Action name="split_view" />
-        <Action name="split_stash" />''')
+        <Action name="split_view" />''')
 patch('src/dolphinui.rc', '<Action priority="0" name="go_home"/>',
       '<Action priority="128" name="go_home"/>\n        <Action priority="128" name="create_dir"/>\n'
       '        <Action priority="128" name="show_folders_panel"/>\n        <Action priority="0" name="show_information_panel"/>\n'
@@ -62,6 +58,7 @@ for action in ('toggle_search', 'toggle_filter'):
     patch('src/dolphinui.rc', f'<Action priority="0" name="{action}"/>', f'<Action priority="128" name="{action}"/>')
 patch('src/dolphinmainwindow.cpp', '    hamburgerMenu->setMenuBar(menuBar());', '''    if (auto *files = findChild<KToolBar *>(QStringLiteral("monetFileActions"))) {
         files->setWindowTitle(i18nd("monet", "Files"));
+        setupMonetNavigation(files);
         if (toolBarArea(files) == Qt::TopToolBarArea && !toolBarBreak(files)) {
             insertToolBarBreak(files);
         }
@@ -162,7 +159,7 @@ else:
 # comparator must never read a link, consult a mount or translate a label.
 model = 'src/kitemviews/kfileitemmodel.cpp'
 patch('src/kitemviews/kfileitemmodel.h', '    struct ItemData {',
-      '    struct ItemData {\n        int monetGroup = -1;\n        QUrl monetDrive;\n        QString monetFree;\n        double monetUsed = -1;')
+      '    struct ItemData {\n        int monetGroup = -1;\n        QUrl monetDrive;\n        QString monetFree;\n        quint64 monetRequest = 0;\n        double monetUsed = -1;')
 patch(model, '#include "kfileitemmodel.h"', '#include "kfileitemmodel.h"\n#include "../this-pc.h"')
 patch(model, '    itemDataList.reserve(items.count());',
       '    itemDataList.reserve(items.count());\n    const bool computer = !parentItem && MonetComputer::isLanding(parentUrl);')
@@ -266,6 +263,10 @@ patch('src/statusbar/spaceinfoobserver.cpp', 'void SpaceInfoObserver::spaceInfoC
       'void SpaceInfoObserver::spaceInfoChanged(quint64 size, quint64 available)\n{\n'
       '    if (sender() != m_mountPointObserver) return;')
 
+# Composefs reports the read-only image, even though the writable system
+# data lives on /var. Use the same volume and decimal units in both meters.
+patch(cache, '#include "mountpointobserver.h"', '#include "mountpointobserver.h"\n#include "../this-pc.h"')
+patch(cache, '    const QUrl cachedObserverUrl = url;', '    const QUrl cachedObserverUrl = MonetComputer::capacityUrl(url);')
 # The status bar already fixes this row's height. Inheriting the style's outer
 # layout margins leaves too little room for the free-space button's text.
 space_info = 'src/statusbar/statusbarspaceinfo.cpp'
@@ -300,25 +301,34 @@ patch(model, 'void KFileItemModel::insertItems(QList<ItemData *> &newItems)', ''
 {
     entry->monetUsed = -1;
     entry->monetFree.clear();
+    const auto request = ++entry->monetRequest;
     const QUrl target = entry->monetDrive;
     if (entry->monetGroup != MonetComputer::Drives || !target.isLocalFile() || !target.authority().isEmpty()) return;
     // The OSTree root is a read-only composefs snapshot (always 0 B
     // available). Query the writable system volume, keeping the link at /.
     const bool system = target.path() == QLatin1String("/") && QFile::exists(QStringLiteral("/run/ostree-booted"));
     auto *job = KIO::fileSystemFreeSpace(system ? QUrl::fromLocalFile(QStringLiteral("/var")) : target);
-    connect(job, &KJob::result, this, [this, job, target, link = entry->item.url()] {
+    connect(job, &KJob::result, this, [this, job, target, request, link = entry->item.url()] {
         if (job->error() || !job->size() || job->availableSize() > job->size()) return;
         const int row = index(link);
         if (row < 0) return;
         auto *current = m_itemData.at(row);
-        if (current->monetGroup != MonetComputer::Drives || current->monetDrive != target) return;
+        if (current->monetGroup != MonetComputer::Drives || current->monetDrive != target || current->monetRequest != request) return;
         current->monetUsed = 1.0 - double(job->availableSize()) / double(job->size());
-        current->monetFree = KFormat().formatByteSize(job->availableSize(), 1);
+        current->monetFree = MonetComputer::capacity(job->availableSize());
         Q_EMIT itemsChanged(KItemRangeList() << KItemRange(row, 1), {"monetFree", "monetUsed"});
     });
 }
 
 void KFileItemModel::insertItems(QList<ItemData *> &newItems)''')
+# Refresh a visible This PC after returning from cleanup, without a timer
+# or touching drives in ordinary listings.
+patch(model, '    m_dirLister = new KDirLister(this);', """    m_dirLister = new KDirLister(this);
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive || !MonetComputer::isLanding(directory())) return;
+        for (auto *entry : std::as_const(m_itemData))
+            if (entry->monetGroup == MonetComputer::Drives) updateDriveSpace(entry);
+    });""")
 # 26.12 returns a SmallHash with the URL injected at read time. Add the
 # drive fields to that result so ordinary items retain their URL too.
 url_role = '        result.insert(sharedValue("url"), data->item.url());'
@@ -448,3 +458,134 @@ patch('src/dolphinmainwindow.cpp', 'createPanelAction(QIcon::fromTheme(QStringLi
 patch('src/dolphinviewcontainer.cpp', '#include "dolphinviewcontainer.h"', '#include "dolphinviewcontainer.h"\n#include "this-pc.h"')
 patch('src/dolphinviewcontainer.cpp', '        m_statusBar->setHoveredItemText(item.getStatusBarInfo());',
       '        m_statusBar->setHoveredItemText(MonetComputer::isLanding(url()) ? QString() : item.getStatusBarInfo());')
+
+# Use the same drive labels and scan targets as the location switcher.
+patch(space_info, '#include "statusbarspaceinfo.h"', '#include "statusbarspaceinfo.h"\n#include "../this-pc.h"')
+for value in ('available', 'size'):
+    source = (root / space_info).read_text()
+    old = f'KIO::convertSize({value})'
+    if old not in source:
+        raise SystemExit('Missing capacity label in ' + space_info)
+    (root / space_info).write_text(source.replace(old, f'MonetComputer::capacity({value})'))
+patch(space_info, '        m_hasSpaceInfo = false;\n        if (m_observer)', '        m_hasSpaceInfo = false;\n        hide(); // Never show the previous drive during a read.\n        if (m_observer)')
+menu = 'src/statusbar/diskspaceusagemenu.cpp'
+patch(menu, '#include "diskspaceusagemenu.h"', '#include "diskspaceusagemenu.h"\n#include "../this-pc.h"')
+source = (root/menu).read_text()
+start = source.index('    if (filelight) {')
+end = source.index('    if (kdiskfree) {', start)
+patch(menu, source[start:end], '''    if (filelight) {
+        auto offer = [this, filelight](const QString &label, QUrl url) {
+            auto *action = addAction(QIcon::fromTheme(QStringLiteral("filelight")), label);
+            connect(action, &QAction::triggered, this, [filelight, url] {
+                auto *job = new KIO::ApplicationLauncherJob(filelight);
+                job->setUrls({url});
+                job->start();
+            });
+        };
+        if (MonetComputer::plainFolder(m_url) && !MonetComputer::isLanding(m_url)) {
+            offer(i18nd("monet", "Scan this folder"), m_url);
+            addSeparator();
+        }
+        auto drives = MonetComputer::drives();
+        for (auto it = drives.cbegin(); it != drives.cend(); ++it) {
+            const auto url = MonetComputer::capacityUrl(QUrl::fromLocalFile(it.key()));
+            offer(i18nd("monet", "Scan %1", QString(it.value()).replace('&', QStringLiteral("&&")))
+                  + QStringLiteral("  ·  ") + url.toLocalFile().replace('&', QStringLiteral("&&")), url);
+        }
+    }
+
+''')
+
+# Put the destination and size actions next to Open. This PC entries are
+# generated links, so resolve the target from our own bounded header only.
+context = 'src/dolphincontextmenu.cpp'
+patch(context, '#include "dolphincontextmenu.h"', '#include "dolphincontextmenu.h"\n#include "monetfolderactions.h"')
+(root/'src/monetfolderactions.h').write_text('''// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "this-pc.h"
+#include <KIO/CommandLauncherJob>
+#include <KJobWidgets>
+#include <QMenu>
+
+static void monetFolderActions(QMenu *menu, const QUrl &url, bool drive = false)
+{
+    if (!MonetComputer::plainFolder(url) || MonetComputer::isLanding(url)) return;
+    const auto helper = QStandardPaths::findExecutable(QStringLiteral("monet-files"));
+    if (helper.isEmpty()) return;
+    auto offer = [menu, helper](const QString &name, const QString &icon, const QString &verb, const QUrl &target) {
+        auto *action = menu->addAction(QIcon::fromTheme(icon), name);
+        QObject::connect(action, &QAction::triggered, menu, [menu, helper, verb, target] {
+            auto *job = new KIO::CommandLauncherJob(helper, {verb, target.toLocalFile()}, menu->window()->parentWidget());
+            KJobWidgets::setWindow(job, menu->parentWidget());
+            job->start();
+        });
+    };
+    drive = drive || url.path() == QStringLiteral("/");
+    if (!drive && url.toLocalFile() != QDir::homePath())
+        offer(i18nd("monet", "Set as download path"), QStringLiteral("folder-download"), QStringLiteral("downloads"), url);
+    offer(drive ? i18nd("monet", "Scan drive") : i18nd("monet", "Scan this folder"),
+          QStringLiteral("filelight"), QStringLiteral("usage"), drive ? MonetComputer::capacityUrl(url) : url);
+    menu->addSeparator();
+}
+''')
+places = 'src/panels/places/placespanel.cpp'
+patch(places, '#include "placespanel.h"', '#include "placespanel.h"\n#include "../../monetfolderactions.h"')
+patch(places, '    m_configureTrashAction->setVisible(url.scheme() == QLatin1String("trash"));',
+      '''    if (index.isValid() && !placesModel->setupNeeded(index)) monetFolderActions(menu, url, device.isValid());
+    m_configureTrashAction->setVisible(url.scheme() == QLatin1String("trash"));''')
+tree = 'src/panels/folders/treeviewcontextmenu.cpp'
+patch(tree, '#include "treeviewcontextmenu.h"', '#include "treeviewcontextmenu.h"\n#include "../../monetfolderactions.h"')
+patch(tree, '        KFileItemListProperties capabilities(KFileItemList() << m_fileItem);',
+      '''        monetFolderActions(popup, m_fileItem.url());
+        KFileItemListProperties capabilities(KFileItemList() << m_fileItem);''')
+patch(context, '    // set up \'Create New\' menu', '''    monetFolderActions(this, m_fileInfo.url());
+    // set up 'Create New' menu''')
+patch(context, '    addMenu(newFileMenu->menu());', '''    addMenu(newFileMenu->menu());
+    monetFolderActions(this, m_baseUrl);''')
+patch(context, '        // single files', '''        if (MonetComputer::isLanding(m_baseUrl) && m_fileInfo.url().isLocalFile()) {
+            QUrl target;
+            const auto group = MonetComputer::group(m_fileInfo.url().toLocalFile(), &target);
+            if (group != MonetComputer::Other) monetFolderActions(this, target, group == MonetComputer::Drives);
+        }
+        // single files''')
+
+# Wait for any confirmed app shutdown before submitting the original KIO
+# operation. Preserve undo, confirmations, protocol handling and selection.
+view = 'src/views/dolphinview.cpp'
+patch(view, '#include "../this-pc.h"', '#include "../this-pc.h"\n#include <QProcess>\n#include <QJsonArray>')
+patch(view, 'void DolphinView::trashSelectedItems()', '''static void monetPrepareRemoval(DolphinView *view, const QList<QUrl> &urls, std::function<void()> resume)
+{
+    QJsonArray targets;
+    for (const auto &url : urls)
+        if (MonetComputer::plainFolder(url)) targets.append(url.toLocalFile());
+    const auto helper = QStandardPaths::findExecutable(QStringLiteral("monet-files"));
+    if (targets.isEmpty() || helper.isEmpty()) {
+        resume();
+        return;
+    }
+    if (view->property("monetRemoving").toBool()) return;
+    view->setProperty("monetRemoving", true);
+    auto *check = new QProcess(view);
+    auto finish = [view, check, resume](bool proceed, bool failed) {
+        check->deleteLater();
+        view->setProperty("monetRemoving", false);
+        if (proceed) resume();
+        else if (failed) Q_EMIT view->errorMessage(i18nd("monet", "Could not check running apps. Try again."), 0);
+    };
+    QObject::connect(check, &QProcess::errorOccurred, view, [finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) finish(false, true);
+    });
+    QObject::connect(check, &QProcess::finished, view, [finish](int code, QProcess::ExitStatus status) {
+        finish(status == QProcess::NormalExit && code == 0, status != QProcess::NormalExit || (code != 0 && code != 3));
+    });
+    check->start(helper, {QStringLiteral("prepare-remove")});
+    check->write(QJsonDocument(targets).toJson(QJsonDocument::Compact));
+    check->closeWriteChannel();
+}
+
+void DolphinView::trashSelectedItems()''')
+for command in ('Trash', 'Delete'):
+    source = (root/view).read_text()
+    start = source.index('    using Iface = KIO::AskUserActionInterface;', source.index('void DolphinView::' + command.lower() + 'SelectedItems()'))
+    end = source.index('    trashJob->start();', start) + len('    trashJob->start();')
+    patch(view, source[start:end], '    monetPrepareRemoval(this, list, [this, list] {\n' + indent(source[start:end], '    ') + '\n    });')

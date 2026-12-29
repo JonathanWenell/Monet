@@ -66,6 +66,8 @@ def render(source, *, private_data=False, local_helpers=False, bindir='/usr/bin'
     text = text.replace('"$BINDIR/monet-files"', '"' + preview_files + '"')
     if source.name == 'monet-files':
         text = text.replace('@DATADIR@', str(DATA))
+        if (PRIVATE / 'settings-preview/libexec/monet-files-tools').is_file():
+            text = text.replace('@LIBEXECDIR@', str(PRIVATE / 'settings-preview/libexec'))
     if source.name == 'monet-quick':
         text = text.replace('@DATADIR@/monet/games/paintings', str(PRIVATE / 'monet/paintings'))
     if source.name == 'monet-work':
@@ -841,7 +843,10 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
     put(helpers / 'monet-security-status.py', (ROOT / 'linux/libexec/monet-secure').read_bytes())
     quick = quick.replace(b'with_name("monet-secure")', b'with_name("monet-security-status.py")')
     usage = helpers / 'monet-files'
-    put(usage, (ROOT / 'linux/libexec/monet-files').read_bytes().replace(b'@DATADIR@', str(private).encode()), 0o755)
+    put(usage, (ROOT / 'linux/libexec/monet-files').read_bytes().replace(b'@DATADIR@', str(private).encode())
+        .replace(b'@LIBEXECDIR@', str(helpers).encode()), 0o755)
+    menu = Path('kio/servicemenus/monet-folder-tools.desktop')
+    put(DATA / menu, (ROOT / 'linux/share' / menu).read_bytes().replace(b'@LIBEXECDIR@', str(helpers).encode()), 0o755)
     # Transfers and the extraction dialog load their queues by sibling path.
     # The Store and Files controls must understand the same request tokens.
     for name in ('monet-files-tools', 'monet-file-jobs', 'monet-store-jobs'):
@@ -1494,6 +1499,7 @@ def user_unit_state():
         units / 'monet-rest.service.d/30-desktop-preview.conf',
         units / 'monet-search-compact.service',
         units / 'monet-search-prepare.service',
+        units / 'kde-baloo.service.d/monet-search.conf',
         units / 'monet-backup.service.d/monet-preview.conf',
         units / 'monet-this-pc.service.d/monet-preview.conf',
         units / 'plasma-plasmashell.service.d/monet-native.conf',

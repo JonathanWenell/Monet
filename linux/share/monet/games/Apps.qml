@@ -176,7 +176,7 @@ MonetWindow {
             let result = {}; try { result = JSON.parse(out) } catch(e) {}
             if (code === 0 && result.ok === true && result.removed === true) {
                 root.confirmRemove = false; root.removalPlan = null; root.closePage(); root.refresh()
-            } else root.problem = result.problem === "running" ? i18n("Close the app before uninstalling, then try again.")
+            } else root.problem = result.problem === "running" ? i18n("The app did not close. Save your work and try again.")
                 : result.problem === "changed" ? i18n("The app changed. Cancel and review its removal again.")
                 : i18n("The app couldn't be uninstalled completely. Check permissions and try again.")
         })
@@ -976,8 +976,8 @@ MonetWindow {
                                 horizontalAlignment: Text.AlignLeft
                                 Layout.fillWidth: true
                                 text: !root.removalPlan ? "" : root.removalPlan.kind === "flatpak"
-                                    ? i18n("Uninstall %1 from this PC?", appPage.app.name || "")
-                                    : root.removalPlan.kind === "portable" ? i18n("Delete this program file: %1", root.removalPlan.program)
+                                    ? i18n("Uninstall %1 from this PC?", appPage.app.name || "") + "\n" + i18n("The app will close. Save your work first.")
+                                    : root.removalPlan.kind === "portable" ? i18n("Delete this program file: %1", root.removalPlan.program) + "\n" + i18n("The app will close. Save your work first.")
                                     : root.removalPlan.kind === "wine" ? i18n("Use the Windows program's own uninstaller to remove it and choose what data to erase.")
                                     : root.removalPlan.kind === "windows" ? i18n("This app is installed in Windows. Uninstall it from Windows to remove the program and its data.")
                                     : root.removalPlan.kind === "shortcut" ? i18n("This entry points to a program managed elsewhere. You can remove its shortcut here.")

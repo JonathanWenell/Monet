@@ -10,4 +10,10 @@ sys.path.insert(0, str(folder))
 from monet_files import main
 
 if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] == 'downloads':
+        import os
+        helper = Path('@LIBEXECDIR@/monet-files-tools')
+        if not helper.is_absolute():
+            helper = Path(__file__).resolve().with_name('monet-files-tools')
+        os.execv(helper, [str(helper), *sys.argv[1:]])
     sys.exit(main(sys.argv[1:]))

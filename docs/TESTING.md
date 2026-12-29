@@ -703,6 +703,25 @@ Simulate failed scans and a Bluetooth service restart. The previous rows
 should stay visible and a retry should read the state without toggling
 the radio. Also check the notch with an older installed helper.
 
+## Hourly backups on Btrfs
+
+Run `python3 tools/test.py tests.test_backup_jobs tests.test_search_index tests.test_clean_saved_search`.
+Use a disposable Btrfs VM to check the full timer job.
+
+1. Make a read-only Home snapshot using the old job. Give one account a
+   normal Baloo directory and another a nested Baloo subvolume. Include
+   a document, Flatpak settings and data, cache files, a trashed file,
+   and a symlink from a cache to Documents.
+2. Run the new job twice in the same minute. Remount the volume and check
+   that the new version is read-only and unique. Verify the documents,
+   settings and app data in both copies. Only the new version should skip
+   the original cache files, Trash and database. Check the source files
+   and the link target. Confirm the exclusion message in Settings.
+3. Interrupt a run with a draft in `keep-work/pending`. The next run should
+   clear that draft. Put an unrelated subvolume in its place and verify
+   that the job refuses to delete it. A failed job must leave older
+   versions intact. Verify retention with both generations of snapshots.
+
 ## USB backups and drive changes in 0.9.9-5
 
 Run `python3 tools/test.py tests.test_backup_jobs tests.test_look.Backups tests.test_usb_media tests.test_settings_feedback tests.test_helper_completion`.
@@ -1693,7 +1712,15 @@ Date the last successful copy in the future, fail the first automatic
 attempt, then let it succeed. Check the original history survives, the
 last success time is corrected and the next timer skips the drive scan.
 
-In a disposable home folder, give each Disk Usage tab a different filter.
+In a disposable home folder, run Disk Usage on a tree with several
+levels. Open a child while its size is still being measured. The original
+scan should continue and update that view. After it finishes, open
+several more levels and check the sizes, Largest files and Cleanup ideas
+without another scan. Check a folder with an unreadable child as well.
+The readable results should stay available with a partial-size warning.
+Press F5 to measure changes made since the scan.
+
+Give each Disk Usage tab a different filter.
 Check the result count and total size against the visible matches. Scroll,
 select a folder, press Enter, then use Alt+Left and Alt+Right. Check that
 each tab keeps its filter, selected path and scroll position. Press F5 and

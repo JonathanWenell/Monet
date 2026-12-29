@@ -225,9 +225,13 @@ QVariantMap LaunchCoordinator::open(const QString &value, QWindow *window, bool 
             finish(attempt, QStringLiteral("unconfirmed"), i18nd("monet", "No window was confirmed. The app may still be opening. Retry checks for an existing window first."));
     });
     deadline->start(30000);
+    // KWin announces our app ID to the task model *before* returning
+    // the Wayland activation token. Remember this even on the timeout
+    // path, where the announcement can arrive without a usable token.
+    attempt->expectsActivationFeedback = !token.isEmpty() || (window && KWindowSystem::isPlatformWayland());
     const auto begin = [this, attempt](const QString &activation) { start(attempt, activation); };
     if (!token.isEmpty()) QTimer::singleShot(0, this, [begin, token] { begin(token); });
-    else if (window && KWindowSystem::isPlatformWayland()) {
+    else if (attempt->expectsActivationFeedback) {
         const auto appId = attempt->service->desktopEntryName();
         KWaylandExtras::xdgActivationToken(window, appId).then(this, begin);
         // A missing compositor token must not leave the application stuck.
@@ -269,7 +273,7 @@ void LaunchCoordinator::start(const AttemptPtr &attempt, const QString &token)
         if (m_activate) m_activate(existing.first());
         reconcile(); return;
     }
-    if (!attempt->newWindow && matches.startup) {
+    if (!attempt->newWindow && matches.startup && !attempt->expectsActivationFeedback) {
         // Consume this dispatch, including the token timeout fallback. Keep
         // watching for a mapped window without claiming a PID we didn't start.
         attempt->jobStarted = true;

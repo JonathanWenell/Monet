@@ -9,7 +9,7 @@ import sys
 import time
 
 import dbus
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
@@ -46,6 +46,7 @@ def items(item):
         yield from items(child)
 
 
+engine = None
 service = subprocess.Popen([sys.executable, str(Path(__file__).with_name("brightness-native.py")), "display1", "--named"],
                            stdout=subprocess.PIPE, text=True)
 try:
@@ -96,7 +97,16 @@ try:
     assert slider("display1").property("value") == 0
     assert len(json.loads(api.Snapshot())["calls"]) == 1
     assert not [e for e in problems if "SettingsDisplay" in e or "DisplayBrightness" in e], problems
-    print("DISPLAY_BRIGHTNESS_UI_OK")
 finally:
-    service.terminate()
-    service.wait(timeout=5)
+    try:
+        # Destroy QML bindings while their Python context objects are still alive.
+        if engine is not None:
+            for window in engine.rootObjects():
+                window.close()
+            engine.deleteLater()
+            app.sendPostedEvents(None, QEvent.DeferredDelete)
+    finally:
+        service.terminate()
+        service.wait(timeout=5)
+
+print("DISPLAY_BRIGHTNESS_UI_OK")

@@ -378,6 +378,32 @@ class USBReset(unittest.TestCase):
     def disk(self):
         return self.q.disk_layouts(self.objects)[0]
 
+    def test_storage_inspection_is_read_only_and_rechecks_the_partition(self):
+        q = self.q
+        self.empty()
+        volume = {"object": "data", "path": "/dev/example4", "format": "ntfs", "size": 20 << 30,
+                  "mounts": [], "busy": False, "name": "Windows", "filesystemUuid": "abc", "container": False}
+        disk = dict(system=True, locked=True, token="reviewed", table="gpt", partitions=[volume])
+        request = ["inspect", "reviewed", volume["path"].encode().hex(), "-", "0", "-"]
+        root = "/run/media/guest/Windows"
+        self.methods.Mount.return_value = root
+        with patch.dict(sys.modules, dbus=self.dbus), patch.object(q, "read_disk_layouts", return_value=[disk]):
+            self.assertFalse(q.manage_storage_disks(["inspect", "stale", *request[2:]])["ok"])
+            volume["busy"] = True
+            self.assertFalse(q.manage_storage_disks(request)["ok"])
+            self.methods.Mount.assert_not_called()
+            volume["busy"] = False
+            self.assertEqual(q.manage_storage_disks(request), dict(ok=True, root=root))
+            self.assertEqual(self.methods.Mount.call_args.args[0], {"options": "ro"})
+            volume["mounts"] = [root]
+            release = ["release", "reviewed", request[2], root.encode().hex(), "0", "-"]
+            with patch.object(q.os, "statvfs", return_value=SimpleNamespace(f_flag=0)):
+                self.assertFalse(q.manage_storage_disks(release)["ok"])
+            with patch.object(q.os, "statvfs", return_value=SimpleNamespace(f_flag=q.os.ST_RDONLY)):
+                self.assertTrue(q.manage_storage_disks(release)["ok"])
+            self.methods.Unmount.assert_called_once()
+            self.methods.Format.assert_not_called()
+
     def test_selecting_a_backup_drive_invalidates_an_earlier_erase_review(self):
         q = self.q
         self.objects["iso"][q.DISK_BLOCK]["IdUUID"] = "1234-ABCD"

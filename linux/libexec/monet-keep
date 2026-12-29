@@ -4,6 +4,9 @@
 a day for two weeks and one a week for two months. Each person sees their own files
 in them (Settings → Backups, and Earlier versions in Files' menu), nobody else's.
 
+Each new snapshot stays private until caches and Trash have been left out
+and Btrfs has made it read-only. Never filter a published snapshot.
+
 Runs as root. monet-keep-prepare.service (before the sign-in screen) and
 monet-keep.timer (hourly) run it; Monet's polkit rule lets the signed-in person
 turn it on or off and nothing else.
@@ -13,8 +16,13 @@ turn it on or off and nothing else.
     monet-keep on|off      keep earlier versions, or stop (off deletes them, freeing the room)
 """
 
+from contextlib import contextmanager
+import fcntl
 import os
+import re
 import shutil
+import stat
+import struct
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -42,9 +50,41 @@ def on_btrfs(path):
 
 def subvolume(path):
     try:
-        return os.stat(path).st_ino == 256
+        info = path.lstat()
+        return stat.S_ISDIR(info.st_mode) and info.st_ino == 256
     except OSError:
         return False
+
+
+def volume_info(path):
+    # linux/btrfs.h: BTRFS_IOC_GET_SUBVOL_INFO and BTRFS_IOC_SUBVOL_GETFLAGS.
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        layout = struct.Struct("=Q256sQQQQ16s16s16sQQQQ128x")
+        data = layout.unpack(fcntl.ioctl(fd, 0x81f8943c, bytes(layout.size)))
+        flags = struct.unpack("=Q", fcntl.ioctl(fd, 0x80089419, bytes(8)))[0]
+        return data, flags
+    finally:
+        os.close(fd)
+
+
+def home_snapshot(path, *, sealed):
+    """Return the UUID pair only for a local draft or published Home snapshot."""
+    if not subvolume(path):
+        return None
+    home, _ = volume_info(HOME)
+    current, flags = volume_info(path)
+    uuid, source, received = current[6:9]
+    if (home[6] == bytes(16) or received != bytes(16) or current[11] or current[12]
+            or flags != (2 if sealed else 0)):
+        return None
+    if source != home[6]:
+        # A filtered version has the draft as its immediate parent. Its
+        # root-owned marker records both generations before the draft goes.
+        if (not sealed or path.stat().st_uid != 0
+                or os.getxattr(path, "user.monet.cache-filtered") != home[6] + source):
+            return None
+    return home[6] + uuid
 
 
 def signed_in():
@@ -112,29 +152,141 @@ def thin(names, now):
 
 def snapshots():
     try:
-        return sorted(p.name for p in SNAPSHOTS.iterdir() if p.is_dir())
+        return sorted(p.name for p in SNAPSHOTS.iterdir()
+                      if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}\.[0-9]{2}", p.name)
+                      and not p.is_symlink() and p.is_dir())
     except FileNotFoundError:
         return []
 
 
 def delete(name):
-    if not run("btrfs", "subvolume", "delete", SNAPSHOTS / name):
+    target = SNAPSHOTS / name
+    if not home_snapshot(target, sealed=True) or not run("btrfs", "subvolume", "delete", target):
         raise RuntimeError("An earlier version could not be removed. The remaining versions have been kept.")
 
 
-def snap(now=None):
-    if OFF.exists() or not subvolume(HOME):
-        return
-    now = now or datetime.now()
+def child(parent, name, device):
+    """Only descend through plain directories in the private snapshot.
+
+    Btrfs leaves an empty stub for nested subvolumes (including isolated
+    Baloo indexes). The source hierarchy is user controlled, even under root.
+    """
+    path = parent / name
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISDIR(info.st_mode) and info.st_dev == device and info.st_ino not in (2, 256):
+        return path
+    return None
+
+
+def omit_indexes(folder):
+    for name in ("index", "index-lock"):
+        path = folder / name
+        try:
+            if stat.S_ISREG(path.lstat().st_mode):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def filter_snapshot(draft):
+    """Do bounded lookups in each home. Never walk projects or other app data."""
+    device = draft.stat().st_dev
+    for user in draft.iterdir():
+        home = child(draft, user.name, device)
+        if not home:
+            continue
+        cache = child(home, ".cache", device)
+        if cache:
+            shutil.rmtree(cache)
+        local = child(home, ".local", device)
+        share = local and child(local, "share", device)
+        if share:
+            trash = child(share, "Trash", device)
+            if trash:
+                shutil.rmtree(trash)
+            # Also cover older installations, disabled search, busy indexes
+            # and an interrupted cache migration. Keep unrelated files.
+            for name in ("baloo", ".monet-baloo-stage"):
+                folder = child(share, name, device)
+                if folder:
+                    omit_indexes(folder)
+                    for entry in folder.iterdir():
+                        if entry.name.startswith(".monet-"):
+                            work = child(folder, entry.name, device)
+                            copy = work and child(work, "baloo", device)
+                            if copy:
+                                omit_indexes(copy)
+        var = child(home, ".var", device)
+        apps = var and child(var, "app", device)
+        if apps:
+            for app in apps.iterdir():
+                folder = child(apps, app.name, device)
+                cache = folder and child(folder, "cache", device)
+                if cache:
+                    shutil.rmtree(cache)
+
+
+def publish(target):
+    # A writable snapshot must never be accessible to the accounts inside
+    # it. The fixed slot also lets the next run discard an interrupted draft.
+    private = SNAPSHOTS.parent / "keep-work"
+    private.mkdir(mode=0o700, exist_ok=True)
+    info = private.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise RuntimeError("The snapshot work directory must be private.")
+    draft = private / "pending"
+    if os.path.lexists(draft):
+        if not home_snapshot(draft, sealed=False) or not run("btrfs", "subvolume", "delete", draft):
+            raise RuntimeError("Could not clear the interrupted snapshot. Existing versions have been kept.")
+    if not run("btrfs", "subvolume", "snapshot", HOME, draft):
+        raise RuntimeError("The new earlier version could not be saved. Existing versions have been kept.")
+    lineage = home_snapshot(draft, sealed=False)
+    if not lineage:
+        raise RuntimeError("Invalid snapshot. Existing versions have been kept.")
+    try:
+        filter_snapshot(draft)
+        os.setxattr(draft, "user.monet.cache-filtered", lineage)
+        # A read-only subvolume cannot be renamed across directories. Take
+        # the final snapshot read-only from birth, sharing the draft's blocks.
+        if not run("btrfs", "subvolume", "snapshot", "-r", draft, target):
+            raise RuntimeError("Could not protect the new earlier version. Existing versions have been kept.")
+    finally:
+        if os.path.lexists(draft) and not run("btrfs", "subvolume", "delete", draft):
+            raise RuntimeError("Could not remove the private snapshot.")
+
+
+@contextmanager
+def locked():
     SNAPSHOTS.mkdir(parents=True, exist_ok=True)
-    # Each person can reach their own home in it (it keeps its own 0700), nobody else's.
-    SNAPSHOTS.chmod(0o755)
+    fd = os.open(SNAPSHOTS, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Each person can reach their own home in it (it keeps its own 0700).
+        os.fchmod(fd, 0o755)
+        yield
+    finally:
+        os.close(fd)
+
+
+def snap(now=None, *, enable=False):
+    if not subvolume(HOME) or (not enable and OFF.exists()):
+        return
+    with locked():
+        if enable:
+            OFF.unlink(missing_ok=True)
+        if not OFF.exists():
+            save_and_thin(now or datetime.now())
+
+
+def save_and_thin(now):
     target = SNAPSHOTS / now.strftime(STAMP)
-    if not target.exists():
-        if not run("btrfs", "subvolume", "snapshot", "-r", HOME, target):
-            # A full disk or a failed snapshot must never age out the only
-            # working copies. Let systemd and Recovery report this failure.
-            raise RuntimeError("The new earlier version could not be saved. Existing versions have been kept.")
+    if not os.path.lexists(target):
+        publish(target)
+    if not home_snapshot(target, sealed=True):
+        raise RuntimeError("The new earlier version is missing. Existing versions have been kept.")
     for name in thin(snapshots(), now):
         delete(name)
     left = snapshots()
@@ -152,13 +304,12 @@ def main(args):
     elif cmd == "snap":
         snap()
     elif cmd == "off":
-        OFF.parent.mkdir(parents=True, exist_ok=True)
-        OFF.touch()
-        for name in snapshots():
-            delete(name)
+        with locked():
+            OFF.touch()
+            for name in snapshots():
+                delete(name)
     elif cmd == "on":
-        OFF.unlink(missing_ok=True)
-        snap()
+        snap(enable=True)
     else:
         print(__doc__.strip(), file=sys.stderr)
         return 2

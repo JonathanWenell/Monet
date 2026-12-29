@@ -25,31 +25,173 @@ class HourlySnapshots(unittest.TestCase):
         self.now = datetime(2026, 12, 4, 12)
         self.old = self.keep.SNAPSHOTS / '2026-01-01 12.00'; self.old.mkdir()
         self.fresh = self.keep.SNAPSHOTS / self.now.strftime(self.keep.STAMP)
+        self.pending = self.root / 'keep-work/pending'
         self.addCleanup(patch.stopall)
         patch.object(self.keep, 'subvolume', return_value=True).start()
+        self.lineage = patch.object(self.keep, 'home_snapshot', return_value=b'x' * 32).start()
 
     def test_creation_failure_keeps_every_old_version_and_reports_failure(self):
         with patch.object(self.keep, 'run', return_value=False) as run, \
                 patch.object(self.keep, 'thin') as thin:
             with self.assertRaisesRegex(RuntimeError, 'could not be saved'):
                 self.keep.snap(self.now)
-        run.assert_called_once_with('btrfs', 'subvolume', 'snapshot', '-r', self.keep.HOME, self.fresh)
+        run.assert_called_once_with('btrfs', 'subvolume', 'snapshot', self.keep.HOME, self.pending)
         thin.assert_not_called()
         self.assertTrue(self.old.is_dir())
 
-    def test_successful_snapshot_precedes_retention_and_repeat_does_not_duplicate_it(self):
-        def run(*args):
-            if args[2] == 'snapshot': args[-1].mkdir()
-            if args[2] == 'delete':
+    def btrfs(self, *args):
+        if args[2] == 'snapshot':
+            if args[-1] == self.fresh:
+                self.assertEqual(args[3:], ('-r', self.pending, self.fresh))
+                self.assertTrue(self.old.is_dir())
+                self.assertEqual(os.getxattr(self.pending, 'user.monet.cache-filtered'), b'x' * 32)
+            else:
+                self.assertEqual(args[3:], (self.keep.HOME, self.pending))
+                self.assertEqual(self.pending.parent.stat().st_mode & 0o777, 0o700)
+            shutil.copytree(args[-2], args[-1], symlinks=True)
+        elif args[2] == 'delete':
+            if args[-1] == self.old:
                 self.assertTrue(self.fresh.is_dir())
-                args[-1].rmdir()
-            return True
-        with patch.object(self.keep, 'run', side_effect=run) as commands:
+                self.assertFalse(self.pending.exists())
+            shutil.rmtree(args[-1])
+        else:
+            self.fail(args)
+        return True
+
+    def test_successful_snapshot_precedes_retention_and_repeat_does_not_duplicate_it(self):
+        with patch.object(self.keep, 'run', side_effect=self.btrfs) as commands:
             self.keep.snap(self.now)
             self.keep.snap(self.now)
-        self.assertEqual(len(commands.call_args_list), 2)
+        self.assertEqual(len(commands.call_args_list), 4)
         self.assertFalse(self.old.exists())
         self.assertTrue(self.fresh.is_dir())
+
+    def test_only_new_copy_skips_disposable_data_in_every_home(self):
+        skip = ('.cache/tool/download', '.local/share/Trash/files/big',
+                '.var/app/demo/cache/temp', '.local/share/baloo/index', '.local/share/baloo/index-lock',
+                '.local/share/.monet-baloo-stage/index', '.local/share/baloo/.monet-prepare-a/baloo/index')
+        keep = ('Documents/project/target/file', 'Documents/.cache/notes', '.local/share/baloo/notes',
+                '.var/app/demo/data/doc', '.var/app/demo/config/settings', '.config/baloofilerc',
+                '.local/share/containers/storage/data', '.local/share/Steam/steamapps/save')
+        previous = self.keep.SNAPSHOTS / '2026-12-04 11.00'
+        for user in ('person', 'second'):
+            for name in skip + keep:
+                path = self.keep.HOME / user / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+        shutil.copytree(self.keep.HOME, previous)
+        with patch.object(self.keep, 'run', side_effect=self.btrfs):
+            self.keep.snap(self.now)
+        for user in ('person', 'second'):
+            for name in skip + keep:
+                for root in (self.keep.HOME, previous):
+                    self.assertEqual((root / user / name).read_text(), name)
+                saved = self.fresh / user / name
+                if name in skip:
+                    self.assertFalse(saved.exists())
+                else:
+                    self.assertEqual(saved.read_text(), name)
+
+    def test_no_links_followed_even_when_inside_cache_or_pointing_into_live_home(self):
+        outside = self.root / 'outside'
+        for name in ('.cache/a', 'share/Trash/files/b', 'index', 'cache/c'):
+            dest = outside / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text('safe')
+        for name in ('link', 'one/.local', 'one/.cache', 'two/.local/share/baloo/index',
+                     'two/.cache/link', 'two/.var/app/flatpak', 'three/.var/app/flatpak/cache'):
+            link = self.keep.HOME / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(outside / 'index' if name.endswith('index') else outside)
+        with patch.object(self.keep, 'run', side_effect=self.btrfs):
+            self.keep.snap(self.now)
+        for name in ('.cache/a', 'share/Trash/files/b', 'index', 'cache/c'):
+            self.assertEqual((outside / name).read_text(), 'safe')
+        self.assertTrue((self.fresh / 'one/.cache').is_symlink())
+        self.assertTrue((self.fresh / 'two/.local/share/baloo/index').is_symlink())
+        self.assertFalse((self.fresh / 'two/.cache').exists())
+
+    def test_only_discard_private_draft_on_filter_or_publication_failure(self):
+        def fail_publish(*args):
+            return False if args[-1] == self.fresh else self.btrfs(*args)
+        for failure in (OSError('filter failed'), None):
+            with self.subTest(failure=failure), patch.object(self.keep, 'run', side_effect=fail_publish), \
+                    patch.object(self.keep, 'filter_snapshot', side_effect=failure), \
+                    patch.object(self.keep, 'thin') as thin:
+                with self.assertRaises((OSError, RuntimeError)):
+                    self.keep.snap(self.now)
+                thin.assert_not_called()
+                self.assertFalse(self.pending.exists() or self.fresh.exists())
+                self.assertTrue(self.old.is_dir())
+
+    def test_unrelated_pending_and_unverified_existing_version_never_permit_pruning(self):
+        self.lineage.return_value = None
+        self.pending.mkdir(parents=True)
+        self.pending.parent.chmod(0o700)
+        with patch.object(self.keep, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                self.keep.snap(self.now)
+            self.fresh.mkdir()
+            with self.assertRaisesRegex(RuntimeError, 'missing'):
+                self.keep.snap(self.now)
+            run.assert_not_called()
+        self.assertTrue(self.pending.exists() and self.old.exists())
+
+    def test_interrupted_job_discards_only_verified_draft_and_never_uses_shared_workdir(self):
+        self.pending.mkdir(parents=True)
+        self.pending.parent.chmod(0o755)
+        with patch.object(self.keep, 'run', side_effect=self.btrfs) as commands:
+            with self.assertRaisesRegex(RuntimeError, 'private'):
+                self.keep.snap(self.now)
+            commands.assert_not_called()
+            self.pending.parent.chmod(0o700)
+            self.keep.snap(self.now)
+            self.assertEqual(commands.call_args_list[0].args, ('btrfs', 'subvolume', 'delete', self.pending))
+            self.assertTrue(self.fresh.is_dir())
+            self.assertFalse(self.pending.exists())
+
+    def test_timer_and_settings_cannot_operate_on_the_same_draft(self):
+        with self.keep.locked(), patch.object(self.keep, 'run') as commands:
+            with self.assertRaises(BlockingIOError):
+                self.keep.snap(self.now)
+            with self.assertRaises(BlockingIOError):
+                self.keep.main(['off'])
+            self.assertFalse(self.keep.OFF.exists())
+            commands.assert_not_called()
+
+    def test_filtered_backup_must_be_local_read_only_and_linked_to_both_generations(self):
+        keep = keep_helper()
+        home, draft, published = (b'h' * 16, b'd' * 16, b'p' * 16)
+        source = [0] * 13
+        source[6] = home
+        version = [0] * 13
+        version[6:9] = published, draft, bytes(16)
+        flags = 2
+        def info(path):
+            return (source, 0) if path == keep.HOME else (version, flags)
+        with patch.object(keep, 'subvolume', return_value=True), patch.object(keep, 'volume_info', side_effect=info), \
+                patch.object(Path, 'stat', return_value=SimpleNamespace(st_uid=0)), \
+                patch.object(keep.os, 'getxattr', return_value=home + draft) as lineage:
+            self.assertEqual(keep.home_snapshot(self.fresh, sealed=True), home + published)
+            for marker in (home + published, draft + home, bytes(32)):
+                lineage.return_value = marker
+                self.assertIsNone(keep.home_snapshot(self.fresh, sealed=True))
+            lineage.return_value = home + draft
+            flags = 0
+            self.assertIsNone(keep.home_snapshot(self.fresh, sealed=True))
+            self.assertIsNone(keep.home_snapshot(self.fresh, sealed=False))
+            version[7] = home
+            self.assertEqual(keep.home_snapshot(self.pending, sealed=False), home + published)
+            version[8] = b'r' * 16
+            self.assertIsNone(keep.home_snapshot(self.pending, sealed=False))
+
+    def test_latest_backup_reports_exclusions_only_with_the_filter_marker(self):
+        q = quick_helper()
+        with patch.object(q, 'snapshot_names', self.keep.snapshots), patch.object(q, 'SNAPSHOTS', self.keep.SNAPSHOTS):
+            self.assertFalse(q.earlier_state()['cacheFiltered'])
+            with patch.object(self.keep, 'run', side_effect=self.btrfs):
+                self.keep.snap(self.now)
+            self.assertTrue(q.earlier_state()['cacheFiltered'])
 
     def test_failed_prune_stops_and_keeps_remaining_snapshots(self):
         self.fresh.mkdir()
@@ -182,6 +324,11 @@ class ExternalCopies(unittest.TestCase):
         self.assertEqual(state['percent'], 100)
         self.assertEqual(state['error'], '')
         self.assertFalse(self.old.exists())
+
+    def test_external_backups_also_exclude_interrupted_search_migrations(self):
+        exclusions = {'/.cache/', '/.var/app/*/cache/', '/.local/share/Trash/',
+                      '/.local/share/baloo/', '/.local/share/.monet-baloo-stage/'}
+        self.assertTrue(exclusions.issubset(self.q.NOT_COPIED))
 
     def test_future_copy_retries_after_clock_correction_and_preserves_history(self):
         q = self.q

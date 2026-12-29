@@ -1,11 +1,18 @@
 # Native Files recovery metadata
 
 The default desktop toolbar keeps navigation, the folder path and Search
-together. A separate Files toolbar provides Create Folder, Add to Places,
-Folders, Filter and native clipboard and view actions. Add to Places saves
+together. The Files toolbar includes Go to (Ctrl+J), Folders, Filter,
+Add to Places, Create Folder, Disk Usage and view controls. Go to searches
+places, connected drives and parents of the current folder. Add to Places saves
 the current local folder even when an item inside it is selected. It
 respects existing names, reveals a hidden place on request and avoids
 duplicate entries. Filter narrows the current folder by name.
+
+Right-click a local folder to choose Set as download path or Scan this folder.
+The status bar and This PC use the same decimal units as Settings. On OSTree
+the system drive opens at / and free space is measured on writable /var.
+Before a local Trash or Delete operation, the account helper checks for
+running programs. The original KIO job handles confirmation and Trash undo.
 
 This PC groups Home and the standard personal folders under Folders,
 visible local bookmarks under Pinned and mounted storage under Devices

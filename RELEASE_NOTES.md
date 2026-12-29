@@ -4,6 +4,9 @@ Install Monet from one USB stick. Add Windows later if you need it for games.
 
 ### New in 0.9.9-5
 
+- **Smaller hourly backups.** Monet skips the file search index, app caches and Trash when saving new versions. Your documents and app settings stay covered. Check **Settings → Backups** after the next hourly copy. On upgraded PCs, older copies keep their original contents until they expire.
+- **Drive space.** Files, Disk Usage and Settings show the same decimal units and precision for drive capacity. Choose a drive to scan, explore measured folders without rescanning, and see how much space older search indexes still hold.
+- **Opening apps.** The dock and Applications menu handle launch feedback that arrives before the app starts. This fixes a missed first click that could leave you waiting for a window.
 - **Windows setup.** If the connection drops just after the last byte arrives, Monet and the Windows USB maker now check the completed download before asking you to retry. The file still has to pass verification.
 - **Steam downloads and shaders.** If Monet briefly loses track of the available CPU cores, it keeps the current limits on background work and checks again on the next Steam update.
 - **Store recovery.** If a background task can't start, you can retry the download or save your Fusion settings again without reopening the Store.

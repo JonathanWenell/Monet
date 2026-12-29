@@ -120,6 +120,8 @@ Shared.MonetWindow {
     }
     onActiveChanged: {
         if (active && page === "display") scheduleLoad()
+        if (active && page === "storage" && storageLoaded && storageKey && !diskRefreshPending && !settingDownloads)
+            loadStorage(true)
         if (active && page === "apps" && !loadingDefaults) loadDefaults()
         if (active && page === "games") loadGameSession()
     }
@@ -519,6 +521,84 @@ Shared.MonetWindow {
     // Default Apps' From Windows: the bookmarks kept from Windows' browsers (monet-quick windows-browsers).
     property var browserInfo: ({})
     property var storageInfo: ({})
+    property var storageVolumes: []
+    property string storageKey: ""
+    property string inspectedRoot: ""
+    property string selectMountedRoot: ""
+    property bool mountingVolume: false
+    property string mountProblem: ""
+    function inspectVolume(drive, volume, release) {
+        if (!disksReady || mountingVolume || emptyingTrash || storageBusy) return
+        if (!disks.some(d => d.token === drive.token)) {
+            mountProblem = i18n("The drive changed. Choose it again to continue.")
+            return
+        }
+        mountingVolume = true
+        diskBusy = true
+        mountProblem = ""
+        const action = release ? "release" : "inspect"
+        ask("storage-disks " + action + " " + drive.token + " " + hex(volume.path) + " "
+            + (release ? hex(inspectedRoot) : "-") + " 0 -", (out, code) => {
+            const result = sheet.json(out, {})
+            sheet.mountingVolume = false
+            sheet.diskBusy = false
+            if (code === 0 && result.ok && (release || result.root)) {
+                sheet.inspectedRoot = release ? "" : result.root
+                sheet.selectMountedRoot = sheet.inspectedRoot
+                sheet.storageKey = ""
+            } else sheet.mountProblem = release ? i18n("Could not unmount this drive. Close any open files and try again.")
+                : i18n("Could not mount this volume read-only. Check it in Files.")
+            if (!sheet.diskRefreshPending) {
+                sheet.loadStorage()
+                sheet.loadDisks()
+            }
+        })
+    }
+    property string downloadsPath: ""
+    property string downloadProblem: ""
+    property bool settingDownloads: false
+    function changeDownloads(path) {
+        if (settingDownloads || !path.startsWith("/")) return
+        settingDownloads = true
+        downloadProblem = ""
+        ask("downloads-set " + hex(path), (out, code) => {
+            const result = sheet.json(out, {})
+            sheet.settingDownloads = false
+            if (code === 0 && result.ok && result.path) {
+                sheet.downloadsPath = result.path
+                sheet.downloadProblem = i18n("Restart Browser to use the new download folder.")
+            } else sheet.downloadProblem = i18n("Choose a separate, writable folder for downloads.")
+        })
+    }
+    function chooseVolume(index) {
+        const volume = storageVolumes[index]
+        if (!volume || emptyingTrash) return
+        ++storageRequest
+        storageBusy = false
+        storageKey = volume.key
+        storageInfo = volume
+        storageLoaded = true
+        storageProblem = ""
+        trashStatus = ""
+    }
+    function exploreVolume(folder = "") {
+        if (!storageKey || diskRefreshPending) return
+        const key = storageKey
+        ask("storage-map " + key + (folder ? " " + hex(folder) : ""), (out, code) => {
+            if (sheet.storageKey === key && (code !== 0 || !sheet.json(out, {}).ok))
+                sheet.storageProblem = i18n("The drive or folder changed. Refresh and try again.")
+        })
+    }
+    onDiskRefreshPendingChanged: {
+        if (page !== "storage" || emptyingTrash) return
+        if (diskRefreshPending && storageVolumes.length) {
+            ++storageRequest
+            storageBusy = false
+            storageLoaded = false
+            storageInfo = {}
+            storageVolumes = []
+        } else if (!diskRefreshPending && (storageKey || selectMountedRoot || !storageLoaded)) loadStorage()
+    }
     // Each storage answer carries its request's number: an older one coming back late is ignored.
     property int storageRequest: 0
     property bool storageLoaded: false
@@ -2918,21 +2998,35 @@ Shared.MonetWindow {
         return Number.isFinite(result.total) && result.total > 0
             && Number.isFinite(result.free) && result.free >= 0 && result.free <= result.total
     }
-    function loadStorage() {
+    function loadStorage(keepResults = false) {
         if (storageBusy || emptyingTrash) return
         storageLoaded = false
-        readCapacity(++storageRequest, true)
+        readCapacity(++storageRequest, true, keepResults)
     }
-    function readCapacity(request, mayRetry) {
+    function readCapacity(request, mayRetry, keepResults) {
         ask("storage-capacity", (out, code) => {
             if (request !== sheet.storageRequest) return
             const result = sheet.json(out, {})
             const valid = code === 0 && sheet.validCapacity(result) && result.measured === false
             if (!valid && mayRetry && sheet.page === "storage") {
-                sheet.readCapacity(request, false)
+                sheet.readCapacity(request, false, keepResults)
                 return
             }
-            sheet.storageInfo = valid ? result : {}
+            const volumes = valid && Array.isArray(result.volumes) ? result.volumes : []
+            const old = volumes.find(v => v.key === sheet.storageKey)
+            const volume = volumes.find(v => v.root === sheet.selectMountedRoot) || old || volumes.find(v => v.key === result.key)
+            if (sheet.selectMountedRoot && volume?.root !== sheet.selectMountedRoot)
+                sheet.mountProblem = i18n("The drive changed. Choose it again to continue.")
+            sheet.selectMountedRoot = ""
+            sheet.storageVolumes = volumes
+            sheet.storageProblem = valid && sheet.storageKey && !old ? i18n("The selected drive was disconnected.") : ""
+            sheet.storageKey = volume?.key || ""
+            if (!sheet.settingDownloads && result.downloadsPath) sheet.downloadsPath = result.downloadsPath
+            if (old && keepResults && sheet.storageInfo.rows && sheet.validCapacity(old)) {
+                // Capacity is live. Folder sizes are a snapshot of the last requested scan.
+                sheet.storageInfo = Object.assign({}, sheet.storageInfo, old,
+                    {trash: null, trashHasItems: false})
+            } else sheet.storageInfo = volume || (valid ? result : {})
             sheet.storageLoaded = true
         })
     }
@@ -2942,17 +3036,65 @@ Shared.MonetWindow {
         storageBusy = true
         trashStatus = ""
         storageProblem = ""
-        ask("storage", (out, code) => {
-            sheet.storageBusy = false
+        const key = storageKey
+        ask(key ? "storage " + key : "storage", (out, code) => {
             if (request !== sheet.storageRequest) return
+            sheet.storageBusy = false
             const result = sheet.json(out, {})
-            if (code === 0 && result.measured === true && sheet.validCapacity(result)) {
+            if (code === 0 && result.measured === true && sheet.validCapacity(result) && (!key || result.key === key)) {
+                if (key) sheet.storageVolumes = sheet.storageVolumes.map(v => v.key === key
+                    ? Object.assign({}, v, {total: result.total, free: result.free, used: result.used,
+                        reserved: result.reserved, occupied: result.occupied}) : v)
+                // Folder navigation needn't wait for fragmented snapshot indexes.
+                // A capacity-only refresh retains this scan and its pending read.
+                if (key && (result.checkIndex || result.protectedFolders?.length)) result.scanRequest = request
+                if (key && result.checkIndex) result.historyRequest = request
                 sheet.storageInfo = result
                 sheet.storageLoaded = true
+                if (result.historyRequest) sheet.measureSavedIndex(key, request)
             } else {
                 sheet.storageProblem = i18n("Folder sizes couldn't be measured. Try again.")
                 if (!sheet.storageLoaded) sheet.loadStorage()
             }
+        })
+    }
+    function measureSavedIndex(key, request) {
+        ask("storage-history " + key, (out, code) => {
+            const info = sheet.storageInfo
+            if (sheet.storageKey !== key || info.historyRequest !== request) return
+            const history = sheet.json(out, {})
+            const valid = code === 0 && history?.key === key && history.versions === info.versions
+                && Number.isSafeInteger(history.savedIndex) && history.savedIndex >= 0
+                && (!history.indexRows || (Array.isArray(history.indexRows)
+                    && history.indexRows.every((row, i) => row.date === info.snapshotDates?.[i]
+                        && Number.isSafeInteger(row.size) && row.size >= 0)
+                    && history.indexRows.reduce((n, row) => n + row.size, 0) === history.savedIndex))
+            sheet.storageInfo = Object.assign({}, info, {historyRequest: 0,
+                savedIndex: valid ? history.savedIndex : null,
+                indexRows: valid ? history.indexRows || [] : [], indexPath: valid ? history.indexPath : ""})
+        })
+    }
+    // Keep comparisons with their original scan. Returning to a date or
+    // opening the disclosure again must not launch another filesystem walk.
+    function inspectOtherSpace(date) {
+        const info = storageInfo, key = storageKey, request = info.scanRequest
+        const id = date || "protected"
+        if (!key || !request || info.detailCheck || storageBusy || diskRefreshPending
+                || info.reports?.[id]?.ok || (date ? !info.snapshotDates?.includes(date)
+                                                  : !info.protectedFolders?.length)) return
+        const command = date ? "storage-snapshot " + key + " " + date.replace(/[^0-9]/g, "")
+                             : "storage-protected " + key
+        storageInfo = Object.assign({}, info, {detailCheck: id})
+        ask(command, (out, code) => {
+            const current = sheet.storageInfo
+            if (sheet.storageKey !== key || current.scanRequest !== request || current.detailCheck !== id) return
+            const result = sheet.json(out, {})
+            const valid = code === 0 && result?.ok === true && result.key === key
+                && result.date === (date || null) && Array.isArray(result.rows)
+                && result.rows.every(r => typeof r.path === "string" && Number.isSafeInteger(r.size) && r.size >= 0)
+            const reports = Object.assign({}, current.reports || {})
+            reports[id] = valid ? result : {ok: false}
+            sheet.storageInfo = Object.assign({}, current, {reports: reports, detailCheck: ""})
         })
     }
     function loadDisks() {

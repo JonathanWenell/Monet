@@ -214,6 +214,20 @@ private Q_SLOTS:
         QTRY_COMPARE(state(coordinator, QStringLiteral("slow")), QStringLiteral("running"));
         QCOMPARE(count(QStringLiteral("slow")), 0);
     }
+    void ownActivationFeedbackStillLaunchesOnce() {
+        FixtureTasks tasks; LaunchCoordinator coordinator(&tasks, {}, false, false);
+        const auto id = app(QStringLiteral("slow"));
+        coordinator.open(id, nullptr, false, QStringLiteral("kwin-test-token"));
+        // KWin sends activation feedback before delivering the token.
+        // No process or window exists yet, even though Plasma shows a spinner.
+        tasks.add(id, {}, true);
+        coordinator.open(id);
+        QTRY_COMPARE_WITH_TIMEOUT(count(QStringLiteral("slow")), 1, 5000);
+        QCOMPARE(state(coordinator, QStringLiteral("slow")), QStringLiteral("starting"));
+        tasks.add(id, QStringLiteral("window"));
+        QTRY_COMPARE(state(coordinator, QStringLiteral("slow")), QStringLiteral("running"));
+        QCOMPARE(count(QStringLiteral("slow")), 1);
+    }
     void lateSingleWindowIsActivatedEvenForANewWindowRequest() {
         FixtureTasks tasks; int activated = 0;
         LaunchCoordinator coordinator(&tasks, [&activated](const QModelIndex &) { ++activated; }, false, false);

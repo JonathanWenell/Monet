@@ -142,7 +142,7 @@ ColumnLayout {
             divider: false
             tappable: checkable && !sheet.backupLoading
             title: i18n("Keep earlier versions")
-            detail: i18n("Every hour, for two months. Only what changed takes room.")
+            detail: i18n("Hourly copies become daily, then weekly. Deleted files can still use space for up to nine weeks.")
             onTapped: {
                 if (!tappable) return
                 if (checked) stopVersions.open()
@@ -155,10 +155,13 @@ ColumnLayout {
             }
         }
         SettingsControls.SettingRow {
+            objectName: "backupCoverage"
             tone: look
             visible: sheet.backup.versions === true
             title: i18n("Your files as they were")
-            detail: (sheet.backup.kept || 0) > 0 ? i18n("Opens in Files: copy back what you need.")
+            detail: sheet.backup.cacheFiltered === true
+                ? i18n("The latest backup skipped the search index, app caches and Trash.")
+                : (sheet.backup.kept || 0) > 0 ? i18n("Opens in Files: copy back what you need.")
                 : i18n("The first one is kept within the hour.")
             Row {
                 spacing: 8

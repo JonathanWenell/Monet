@@ -126,7 +126,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
                 SettingsControls.Pill { tone: view.tone; kind: "lily"; objectName: "storageMapHome"; text: i18n("Analyze your files"); onClicked: view.host.ask("storage-map home", view.openedMap) }
-                SettingsControls.Pill { tone: view.tone; objectName: "storageMapDisk"; text: i18n("Analyze the whole disk"); onClicked: view.host.ask("storage-map disk", view.openedMap) }
+                SettingsControls.Pill { tone: view.tone; objectName: "storageMapDisk"; text: i18n("Scan system drive"); onClicked: view.host.ask("storage-map disk", view.openedMap) }
                 SettingsControls.Pill { tone: view.tone; text: i18n("Manage apps"); onClicked: view.host.ask("launch " + view.host.hex("monet-apps.desktop")) }
             }
             ColumnLayout {
