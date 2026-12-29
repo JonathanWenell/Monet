@@ -20,15 +20,15 @@ back when you're done.
 2. Back up your USB stick (2 GB or more). Select it and confirm erasure.
 3. Restart from the stick and follow Monet Setup.
 
-Starting with 0.9.9-4, a clean install gives the drive to Monet by default. Choose
+A clean install gives the drive to Monet by default. Choose
 **Save room for Windows** if you want to add Windows later from
-**Settings → Play on Windows**. From 0.9.9-5 beta 4 the USB maker creates one writable FAT32 partition.
+**Settings → Play on Windows**. The USB maker creates one writable FAT32 partition.
 On Linux or macOS, follow the guide to copy Setup to a single volume.
 The **[install guide](docs/INSTALL.md)** has every step.
 
-The [0.9.9-5 development preview](docs/NEXT-BETA.md) focuses on game
-responsiveness and voice chat while Steam is busy. Check the release page
-for builds available to install.
+[Monet 0.9.9-5](RELEASE_NOTES.md) adds an optional Windows Explorer layout in
+Files, smaller hourly backups and a drive-by-drive storage view. Existing
+Monet users can install the full release from **Settings → Updates**.
 
 The same USB maker works for supported x86-64 UEFI PCs with NVIDIA, AMD or Intel
 graphics. The installer detects the destination PC, not the PC used to make the stick.
