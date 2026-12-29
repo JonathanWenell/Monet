@@ -660,6 +660,7 @@ def files():
     sys.path.insert(0, str(ROOT))
     from tests.test_files_tools import files_tools
     from unittest.mock import patch
+    from PySide6.QtCore import QLocale
     from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton, QTreeWidget
     app = QApplication([])
     tool = files_tools()
@@ -692,8 +693,16 @@ def files():
     dialog.findChild(QLineEdit, "filterApps").setText("missing")
     assert not show.isEnabled() and not add.isEnabled()
     dialog.reject(); QTest.qWait(20)
-    space = tool.make_dialog("space", folder); space.show()
-    assert space.findChild(QLabel, "space_free").text().endswith("GiB")
+    # Use a known capacity and locale so the display is independent of the test host.
+    QLocale.setDefault(QLocale.c())
+    drive = dict(tool.drive_space(folder), total=900_000_000_000, used=585_700_000_000,
+                 free=300_140_000_000, reserved=14_160_000_000)
+    with patch.object(tool, "drive_space", return_value=drive):
+        space = tool.make_dialog("space", folder); space.show()
+    for key, expected in (("free", "300.1 GB"), ("used", "585.7 GB"),
+                          ("total", "900.0 GB"), ("reserved", "14.2 GB")):
+        actual = space.findChild(QLabel, "space_" + key).text()
+        assert actual == expected, (key, actual, expected)
     program.unlink(); (folder / "Setup.exe").unlink(); folder.rmdir()
     QTest.mouseClick(space.findChild(QPushButton, "refreshSpace"), Qt.LeftButton)
     assert space.findChild(QLabel, "space_free").text() == "—"
