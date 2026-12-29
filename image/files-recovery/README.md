@@ -9,14 +9,19 @@ respects existing names, reveals a hidden place on request and avoids
 duplicate entries. Filter narrows the current folder by name.
 
 Choose **Layout → Windows Explorer** in the Files toolbar or the window
-menu. This layout shows tabs, a folder tree, a command bar and a search
-box beside the current path. Ctrl+F focuses the box. Enter searches
-filenames in this folder and its subfolders, Escape clears the box and
-the magnifier opens the full search controls. Alt+Left goes back.
+menu. Tabs sit above the address bar. Quick access uses the full height
+of the navigation pane. Press F7 or use the folder tree button on the
+command bar to switch between Quick access and the tree. The pane fits
+the window automatically. Press Ctrl+F to search the current folder and
+its subfolders by filename, then Enter to run the search. Escape clears
+the box and the magnifier opens the full search controls. Alt+Left goes
+back. The command bar switches to icons in narrow windows.
 
 With the default global view preferences, Explorer starts in Details with
-folders first and Name, Modified, Type and Size columns. Its view preferences
-are saved separately. Per-folder preferences and the This PC drive view
+folders first and Name, Modified, Type and Size columns. With automatic
+widths, the least important columns fold away as space runs out and
+return when the window grows. Files keeps manual widths, custom columns
+and Explorer view preferences. Per-folder preferences and the This PC drive view
 still apply. Choose **Layout → Monet** to return to the original toolbar
 and panels. The layout choice persists in the user's `dolphinrc`.
 
@@ -29,8 +34,8 @@ running programs. The original KIO job handles confirmation and Trash undo.
 This PC groups Home and the standard personal folders under Folders,
 visible local bookmarks under Pinned and mounted storage under Devices
 and drives. Editing Places updates Pinned without opening the targets.
-The arrow beside Up lists parent folders, including those hidden by a
-shortened breadcrumb. With This PC as the start page, Up from Home or
+Hold Up in Explorer or click the arrow beside Up in Monet to list parent
+folders, including those hidden by a shortened breadcrumb. With This PC as the start page, Up from Home or
 the root of a displayed drive returns to This PC and stops there. The
 menu uses each drive's displayed name. The watcher publishes those names
 in a private session file when it refreshes the shortcuts. Navigation

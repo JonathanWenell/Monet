@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "experience.h"
+#include "explorer.h"
 #include <QProcess>
 #include <QStandardPaths>
 
@@ -11,6 +12,7 @@
 #include <QPointer>
 #include <QShortcut>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 void DolphinMainWindow::setupMonetNavigation(QToolBar *bar)
 {
@@ -54,9 +56,16 @@ void DolphinMainWindow::setupMonetLayout()
         files->hide();
     }
     const auto normalStyle = files->styleSheet();
-    const auto tabStyle = m_tabWidget->styleSheet();
+    const auto navigationStyle = navigation->styleSheet();
+    const auto navigationIconSize = navigation->iconSize();
+    const auto normalIconSize = files->iconSize();
+    auto *strip = new MonetExplorer::TabStrip(this, m_tabWidget, navigation);
     auto *tree = findChild<QDockWidget *>(QStringLiteral("foldersDock"));
     auto *places = findChild<QDockWidget *>(QStringLiteral("placesDock"));
+    auto *pane = new MonetExplorer::NavigationPane(this, places, tree);
+    auto *shortcuts = new MonetExplorer::Shortcuts(m_placesPanel);
+    const auto placesStyle = m_placesPanel->styleSheet();
+    const auto placesScroll = m_placesPanel->horizontalScrollBarPolicy();
     auto *styles = new QActionGroup(layout);
     auto choice = [styles, layout](const QString &name, const QString &icon) {
         auto *action = styles->addAction(QIcon::fromTheme(icon), name);
@@ -72,7 +81,7 @@ void DolphinMainWindow::setupMonetLayout()
     QList<QPointer<QAction>> original;
     for (auto *action : files->actions()) original.append(action);
     QList<std::pair<QPointer<QToolButton>, Qt::ToolButtonStyle>> navigationStyles;
-    for (const auto &name : {QStringLiteral("go_back"), QStringLiteral("go_forward"), QStringLiteral("view_settings")}) {
+    for (const auto &name : {QStringLiteral("go_back"), QStringLiteral("go_forward"), QStringLiteral("go_up"), QStringLiteral("go_home"), QStringLiteral("view_settings")}) {
         auto *action = actions->action(name);
         if (!action || !navigation->actions().contains(action)) continue;
         if (auto *button = qobject_cast<QToolButton *>(navigation->widgetForAction(action)))
@@ -84,19 +93,39 @@ void DolphinMainWindow::setupMonetLayout()
         if (name == QStringLiteral("|")) viewMenu->addSeparator();
         else if (auto *action = actions->action(name)) viewMenu->addAction(action);
     }
+    auto *newMenu = m_newFileMenu;
+    auto separator = [files] {
+        auto *action = new QAction(files);
+        action->setSeparator(true);
+        return action;
+    };
+    auto *beforeEdit = separator();
+    auto *afterEdit = separator();
+    auto *space = new QWidget(files);
+    space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto *spacer = new QWidgetAction(files);
+    spacer->setDefaultWidget(space);
     auto *more = new KActionMenu(QIcon::fromTheme(QStringLiteral("view-more-symbolic")), i18nd("monet", "More"), this);
     more->setPriority(QAction::LowPriority);
     more->setPopupMode(QToolButton::InstantPopup);
-    for (const auto &name : QStringLiteral("monet_jump monet_pin_folder toggle_filter monet_space monet_transfers monet_preview split_view properties").split(' ')) {
+    for (const auto &name : QStringLiteral("go_home monet_jump monet_pin_folder toggle_filter monet_space monet_transfers monet_preview split_view show_places_panel properties").split(' ')) {
         if (auto *action = actions->action(name)) more->addAction(action);
     }
     auto *reload = actions->action(KStandardAction::name(KStandardAction::Redisplay));
     const bool addReload = reload && !navigation->actions().contains(reload);
+    QHash<QAction *, QIcon> previousIcons;
+    for (const auto &name : QStringLiteral("go_back go_forward go_up go_home edit_cut edit_copy edit_paste renamefile movetotrash sort show_folders_panel show_information_panel monet_layout").split(' ')) {
+        if (auto *action = actions->action(name)) previousIcons.insert(action, action->icon());
+    }
+    if (reload) previousIcons.insert(reload, reload->icon());
+    previousIcons.insert(newMenu, newMenu->icon());
     auto *search = new QLineEdit(navigation);
     search->setObjectName(QStringLiteral("monetExplorerSearch"));
     search->setClearButtonEnabled(true);
-    search->setMinimumWidth(160);
-    search->setMaximumWidth(260);
+    search->setStyleSheet(QStringLiteral(
+        "QLineEdit#monetExplorerSearch { background: palette(base); border: 1px solid palette(midlight);"
+        "border-radius: 6px; min-height: 32px; padding: 6px 8px; }"
+        "QLineEdit#monetExplorerSearch:focus { border-bottom: 2px solid palette(highlight); }"));
     search->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
     auto *find = actions->action(QStringLiteral("toggle_search"));
     const int position = navigation->actions().indexOf(find);
@@ -123,8 +152,11 @@ void DolphinMainWindow::setupMonetLayout()
         search->clear();
         if (!available) return;
         const auto name = url.adjusted(QUrl::StripTrailingSlash).fileName();
-        const auto label = i18nd("monet", "Search") + QLatin1Char(' ') + (name.isEmpty() ? url.path() : name);
-        search->setPlaceholderText(label);
+        const auto location = url.adjusted(QUrl::StripTrailingSlash).toLocalFile() == QDir::homePath()
+            ? i18nd("monet", "Home") : (name.isEmpty() ? url.path() : name);
+        const QString label = i18nd("monet", "Search") + QLatin1Char(' ') + location;
+        search->setProperty("monetFolderLabel", label);
+        search->setPlaceholderText(search->fontMetrics().horizontalAdvance(label) + 56 > search->width() ? i18nd("monet", "Search") : label);
         search->setAccessibleName(label);
     };
     connect(this, &DolphinMainWindow::urlChanged, search, updateSearch);
@@ -140,44 +172,111 @@ void DolphinMainWindow::setupMonetLayout()
         changeUrl(query.toUrl());
     });
 
+    pane->onWidthChanged = [=](int width) {
+        search->setFixedWidth(qBound(116, qMin(width / 4, width - 484), 360));
+        const auto labelText = search->property("monetFolderLabel").toString();
+        search->setPlaceholderText(search->fontMetrics().horizontalAdvance(labelText) + 56 > search->width() ? i18nd("monet", "Search") : labelText);
+        for (auto *action : files->actions()) {
+            auto *button = qobject_cast<QToolButton *>(files->widgetForAction(action));
+            if (!button) continue;
+            bool label = action == newMenu || action == viewMenu || action->objectName() == QStringLiteral("sort");
+            if (action == layout) label = width >= 920;
+            if (width < 806 && action != newMenu) label = false;
+            if (width < 668) label = false;
+            button->setToolButtonStyle(label ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+        }
+    };
     auto apply = [=, this](bool initial) {
         const bool enabled = MonetComputer::explorerLayout();
         if (!initial && enabled == property("monetExplorerLayout").toBool()) return;
         setProperty("monetExplorerLayout", enabled);
         (enabled ? explorer : monet)->setChecked(true);
         if (initial && !enabled) return;
-        m_tabWidget->setStyleSheet(enabled ? tabStyle + QStringLiteral(
-            "QTabWidget::tab-bar { alignment: left; }"
-            "QTabBar::tab { padding: 6px 12px; margin-right: 2px; min-width: 90px; border-top-left-radius: 6px; border-top-right-radius: 6px; }"
-            "QTabBar::tab:selected { background: palette(base); color: palette(text); }"
-            "QTabBar::tab:!selected:hover { background: palette(midlight); }") : tabStyle);
+        m_tabWidget->setTabBarAutoHide(!enabled && !GeneralSettings::alwaysShowTabBar());
+        strip->setExplorer(enabled);
+        shortcuts->setExplorer(enabled);
+        m_placesPanel->setHorizontalScrollBarPolicy(enabled ? Qt::ScrollBarAlwaysOff : placesScroll);
+        m_placesPanel->setStyleSheet(enabled ? QStringLiteral(
+            "QScrollBar:vertical { width: 7px; background: transparent; margin: 3px 1px; }"
+            "QScrollBar::handle:vertical { background: palette(mid); border-radius: 2px; min-height: 28px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }") : placesStyle);
+        for (auto it = previousIcons.cbegin(); it != previousIcons.cend(); ++it) {
+            auto name = it.key()->objectName();
+            if (name == QStringLiteral("go_home")) name = QStringLiteral("pc");
+            if (it.key() == reload) name = QStringLiteral("refresh");
+            if (it.key() == newMenu) name = QStringLiteral("new");
+            auto icon = enabled ? MonetExplorer::symbol(name, palette()) : QIcon();
+            it.key()->setIcon(icon.isNull() ? it.value() : icon);
+        }
+        more->setIcon(MonetExplorer::symbol(QStringLiteral("more"), palette()));
+        viewMenu->setIcon(MonetExplorer::symbol(QStringLiteral("view"), palette()));
+        for (int i = 0; i < m_tabWidget->count(); ++i) {
+            const auto url = m_tabWidget->tabPageAt(i)->activeViewContainer()->url();
+            if (url.isLocalFile()) m_tabWidget->setTabIcon(i, enabled ? QIcon(QStringLiteral(":/monet/explorer-folder.svg"))
+                                                                     : QIcon::fromTheme(KIO::iconNameForUrl(url)));
+        }
+        navigation->setIconSize(enabled ? QSize(20, 20) : navigationIconSize);
+        navigation->setStyleSheet(enabled ? QStringLiteral(
+            "QToolBar { padding: 2px 7px; spacing: 4px; border: 0; background: palette(base); }"
+            "QToolBar > QToolButton { padding: 7px 5px; border-radius: 5px; border: 0; }"
+            "QToolBar > QToolButton:hover { background: palette(midlight); }"
+            "QToolBar > QToolButton::menu-indicator { image:none; width:0px; }"
+            "QToolBar > QToolButton::menu-button { width:0px; border:0; }") : navigationStyle);
         for (const auto &[button, style] : navigationStyles) {
-            if (button) button->setToolButtonStyle(enabled ? Qt::ToolButtonIconOnly : style);
+            if (!button) continue;
+            button->setToolButtonStyle(enabled ? Qt::ToolButtonIconOnly : style);
+            if (button->menu() && button->defaultAction() == actions->action(QStringLiteral("go_up")))
+                button->setPopupMode(enabled ? QToolButton::DelayedPopup : QToolButton::MenuButtonPopup);
         }
         if (custom && enabled && toolBarArea(files) == Qt::NoToolBarArea) {
             addToolBar(Qt::TopToolBarArea, files);
             insertToolBarBreak(files);
         }
         files->clear();
-        files->setStyleSheet(enabled ? normalStyle + QStringLiteral(
-            "QToolBar#monetFileActions::separator { width: 1px; margin: 8px 4px; background: palette(mid); }"
-            "QToolBar#monetFileActions QToolButton { padding: 5px 6px; }") : normalStyle);
+        files->setIconSize(enabled ? QSize(20, 20) : normalIconSize);
+        files->setStyleSheet(enabled ? QStringLiteral(
+            "QToolBar#monetFileActions { spacing: 4px; padding: 3px 9px; border: none;"
+            "border-top: 1px solid palette(midlight); border-bottom: 1px solid palette(midlight); }"
+            "QToolBar#monetFileActions::separator { width: 1px; margin: 6px 6px; background: palette(mid); }"
+            "QToolBar#monetFileActions QToolButton { color: palette(window-text); border: 0; border-radius: 5px; padding: 6px; }"
+            "QToolBar#monetFileActions QToolButton::menu-indicator { image:none; width:0px; }"
+            "QToolBar#monetFileActions QToolButton:hover { background: palette(midlight); }"
+            "QToolBar#monetFileActions QToolButton:checked, QToolBar#monetFileActions QToolButton:focus { background: palette(highlight); color: palette(highlighted-text); }") : normalStyle);
         if (enabled) {
-            for (const auto &name : QStringLiteral("create_dir | edit_cut edit_copy edit_paste renamefile movetotrash | sort view_mode | show_folders_panel show_information_panel").split(' ')) {
-                if (name == QStringLiteral("|")) {
-                    files->addSeparator();
-                    continue;
-                }
-                auto *action = name == QStringLiteral("view_mode") ? viewMenu : actions->action(name);
-                if (!action) continue;
-                files->addAction(action);
-                if (auto *button = qobject_cast<QToolButton *>(files->widgetForAction(action))) {
-                    const bool label = name == QStringLiteral("create_dir") || name == QStringLiteral("sort") || name == QStringLiteral("view_mode");
-                    button->setToolButtonStyle(label ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+            files->addAction(newMenu);
+            files->addAction(beforeEdit);
+            for (const auto &name : QStringLiteral("edit_cut edit_copy edit_paste renamefile movetotrash").split(' ')) {
+                if (auto *action = actions->action(name)) {
+                    files->addAction(action);
+                    if (auto *button = qobject_cast<QToolButton *>(files->widgetForAction(action)))
+                        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
                 }
             }
+            files->addAction(afterEdit);
+            files->addAction(actions->action(QStringLiteral("sort")));
+            files->addAction(viewMenu);
             files->addAction(more);
+            files->addAction(spacer);
+            files->addAction(actions->action(QStringLiteral("show_folders_panel")));
+            files->addAction(actions->action(QStringLiteral("show_information_panel")));
             files->addAction(layout);
+            auto caption = [files](QAction *action, const QString &label) {
+                if (auto *button = qobject_cast<QToolButton *>(files->widgetForAction(action))) {
+                    button->setAccessibleName(label);
+                    // Dolphin refreshes action text as the location and
+                    // selection change. Keep the compact label local to this bar.
+                    const auto refresh = [button, label] {
+                        button->setText(QStringLiteral(" %1  ▾").arg(label));
+                    };
+                    connect(action, &QAction::changed, button, refresh);
+                    refresh();
+                }
+            };
+            caption(newMenu, i18nd("monet", "New"));
+            caption(actions->action(QStringLiteral("sort")), i18nd("monet", "Sort"));
+            caption(viewMenu, i18nd("monet", "View"));
+            caption(layout, i18nd("monet", "Layout"));
         } else {
             for (const auto &action : original) if (action) files->addAction(action);
         }
@@ -190,11 +289,9 @@ void DolphinMainWindow::setupMonetLayout()
                     button->setToolButtonStyle(Qt::ToolButtonIconOnly);
             } else navigation->removeAction(reload);
         }
+        pane->setExplorer(enabled);
         updateSearch();
-        m_tabWidget->setTabBarAutoHide(!enabled && !GeneralSettings::alwaysShowTabBar());
         if (!initial) {
-            if (tree) tree->setVisible(enabled || group.readEntry("FoldersVisible", false));
-            if (places) places->setVisible(enabled || group.readEntry("PlacesVisible", true));
             for (auto *view : findChildren<DolphinView *>()) view->readSettings();
         }
     };
@@ -309,7 +406,8 @@ void DolphinMainWindow::setupMonetParents()
         const bool local = MonetComputer::plainFolder(url);
         if (local == (button->menu() == menu)) return;
         button->setMenu(local ? menu : nullptr);
-        button->setPopupMode(local ? QToolButton::MenuButtonPopup : QToolButton::DelayedPopup);
+        button->setPopupMode(local && !property("monetExplorerLayout").toBool()
+            ? QToolButton::MenuButtonPopup : QToolButton::DelayedPopup);
     };
     connect(this, &DolphinMainWindow::urlChanged, button, update);
     update();

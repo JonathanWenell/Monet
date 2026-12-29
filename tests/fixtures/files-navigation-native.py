@@ -57,12 +57,38 @@ def check_explorer(home, config, find, window, output, reopen, custom):
         click('Windows Explorer')
     wait(lambda: find('Search Downloads'))
     assert 'ExplorerLayout=true' in (config / 'dolphinrc').read_text()
-    assert find('download-only.txt') and find('Sort By')
+    assert find('download-only.txt') and (find('Sort By') or find('Sort'))
+    assert find('Places', 'panel') and not find('Folders', 'panel')
     capture('explorer.png')
+    key('windowsize', '--sync', window, '604', '510')
+    capture('explorer-narrow.png')
+    assert find('Search Downloads') and find('Open Menu') and find('Layout')
     key('windowsize', window, '720', '530')
     capture('explorer-small.png')
+    sidebar = wait(lambda: find('Places', 'panel'))
+    assert sidebar.width <= 180 and sidebar.height > 300, sidebar
+    key('key', 'F7')
+    tree = wait(lambda: find('Folders', 'panel'))
+    assert not find('Places', 'panel') and tree.height > 300, tree
+    # A container resize used to override the tree's scroll settings.
+    # Long names should elide without adding a horizontal scrollbar.
+    key('windowsize', '--sync', window, '680', '530')
+    capture('explorer-tree.png')
+    tree = wait(lambda: find('Folders', 'panel'))
+    row = wait(lambda: find('Travel photographs and documents from past summers'))
+    assert tree.x <= row.x and row.x + row.width <= tree.x + tree.width, (tree, row)
+    key('windowsize', '--sync', window, '720', '530')
+    key('key', 'F7')
+    wait(lambda: find('Places', 'panel') and not find('Folders', 'panel'))
+    add = wait(lambda: find('Open a new tab'))
+    click('Open a new tab')
+    wait(lambda: (tab := find('Open a new tab')) and tab.x > add.x and find('Search Downloads'))
+    capture('explorer-tabs.png')
+    key('key', 'ctrl+w')
+    wait(lambda: find('download-only.txt'))
     window = reopen(home / 'Downloads')
     wait(lambda: find('Search Downloads'))
+    assert find('Places', 'panel') and not find('Folders', 'panel')
     key('windowsize', window, '1010', '690')
     capture('explorer-reopened.png')
     (home / 'Downloads/Designs/scoped-result.txt').write_text('inside')
@@ -346,6 +372,7 @@ def main(output):
         (home / 'Downloads/download-only.txt').write_text('A downloaded document.')
         (home / 'Downloads/Designs').mkdir()
         if '--explorer' in sys.argv:
+            (home / 'Travel photographs and documents from past summers').mkdir()
             for name in ('Photographs', 'Receipts', 'Projects'):
                 (home / 'Downloads' / name).mkdir()
             for name in ('Budget.ods', 'Itinerary.pdf', 'Garden.jpg', 'Meeting notes.odt'):

@@ -127,6 +127,69 @@ patch('src/views/dolphinview.h','    int selectedItemsCount() const;',
 # Give This PC its own native icon view. Like Downloads, it remembers changes
 # independently of the global Details preset and does not write into the folder.
 (root/'src/this-pc.h').write_bytes((here/'this-pc.h').read_bytes())
+patch('src/dolphintabwidget.cpp', '        if (tabBar()->isVisible()) {', '''        if (url.isLocalFile() && window()->property("monetExplorerLayout").toBool()) {
+            tabBar()->setTabIcon(index, QIcon(QStringLiteral(":/monet/explorer-folder.svg")));
+        } else if (tabBar()->isVisible()) {''')
+# Startup creates the first tab before the window becomes visible.
+patch('src/dolphintabwidget.cpp', '    if (tabBar()->isVisible()) {\n        // Resolve all pending tab icons',
+      '    if (tabBar()->isVisible() || window()->property("monetExplorerLayout").toBool()) {\n        // Resolve all pending tab icons')
+patch('src/dolphintabwidget.cpp', '            if (tabBar()->tabIcon(i).isNull()) {', '''            if (url.isLocalFile() && window()->property("monetExplorerLayout").toBool()) {
+                tabBar()->setTabIcon(i, QIcon(QStringLiteral(":/monet/explorer-folder.svg")));
+            } else if (tabBar()->tabIcon(i).isNull()) {''')
+# Keep the layout local to Dolphin's main file list. Places, the folder
+# tree, search results with custom roles and manual columns stay independent.
+for header in ('explorer.h', 'explorer-metrics.h'):
+    (root/'src'/header).write_bytes((here/header).read_bytes())
+items = 'src/views/dolphinitemlistview.cpp'
+patch(items, '#include "dolphinitemlistview.h"', '#include "dolphinitemlistview.h"\n#include "../this-pc.h"')
+patch(items, 'return layout == DetailsLayout && DetailsModeSettings::expandableFolders();',
+      'return layout == DetailsLayout && !MonetComputer::explorerLayout() && DetailsModeSettings::expandableFolders();')
+patch(items, 'return layout == DetailsLayout && DetailsModeSettings::highlightEntireRow();',
+      'return layout == DetailsLayout && (MonetComputer::explorerLayout() || DetailsModeSettings::highlightEntireRow());')
+patch(items, '    const int padding = 2;', '''    const bool explorer = itemLayout() == DetailsLayout && MonetComputer::explorerLayout();
+    setProperty("monetExplorerDetails", explorer);
+    setAlternateBackgrounds(!explorer);
+    const int padding = explorer ? 4 : 2;''')
+patch('src/views/dolphinview.cpp', 'if (viewMode() == Mode::DetailsView && DetailsModeSettings::expandableFolders()) {',
+      'if (viewMode() == Mode::DetailsView && m_view->supportsItemExpanding()) {')
+folders = 'src/panels/folders/folderspanel.cpp'
+# The container re-applies its scroll policy on every layout pass. Set it
+# there as well as on the view, including when a previously hidden tree returns.
+patch(folders, '    loadTree(url());\n    Panel::showEvent(event);',
+      '''    const bool explorer = window()->property("monetExplorerLayout").toBool();
+    auto *container = findChild<KItemListContainer *>();
+    container->setHorizontalScrollBarPolicy(explorer ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    m_controller->view()->setHorizontalScrollingEnabled(!explorer);
+    m_controller->view()->setAlternateBackgrounds(!explorer);
+    loadTree(url());
+    Panel::showEvent(event);''')
+patch('src/panels/folders/foldersitemlistwidget.cpp', '    : KFileItemListWidget(informant, parent)\n{',
+      '    : KFileItemListWidget(informant, parent)\n{\n    setProperty("monetFolderTree", true);')
+header = 'src/kitemviews/private/kitemlistheaderwidget.cpp'
+patch(header, '    if (width < minWidth) {', '''    if (width < minWidth && !(width == 0 && property("monetFitColumns").toBool())) {''')
+patch(header, '        paintRole(painter, role, rect, orderIndex, widget);',
+      '        if (roleWidth > 0) paintRole(painter, role, rect, orderIndex, widget);')
+listing = 'src/kitemviews/kitemlistview.cpp'
+patch(listing, '#include "kitemlistview.h"', '#include "kitemlistview.h"\n#include "../explorer-metrics.h"')
+patch(listing, '    // Calculate the maximum size of an item by considering the', '''    const bool fit = property("monetExplorerDetails").toBool()
+        && m_visibleRoles == QList<QByteArray>{"text", "modificationtime", "type", "size"};
+    m_headerWidget->setProperty("monetFitColumns", fit);
+    if (fit) {
+        const auto &metrics = m_styleOption.fontMetrics;
+        const int room = qFloor(size().width() - m_headerWidget->leftPadding() - m_headerWidget->rightPadding());
+        const int line = qMax(int(metrics.height()), qCeil(m_headerWidget->minimumColumnWidth() / 4));
+        const auto widths = MonetExplorer::columns(room, line,
+            metrics.horizontalAdvance(QStringLiteral("2000-09-28 at 23:59")) + 2 * line,
+            metrics.horizontalAdvance(QStringLiteral("999.9 MB")) + line);
+        m_headerWidget->setColumnWidth("text", widths.name);
+        m_headerWidget->setColumnWidth("modificationtime", widths.modified);
+        m_headerWidget->setColumnWidth("type", widths.type);
+        m_headerWidget->setColumnWidth("size", widths.size);
+        applyColumnWidthsFromHeader();
+        return;
+    }
+
+    // Calculate the maximum size of an item by considering the''')
 patch('src/views/viewproperties.cpp', '#include "viewproperties.h"',
       '#include "viewproperties.h"\n#include "../this-pc.h"')
 computer_style = '''setViewMode(DolphinView::IconsView);
@@ -391,6 +454,43 @@ else:
         }
         return data->values;''')
 widget = 'src/kitemviews/kstandarditemlistwidget.cpp'
+# Keep the expansion target and label reachable even deep in the tree.
+patch(widget, '            const qreal x = expandedParentsCount * widgetHeight + inc;', '''            const bool tree = property("monetFolderTree").toBool()
+                && scene()->views().first()->window()->property("monetExplorerLayout").toBool();
+            const qreal x = tree ? qMin(expandedParentsCount * widgetHeight * 0.6, size().width() / 3) + inc
+                                 : expandedParentsCount * widgetHeight + inc;''')
+patch(widget, '    QRect siblingRect(x, 0, siblingSize, siblingSize);', '''    QRect siblingRect(x, 0, siblingSize, siblingSize);
+    if (property("monetFolderTree").toBool() && scene()->views().first()->window()->property("monetExplorerLayout").toBool()) {
+        if (m_isExpandable) {
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->translate(m_expansionArea.center());
+            if (data().value("isExpanded").toBool()) painter->rotate(90);
+            else if (layoutDirection() == Qt::RightToLeft) painter->rotate(180);
+            painter->setPen(QPen(palette().color(QPalette::WindowText), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter->drawPolyline(QPolygonF{QPointF(-2, -4), QPointF(2, 0), QPointF(-2, 4)});
+            painter->restore();
+        }
+        return;
+    }''')
+patch(widget, '        if (requiredWidth > availableTextWidth) {', '''        if (isTextRole && property("monetFolderTree").toBool()) {
+            const bool elided = requiredWidth > availableTextWidth && scene()->views().first()->window()->property("monetExplorerLayout").toBool();
+            setToolTip(elided ? QStringLiteral("<qt>%1</qt>").arg(values.value("text").toString().toHtmlEscaped()) : QString());
+        }
+        if (requiredWidth > availableTextWidth) {''')
+# Count labels do not belong in Explorer's Size column. Keep actual
+# directory sizes for users who enabled measuring them in Dolphin.
+patch(widget, '#include "kstandarditemlistwidget.h"', '#include "kstandarditemlistwidget.h"\n#include "dolphin_contentdisplaysettings.h"')
+patch(widget, '''        QString text = roleText(role, values);
+
+        // Elide the text in case it does not fit into the available column-width''',
+      '''        const bool folderCount = role == "size" && values.value("isDir").toBool()
+            && (ContentDisplaySettings::directorySizeMode() == ContentDisplaySettings::EnumDirectorySizeMode::ContentCount
+                || values.value("size") == -2)
+            && scene()->views().first()->window()->property("monetExplorerLayout").toBool();
+        QString text = folderCount ? QString() : roleText(role, values);
+
+        // Elide the text in case it does not fit into the available column-width''')
 # Only replace the generic folder icon. Keep thumbnails, custom icons and
 # overlays intact. The resource name has its own existing Dolphin cache key.
 (root/'src/explorer-folder.svg').write_bytes((here/'explorer-folder.svg').read_bytes())

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../experience.h"
+#include "../explorer-metrics.h"
 #include <QFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -13,6 +14,29 @@ class ExperienceTest : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void explorerSizesFollowTheAvailablePane()
+    {
+        for (const int line : {14, 18, 24, 32}) {
+            for (int window = 480; window <= 2500; window += 7) {
+                const int sidebar = MonetExplorer::sidebarWidth(window, line);
+                QVERIFY(sidebar <= window / 4);
+                const int room = window - sidebar - 32;
+                const auto c = MonetExplorer::columns(room, line, 10 * line, 5 * line);
+                QCOMPARE(c.name + c.modified + c.type + c.size, room);
+                QVERIFY(c.name >= 9 * line);
+                if (c.type) QVERIFY(c.modified > 0);
+                if (c.modified) QVERIFY(c.size > 0);
+            }
+        }
+        const auto narrow = MonetExplorer::columns(320, 20, 200, 100);
+        QCOMPARE(narrow.type, 0);
+        QCOMPARE(narrow.modified, 0);
+        QCOMPARE(narrow.size, 100);
+        const auto wide = MonetExplorer::columns(960, 20, 200, 100);
+        QVERIFY(wide.type > 0);
+        QCOMPARE(wide.modified, 200);
+        QCOMPARE(wide.size, 100);
+    }
     void addressBarDecodesOnlyExplicitLocalLinksOnce()
     {
         QCOMPARE(MonetLocalAddress::localPath("file:///media/USB%20%231/H%C3%A4mtningar"),
