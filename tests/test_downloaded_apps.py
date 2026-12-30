@@ -202,6 +202,23 @@ class DownloadedApps(unittest.TestCase):
             open_app.assert_called_once_with([f"{self.q.LIBEXECDIR}/monet-store", "--windows-program", str(exe)], start_new_session=True)
         self.assertFalse((self.root / 'BAD').exists())
 
+    def test_appimage_offers_install_until_executable_then_uses_kde_trust_prompt(self):
+        image = self.file('Imager %F $(touch BAD).AppImage')
+        image.write_bytes(b'\x7fELF\x02\x01\x01\x00AI\x02')
+        row = self.q.downloaded_apps('imager')[0]
+        self.assertIn('Install AppImage', row['detail'])
+        token = row['id'][9:]
+        with patch.object(self.q.subprocess, 'Popen') as launch, patch.object(self.q, 'ok', return_value=True) as kde:
+            self.assertTrue(self.q.open_downloaded_app(token))
+            launch.assert_called_once_with([f"{self.q.LIBEXECDIR}/monet-files-tools", "install-appimage", str(image)],
+                                           start_new_session=True)
+            kde.assert_not_called()
+            self.assertFalse(os.access(image, os.X_OK))
+            image.chmod(0o700)
+            self.assertTrue(self.q.open_downloaded_app(token))
+            kde.assert_called_once_with("kioclient", "exec", image.as_uri())
+            self.assertEqual(launch.call_count, 1)
+
     def test_stale_and_replaced_results_fail_without_launching(self):
         exe = self.file('ChatGPT.exe'); token = str(exe).encode().hex()
         exe.unlink()

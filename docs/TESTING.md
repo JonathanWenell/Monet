@@ -1,5 +1,25 @@
 # Testing Monet on real hardware
 
+## AppImage installation and local authorization
+
+Run `python3 tools/test.py tests.test_polkit_actions tests.test_appimage_install tests.test_downloaded_apps`.
+On a disposable Monet system, check a clean boot and an upgrade from 0.9.9-5.
+
+1. Verify that `/etc/polkit-1/actions` is a root-owned directory with mode
+   `0755` on a fresh install and that `/usr` remains read-only. Existing
+   local policies and stricter directory permissions should survive an upgrade.
+2. Download a trusted Raspberry Pi Imager 2.0.12 AppImage without marking
+   it executable. Find it in the application menu and choose **Install AppImage**.
+   Cancel once and check that nothing was installed. Repeat, confirm, then
+   open the installed copy from the menu.
+3. Choose **Install Authorization**. Cancel the administrator prompt first
+   and confirm that no policy was written. Approve on a second attempt.
+   Check that the new policy appears under `/etc/polkit-1/actions` and that
+   `pkaction --verbose --action-id <id>` reports `auth_admin` for all three
+   defaults. Close Imager and reopen the same installed copy after a reboot.
+   It should no longer ask to install the policy. Administrator authentication
+   still applies. No drive needs to be written.
+
 ## Local build cleanup
 
 From the development checkout, preview candidates with

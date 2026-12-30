@@ -12912,7 +12912,9 @@ def downloaded_app_type(path):
     if suffix in PROGRAM_TYPES:
         return "installer" if suffix == ".msi" or re.search(r"setup|install", path.stem, re.I) else "windows"
     if suffix == ".appimage":
-        return "appimage"
+        # Browser downloads usually lack execute permission. Offer the same
+        # reviewed personal copy as Utilities without running the download.
+        return "appimage" if os.access(path, os.X_OK) else "install-appimage"
     # RPMs use Files' extractor and are never executed as programs.
     if suffix == ".rpm":
         return "package"
@@ -13045,7 +13047,8 @@ def downloaded_apps(query, roots=None, limit=8, budget=None, *, recent=False, on
                     location = parent.relative_to(HOME) if parent.is_relative_to(HOME) else Path(os.path.basename(root)) / parent.relative_to(root)
                     label = {"installer": tr("Windows installer"), "windows": tr("Windows program"),
                              "package": tr("Linux package"),
-                             "native": tr("Linux application"), "appimage": tr("Downloaded app")}[kind]
+                             "native": tr("Linux application"), "appimage": tr("Downloaded app"),
+                             "install-appimage": tr("Install AppImage")}[kind]
                     icon = "application-x-ms-dos-executable" if kind in {"installer", "windows"} else "application-x-executable"
                     if kind == "package":
                         if not recent:
@@ -13087,10 +13090,11 @@ def open_downloaded_app(token):
             subprocess.Popen([f"{LIBEXECDIR}/monet-store", "--windows-program", str(path)], start_new_session=True)
             return True
         if kind == "appimage":
-            # Keep the file manager's existing executable/trust prompt.
+            # Keep the file manager's trust prompt for runnable downloads.
             return ok("kioclient", "exec", path.as_uri())
-        if kind == "package":
-            subprocess.Popen([f"{LIBEXECDIR}/monet-files-tools", "unpack", str(path)], start_new_session=True)
+        if kind in {"package", "install-appimage"}:
+            action = "unpack" if kind == "package" else "install-appimage"
+            subprocess.Popen([f"{LIBEXECDIR}/monet-files-tools", action, str(path)], start_new_session=True)
             return True
         if kind == "native":
             original = path.stat()
