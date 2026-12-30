@@ -12,6 +12,8 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <fcntl.h>
+#include <linux/mount.h>
+#include <sys/syscall.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -33,9 +35,11 @@ inline bool isLanding(const QUrl &url)
 
 // Only the generated local links have this prefix. Never stat their targets,
 // which may be on removable media. Extra files stay accessible under Other.
-inline Group group(const QString &path, QUrl *drive = nullptr)
+using MountId = QPair<quint64, quint64>; // mountinfo ID and optional unique kernel ID
+inline Group group(const QString &path, QUrl *drive = nullptr, MountId *mountId = nullptr)
 {
     if (drive) drive->clear();
+    if (mountId) *mountId = {};
     const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return Other;
     struct stat status;
@@ -45,9 +49,11 @@ inline Group group(const QString &path, QUrl *drive = nullptr)
     if (length <= 0) return Other;
     const QByteArray header(data, length);
     const auto prefix = QByteArrayLiteral("[Desktop Entry]\nType=Link\nX-Monet-ThisPC=1\nX-Monet-Group=");
-    if (drive && header.startsWith(prefix)) {
+    if ((drive || mountId) && header.startsWith(prefix)) {
         for (const auto &line : header.split('\n')) {
-            if (line.startsWith("URL=file:///")) *drive = QUrl::fromEncoded(line.mid(4), QUrl::StrictMode);
+            if (drive && line.startsWith("URL=file:///")) *drive = QUrl::fromEncoded(line.mid(4), QUrl::StrictMode);
+            if (mountId && line.startsWith("X-Monet-MountId=")) mountId->first = line.mid(line.indexOf('=') + 1).toULongLong();
+            if (mountId && line.startsWith("X-Monet-UniqueId=")) mountId->second = line.mid(line.indexOf('=') + 1).toULongLong();
         }
     }
     if (header.startsWith(QByteArray(prefix + "folders\n"))) return Folders;
@@ -61,6 +67,40 @@ using DriveLabels = QMap<QString, QString>;
 inline bool plainFolder(const QUrl &url)
 {
     return url.isLocalFile() && url.authority().isEmpty() && !url.hasQuery() && !url.hasFragment();
+}
+
+// Never stat the target. An unmounted directory can still exist and report
+// the capacity of its parent filesystem. Check the kernel's mount table
+// before and after the asynchronous job, including overmounts at the same path.
+inline bool mounted(const QUrl &url, MountId expected)
+{
+    if (!plainFolder(url)) return false;
+    if (url.path() == QLatin1String("/")) return true;
+    if (!expected.first) return false;
+    // The kernel can recycle /proc/self/mountinfo IDs immediately after
+    // unmount. Query only the mount record, never the underlying device.
+    if (expected.second) {
+        struct mnt_id_req request{};
+        request.size = MNT_ID_REQ_SIZE_VER0;
+        request.mnt_id = expected.second;
+        request.param = STATMOUNT_MNT_BASIC;
+        struct statmount info{};
+        if (::syscall(SYS_statmount, &request, &info, sizeof(info), 0) != 0
+            || !(info.mask & STATMOUNT_MNT_BASIC) || info.mnt_id_old != expected.first) return false;
+    }
+    QFile table(QStringLiteral("/proc/self/mountinfo"));
+    if (!table.open(QIODevice::ReadOnly)) return false;
+    auto path = QFile::encodeName(url.toLocalFile());
+    path.replace("\\", "\\134").replace(" ", "\\040").replace("\t", "\\011").replace("\n", "\\012");
+    quint64 found = 0;
+    constexpr int limit = 4 * 1024 * 1024;
+    const auto data = table.read(limit);
+    if (data.size() >= limit) return false;
+    for (const auto &line : data.split('\n')) {
+        const auto parts = line.split(' ');
+        if (parts.size() > 5 && parts.at(4) == path) found = parts.first().toULongLong();
+    }
+    return found == expected.first;
 }
 
 // The This PC watcher publishes only the displayed drives. Read its snapshot

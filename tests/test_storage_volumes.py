@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'linux/share/monet'))
@@ -288,6 +288,74 @@ class OtherSpace(unittest.TestCase):
 
 
 class Removal(unittest.TestCase):
+    def test_writer_without_lock_blocks_removal_but_readers_and_symlinks_do_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'Notes'
+            path.write_text('Draft')
+            link = path.with_suffix('.link')
+            link.symlink_to(path)
+            script = ('import sys,time; f=open(sys.argv[1],sys.argv[2]); '
+                      'print("open",flush=True); time.sleep(20)')
+            with (subprocess.Popen([sys.executable, '-c', script, path, 'r+'], stdout=subprocess.PIPE) as writer,
+                  subprocess.Popen([sys.executable, '-c', script, path, 'r'], stdout=subprocess.PIPE) as reader):
+                try:
+                    for child in (writer, reader):
+                        self.assertEqual(child.stdout.readline(), b'open\n')
+                    self.assertEqual(set(removal.running([path], writers=True)), {writer.pid})
+                    self.assertFalse(removal.running([link], writers=True))
+                    self.assertFalse(removal.review_removal([path], lambda *_: 'cancel', lambda pid: None))
+                    self.assertIsNone(writer.poll())
+                    self.assertEqual(path.read_text(), 'Draft')
+                finally:
+                    writer.terminate()
+                    reader.terminate()
+
+    def test_retry_rechecks_the_owner_without_sending_a_second_close(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'Notes'
+            path.touch()
+            owners = {301: ('11', (1, 2), 'Editor', path)}
+            window = Mock(return_value='editor-id')
+            review = Mock(side_effect=['close', 'retry', 'retry'])
+            with (patch.object(removal, 'running', side_effect=[owners, owners, owners, {}]),
+                  patch.object(removal.signal, 'pidfd_send_signal') as send):
+                self.assertTrue(removal.review_removal([path], review, window))
+            self.assertEqual(window.call_args_list, [call(301), call(301, 'editor-id')])
+            self.assertEqual(review.call_args_list, [call(owners, True), call(owners, False), call(owners, False)])
+            send.assert_not_called()
+
+    def test_busy_file_replacement_or_pid_reuse_aborts_close_and_removal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'Notes'
+            path.touch()
+            owners = {300: ('1', (1, 2), 'Editor', path)}
+            window = Mock(return_value='editor-id')
+            with patch.object(removal, 'running', side_effect=[owners, {300: ('2', (1, 2), 'Editor', path)}]):
+                self.assertFalse(removal.review_removal([path], lambda *_: 'close', window))
+            window.assert_called_once_with(300)
+            window.reset_mock()
+
+            def replace(*_):
+                path.rename(path.with_suffix('.old'))
+                path.write_text('Another file')
+                return 'close'
+
+            with patch.object(removal, 'running', return_value=owners):
+                self.assertFalse(removal.review_removal([path], replace, window))
+            window.assert_called_once_with(300)
+            self.assertEqual(path.read_text(), 'Another file')
+
+    def test_multiple_owners_require_manual_close(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'Notes'
+            path.touch()
+            owners = {pid: ('1', (1, 2), 'Editor', path) for pid in (111, 222)}
+            review, window = Mock(return_value='retry'), Mock()
+            with patch.object(removal, 'running', side_effect=[owners, {}]):
+                self.assertTrue(removal.review_removal([path], review, window))
+            review.assert_called_once_with(owners, False)
+            window.assert_not_called()
+
     def test_closes_only_the_reviewed_executable_with_a_stable_pid(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'sample'

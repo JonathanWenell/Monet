@@ -13,6 +13,7 @@ from threading import Thread
 import time
 
 from .strings import tr
+from . import print_preview
 
 TEXT_LIMIT = 256 * 1024
 ENTRY_LIMIT = 250
@@ -184,6 +185,11 @@ def data(name, page=0, *, session=None):
             result.update(kind='archive', directory=True, entries=entries, truncated=more)
         elif not stat.S_ISREG(info.st_mode):
             result.update(kind='message', text=tr('This item cannot be previewed.'))
+        elif path.suffix.lower() in print_preview.FORMATS:
+            png, pages = print_preview.preview(path, 800, page)
+            result.update(kind='image', image=base64.b64encode(png).decode())
+            if pages > 1:
+                result['pages'] = pages
         elif path.suffix.lower() == '.pdf':
             if session is not None and info.st_size <= CACHE_LIMIT:
                 if session.pdf is None:

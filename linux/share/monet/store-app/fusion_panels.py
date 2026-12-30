@@ -188,6 +188,17 @@ def watch(display, pid, pipe, discover):
         # Coalesce a burst of window changes, then go back to sleeping.
         redraws[w] = time.monotonic() + 0.1
 
+    def redraw(due):
+        # The editor may have closed or its XID been reused during the delay.
+        visible = {w for w in due if w in layouts and layouts[w][2] == []}
+        if visible:
+            for w in visible.intersection(discover()):
+                try:
+                    repaint(w)
+                except error.XError:
+                    pass
+            display.flush()
+
     revision = layout = None
     pending = b""
     root = display.screen().root
@@ -196,10 +207,14 @@ def watch(display, pid, pipe, discover):
             timeout = max(0, min(redraws.values()) - time.monotonic()) if redraws else None
             ready, _, _ = select.select([pipe, display], [], [], 0 if display.pending_events() else timeout)
             changed = restacked = False
+            disconnected = False
             if pipe in ready:
                 chunk = os.read(pipe, 65536)
                 if not chunk:
-                    break
+                    # KWin stops sending layouts as soon as the last tool
+                    # closes. Its notification can beat X11's UnmapNotify.
+                    disconnected = True
+                    display.sync()
                 pending += chunk
                 if b"\n" in pending:
                     lines, pending = pending.rsplit(b"\n", 1)
@@ -226,19 +241,16 @@ def watch(display, pid, pipe, discover):
                     restacked = True
                 elif event.type == X.ConfigureNotify or getattr(event, "shape_kind", None) == shape.SK.Bounding:
                     changed = True
+            if disconnected:
+                # The worker won't run its debounce timer again. Deliver the
+                # pending repaint only to a still-visible, verified editor.
+                redraw(redraws)
+                break
             if not (changed or restacked):
                 due = {w for w, deadline in redraws.items() if deadline <= time.monotonic()}
                 for w in due:
                     del redraws[w]
-                # The editor may have closed or its XID been reused during the delay.
-                visible = {w for w in due if w in layouts and layouts[w][2] == []}
-                if visible:
-                    for w in visible.intersection(discover()):
-                        try:
-                            repaint(w)
-                        except error.XError:
-                            pass
-                    display.flush()
+                redraw(due)
                 continue
             if layout is None:
                 continue
@@ -301,7 +313,9 @@ def watch(display, pid, pipe, discover):
                 panel.restore()
             except error.XError:
                 pass
-        display.flush()
+        # A flush can leave the final shape and marker deletion in flight
+        # when this short-lived connection closes. Wait only on shutdown.
+        display.sync()
 
 
 def main(pid):

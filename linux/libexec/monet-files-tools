@@ -78,6 +78,8 @@ def install_appimage(quick, path, name, arguments="", interrupted=lambda: False)
         original = os.fstat(source.fileno())
         if not stat.S_ISREG(original.st_mode) or not appimage_header(source.read(11)):
             raise ValueError(tr("Choose an AppImage file."))
+        if not quick.check_download(path):
+            raise ValueError(tr("Installation canceled."))
         source.seek(0)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if directory.is_symlink():
@@ -210,7 +212,7 @@ def scan_apps(folder, max_entries=6000, max_depth=6, seconds=2.0):
                             continue
                         if not executable and suffix not in {".exe", ".msi", ".appimage"}:
                             continue
-                        if ".so" in path.name or path.name.startswith("."):
+                        if path.name.startswith(".") or (suffix != ".appimage" and ".so" in path.name):
                             continue
                         with path.open("rb") as stream:
                             header = stream.read(11)
@@ -315,6 +317,8 @@ def extraction_task(request, emit):
     if request['action'] == 'info':
         emit(dict(state='info', source=str(source), destination=str(archive_destination(source))))
         return
+    if (Path(DATADIR) / "monet/security/freshclam.conf").is_file() and not quick_helper().check_download(source):
+        raise ValueError(tr("Extraction cancelled."))
     raw = request.get('destination')
     if not isinstance(raw, str) or not 1 <= len(raw) <= 8192 or not Path(raw).is_absolute():
         raise ValueError(tr("Choose a full path for a new folder."))
@@ -724,7 +728,8 @@ def make_shortcut_dialog(path, name=None, parent=None, *, appimage_only=False):
     layout.setContentsMargins(20, 20, 20, 20)
     layout.setSpacing(12)
     note = QLabel((tr("Install a personal copy you can open from the application menu.") if image else
-                   tr("Keep the application folder in place.")) + "\n\n" + str(path))
+                   tr("Keep the application folder in place.")) + "\n\n" +
+                  tr("Only add apps from sources you trust. They can access your personal files.") + "\n\n" + str(path))
     note.setTextFormat(Qt.PlainText); note.setWordWrap(True)
     note.setTextInteractionFlags(Qt.TextSelectableByMouse); layout.addWidget(note)
     form = QFormLayout(); layout.addLayout(form)
@@ -1027,7 +1032,8 @@ def main():
         return 0
     if sys.argv[1:] == ["install-appimage"]:
         mode, path = "install-appimage", None
-    elif len(sys.argv) == 3 and sys.argv[1] in {"space", "apps", "add", "extract", "unpack", "downloads", "--scan", "--space"}:
+    elif len(sys.argv) == 3 and sys.argv[1] in {"space", "apps", "add", "install-appimage", "extract",
+                                              "unpack", "downloads", "--scan", "--space"}:
         mode, path = sys.argv[1:]
     else:
         return 2
@@ -1072,7 +1078,7 @@ def main():
         path, mode = dialog.extracted, "apps"
         dialog.deleteLater()
     if mode in {"add", "install-appimage"}:
-        if mode == "install-appimage":
+        if mode == "install-appimage" and path is None:
             from PySide6.QtWidgets import QFileDialog
             path, _ = QFileDialog.getOpenFileName(None, tr("Install AppImage"), str(quick_helper().downloads_dir()),
                 tr("AppImage (*.AppImage *.appimage);;All files (*)"))

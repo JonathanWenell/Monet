@@ -191,7 +191,7 @@ def largest_free(disk):
 def has_windows(path):
     """True if a whole Windows is on the NTFS partition at path."""
     out = subprocess.run(["ntfsls", "-p", "/Windows/System32", path], capture_output=True, text=True, timeout=30)
-    return out.returncode == 0 and "winload.efi" in out.stdout.lower()
+    return out.returncode == 0 and "winload.efi" in out.stdout.casefold().splitlines()
 
 
 def partition_table(disk):
@@ -304,6 +304,177 @@ def inspect_space(devices):
         return {"state": "short", "availableGiB": free // 1024}
     return {"state": "available", "drive": disk["path"], "windowsGiB": windows, "setupGiB": 10,
             "token": space_token(disk["ptuuid"], disk["size"], disk["log-sec"], layout, start, windows)}
+
+
+def inspect_recovery(devices, action):
+    """Offer the two internal targets only. Root must also match its private GPT receipt."""
+    if action not in ("repair", "reinstall"):
+        return {"state": "unsupported"}
+
+    def is_system(node):
+        return (any(m in ("/", "/sysroot") for m in node.get("mountpoints") or [])
+                or any(is_system(child) for child in node.get("children", [])))
+
+    disks = [d for d in devices if d["type"] == "disk" and is_system(d)]
+    if len(disks) != 1:
+        return {"state": "unsupported"}
+    disk, = disks
+    if disk["ro"] or disk["rm"] or disk["pttype"] != "gpt" or not disk["ptuuid"]:
+        return {"state": "unsupported"}
+    parts = [p for p in disk["children"] if p["type"] == "part"]
+    targets = []
+    for name in (WINDOWS_LABEL, SETUP_LABEL):
+        matches = [p for p in parts if p["partlabel"] == name]
+        if len(matches) != 1:
+            return {"state": "unsupported"}
+        p, = matches
+        if p["ro"] or p.get("children") or any(p["mountpoints"] or []):
+            return {"state": "busy"}
+        if not p["partuuid"] or p["parttype"].upper() != BASIC_DATA or not p["path"].startswith("/dev/"):
+            return {"state": "unsupported"}
+        targets.append(p)
+    win, setup = targets
+    if (win["fstype"] != "ntfs" or win["label"] != "MONETWIN" or not win["uuid"]
+            or (setup["fstype"] and (setup["fstype"] != "vfat" or setup["label"] != "MONETSETUP"))
+            or len({p["partuuid"] for p in parts}) != len(parts)
+            or sum(p["parttype"].upper() == EFI_SYSTEM and p["fstype"] == "vfat" for p in parts) != 1):
+        return {"state": "unsupported"}
+    # Bind the button to a specific action, disk, layout and both filesystem serials.
+    layout = sorted((p["partuuid"], p["parttype"], p["start"], p["size"]) for p in parts)
+    identity = [action, disk["path"], disk["ptuuid"], disk["size"], layout,
+                [(p["path"], p["partuuid"], p["uuid"]) for p in targets]]
+    return dict(state="available", drive=disk["path"], windows=win["path"], setup=setup["path"],
+                windowsGiB=win["size"] // 2**30, setupGiB=setup["size"] // 2**30,
+                windowsId=win["uuid"], setupId=setup["uuid"],
+                token=hashlib.sha256(json.dumps(identity).encode()).hexdigest())
+
+
+def recovery_review(action):
+    if not (STATE / "windows-partitions.json").is_file() or not Path("/sys/firmware/efi").is_dir():
+        return {"state": "unsupported"}
+    try:
+        data = subprocess.run(["lsblk", "-Jbp", "--tree", "-o",
+            "PATH,TYPE,SIZE,START,PTTYPE,PTUUID,PARTUUID,PARTTYPE,PARTLABEL,FSTYPE,UUID,LABEL,RO,RM,MOUNTPOINTS"],
+            capture_output=True, check=True, timeout=6)
+        return inspect_recovery(json.loads(data.stdout)["blockdevices"], action)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+        return {"state": "unknown"}
+
+
+def recovery_target(action, token):
+    """No label-only adoption, resizing, guessed free space or fallback to another disk."""
+    review = recovery_review(action)
+    disk = root_disk()
+    if (review.get("state") != "available" or review["drive"] != disk
+            or not re.fullmatch("[0-9a-f]{64}", token) or review["token"] != token):
+        raise Stop("failed", "The Windows drive changed or is in use. Close it and check again.")
+    plan = json.loads((STATE / "windows-partitions.json").read_text())
+    devices = mapped_partitions(disk, plan)
+    if len(devices) != 2 or [d["path"] for d in devices] != [review["windows"], review["setup"]]:
+        raise Stop("failed", "Monet could not verify both reserved partitions.")
+    win, setup = devices
+    ntfs, fat = plan["owned"]
+    existing = filesystem(win["path"])
+    # A previous installation can survive in a newly reserved extent. The ordinary
+    # setup path must continue to reject it. Only explicit recovery may inspect it.
+    if (existing.get("TYPE") != "ntfs" or existing.get("LABEL") != "MONETWIN"
+            or existing.get("UUID") != review["windowsId"]
+            or not re.fullmatch("[a-fA-F0-9]{16}", existing.get("UUID") or "")
+            or (ntfs.get("fs_uuid") and ntfs["fs_uuid"] != existing["UUID"])
+            or (ntfs["phase"] == "formatted" and not ntfs.get("fs_uuid"))
+            or ((action == "repair" or not ntfs.get("fs_uuid")) and not has_windows(win["path"]))):
+        raise Stop("failed", "Monet could not verify Windows on the recorded partition. No files were erased.")
+    contents = filesystem(setup["path"])
+    check_filesystem(contents, fat)
+    if (contents.get("UUID") != review["setupId"] or
+            (contents and (fat.get("fs_uuid") != contents["UUID"] or contents.get("VERSION") != "FAT32"))):
+        raise Stop("failed", "Monet could not verify the reserved setup partition.")
+    if not run("ntfs-3g.probe", "--readwrite", win["path"], check=False, timeout=20):
+        raise Stop("failed", "Windows is in use, hibernated or needs a disk check. Shut it down fully before recovery.")
+    # Check EFI before downloading or changing either target.
+    recovery_esp(disk, plan)
+    return disk, plan, devices, review
+
+
+def recovery_esp(disk, plan):
+    table = partition_table(disk)
+    if check_partition_plan(table, plan):
+        raise Stop("failed", "The Windows partition layout changed.")
+    entries = [p for p in table["partitions"] if p["type"].upper() == EFI_SYSTEM]
+    if len(entries) != 1:
+        raise Stop("failed", "Monet could not identify the shared EFI partition.")
+    esp, = entries
+    rows = [p for p in partitions(disk) if p.get("partuuid", "").lower() == esp["uuid"].lower()]
+    if (len(rows) != 1 or not rows[0].get("partn")
+            or os.path.realpath(rows[0]["path"]) != os.path.realpath(esp["node"])
+            or rows[0]["size"] != esp["size"] * plan["sector_size"]):
+        raise Stop("failed", "The shared EFI partition changed.")
+    found = filesystem(esp["node"])
+    if found.get("TYPE") != "vfat" or found.get("VERSION") != "FAT32" or not found.get("UUID"):
+        raise Stop("failed", "The shared EFI filesystem could not be verified.")
+    return rows[0]
+
+
+@contextmanager
+def recovery_mount(device, name, *, writable=False):
+    folder = MOUNT / name
+    folder.mkdir(exist_ok=True, mode=0o700)
+    options = ("rw" if writable else "ro") + ",nosuid,nodev,noexec,umask=077"
+    run("mount", "-t", "vfat", "-o", options, device, folder, timeout=30)
+    try:
+        yield folder
+    finally:
+        run("umount", folder, timeout=90)
+
+
+def restore_windows_entry(disk, plan, *, after_repair=False):
+    """Register only this disk's verified loader. Never change BootOrder or BootNext."""
+    esp = recovery_esp(disk, plan)
+    with recovery_mount(esp["path"], "check-windows-efi") as folder:
+        boot = folder / "EFI/Microsoft/Boot"
+        for name, signature in (("bootmgfw.efi", b"MZ"), ("BCD", b"regf")):
+            path = boot / name
+            if not path.is_file():
+                return False
+            with path.open("rb") as stream:
+                if stream.read(len(signature)) != signature:
+                    return False
+
+    loader = r"\EFI\Microsoft\Boot\bootmgfw.efi"
+
+    def matching_entry():
+        entries = run("efibootmgr", capture=True, timeout=10)
+        pattern = (r"^Boot([0-9a-f]{4})\*\s+Windows Boot Manager\s+HD\(" +
+                   str(esp["partn"]) + ",GPT," + re.escape(esp["partuuid"]) + r",[^)]*\)/" +
+                   rf"(?:{re.escape(loader)}|File\({re.escape(loader)}\))\s*$")
+        for line in entries.splitlines():
+            match = re.match(pattern, line, re.I)
+            if match:
+                return match[1]
+        return None
+
+    entry = matching_entry()
+    if entry and not after_repair:
+        # A requested repair with an existing entry may need fresh boot files.
+        return False
+    if not entry:
+        if recovery_esp(disk, plan) != esp:
+            raise Stop("failed", "The shared EFI partition changed.")
+        run("efibootmgr", "--create-only", "-d", disk, "-p", esp["partn"], "-L", "Windows Boot Manager",
+            "-l", loader, timeout=15)
+        entry = matching_entry()
+        if not entry:
+            raise Stop("failed", "Monet could not verify the new Windows boot entry.")
+
+    # Firmware may reuse a number that failed on an earlier trip. Let the
+    # switcher try only the newly registered or freshly repaired loader again.
+    failed = STATE / "bad-entries"
+    if failed.is_file():
+        old = failed.read_text().split()
+        kept = [item for item in old if item.upper() != entry.upper()]
+        if kept != old:
+            failed.write_text("\n".join(kept))
+    return True
 
 
 def space_review():
@@ -1049,19 +1220,27 @@ def file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def write_setup_handoff(setup_dir, identities):
+def write_setup_handoff(setup_dir, identities, *, repair=False):
     """Seal the exact payload and run only the copy embedded in the RAM boot image."""
-    files = sorted([*setup_dir.glob("sources/install*.swm"), setup_dir / "monet/unattend.xml",
+    files = [] if repair else sorted([*setup_dir.glob("sources/install*.swm"), setup_dir / "monet/unattend.xml",
                     *(p for p in (setup_dir / "monet/bridge").rglob("*") if p.is_file())])
     job = dict(version=1, id=str(uuid.uuid4()), partitions=identities, files=[
         dict(path=p.relative_to(setup_dir).as_posix(), size=p.stat().st_size, sha256=file_digest(p)) for p in files])
+    if repair:
+        job["repair_boot"] = True
     data = json.dumps(job, sort_keys=True, separators=(",", ":"))
     (setup_dir / "monet/deployment.json").write_text(data)
     with tempfile.TemporaryDirectory(prefix="monet-winpe-", dir=WORK) as tmp:
         trusted = Path(tmp)
         (trusted / "deployment.json").write_text(data)
-        for name in ("deploy.cmd", "monet-setup-check.exe"):
-            shutil.copyfile(SHARE / "winpe" / name, trusted / name)
+        shutil.copyfile(SHARE / "winpe/monet-setup-check.exe", trusted / "monet-setup-check.exe")
+        script = SHARE / "winpe/deploy.cmd"
+        if repair:
+            (trusted / "deploy.cmd").write_bytes(script.read_bytes()
+                .replace(b"installing Windows for your games", b"repairing Windows startup")
+                .replace(b"Windows is installed.", b"Windows boot files are ready."))
+        else:
+            shutil.copyfile(script, trusted / "deploy.cmd")
         # wimlib's script has its own quoting rules; controlled paths must not inject commands.
         def quoted(path):
             value = str(path)
@@ -1128,6 +1307,8 @@ def resume_staged_setup(disk):
                 raise Stop("failed", "a staged Windows installation file changed; refusing to resume it")
     finally:
         run("umount", mount)
+    if job.get("repair_boot"):
+        return setup["partn"], "repair"
     return setup["partn"], staged_phase(win["path"], saved)
 
 
@@ -1175,7 +1356,20 @@ def continue_completed_setup(monet):
     if attempt.exists() and json.loads(attempt.read_text()).get("job_id") == job["id"]:
         return
     disk = root_disk()
-    win, _ = staged_volumes(disk, saved)
+    win, setup = staged_volumes(disk, saved)
+    if job.get("repair_boot"):
+        with recovery_mount(setup["path"], "check-windows-repair") as folder:
+            marker = folder / "monet-repaired.txt"
+            if (not marker.is_file() or marker.stat().st_size != 64
+                    or marker.read_text() != saved["manifest_sha256"]):
+                return
+        plan = json.loads((STATE / "windows-partitions.json").read_text())
+        if has_windows(win["path"]) and restore_windows_entry(disk, plan, after_repair=True):
+            set_status("staged")
+            (STATE / "windows-recovery").write_text("repaired")
+            # Leave Monet running. The user decides when to switch.
+            return
+        raise Stop("failed", "Monet could not verify the repaired Windows boot files.")
     if staged_phase(win["path"], saved) != "complete":
         return
     # The checkpoint is bound to this seal and these partitions. The setup media is
@@ -1338,13 +1532,13 @@ def windows_media(iso, *, downloaded=None, for_usb=False):
             yield iso_dir, single, name
 
 
-def stage(media, setup_dev, ui_lang, locale, keyboard, timezone, identities):
+def stage(media, setup_dev, ui_lang, locale, keyboard, timezone, identities, *, reinstall=False):
     iso_dir, single, name = media
     setup_dir = MOUNT / "setup"
     setup_dir.mkdir(parents=True, exist_ok=True)
     run("umount", setup_dir, check=False, capture=True)
     # FAT has no file permissions to copy.
-    run("mount", "-o", "quiet", setup_dev, setup_dir)
+    run("mount", "-t", "vfat", "-o", "quiet,nosuid,nodev,noexec,umask=077", setup_dev, setup_dir)
     try:
         progress(76, "Copying Windows Setup")
         for item in setup_dir.iterdir():
@@ -1382,11 +1576,163 @@ def stage(media, setup_dev, ui_lang, locale, keyboard, timezone, identities):
             for i, xml in enumerate(profiles):
                 (monet / "bridge" / "wifi" / f"wifi{i}.xml").write_text(xml)
             log(f"carried {len(profiles)} Wi-Fi network(s) over to Windows")
-        write_setup_handoff(setup_dir, identities)
+        if reinstall:
+            # Check every split file before erasing a working Windows. The final
+            # handoff is sealed after formatting, with the new NTFS serial.
+            run("wimlib-imagex", "verify", setup_dir / "sources/install.swm",
+                "--ref=" + str(setup_dir / "sources/install*.swm"), capture=True)
+        else:
+            write_setup_handoff(setup_dir, identities)
         log(f"staged {name} for {values['USER']} ({ui_lang}, {keyboard}, {timezone})")
     finally:
         run("sync", check=False)
         run("umount", setup_dir, check=False)
+
+
+def stage_repair(folder, source, identities):
+    """Build only a WinPE boot repair. Never include a Windows image or an answer file."""
+    # The catalog exports boot.wim to a fixed path. EFI names in Microsoft's
+    # media tree can be mixed case even on a case-sensitive Linux filesystem.
+    trees = {}
+    files = set()
+    for tree in source.iterdir():
+        name = tree.name.casefold()
+        if name not in ("boot", "efi"):
+            continue
+        if name in trees or not stat.S_ISDIR(tree.lstat().st_mode):
+            raise Stop("failed", "Unexpected Windows startup folder.")
+        trees[name] = tree
+        for path in tree.rglob("*"):
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                if info.st_size:
+                    files.add(path.relative_to(source).as_posix().casefold())
+            elif not stat.S_ISDIR(info.st_mode):
+                raise Stop("failed", "The Windows startup files contain links or special files.")
+    required = {"efi/boot/bootx64.efi", "efi/microsoft/boot/bcd", "boot/boot.sdi"}
+    if not required <= files or not (source / "sources/boot.wim").is_file():
+        raise Stop("failed", "Required Windows startup files are missing.")
+    for item in folder.iterdir():
+        shutil.rmtree(item) if item.is_dir() else item.unlink()
+    for name, tree in trees.items():
+        shutil.copytree(tree, folder / name, copy_function=shutil.copyfile)
+    (folder / "sources").mkdir()
+    shutil.copyfile(source / "sources/boot.wim", folder / "sources/boot.wim")
+    (folder / "monet").mkdir()
+    write_setup_handoff(folder, identities, repair=True)
+
+
+def replace_windows_volume(disk, plan, devices, review):
+    """The sole destructive recovery step, reached after the verified split is on Setup."""
+    win, setup = devices
+    ntfs, fat = plan["owned"]
+    if root_disk() != disk or json.loads((STATE / "windows-partitions.json").read_text()) != plan:
+        raise Stop("failed", "The Windows disk or setup record changed.")
+    # Check every identity again after the long export and copying interval.
+    if mapped_partitions(disk, plan) != devices:
+        raise Stop("failed", "The Windows drive changed while preparing setup.")
+    check_filesystem(filesystem(setup["path"]), fat)
+    current = filesystem(win["path"])
+    check_filesystem(current, ntfs)
+    if current.get("UUID") != review["windowsId"] or not run(
+            "ntfs-3g.probe", "--readwrite", win["path"], check=False, timeout=20):
+        raise Stop("failed", "Windows changed or is in use. No Windows files were erased.")
+    progress(91, "Reinstalling Windows on %1", win["path"])
+    # Do not mark the previous NTFS volume as a resumable blank target.
+    # A failed format can never be retried by an ordinary setup request.
+    run("mkfs.ntfs", "-Q", "-L", ntfs["fslabel"], win["path"], capture=True)
+    created = filesystem(win["path"])
+    if (created.get("TYPE") != "ntfs" or created.get("LABEL") != "MONETWIN"
+            or not created.get("UUID") or created["UUID"] == review["windowsId"]):
+        raise Stop("failed", "Monet could not verify the new Windows filesystem.")
+    ntfs.update(phase="formatted", fs_uuid=created["UUID"])
+    save_partition_plan(plan)
+
+
+def recover_windows(action, token):
+    """Explicit, administrator-authorized recovery. Never called by setup retry or login."""
+    marker = STATE / "windows-recovery"
+    previous = STATUS.read_text().strip() if STATUS.is_file() else ""
+    if previous == "preparing" and marker.is_file() and marker.read_text().strip() in ("repair", "reinstall"):
+        # We hold the exclusive preparer lock. A prior recovery was interrupted.
+        previous = "failed"
+    if previous not in ("installed", "staged", "failed", "not-found", "download-failed", "no-space"):
+        return 2
+    started = False
+    erased = False
+    try:
+        disk, plan, devices, review = recovery_target(action, token)
+        repair = action == "repair"
+        if repair and restore_windows_entry(disk, plan):
+            marker.write_text("repaired")
+            if previous not in ("installed", "staged"):
+                set_status("staged")
+            progress(100, "Windows boot entry restored. You can restart in Windows when ready.")
+            return 0
+        require_setup_payload()
+        check_work_dir()
+        ui, locale, keyboard, timezone = region()
+        marker.write_text(action)
+        progress(0, "Getting Windows recovery ready")
+        set_status("preparing")
+        started = True
+        downloaded = download_windows(ui)
+        # A boot repair needs only the Microsoft boot media, never the full OS export.
+        source = catalog_source(downloaded) if repair else windows_media(None, downloaded=downloaded)
+        with source as media:
+            if repair:
+                run("wimlib-imagex", "verify", media / "sources/boot.wim", capture=True)
+            if (disk, plan, devices, review) != recovery_target(action, token):
+                raise Stop("failed", "The Windows drive changed during the download. Check again.")
+            win, setup = devices
+            ntfs, fat = plan["owned"]
+            # The existing Windows volume is preserved until the last explicit
+            # reinstall step. Repair may initialize only empty, reserved Setup.
+            ntfs.update(phase="formatted", fs_uuid=review["windowsId"])
+            (STATE / "windows-staging.json").unlink(missing_ok=True)
+            prepare_filesystem(setup, fat, plan)
+            identities = deployment_manifest(disk)
+            if repair:
+                progress(76, "Preparing Windows startup repair")
+                with recovery_mount(setup["path"], "repair-media", writable=True) as folder:
+                    stage_repair(folder, media, identities)
+            else:
+                stage(media, setup["path"], ui, locale, keyboard, timezone, identities, reinstall=True)
+                if deployment_manifest(disk) != identities:
+                    raise Stop("failed", "The Windows volumes changed while copying setup.")
+                # lsblk may now report the FAT type created above. Capture the
+                # current nodes only after the immutable manifest matches again.
+                current = mapped_partitions(disk, plan)
+                if [d["path"] for d in current] != [win["path"], setup["path"]]:
+                    raise Stop("failed", "A Windows partition changed during setup.")
+                replace_windows_volume(disk, plan, current, review)
+                erased = True
+                identities = deployment_manifest(disk)
+                with recovery_mount(setup["path"], "reinstall-media", writable=True) as folder:
+                    write_setup_handoff(folder, identities)
+            if deployment_manifest(disk) != identities:
+                raise Stop("failed", "The prepared Windows disk changed before restart.")
+            partn, phase = resume_staged_setup(disk)
+            if phase != ("repair" if repair else "applying"):
+                raise Stop("failed", "Windows recovery could not verify the staged files.")
+        boot_setup_once(disk, partn)
+        set_status("pending")
+        progress(100, "Restart to repair Windows" if repair else "Restart to install Windows")
+        try:
+            discard_download(downloaded)
+        except OSError as error:
+            log(f"Windows recovery is ready but the cached download could not be removed: {error}")
+        return 0
+    except (Stop, OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as error:
+        log(f"Windows {action} stopped: {error}")
+        if started:
+            set_status("failed" if erased else previous)
+        marker.write_text(action + "-failed")
+        progress(0, str(error) if isinstance(error, Stop) else "Windows recovery stopped. Check the drive and try again.")
+        return 2
+    finally:
+        if started:
+            shutil.rmtree(STATE / "wifi", ignore_errors=True)
 
 
 def boot_setup_once(disk, partn):
@@ -1420,6 +1766,8 @@ def prepare_main():
     parser.add_argument("--iso", type=Path)
     parser.add_argument("--windows-zone", action="store_true")
     recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument("--repair-windows", metavar="REVIEW", help=argparse.SUPPRESS)
+    recovery.add_argument("--reinstall-windows", metavar="REVIEW", help=argparse.SUPPRESS)
     recovery.add_argument("--use-space", metavar="REVIEW", help=argparse.SUPPRESS)
     recovery.add_argument("--continue-setup", metavar="MONET", help=argparse.SUPPRESS)
     recovery.add_argument("--inspect-recovery", type=Path, metavar="PLAN", help="check a reviewed legacy partition plan without changing storage")
@@ -1446,6 +1794,13 @@ def prepare_main():
         except (Stop, OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as error:
             log(f"Automatic Windows continuation stopped: {error}")
             return 2
+
+    if args.repair_windows is not None or args.reinstall_windows is not None:
+        if iso is not None:
+            return 2
+        if args.repair_windows is not None:
+            return recover_windows("repair", args.repair_windows)
+        return recover_windows("reinstall", args.reinstall_windows)
 
     if args.inspect_recovery:
         try:
@@ -1491,6 +1846,8 @@ def prepare_main():
             return 2
         set_status("preparing")
         started = True
+        if not was_pending:
+            (STATE / "windows-recovery").unlink(missing_ok=True)
         (STATE / "windows-media-limit").unlink(missing_ok=True)
         progress(0, "Getting Windows ready")
         disk = root_disk()
@@ -1562,6 +1919,9 @@ def prepare_main():
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--review-windows":
+        print(json.dumps(recovery_review(sys.argv[2])))
+        return 0
     if sys.argv[1:] == ["--inspect-space"]:
         print(json.dumps(space_review()))
         return 0

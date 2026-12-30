@@ -26,6 +26,28 @@ class NativeRuntimeRefresh(unittest.TestCase):
                     self.assertIn(f"--mount=type=tmpfs,target={path}", install.split())
         self.assertEqual(recipe.rstrip().splitlines()[-1], "RUN bootc container lint --fatal-warnings")
 
+    def test_clamav_uses_freshclam_without_shipping_a_second_database(self):
+        recipe = (ROOT / "image/Containerfile").read_text().replace("\\\n", " ")
+        install, = [line for line in recipe.splitlines() if "/usr/bin/clamscan" in line]
+        transaction = next(cmd for cmd in install.split("&&") if "/usr/bin/clamscan" in cmd)
+        self.assertIn("--exclude=clamav-data", transaction.split())
+        self.assertIn("/usr/bin/freshclam", transaction.split())
+        cleanup = "rmdir -- /var/lib/clamav /var/spool/quarantine"
+        self.assertLess(install.index(transaction), install.index(cleanup))
+        service = (ROOT / "linux/systemd/monet-signatures.service").read_text()
+        self.assertIn("StateDirectory=clamav/monet", service.splitlines())
+
+    def test_signature_directory_is_created_by_tmpfiles_before_freshclam(self):
+        linux = ROOT / "linux"
+        recipe = (linux / "install.sh").read_text()
+        rule = "monet-signatures.conf"
+        self.assertIn(f'put 644 "$SRC/tmpfiles/{rule}" /usr/lib/tmpfiles.d/{rule}', recipe)
+        config = (linux / "security/freshclam.conf").read_text().splitlines()
+        folder = next(line.split()[1] for line in config if line.startswith("DatabaseDirectory "))
+        owner = next(line.split()[1] for line in config if line.startswith("DatabaseOwner "))
+        self.assertIn(f"User={owner}", (linux / "systemd/monet-signatures.service").read_text().splitlines())
+        self.assertIn(f"d {folder} 0755 {owner} {owner} -", (linux / "tmpfiles" / rule).read_text().splitlines())
+
     def test_only_empty_rpm_mount_points_are_cleaned_up(self):
         finish = (ROOT / "image/finish-image.sh").read_text()
         start = finish.index("for mount in /var/lib/containers /var/lib/tpm2-tss; do")

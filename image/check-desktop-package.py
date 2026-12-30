@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check the installed desktop entry points in a disposable OS image."""
+import base64
 import configparser
+import io
 import json
 import os
 from pathlib import Path
@@ -51,6 +53,63 @@ def check_office(share, work):
         images.add(result['image'])
     if len(images) != 2:
         raise RuntimeError('Packaged Files repeated the first slide')
+
+
+def check_print_previews(share, work):
+    """Check plate selection and geometry-only files through the installed launcher."""
+    from PIL import Image
+
+    entry = configparser.ConfigParser(interpolation=None)
+    entry.read(share / 'thumbnailers/monet-print.thumbnailer', encoding='utf-8')
+    handler = entry['Thumbnailer Entry']
+    if (handler['TryExec'] != '/usr/bin/monet-files' or
+            shlex.split(handler['Exec']) != ['/usr/bin/monet-files', 'thumbnail', '%i', '%o', '%s'] or
+            not {'model/3mf', 'model/stl', 'text/x.gcode'} <= set(handler['MimeType'].split(';'))):
+        raise RuntimeError('Invalid print thumbnailer registration')
+
+    launcher = share.parent / 'bin/monet-files'
+    project = work / 'Two plates.3mf'
+    with ZipFile(project, 'w') as package:
+        for plate, colour in [(10, 'blue'), (2, 'red')]:
+            data = io.BytesIO()
+            Image.new('RGB', (160, 80), colour).save(data, 'PNG')
+            package.writestr(f'Metadata/plate_{plate}.png', data.getvalue())
+    output = work / 'thumbnail.png'
+    output.touch()
+    subprocess.run([launcher, 'thumbnail', project, output, '96'], check=True, timeout=15)
+    with Image.open(output) as image:
+        if image.size != (96, 48) or image.getpixel((0, 0))[:3] != (255, 0, 0):
+            raise RuntimeError('Packaged Files did not thumbnail the first print plate')
+    result = json.loads(subprocess.check_output([launcher, '--preview-pages', project], input=b'1\n', timeout=15))
+    if result.get('pages') != 2 or result.get('index') != 1 or result.get('kind') != 'image':
+        raise RuntimeError('Packaged Files could not open the second print plate')
+    with Image.open(io.BytesIO(base64.b64decode(result['image']))) as image:
+        if image.getpixel((0, 0))[:3] != (0, 0, 255):
+            raise RuntimeError('Packaged Files displayed the wrong print plate')
+
+    # Neither file carries a cover. Exercise the mesh reader and renderer
+    # independently of the embedded artwork path above.
+    model = work / 'No cover.3mf'
+    with ZipFile(model, 'w') as package:
+        package.writestr('3D/3dmodel.model', '''<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+<resources><object id="1" type="model"><mesh><vertices>
+<vertex x="0" y="0" z="0"/><vertex x="2" y="0" z="0"/><vertex x="0" y="1" z="0"/>
+</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources>
+<build><item objectid="1"/></build></model>''')
+    stl = work / 'Triangle.stl'
+    stl.write_text('solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\n'
+                   'vertex 0 1 0\nendloop\nendfacet\nendsolid test\n')
+    previews = []
+    for source in (model, stl):
+        thumbnail = source.with_suffix('.png')
+        thumbnail.touch()
+        subprocess.run([launcher, 'thumbnail', source, thumbnail, '96'], check=True, timeout=15)
+        with Image.open(thumbnail) as image:
+            if image.size != (96, 96) or image.mode != 'RGBA' or image.getchannel('A').getextrema() != (0, 255):
+                raise RuntimeError(f'Invalid geometry preview for {source.name}')
+            previews.append(image.tobytes())
+    if previews[0] != previews[1]:
+        raise RuntimeError('Packaged 3MF and STL previews disagree on the same triangle')
 
 
 def check_spotify(share):
@@ -179,6 +238,7 @@ def main():
         os.environ.update(HOME=directory, XDG_RUNTIME_DIR=directory, QT_QPA_PLATFORM='offscreen',
                           XDG_CACHE_HOME=directory + '/cache', PYTHONDONTWRITEBYTECODE='1')
         check_office(share, Path(directory))
+        check_print_previews(share, Path(directory))
         check_spotify(share)
         check_backups(Path('/'))
         subprocess.run(['systemctl', '--root=/', 'is-enabled', '--quiet', 'monet-keep.timer'],

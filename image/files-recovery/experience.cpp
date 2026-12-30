@@ -108,6 +108,10 @@ void DolphinMainWindow::setupMonetLayout()
     auto *more = new KActionMenu(QIcon::fromTheme(QStringLiteral("view-more-symbolic")), i18nd("monet", "More"), this);
     more->setPriority(QAction::LowPriority);
     more->setPopupMode(QToolButton::InstantPopup);
+    auto *overflowEnd = more->menu()->addSeparator();
+    const QList<QAction *> secondary{actions->action(QStringLiteral("show_information_panel")),
+                                    actions->action(QStringLiteral("renamefile")),
+                                    actions->action(QStringLiteral("movetotrash"))};
     for (const auto &name : QStringLiteral("go_home monet_jump monet_pin_folder toggle_filter monet_space monet_transfers monet_preview split_view show_places_panel properties").split(' ')) {
         if (auto *action = actions->action(name)) more->addAction(action);
     }
@@ -119,12 +123,12 @@ void DolphinMainWindow::setupMonetLayout()
     }
     if (reload) previousIcons.insert(reload, reload->icon());
     previousIcons.insert(newMenu, newMenu->icon());
-    auto *search = new QLineEdit(navigation);
+    auto *search = new MonetExplorer::SearchField(navigation);
     search->setObjectName(QStringLiteral("monetExplorerSearch"));
     search->setClearButtonEnabled(true);
     search->setStyleSheet(QStringLiteral(
         "QLineEdit#monetExplorerSearch { background: palette(base); border: 1px solid palette(midlight);"
-        "border-radius: 6px; min-height: 32px; padding: 6px 8px; }"
+        "border-radius: 5px; padding: 0 8px; }"
         "QLineEdit#monetExplorerSearch:focus { border-bottom: 2px solid palette(highlight); }"));
     search->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
     auto *find = actions->action(QStringLiteral("toggle_search"));
@@ -141,8 +145,22 @@ void DolphinMainWindow::setupMonetLayout()
     });
     auto *field = navigation->insertWidget(position >= 0 ? find : nullptr, search);
     field->setVisible(false);
-    auto updateSearch = [this, field, search, explorer, navigation, position, find, next] {
+    auto *usage = actions->action(QStringLiteral("monet_space"));
+    auto updateSearch = [this, field, search, explorer, navigation, position, find, next, files, usage, newMenu, more, pane] {
         const auto url = m_activeViewContainer ? m_activeViewContainer->url() : QUrl();
+        if (explorer->isChecked() && files->actions().contains(newMenu)) {
+            const bool landing = MonetComputer::isLanding(url);
+            if (landing != files->actions().contains(usage)) {
+                if (landing) {
+                    more->menu()->removeAction(usage);
+                    files->insertAction(newMenu, usage);
+                } else {
+                    files->removeAction(usage);
+                    more->addAction(usage);
+                }
+                pane->onWidthChanged(width());
+            }
+        }
         const bool available = explorer->isChecked() && MonetComputer::plainFolder(url) && !MonetComputer::isLanding(url);
         if (position >= 0 && available != field->isVisible()) {
             if (available) navigation->removeAction(find);
@@ -172,17 +190,41 @@ void DolphinMainWindow::setupMonetLayout()
         changeUrl(query.toUrl());
     });
 
+    auto *sort = actions->action(QStringLiteral("sort"));
     pane->onWidthChanged = [=](int width) {
+        search->follow(navigation->findChild<KUrlNavigator *>());
         search->setFixedWidth(qBound(116, qMin(width / 4, width - 484), 360));
         const auto labelText = search->property("monetFolderLabel").toString();
         search->setPlaceholderText(search->fontMetrics().horizontalAdvance(labelText) + 56 > search->width() ? i18nd("monet", "Search") : labelText);
+        const auto textWidth = [files](QAction *action) {
+            auto *button = qobject_cast<QToolButton *>(files->widgetForAction(action));
+            return button ? button->fontMetrics().horizontalAdvance(button->text()) + 8 : 0;
+        };
+        auto *copy = files->widgetForAction(actions->action(QStringLiteral("edit_copy")));
+        if (auto *scan = qobject_cast<QToolButton *>(files->widgetForAction(usage))) {
+            scan->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            width -= scan->sizeHint().width() + 4;
+        }
+        const auto fit = MonetExplorer::commands(width, copy ? copy->sizeHint().width() : 36,
+            textWidth(newMenu), textWidth(sort) + textWidth(viewMenu), textWidth(layout));
+        // Move the original actions, preserving their shortcuts, enabled state
+        // and KIO confirmation. Restore in reverse order to keep insertion anchors.
+        for (int i = secondary.size() - 1; i >= 0; --i) {
+            auto *action = secondary.at(i);
+            if (!action || (i < fit.overflow) == more->menu()->actions().contains(action)) continue;
+            if (i < fit.overflow) {
+                files->removeAction(action);
+                more->menu()->insertAction(overflowEnd, action);
+            } else {
+                more->menu()->removeAction(action);
+                files->insertAction(i == 0 ? layout : (i == 1 ? secondary.last() : afterEdit), action);
+            }
+        }
         for (auto *action : files->actions()) {
             auto *button = qobject_cast<QToolButton *>(files->widgetForAction(action));
             if (!button) continue;
-            bool label = action == newMenu || action == viewMenu || action->objectName() == QStringLiteral("sort");
-            if (action == layout) label = width >= 920;
-            if (width < 806 && action != newMenu) label = false;
-            if (width < 668) label = false;
+            const bool label = action == usage || (action == newMenu && fit.showNew) || (action == layout && fit.showLayout)
+                || ((action == viewMenu || action == sort) && fit.showView);
             button->setToolButtonStyle(label ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
         }
     };
@@ -278,6 +320,8 @@ void DolphinMainWindow::setupMonetLayout()
             caption(viewMenu, i18nd("monet", "View"));
             caption(layout, i18nd("monet", "Layout"));
         } else {
+            if (!more->menu()->actions().contains(usage)) more->addAction(usage);
+            for (auto *action : secondary) if (action) more->menu()->removeAction(action);
             for (const auto &action : original) if (action) files->addAction(action);
         }
         const auto group = KSharedConfig::openConfig()->group(QStringLiteral("Monet"));
@@ -456,12 +500,35 @@ void DolphinMainWindow::setupMonetFiles()
     auto *space = actionCollection()->addAction(QStringLiteral("monet_space"));
     space->setText(i18nd("monet", "Disk Usage"));
     space->setIcon(QIcon::fromTheme(QStringLiteral("filelight")));
-    connect(space, &QAction::triggered, this, [this] {
+    auto selectedDrive = [this](QUrl &drive, MonetComputer::MountId &mount) {
+        if (!m_activeViewContainer || !MonetComputer::isLanding(m_activeViewContainer->url())) return false;
+        const auto selection = m_activeViewContainer->view()->selectedItems();
+        return selection.size() == 1
+            && MonetComputer::group(selection.first().localPath(), &drive, &mount) == MonetComputer::Drives;
+    };
+    auto updateUsage = [selectedDrive, space] {
+        QUrl drive;
+        MonetComputer::MountId mount{};
+        const bool selected = selectedDrive(drive, mount);
+        space->setText(selected ? i18nd("monet", "Scan drive") : i18nd("monet", "Disk Usage"));
+        space->setEnabled(!selected || MonetComputer::mounted(drive, mount));
+        space->setToolTip(selected ? drive.toLocalFile() : space->text());
+    };
+    connect(this, &DolphinMainWindow::selectionChanged, space, updateUsage);
+    connect(this, &DolphinMainWindow::urlChanged, space, updateUsage);
+    connect(space, &QAction::triggered, this, [this, selectedDrive] {
         const auto helper = QStandardPaths::findExecutable(QStringLiteral("monet-files"));
         if (!m_activeViewContainer || helper.isEmpty()) return;
         const auto url = m_activeViewContainer->url();
         QStringList args{QStringLiteral("usage")};
-        if (MonetComputer::plainFolder(url) && !MonetComputer::isLanding(url)) args << url.toLocalFile();
+        QUrl drive;
+        MonetComputer::MountId mount{};
+        if (selectedDrive(drive, mount)) {
+            if (!MonetComputer::mounted(drive, mount)) return;
+            args << MonetComputer::capacityUrl(drive).toLocalFile();
+        } else if (MonetComputer::plainFolder(url) && !MonetComputer::isLanding(url)) {
+            args << url.toLocalFile();
+        }
         auto *job = new KIO::CommandLauncherJob(helper, args, this);
         KJobWidgets::setWindow(job, this);
         job->start();

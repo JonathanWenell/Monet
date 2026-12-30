@@ -217,6 +217,8 @@ QVariantMap LaunchCoordinator::open(const QString &value, QWindow *window, bool 
         return {{"accepted", false}, {"state", "failed"}};
     }
     attempt->name = attempt->service->name(); attempt->icon = attempt->service->icon();
+    static const QRegularExpression localId(QStringLiteral("\\Amonet-local-[0-9a-f]{24}\\.desktop\\z"));
+    attempt->localShortcut = localId.match(id).hasMatch() && attempt->service->property<bool>(QStringLiteral("X-Monet"));
     Q_EMIT changed();
     auto deadline = new QTimer(this); attempt->deadline = deadline; deadline->setSingleShot(true);
     connect(deadline, &QTimer::timeout, this, [this, attempt] {
@@ -309,6 +311,9 @@ void LaunchCoordinator::watchProcess(const AttemptPtr &attempt)
     if (attempt->pid <= 0) return; // D-Bus activation can succeed without a PID.
     attempt->pidfd = static_cast<int>(syscall(SYS_pidfd_open, attempt->pid, 0));
     if (attempt->pidfd < 0) { if (errno == ESRCH) processExited(attempt); return; }
+    // The local helper may wait up to five minutes for a download review.
+    // Keep observing exits and mapped windows throughout that decision.
+    if (attempt->localShortcut && attempt->deadline) attempt->deadline->start(300000 + 30000);
     auto watcher = new QSocketNotifier(attempt->pidfd, QSocketNotifier::Read, this); attempt->exited = watcher;
     connect(watcher, &QSocketNotifier::activated, this, [this, attempt] { processExited(attempt); });
 }
@@ -345,8 +350,15 @@ void LaunchCoordinator::reconcile()
     // identities before emitting changes, since callbacks can reset the model.
     const auto attempts = m_attempts.values();
     QHash<QString, QList<AttemptPtr>> waiting;
-    for (const auto &attempt : attempts)
-        if (attempt->watchingWindows()) waiting[attempt->id].append(attempt);
+    QHash<qint64, AttemptPtr> localJobs;
+    for (const auto &attempt : attempts) {
+        if (!attempt->watchingWindows()) continue;
+        waiting[attempt->id].append(attempt);
+        // A registered local app can map a window using its own desktop ID.
+        // Only a live pidfd can tie this window to the job that we started.
+        if (attempt->pidfd >= 0 && attempt->localShortcut)
+            localJobs.insert(attempt->pid, attempt);
+    }
     if (!m_tasks || waiting.isEmpty()) return;
 
     QSet<quint64> confirmed;
@@ -358,9 +370,16 @@ void LaunchCoordinator::reconcile()
         if (!window && !starting) continue;
         const auto id = taskId(index);
         const auto matches = waiting.constFind(id);
-        if (matches == waiting.cend()) continue;
-        if (starting) opening.insert(id);
+        if (matches == waiting.cend() && localJobs.isEmpty()) continue;
+        if (starting && matches != waiting.cend()) opening.insert(id);
         if (!window || !usableWindow(index)) continue;
+        if (!localJobs.isEmpty()) {
+            const auto job = localJobs.value(index.data(Roles::AppPid).toLongLong());
+            if (job && processAlive(job) && !job->originalWindows.contains(index)
+                    && !job->originalWindowIds.contains(windowId(index)))
+                confirmed.insert(job->serial);
+        }
+        if (matches == waiting.cend()) continue;
         for (const auto &attempt : *matches) {
             if (attempt->newWindow && (attempt->originalWindows.contains(index)
                     || attempt->originalWindowIds.contains(windowId(index)))) continue;

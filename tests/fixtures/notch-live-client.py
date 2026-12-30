@@ -10,6 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from wayland_pointer import Pointer
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tests.test_resume import r
+from tests.notch_log import latest_notch_state
 app=QApplication([])
 assert QDBusConnection.sessionBus().registerService('org.monet.NotchSettings')
 private=Path(os.environ['XDG_DATA_HOME'])/'monet-desktop-preview/notch/utilities'
@@ -21,8 +22,7 @@ dialog=NotchSettingsWindow(owner);dialog.resize(1160,800);dialog.open_page('cont
 output=Path(sys.argv[2]); report=[];root=None
 
 def state():
-    rows=[line.split('MONET_LIVE_STATE ',1)[1] for line in (output/'session.log').read_text().splitlines() if 'MONET_LIVE_STATE ' in line]
-    return json.loads(rows[-1]) if rows else {}
+    return latest_notch_state(output/'session.log')
 def until(check,message,seconds=12):
     end=time.monotonic()+seconds
     while time.monotonic()<end:

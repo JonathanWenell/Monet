@@ -30,31 +30,52 @@ TESTPATH='/org/monet/KeepAwakeTest'
 
 if sys.argv[1]=='fake':
     cookies={}; counter=[0]; fail_screen=[False]; battery=[True]
+    policy, activity = 'active', 0
     xmls=[(POWER[1],'''<node><interface name="org.kde.Solid.PowerManagement.PolicyAgent">
+    <property name="ActiveInhibitions" type="a(ssssu)" access="read"/>
+    <property name="RequestedInhibitions" type="a(ssssu)" access="read"/>
     <method name="AddInhibition"><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="out"/></method>
     <method name="ReleaseInhibition"><arg type="u" direction="in"/></method></interface></node>'''),
     (SCREEN[1],'''<node><interface name="org.freedesktop.ScreenSaver">
+    <method name="GetActive"><arg type="b" direction="out"/></method>
+    <method name="SimulateUserActivity"/>
     <method name="Inhibit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="out"/></method>
     <method name="UnInhibit"><arg type="u" direction="in"/></method></interface></node>'''),
     (TESTPATH,'''<node><interface name="org.monet.KeepAwakeTest">
     <method name="Snapshot"><arg type="s" direction="out"/></method>
+    <method name="Activity"><arg type="u" direction="out"/></method>
+    <method name="Policy"><arg type="s" direction="in"/></method>
     <method name="DropPower"/><method name="RestorePower"/>
     <method name="DropUPower"/><method name="RestoreUPower"/>
     <method name="SetBattery"><arg type="b" direction="in"/></method>
     <method name="FailScreen"><arg type="b" direction="in"/></method></interface></node>''')]
     def method(connection,sender,path,interface,method,args,invocation):
+        global policy, activity
         values=args.unpack()
+        if method=='GetActive':
+            invocation.return_value(GLib.Variant('(b)',(False,))); return
+        if method=='Activity':
+            invocation.return_value(GLib.Variant('(u)',(activity,))); return
+        if method=='SimulateUserActivity':
+            activity += 1
         if method in ('AddInhibition','Inhibit'):
             if method=='Inhibit' and fail_screen[0]:
                 invocation.return_dbus_error('org.monet.Test.Unavailable','Screen failure'); return
             if method=='AddInhibition': assert values[0] in (1,5)
             counter[0]+=1; cookies[counter[0]]=dict(cookie=counter[0],owner=sender,kind='power' if method=='AddInhibition' else 'screen')
+            if method == 'AddInhibition':
+                cookies[counter[0]]['mask'] = values[0]
             invocation.return_value(GLib.Variant('(u)',(counter[0],))); return
         if method in ('ReleaseInhibition','UnInhibit'):
             record=cookies.get(values[0]); assert not record or record['owner']==sender
             cookies.pop(values[0],None)
         elif method=='Snapshot':
             invocation.return_value(GLib.Variant('(s)',(json.dumps(list(cookies.values())),))); return
+        elif method=='Policy':
+            policy = values[0]
+            assert policy in ('waiting', 'active', 'blocked')
+            bus.emit_signal(None, POWER[1], 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                GLib.Variant('(sa{sv}as)', (POWER[2], {}, ['ActiveInhibitions', 'RequestedInhibitions'])))
         elif method=='DropPower': dbus('ReleaseName','(s)',(POWER[0],))
         elif method=='RestorePower': dbus('RequestName','(su)',(POWER[0],4))
         elif method=='DropUPower': dbus('ReleaseName','(s)',('org.freedesktop.UPower',))
@@ -67,9 +88,14 @@ if sys.argv[1]=='fake':
                 GLib.Variant('(sa{sv}as)',('org.freedesktop.UPower',{'OnBattery':GLib.Variant('b',battery[0])},[])))
         elif method=='FailScreen': fail_screen[0]=values[0]
         invocation.return_value(GLib.Variant('()',()))
+    def get_policy(connection, sender, path, interface, prop):
+        visible = policy == 'active' or policy == 'blocked' and prop == 'RequestedInhibitions'
+        rows = [('sleep:idle' if c['mask'] == 5 else 'sleep', 'Monet', 'Keep awake', 'block', 3)
+                for c in cookies.values() if visible and 'mask' in c]
+        return GLib.Variant('a(ssssu)', rows)
     for path,xml in xmls:
         info=Gio.DBusNodeInfo.new_for_xml(xml)
-        bus.register_object(path,info.interfaces[0],method,None,None)
+        bus.register_object(path,info.interfaces[0],method,get_policy if path == POWER[1] else None,None)
     def changed(connection,sender,path,interface,signal,params):
         name,old,new=params.unpack()
         if name.startswith(':') and not new:
@@ -109,12 +135,15 @@ else:
         q=quick_helper()
         assert q.set_keep_awake('on')['ok']
         assert len(snapshot())==2
+        assert q.set_keep_awake('120')['state']['duration']==7200
         assert q.set_keep_awake('60')['ok']; assert len(snapshot())==2
         assert q.set_keep_awake('30')['ok']; assert len(snapshot())==2
+        assert test_call('Activity') == (1,)
         end=status()['end']
         test_call('DropPower'); wait(lambda: status()['pending'])
         assert not snapshot()
         test_call('RestorePower'); wait(lambda: status()['active'])
+        assert test_call('Activity') == (1,)
         assert status()['end']==end; assert len(snapshot())==2
         assert q.set_keep_awake('off')['ok']; worker.wait(timeout=5); assert worker.returncode==0
         wait(lambda: not snapshot())
@@ -126,11 +155,13 @@ else:
         wait(lambda: not snapshot())
         worker=start()
         deadline = set_duration(5)['state']['end']
+        clicks = test_call('Activity')
         worker.terminate(); worker.wait(timeout=3)
         wait(lambda: not snapshot())
         worker=start()
         resumed = status()
         assert resumed['active'] and resumed['end'] == deadline, ('timer after restart', resumed)
+        assert test_call('Activity') == clicks
         # The service must release the inhibitors at the original deadline,
         # without a settings window polling for expiry.
         wait(lambda: not snapshot())
@@ -161,9 +192,15 @@ else:
         os.environ['DBUS_SYSTEM_BUS_ADDRESS']=os.environ['DBUS_SESSION_BUS_ADDRESS']
         worker=start()
         assert not status()['active']
+        clicks = test_call('Activity')
         test_call('SetBattery','(b)',(False,))
         wait(lambda: status()['reasons']==['power'])
+        assert test_call('Activity') == clicks
         assert q.keep_awake_status()['active'] and len(snapshot())==1
+        assert not status()['display']
+        assert q.set_keep_awake('on')['state']['display']
+        assert q.set_keep_awake('stop')['state']['rulesPaused']
+        assert not snapshot()
         mixed = set_duration(3)['state']
         worker.terminate(); worker.wait(timeout=3)
         worker=start()

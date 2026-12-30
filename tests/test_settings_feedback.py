@@ -849,6 +849,38 @@ class LookFeedback(unittest.TestCase):
         self.wait_for(lambda: not grid.property('compact') and button.x() > description.x() + description.width())
         self.assertGreaterEqual(description.width(), 230)
 
+    def test_download_review_requires_confirmation_and_scan_has_its_own_status(self):
+        key = 'b' * 32
+        downloads = dict(state="active", checked=1000, count=1, events=[
+            dict(id=key, name="<b>sample</b>.exe", signature="Monet.Test", time=1000, result="quarantined")])
+        state = dict(secureBoot="on", encrypted=True, encryptionSetup="complete", downloads=downloads,
+                     firewall="on", selinux="enforcing", autoUpdates="on",
+                     updateWaiting=False, network={"complete": True, "devices": []})
+        self.helper.replies["security"] = json.dumps(state)
+        self.helper.replies["firmware-check"] = '{"ok":true,"updates":[]}'
+        self.helper.replies["download-protection"] = '{"ok":true}'
+        self.helper.replies["download-status"] = json.dumps(dict(downloads, checked=2000))
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        self.assertEqual(self.item("security-overview").property("title"), "Review download protection.")
+        self.assertEqual(self.item("security-detection-" + key).property("title"), "<b>sample</b>.exe")
+        QMetaObject.invokeMethod(self.item("security-delete-" + key), "clicked")
+        self.assertIn("Permanently", self.item("security-detection-" + key).property("detail"))
+        QMetaObject.invokeMethod(self.item("security-restore-" + key), "clicked")  # Cancel
+        QMetaObject.invokeMethod(self.item("security-restore-" + key), "clicked")
+        self.assertIn(".blocked", self.item("security-detection-" + key).property("detail"))
+        self.assertFalse(any(c[1] == "download-protection" for c in self.helper.commands))
+        QMetaObject.invokeMethod(self.item("security-confirm-" + key), "clicked")
+        self.wait_for(lambda: not self.window.property("securityFixing"))
+        self.assertIn(["helper", "download-protection", "restore", key], self.helper.commands)
+        scan = self.item("security-download-scan")
+        QMetaObject.invokeMethod(scan, "clicked")
+        self.assertEqual(scan.property("text"), "Checking…")
+        self.assertIn(["helper", "download-protection", "scan"], self.helper.commands)
+        QTest.qWait(3100)
+        self.wait_for(lambda: scan.property("text") == "Scan now")
+        self.assertIn(["helper", "download-status"], self.helper.commands)
+
     def test_security_shows_unknown_and_pending_checks_in_the_overview(self):
         state = dict(secureBoot="on", encrypted=True, encryptionSetup="complete",
                      firewall="unavailable", selinux="enforcing", autoUpdates="on",
@@ -1608,6 +1640,49 @@ class LookFeedback(unittest.TestCase):
         self.assertFalse(self.window.property('healthBusy'))
         self.assertFalse(any(c[1] in ('rollback', 'restart', 'update') for c in self.helper.commands))
 
+    def test_health_compares_one_volume_and_opens_only_the_chosen_detail(self):
+        select_settings_page(self.window, 'recovery')
+        self.helper.held_commands.add('troubleshooting')
+        self.helper.commands.clear()
+        data = dict(ok=True, low=False, total=100_000_000_000, free=30_000_000_000,
+                    volume="12", checked=int(time.time()*1000)-5000, rollback=None, services=[],
+                    backup=dict(state="overdue", last=1700000000000),
+                    updates=dict(state="stale", last=1700000000000),
+                    apps=dict(state="repeated", count=3), pressure=dict(state="memory", cpu=1, memory=14),
+                    report="Monet Health")
+
+        def finish():
+            QMetaObject.invokeMethod(self.item("checkRecoveryHealth"), "clicked")
+            self.helper.complete(self.helper.pending_commands.pop(), json.dumps(data))
+            self.wait_for(lambda: not self.window.property("healthBusy"))
+            QTest.qWait(20)
+
+        finish()
+        self.assertIn("Check again", self.item("healthStorage").property("detail"))
+        self.assertIn("past day", self.item("healthBackups").property("detail"))
+        self.assertIn("week old", self.item("healthUpdates").property("detail"))
+        self.assertIn("3 failures", self.item("healthApps").property("detail"))
+        self.assertIn("14%", self.item("healthPressure").property("detail"))
+        data.update(free=28_000_000_000, checked=data["checked"]+1000)
+        finish()
+        self.assertIn("grew by 2.0 GB", self.item("healthStorage").property("detail"))
+        self.assertIn("2000000000", self.item("recoveryReport").property("text"))
+        data.update(volume="13", checked=data["checked"]+1000)
+        finish()
+        self.assertIn("Check again", self.item("healthStorage").property("detail"))
+        self.assertNotIn("2000000000", self.item("recoveryReport").property("text"))
+        data.update(pressure=dict(state="normal", cpu=None, memory="14"), report="Invalid")
+        finish()
+        self.assertTrue(self.window.property("healthError"))
+        self.assertEqual(self.item("recoveryReport").property("text"), "Monet Health")
+        self.assertEqual({c[1] for c in self.helper.commands}, {"troubleshooting"})
+        QMetaObject.invokeMethod(self.item("healthTaskManager"), "clicked")
+        self.assertIn(["helper", "search-open", "system-monitor"], self.helper.commands)
+        QMetaObject.invokeMethod(self.item("healthOpenUpdates"), "clicked")
+        self.assertEqual(self.window.property("page"), "updates")
+        self.assertEqual(self.window.property("currentAnchor"), "update-history")
+        self.assertFalse(any(c[1] in ("rollback", "update", "backup-now", "restart") for c in self.helper.commands))
+
     def test_failed_or_incomplete_health_reply_keeps_the_previous_report_and_allows_retry(self):
         select_settings_page(self.window, 'recovery')
         self.window.setProperty('health', dict(ok=True, low=False, rollback=None, services=[], report='Previously checked'))
@@ -1843,8 +1918,9 @@ class LookFeedback(unittest.TestCase):
             if hasattr(value, 'toVariant'): value = value.toVariant()
             if isinstance(value, list) and len(value) == 2:
                 choices[value[0]] = item
-        self.assertEqual(set(choices), {0, 1800, 3600, -1})
+        self.assertEqual(set(choices), {0, 1800, 3600, 7200, -1})
         for duration, key, mode in ((1800, Qt.Key_Return, '30'), (3600, Qt.Key_Enter, '60'),
+                                    (7200, Qt.Key_Enter, '120'),
                                     (-1, Qt.Key_Space, 'on'), (0, Qt.Key_Return, 'off')):
             state = dict(active=duration != 0, duration=duration, end=self.clock.now()+duration if duration > 0 else 0,
                          remaining=max(0,duration), indefinite=duration == -1, pending=False, error='')

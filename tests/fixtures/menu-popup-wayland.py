@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 
-def session(folder, output, points, source, widget):
+def session(folder, output, points, source, widget, moves):
     import dbus
     from tools.test import private_plasmashell, stop
 
@@ -187,8 +187,12 @@ def session(folder, output, points, source, widget):
                 doctor(f"output.{large}.scale.{scale}")
                 check("bottom panel, live scale " + str(scale), large, scale)
             doctor(f"output.{large}.scale.1.25")
-            plasma.evaluateScript("panels()[0].screen = 1;")
-            check("panel moved to other output", small, 2)
+            for attempt in range(moves):
+                if attempt:
+                    plasma.evaluateScript("panels()[0].screen = 0;")
+                    check("panel moved back to first output", large, 1.25)
+                plasma.evaluateScript("panels()[0].screen = 1;")
+                check("panel moved to other output", small, 2)
             doctor(f"output.{small}.scale.1.75")
             check("other output live scale", small, 1.75)
             plasma.evaluateScript('panels()[0].location = "top";')
@@ -220,7 +224,7 @@ def parent(args):
                 env.pop(key, None)
             script = folder / "session.sh"
             script.write_text("#!/bin/sh\nexec " + shlex.join([sys.executable, str(Path(__file__).resolve()), "--session",
-                str(folder), str(part), str(points), str(args.source.resolve()) if args.source else "", args.widget]) + "\n"); script.chmod(0o700)
+                str(folder), str(part), str(points), str(args.source.resolve()) if args.source else "", args.widget, str(args.moves)]) + "\n"); script.chmod(0o700)
             with (part / "kwin.log").open("w") as log:
                 process = subprocess.Popen([str(binary), "--virtual", "--output-count", "2", "--width", "1920", "--height", "1080",
                     "--socket", "monet-menu-popup", "--no-lockscreen", "--no-global-shortcuts", "--no-kactivities",
@@ -237,9 +241,11 @@ def parent(args):
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--session":
-        sys.exit(session(Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]))
+        sys.exit(session(Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6], int(sys.argv[7])))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--moves", type=int, default=1, choices=range(1, 6),
+                        help="Number of panel moves to the second screen in each session")
     parser.add_argument("--fonts", type=int, nargs="+", default=[10, 14])
     parser.add_argument("--source", type=Path, help="Controlled menu source override for a failure reproduction")
     parser.add_argument("--widget", choices=["menu", "transfers"], default="menu")

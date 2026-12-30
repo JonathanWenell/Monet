@@ -3,6 +3,8 @@
 #include "kitemviews/kfileitemmodel.h"
 #include "dolphin_generalsettings.h"
 #include "this-pc.h"
+#include "print-previews.h"
+#include "monetfolderactions.h"
 #include <QApplication>
 #include <QDir>
 #include <QDateTime>
@@ -14,6 +16,50 @@
 class DownloadsTest : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void printThumbnailerLeavesOfficeDocumentsAndPreferencesAlone() {
+        const KFileItem print(QUrl::fromLocalFile("/tmp/part.3MF"));
+        const KFileItem doc(QUrl::fromLocalFile("/tmp/notes.odt"));
+        const KFileItem remote(QUrl(QStringLiteral("sftp://example.invalid/part.3mf")));
+        const QStringList defaults{"opendocumentthumbnail", "monet-print", "imagethumbnail"};
+        auto enabled = defaults;
+        KFileItemList pending{print, doc, remote};
+        const auto batch = MonetPrint::takeBatch(pending, enabled);
+        QCOMPARE(batch.size(), 1);
+        QCOMPARE(batch.constFirst().url(), print.url());
+        QCOMPARE(enabled, QStringList({"monet-print", "imagethumbnail"}));
+        enabled = defaults;
+        QCOMPARE(MonetPrint::takeBatch(pending, enabled).size(), 2);
+        QCOMPARE(enabled, defaults);
+        QVERIFY(pending.isEmpty());
+        enabled.removeAll("monet-print");
+        pending = KFileItemList{doc, print};
+        QCOMPARE(MonetPrint::takeBatch(pending, enabled).size(), 2);
+        QVERIFY(enabled.contains("opendocumentthumbnail"));
+    }
+
+    void folderMenuIdentifiesTheCurrentDestination() {
+        QTemporaryDir tools;
+        QVERIFY(tools.isValid());
+        QVERIFY(QFile::link(QStringLiteral("/bin/true"), tools.filePath(QStringLiteral("monet-files"))));
+        const auto previous = qgetenv("PATH");
+        qputenv("PATH", tools.path().toUtf8() + ':' + previous);
+        const auto downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        QMenu current, other, remote, home;
+        monetFolderActions(&current, QUrl::fromLocalFile(downloads + "/"));
+        monetFolderActions(&other, QUrl::fromLocalFile(QDir::homePath() + "/Another folder"));
+        monetFolderActions(&remote, QUrl(QStringLiteral("sftp://host/incoming")));
+        monetFolderActions(&home, QUrl::fromLocalFile(QDir::homePath() + "/"));
+        qputenv("PATH", previous);
+        QVERIFY(!current.actions().isEmpty() && !other.actions().isEmpty());
+        QVERIFY(current.actions().first()->isChecked());
+        QVERIFY(!current.actions().first()->isEnabled());
+        QVERIFY(other.actions().first()->isEnabled());
+        QVERIFY(other.actions().first()->statusTip().contains(downloads));
+        QCOMPARE(other.actions().first()->text(), QStringLiteral("Set as download path"));
+        QVERIFY(remote.actions().isEmpty());
+        QCOMPARE(home.actions().first()->text(), QStringLiteral("Scan this folder"));
+    }
+
     void upFromPersonalHomeOnlyUsesTheDefaultLandingPage() {
         const auto start = QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/monet/This PC");
         const auto home = QUrl::fromLocalFile(QDir::homePath() + "/");
@@ -119,6 +165,10 @@ private Q_SLOTS:
             QVERIFY(!listing.data(2).contains("monetUsed"));
             QVERIFY(!listing.data(4).contains("monetUsed"));
             QTRY_VERIFY_WITH_TIMEOUT(!listing.data(3).value("monetFree").toString().isEmpty(), 5000);
+            QCOMPARE(listing.data(3).value("monetPath").toString(), QStringLiteral("/"));
+            const auto summary = listing.data(3).value("monetSpace").toString();
+            QVERIFY(summary.contains(listing.data(3).value("monetFree").toString()));
+            QVERIFY(summary.contains(QStringLiteral("free of")));
             QVERIFY(listing.data(3).value("monetUsed").toDouble() >= 0);
             QVERIFY(listing.data(3).value("monetUsed").toDouble() <= 1);
             const auto groups = listing.groups();
@@ -137,6 +187,34 @@ private Q_SLOTS:
         QVERIFY(!global.groupedSorting());
     }
 
+    void disconnectedDriveNeverReportsTheParentVolume() {
+        const auto location = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/monet/This PC";
+        QVERIFY(QDir().mkpath(location));
+        QFile link(location + "/Camera");
+        QVERIFY(link.open(QIODevice::WriteOnly));
+        link.write("[Desktop Entry]\nType=Link\nX-Monet-ThisPC=1\nX-Monet-Group=drives\n"
+                   "Name=Camera\nURL=file:///tmp/Camera%20disk\nX-Monet-MountId=12345678\n");
+        link.close();
+        const QUrl target = QUrl::fromLocalFile("/tmp/Camera disk");
+        QUrl drive;
+        MonetComputer::MountId mount{};
+        QCOMPARE(MonetComputer::group(link.fileName(), &drive, &mount), MonetComputer::Drives);
+        QCOMPARE(drive, target);
+        QCOMPARE(mount.first, 12345678ULL);
+        QVERIFY(!MonetComputer::mounted(drive, mount));
+        QVERIFY(!MonetComputer::mounted(drive, {}));
+        KFileItemModel listing;
+        listing.loadDirectory(QUrl::fromLocalFile(location));
+        const auto file = QUrl::fromLocalFile(link.fileName());
+        QTRY_VERIFY_WITH_TIMEOUT(listing.index(file) >= 0, 5000);
+        const auto values = listing.data(listing.index(file));
+        QCOMPARE(values.value("monetPath").toString(), target.toLocalFile());
+        QCOMPARE(values.value("monetSpace").toString(), QStringLiteral("Unavailable"));
+        QVERIFY(values.value("monetFree").toString().isEmpty());
+        QCOMPARE(values.value("monetUsed").toDouble(), -1.);
+        QVERIFY(link.remove());
+    }
+
     void explorerChoicesAreSeparateFromMonetAndThisPC() {
         GeneralSettings::setGlobalViewProps(true);
         auto config = KSharedConfig::openConfig()->group(QStringLiteral("Monet"));
@@ -144,6 +222,7 @@ private Q_SLOTS:
         const auto folder = QUrl::fromLocalFile(QDir::homePath() + "/Documents");
         const auto start = QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/monet/This PC");
         const auto previous = ViewProperties(folder).visibleRoles();
+        const bool previousPreviews = ViewProperties(folder).previewsShown();
         const auto landingMode = ViewProperties(start).viewMode();
         config.writeEntry("ExplorerLayout", true);
         {
@@ -152,13 +231,21 @@ private Q_SLOTS:
             QCOMPARE(explorer.visibleRoles(), QList<QByteArray>({"text", "modificationtime", "type", "size"}));
             QVERIFY(explorer.sortFoldersFirst());
             QVERIFY(!explorer.groupedSorting());
+            QVERIFY(explorer.previewsShown());
+            explorer.setPreviewsShown(false);
+            const QList<int> manual{311, 171, 139, 102};
+            explorer.setHeaderColumnWidths(manual);
+            explorer.save();
+            QCOMPARE(ViewProperties(folder).headerColumnWidths(), manual);
             explorer.setViewMode(DolphinView::CompactView);
             explorer.save();
         }
         QCOMPARE(ViewProperties(start).viewMode(), landingMode);
         QCOMPARE(ViewProperties(folder).viewMode(), DolphinView::CompactView);
+        QVERIFY(!ViewProperties(folder).previewsShown());
         config.writeEntry("ExplorerLayout", false);
         QCOMPARE(ViewProperties(folder).visibleRoles(), previous);
+        QCOMPARE(ViewProperties(folder).previewsShown(), previousPreviews);
         QVERIFY(!QFile::exists(folder.toLocalFile() + "/.directory"));
     }
 

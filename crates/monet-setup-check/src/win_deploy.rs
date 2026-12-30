@@ -171,7 +171,11 @@ impl Backend for WinPe {
                 .arg(format!("/ScratchDir:{}", scratch.display()))
                 .arg(format!("/LogPath:{}", log.display()))
                 .arg("/Add-Driver")
-                .args(batch.iter().map(|path| format!("/Driver:{}", path.display())))
+                .args(
+                    batch
+                        .iter()
+                        .map(|path| format!("/Driver:{}", path.display())),
+                )
                 .stdin(Stdio::null())
                 .status()
                 .map_err(|error| error.to_string())?;
@@ -186,9 +190,16 @@ impl Backend for WinPe {
         let efi = PathBuf::from(format!("{letter}:\\"));
         let fallback = deployment::checked_path(&efi, "EFI/Boot/bootx64.efi")?;
         // BCDBoot /s can replace the fallback loader. Preserve Monet's existing one across retries.
-        let backup = deployment::checked_path(target, &format!(".monet-boot-{}.efi", self.job.id))?;
+        let setup = PathBuf::from(format!("{}:\\", self.chosen.setup));
+        let scratch = if self.job.repair_boot {
+            setup.as_path()
+        } else {
+            target
+        };
+        let backup =
+            deployment::checked_path(scratch, &format!(".monet-boot-{}.efi", self.job.id))?;
         let record_name = format!(".monet-boot-{}.json", self.job.id);
-        let record = deployment::checked_path(target, &record_name)?;
+        let record = deployment::checked_path(scratch, &record_name)?;
         let saved: Option<String> = if record.try_exists().map_err(|e| e.to_string())? {
             serde_json::from_slice(&deployment::read_small(&record, 4096)?)
                 .map_err(|e| e.to_string())?
@@ -208,7 +219,7 @@ impl Backend for WinPe {
                 None
             };
             deployment::write_atomic(
-                target,
+                scratch,
                 &record_name,
                 &serde_json::to_vec(&saved).map_err(|e| e.to_string())?,
             )?;
@@ -242,7 +253,9 @@ impl Backend for WinPe {
                 .map_err(|e| e.to_string())?;
         }
         boot?;
-        if !efi.join("EFI/Microsoft/Boot/bootmgfw.efi").is_file() {
+        if !efi.join("EFI/Microsoft/Boot/bootmgfw.efi").is_file()
+            || !efi.join("EFI/Microsoft/Boot/BCD").is_file()
+        {
             return Err(
                 "Windows' EFI boot loader was not installed on the recorded partition.".into(),
             );

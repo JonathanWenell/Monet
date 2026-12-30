@@ -10,6 +10,7 @@ from tools.test import private_session, stop
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "linux/share/plasma/plasmoids/org.monet.notch/contents/ui"
+QUICK = ROOT / "linux/share/plasma/plasmoids/org.monet.quick/contents/ui"
 NATIVE = (all(importlib.util.find_spec(name) for name in ("PySide6", "gi", "dbus"))
           and any(Path("/usr").glob("lib*/qt6/qml/org/kde/plasma/workspace/dbus/qmldir")))
 
@@ -27,6 +28,7 @@ class NotchAwake(unittest.TestCase):
 def fixture():
     import datetime
     import json
+    import shlex
     import time
 
     import dbus
@@ -53,20 +55,23 @@ def fixture():
     try:
         assert fake.stdout.readline().strip() == "READY"
         scene = home / "Scene.qml"
-        scene.write_text(f'import QtQuick\nimport "{UI.as_uri()}" as Monet\n' + '''
+        helper = shlex.join([sys.executable, str(ROOT / 'linux/libexec/monet-quick')])
+        scene.write_text(f'import QtQuick\nimport "{UI.as_uri()}" as Monet\nimport "{QUICK.as_uri()}" as Quick\n' + '''
 Item {
     function i18n(t, a) { return a === undefined ? t : t.replace("%1", a) }
     Monet.NotchAwake { id: wake; objectName: "first" }
     Monet.NotchAwake { objectName: "second" }
+    Quick.QuickTools { objectName: "quick"; helper: HELPER; wantAwake: true; active: true }
     Monet.AwakeControls { objectName: "controls"; width: 300; height: 270; awake: wake }
 }
-''')
+'''.replace('HELPER', json.dumps(helper)))
         engine = QQmlApplicationEngine()
         warnings = []
         engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
         engine.load(QUrl.fromLocalFile(str(scene)))
         root, = engine.rootObjects()
         one, two, controls = [root.findChild(QObject, key) for key in ("first", "second", "controls")]
+        quick = root.findChild(QObject, "quick")
 
         def wait(condition):
             until = time.monotonic() + 4
@@ -74,21 +79,44 @@ Item {
                 if condition():
                     return
                 QTest.qWait(20)
-            raise AssertionError((one.property("statusText"), two.property("statusText"), warnings))
+            raise AssertionError((one.property("statusText"), two.property("statusText"),
+                                  quick.property("awakeCaption"), quick.property("awakeError"),
+                                  quick.property("awakeRequest"), warnings))
 
         def state():
             return two.property("sessionState").toVariant()
 
-        QTest.qWait(140)
+        wait(lambda: quick.property("awakeReady"))
         assert not bus.name_has_owner(name)
         power = dbus.Interface(bus.get_object("org.monet.KeepAwakeTest", "/org/monet/KeepAwakeTest"),
                                "org.monet.KeepAwakeTest")
         power.SetBattery(False)
+        power.Policy('waiting')
         one.toggle()
+        wait(lambda: one.property("starting") and two.property("starting") and not one.property("busy"))
+        wait(lambda: quick.property("awakeCaption") == "Turning on…")
+        assert not one.property("active") and one.property("statusText") == "Turning on…"
+        two.toggle()
+        wait(lambda: not bus.name_has_owner(name) and not one.property("starting"))
+        power.SetBattery(True)
+        one.toggle()
+        wait(lambda: one.property("starting") and state().get("indefinite"))
+        power.Policy('blocked')
+        wait(lambda: state().get("error") == "inhibition-blocked")
+        wait(lambda: quick.property("awakeCaption") == "Unavailable")
+        assert not one.property("active") and not one.property("starting")
+        power.Policy('active')
         wait(lambda: one.property("active") and two.property("active") and not one.property("busy"))
+        wait(lambda: quick.property("displayHeld"))
         assert state()["indefinite"]
         def held():
             return {r['kind']: r['cookie'] for r in json.loads(power.Snapshot())}
+        original = held()
+        power.Policy('waiting')
+        wait(lambda: two.property("starting") and held() != original)
+        assert set(held()) == {'power', 'screen'}
+        power.Policy('active')
+        wait(lambda: one.property("active") and two.property("active"))
         for battery in (True, False):
             previous = held()
             assert set(previous) == {'power', 'screen'}
@@ -102,7 +130,16 @@ Item {
         two.toggle()
         wait(lambda: not bus.name_has_owner(name) and not one.property("active") and not two.property("busy"))
         assert not held()
+        quick.setAwake("120")
+        wait(lambda: state().get("duration") == 7200 and not quick.property("awakeBusy"))
+        assert one.property("compactText") == "120 min"
+        quick.setAwake("stop")
+        wait(lambda: not bus.name_has_owner(name) and not one.property("active") and not quick.property("awakeBusy"))
+        assert not held()
         power.SetBattery(True)
+        # A rule which prevents system sleep alone is not a lit screen.
+        two.receive(json.dumps(dict(active=True, duration=0, display=False, reasons=['external'])))
+        assert not two.property("active") and "screen can still turn off" in two.property("statusText")
         two.toggle()
         wait(lambda: one.property("active") and state().get("indefinite") and not two.property("busy"))
         assert set(held()) == {'power', 'screen'}

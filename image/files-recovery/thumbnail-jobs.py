@@ -12,6 +12,39 @@ def apply(root):
             raise SystemExit('Dolphin thumbnail source changed: ' + name)
         path.write_text(text.replace(before, after))
 
+    (root/'src/print-previews.h').write_bytes(Path(__file__).with_name('print-previews.h').read_bytes())
+    updater = 'src/kitemviews/kfileitemmodelrolesupdater.cpp'
+    # Moving or resizing the view calls startUpdating() with its new range.
+    # Finish visible items first, then warm at most one screen on each side.
+    # Dolphin's first/last page and 500-item fill are useful for metadata,
+    # but decoding those pictures on every new tab is expensive.
+    patch(updater, '    const int readAheadItems = qMin(ReadAheadPages * m_maximumVisibleItems, ResolveAllItemsLimit / 2);',
+          '''    const bool loadingPreviews = m_previewShown && !previewsCanceled();
+    const int visible = m_lastVisibleIndex - m_firstVisibleIndex + 1;
+    const int readAheadItems = loadingPreviews
+        ? qBound(1, visible > 0 ? visible : m_maximumVisibleItems, 64)
+        : qMin(ReadAheadPages * m_maximumVisibleItems, ResolveAllItemsLimit / 2);''')
+    patch(updater, '    // Add items on the last page.', '''    if (loadingPreviews) {
+        return result;
+    }
+
+    // Add items on the last page.''')
+    patch(updater, '#include <KIO/PreviewJob>', '#include <KIO/PreviewJob>\n#include "../print-previews.h"')
+    patch(updater, '''    const KFileItemList items = m_pendingPreviewItems;
+    m_pendingPreviewItems.clear();
+
+    KIO::PreviewJob *job = new KIO::PreviewJob(items, cacheSize(), &m_enabledPlugins);''',
+          '''    auto plugins = m_enabledPlugins;
+    const auto items = MonetPrint::takeBatch(m_pendingPreviewItems, plugins);
+    KIO::PreviewJob *job = new KIO::PreviewJob(items, cacheSize(), &plugins);''')
+    patch(updater, '    KIO::PreviewJob *job = new KIO::PreviewJob({m_hoverSequenceItem}, cacheSize(), &m_enabledPlugins);',
+          '''    const auto plugins = MonetPrint::plugins(m_hoverSequenceItem, m_enabledPlugins);
+    KIO::PreviewJob *job = new KIO::PreviewJob({m_hoverSequenceItem}, cacheSize(), &plugins);''')
+    for source in ('src/panels/information/informationpanelcontent.cpp', 'src/views/tooltips/tooltipmanager.cpp'):
+        patch(source, '#include <KIO/PreviewJob>', '#include <KIO/PreviewJob>\n#include "../../print-previews.h"')
+        patch(source, 'const QStringList plugins = globalConfig.readEntry("Plugins", KIO::PreviewJob::defaultPlugins());',
+              'const auto plugins = MonetPrint::plugins(m_item, globalConfig.readEntry("Plugins", KIO::PreviewJob::defaultPlugins()));')
+
     patch('src/kitemviews/kfileitemmodel.h', '    void cancelDirectoryLoading();', '''    void cancelDirectoryLoading();
 
     bool previewsLoading() const { return property("_monetPreviewsLoading").toBool(); }

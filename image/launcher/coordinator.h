@@ -42,7 +42,7 @@ private:
         QString id, name, icon, state, error, activityAgent;
         KService::Ptr service;
         bool newWindow = false, jobStarted = false, jobFinished = false, processExited = false, observedStartup = false;
-        bool hidden = false, expectsActivationFeedback = false;
+        bool hidden = false, expectsActivationFeedback = false, localShortcut = false;
         qint64 pid = 0;
         int pidfd = -1;
         QPointer<QSocketNotifier> exited;

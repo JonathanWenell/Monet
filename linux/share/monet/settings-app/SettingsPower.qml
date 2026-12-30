@@ -318,8 +318,8 @@ ColumnLayout {
                 objectName: "keepAwakeDuration"
                 tone: look
                 enabled: !sheet.keepAwakeBusy
-                options: [[0, i18n("Off")], [1800, i18n("30 min")], [3600, i18n("1 hour")], [-1, i18n("Until off")]]
-                current: sheet.keepAwakeInfo.active === true ? sheet.keepAwakeInfo.duration : 0
+                options: [[0, i18n("Off")], [1800, i18n("30 min")], [3600, i18n("1 hour")], [7200, i18n("2 hours")], [-1, i18n("Until off")]]
+                current: sheet.keepAwakeInfo.duration || (sheet.keepAwakeInfo.active || sheet.keepAwakeInfo.pending ? null : 0)
                 onPicked: value => sheet.changeKeepAwake(value)
             }
         }

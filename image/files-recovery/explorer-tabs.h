@@ -54,11 +54,13 @@ public:
         const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option);
         if (type == CT_TabBarTab && tab) {
             // Shrink evenly before scrolling. The title can elide, the controls cannot.
-            const int preferred = qBound(176, tab->fontMetrics.height() * 10, 248);
+            const int preferred = qBound(200, tab->fontMetrics.height() * 12, 248);
             int width = preferred;
             const auto *bar = qobject_cast<const QTabBar *>(widget);
             if (bar && tab->features.testFlag(QStyleOptionTab::MinimumSizeHint)) {
-                constexpr int minimum = 144;
+                // Reserve the icon, close button and padding, then give
+                // the title at least a short word before switching to scroll.
+                const int minimum = qBound(132, 80 + 7 * tab->fontMetrics.averageCharWidth(), preferred);
                 width = minimum;
                 if (bar->width() < bar->count() * minimum) {
                     // Divide the visible strip into whole tabs so a scroll

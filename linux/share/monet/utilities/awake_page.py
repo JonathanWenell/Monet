@@ -28,7 +28,7 @@ class AwakePage(QWidget):
         self.timer.setAccessibleName(tr('Manual timer'))
         self.timer.setPlaceholderText(tr('Custom end time'))
         for title, mode in [(tr('Off'), 'off'), (tr('30 minutes'), '30'),
-                            (tr('1 hour'), '60'), (tr('Until turned off'), 'on')]:
+                            (tr('1 hour'), '60'), (tr('2 hours'), '120'), (tr('Until turned off'), 'on')]:
             self.timer.addItem(title, mode)
         self.timer.activated.connect(self.set_timer)
         timer_row = QFormLayout()
@@ -141,14 +141,20 @@ class AwakePage(QWidget):
         self.revision += 1
         state = json.loads(text)
         seconds = state.get('duration', 0)
-        self.timer.setCurrentIndex(self.timer.findData({0:'off', 1800:'30', 3600:'60', -1:'on'}.get(seconds)))
+        self.timer.setCurrentIndex(self.timer.findData({0:'off', 1800:'30', 3600:'60', 7200:'120', -1:'on'}.get(seconds)))
         matches = state.get('reasons', [])
         labels = {'power': tr('power connected'), 'external': tr('external display')}
         reasons = [labels.get(key) or self.app_name(key) for key in matches if key != 'power-delay']
         if seconds:
             reasons.insert(0, tr('manual timer'))
-        if state.get('error'):
+        if state.get('error') == 'inhibition-blocked':
+            self.status.setText(tr('Power management blocked Keep awake.'))
+        elif state.get('error'):
             self.status.setText(tr('Keep awake is unavailable. Apply your choices to retry.'))
+        elif state.get('pending'):
+            self.status.setText(tr('Turning on…'))
+        elif state.get('active') and state.get('display') is False:
+            self.status.setText(tr('An automatic rule prevents sleep. The screen can still turn off.'))
         elif state.get('active'):
             message = tr('Keeping this PC awake because of {conditions}.').format(conditions=', '.join(reasons)) if reasons else ''
             if 'power-delay' in matches:

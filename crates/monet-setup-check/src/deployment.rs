@@ -25,6 +25,8 @@ pub struct Job {
     pub id: String,
     pub partitions: Manifest,
     pub files: Vec<Payload>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repair_boot: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,10 +106,13 @@ impl Job {
         self.partitions.validate()?;
         if self.version != 1
             || guid(&self.id).is_none()
-            || self.files.is_empty()
+            || self.files.is_empty() != self.repair_boot
             || self.files.len() > 1024
         {
             return Err("Invalid installation job identity or file list.".into());
+        }
+        if self.repair_boot {
+            return Ok(());
         }
         let mut names = HashSet::new();
         for file in &self.files {
@@ -318,6 +323,24 @@ pub fn deploy(
     let job = Job::parse(data)?;
     let hash = digest(data);
     backend.recheck()?;
+    // A boot repair owns neither the installed OS nor its deployment checkpoint.
+    // Keep its receipt on the verified setup volume, even on a retry.
+    if job.repair_boot {
+        for path in [
+            "Windows/System32/winload.efi",
+            "Windows/System32/config/SYSTEM",
+        ] {
+            if !checked_path(target, path)?.is_file() {
+                return Err(
+                    "The existing Windows installation is incomplete. Boot repair stopped.".into(),
+                );
+            }
+        }
+        backend.recheck()?;
+        backend.boot(target)?;
+        backend.recheck()?;
+        return write_atomic(setup, "monet-repaired.txt", hash.as_bytes());
+    }
     let mut phase = checkpoint(&job, &hash, target)?;
     if phase == Some(Phase::Complete) {
         if !checked_path(target, "Windows/System32/winload.efi")?.is_file() {

@@ -26,7 +26,7 @@
 using Roles = TaskManager::AbstractTasksModel;
 class FixtureTasks : public QAbstractListModel {
 public:
-    struct Task { QString app, window; bool startup, mapped; };
+    struct Task { QString app, window; bool startup, mapped; qint64 pid; };
     QList<Task> tasks;
     mutable int idReads = 0;
     QHash<int, QByteArray> roleNames() const override { return {{512, "favoriteId"}}; }
@@ -38,6 +38,7 @@ public:
         case 512: return QStringLiteral("applications:") + task.app;
         case Roles::StorageId: ++idReads; return task.app;
         case Roles::AppId: return task.app.chopped(8);
+        case Roles::AppPid: return task.pid;
         case Roles::IsWindow: return !task.startup;
         case Roles::IsStartup: return task.startup;
         case Roles::IsMapped: return task.mapped;
@@ -46,8 +47,8 @@ public:
         default: return {};
         }
     }
-    void add(const QString &app, const QString &window, bool startup = false, bool mapped = true) {
-        beginInsertRows({}, tasks.size(), tasks.size()); tasks.append({app, window, startup, mapped}); endInsertRows();
+    void add(const QString &app, const QString &window, bool startup = false, bool mapped = true, qint64 pid = 0) {
+        beginInsertRows({}, tasks.size(), tasks.size()); tasks.append({app, window, startup, mapped, pid}); endInsertRows();
     }
     void map(int row) { tasks[row].mapped = true; Q_EMIT dataChanged(index(row,0), index(row,0), {Roles::IsMapped}); }
     void reset() { beginResetModel(); endResetModel(); }
@@ -57,7 +58,10 @@ class LauncherTest : public QObject {
     Q_OBJECT
     QTemporaryDir folder;
     QString log, script;
-    QString app(const QString &name) const { return QStringLiteral("monet-fixture-") + name + QStringLiteral(".desktop"); }
+    QString app(const QString &name) const {
+        if (name == QStringLiteral("local")) return QStringLiteral("monet-local-1234567890abcdef12345678.desktop");
+        return QStringLiteral("monet-fixture-") + name + QStringLiteral(".desktop");
+    }
     QList<QJsonObject> calls() const {
         QFile file(log); if (!file.open(QIODevice::ReadOnly)) return {};
         QList<QJsonObject> result;
@@ -96,11 +100,35 @@ private Q_SLOTS:
             entry(name, python + QLatin1Char(' ') + script + QLatin1Char(' ') + log + QLatin1Char(' ') + name,
                   name == QStringLiteral("single") ? QStringLiteral("SingleMainWindow=true\n") : QString{});
         entry(QStringLiteral("missing"), QStringLiteral("monet-no-such-executable-fixture"));
+        entry(QStringLiteral("local"), python + QLatin1Char(' ') + script + QLatin1Char(' ') + log + QStringLiteral(" local"),
+              QStringLiteral("X-Monet=true\n"));
         entry(QStringLiteral("hidden"), python + QLatin1Char(' ') + script, QStringLiteral("Hidden=true\n"));
         QProcess database;
         database.start(QStringLiteral("kbuildsycoca6"), {QStringLiteral("--noincremental")});
         QVERIFY(database.waitForFinished(10000)); QCOMPARE(database.exitCode(), 0);
         QVERIFY(KService::serviceByStorageId(app(QStringLiteral("slow"))));
+    }
+    void registeredAppNeedsItsOwnMappedWindow() {
+        for (const auto &name : {QStringLiteral("slow"), QStringLiteral("local")}) {
+            FixtureTasks tasks;
+            LaunchCoordinator coordinator(&tasks, {}, false, false);
+            coordinator.open(app(name), nullptr);
+            QTRY_COMPARE(count(name), 1);
+            const auto pid = calls().last().value(QStringLiteral("pid")).toInteger();
+            QVERIFY(pid > 0);
+            const auto other = app(QStringLiteral("other"));
+            tasks.add(other, QStringLiteral("unrelated"), false, true, getpid());
+            tasks.add(other, QStringLiteral("pending"), false, false, pid);
+            QTest::qWait(100);
+            QCOMPARE(state(coordinator, name), QStringLiteral("starting"));
+            tasks.map(1);
+            if (name == QStringLiteral("local")) {
+                QTRY_COMPARE(state(coordinator, name), QStringLiteral("running"));
+            } else {
+                QTest::qWait(100);
+                QCOMPARE(state(coordinator, name), QStringLiteral("starting"));
+            }
+        }
     }
     void cleanup() {
         // Only children running this unique disposable fixture script are sent
@@ -359,8 +387,17 @@ private Q_SLOTS:
     }
     void confirmationTimeoutDoesNotPermitAnAccidentalDuplicate() {
         FixtureTasks tasks; LaunchCoordinator coordinator(&tasks, {}, false, false);
+        coordinator.open(app(QStringLiteral("local"))); QTRY_COMPARE(count(QStringLiteral("local")), 1);
         coordinator.open(app(QStringLiteral("deadline"))); QTRY_COMPARE(count(QStringLiteral("deadline")), 1);
         QTRY_COMPARE_WITH_TIMEOUT(state(coordinator, QStringLiteral("deadline")), QStringLiteral("unconfirmed"), 33000);
+        // A registered app can still be in the download review dialog.
+        QCOMPARE(state(coordinator, QStringLiteral("local")), QStringLiteral("starting"));
+        coordinator.open(app(QStringLiteral("local")));
+        QCOMPARE(count(QStringLiteral("local")), 1);
+        tasks.add(app(QStringLiteral("other")), QStringLiteral("reviewed"), false, true,
+                  calls().first().value(QStringLiteral("pid")).toInteger());
+        QTRY_COMPARE(state(coordinator, QStringLiteral("local")), QStringLiteral("running"));
+        QTRY_COMPARE(state(coordinator, QStringLiteral("local")), QString{});
         coordinator.dismiss(app(QStringLiteral("deadline"))); QVERIFY(coordinator.states().isEmpty());
         for (int i = 0; i < 5; ++i) coordinator.open(app(QStringLiteral("deadline")));
         QCOMPARE(state(coordinator, QStringLiteral("deadline")), QStringLiteral("unconfirmed"));

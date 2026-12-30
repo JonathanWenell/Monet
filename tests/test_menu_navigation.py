@@ -60,6 +60,28 @@ class MenuNavigation(unittest.TestCase):
         self.root.setProperty("expanded", True)
         QMetaObject.invokeMethod(self.page, "reset"); QTest.qWait(30)
 
+    def test_only_visible_starting_apps_have_a_busy_indicator(self):
+        def indicators():
+            pending = [self.window.contentItem()]
+            found = []
+            while pending:
+                item = pending.pop()
+                if item.inherits("QQuickBusyIndicator"):
+                    found.append((item.isVisible(), item.property("running"), item.width(), item.height()))
+                pending.extend(item.childItems())
+            return found
+
+        self.assertEqual(indicators(), [])
+        self.root.setProperty("startingApp", "fixture-0.desktop")
+        self.wait_for(lambda: indicators() == [(True, True, 28, 28)])
+        self.page.setProperty("everything", True)
+        self.wait_for(lambda: indicators() == [(True, True, 22, 22)])
+        self.root.setProperty("startingApp", "")
+        self.wait_for(lambda: indicators() == [])
+        self.deliver(self.query("example"), [dict(id="download-01", name="Example", detail="", icon="package")])
+        self.item("menuSearchResult-download-01")
+        self.assertEqual(indicators(), [])
+
     def test_tab_reaches_pinned_recent_and_all_apps_with_a_visible_current_item(self):
         self.search.forceActiveFocus(Qt.TabFocusReason)
         QTest.keyClick(self.window, Qt.Key_Tab); QTest.qWait(30)

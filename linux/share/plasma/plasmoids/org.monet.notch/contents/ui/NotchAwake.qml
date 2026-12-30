@@ -12,10 +12,18 @@ QtObject {
     property double receivedAt: 0
     readonly property double endTime: sessionState.duration > 0 ? receivedAt + sessionState.remaining * 1000 : 0
     property bool failed: false
-    readonly property bool active: sessionState.active === true
+    // A sleep-only rule still allows a battery-powered screen to go dark.
+    // One press must add a display hold, even when that rule is running.
+    readonly property bool active: sessionState.active === true && sessionState.display !== false
+    readonly property bool starting: !!sessionState.pending && !sessionState.error
+    readonly property bool stoppingAllowed: active || (!!sessionState.pending && !!sessionState.duration)
     readonly property int minutes: Math.ceil((sessionState.remaining || 0) / 60)
-    readonly property string compactText: sessionState.duration > 0 ? i18n("%1 min", minutes) : i18n("Awake")
-    readonly property string statusText: failed || sessionState.error ? i18n("Keep awake is unavailable. Choose a duration to try again.")
+    readonly property string compactText: sessionState.error ? i18n("Unavailable") : starting ? i18n("Turning on…")
+        : sessionState.duration > 0 ? i18n("%1 min", minutes) : i18n("Awake")
+    readonly property string statusText: sessionState.error === "inhibition-blocked" ? i18n("Power management blocked Keep awake.")
+        : failed || sessionState.error ? i18n("Keep awake is unavailable. Choose a duration to try again.")
+        : starting ? i18n("Turning on…")
+        : sessionState.active && !active ? i18n("An automatic rule prevents sleep. The screen can still turn off.")
         : !active ? i18n("Uses your screen, lock and sleep settings")
         : sessionState.duration === 0 ? i18n("An automatic rule is keeping this PC awake")
         : sessionState.indefinite ? i18n("Until turned off or you sign out") : i18n("%1 min remaining", minutes)
@@ -26,7 +34,7 @@ QtObject {
         if (busy) return
         failed = false
         write = DBus.SessionBus.asyncCall({service: service, path: path, iface: service, member: "SetEnabled",
-            signature: "(b)", arguments: [!active]})
+            signature: "(b)", arguments: [!stoppingAllowed]})
         finishWrite()
     }
 
@@ -99,9 +107,13 @@ QtObject {
         if (!write?.isFinished) return
         const reply = write
         write = null
-        // StatusChanged reports the ordered session sessionState to every notch.
-        // A reply can outlive that sessionState if another client already changed it.
+        // StatusChanged orders updates from every client. Catch up after a
+        // cold activation if the signal preceded the service watcher.
         try { failed = !reply.isValid || !JSON.parse(reply.value).ok } catch (_) { failed = true }
+        if (!failed && !read) {
+            if (owner) refresh()
+            else if (registration.registered) lookup()
+        }
     }
     readonly property Connections writeFinished: Connections {
         target: awake.write

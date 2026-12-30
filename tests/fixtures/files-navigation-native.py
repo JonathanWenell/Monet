@@ -3,8 +3,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
@@ -26,6 +28,242 @@ def wait(check, timeout=15):
             return value
         time.sleep(.04)
     raise AssertionError('Native Files navigation did not finish')
+
+
+def check_layout_matrix(home, config, data, child, find, output, log):
+    """Compare identical real windows. Two Desktop labels must identify different folders."""
+    import dbus
+    import pyatspi
+    from PySide6.QtGui import QGuiApplication
+
+    scale = float(os.environ.get('QT_SCALE_FACTOR', '1'))
+    gui = QGuiApplication([])
+    bus = dbus.SessionBus()
+    duplicate = home / 'Archive/Desktop'
+    duplicate.mkdir(parents=True)
+    long_name = home / 'Travel photographs and documents from past summers'
+    for item in (home / 'Downloads').iterdir():
+        if item.is_dir():
+            (long_name / item.name).mkdir()
+        elif item.name != 'download-only.txt':
+            shutil.copyfile(item, long_name / item.name)
+    folders = [home / 'Desktop', duplicate, long_name, child.parent]
+    # Record the launch target without asking Disk Usage to crawl a host volume.
+    helper = home / 'monet-files'
+    helper.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/scan-args"\n')
+    helper.chmod(0o700)
+    os.environ['PATH'] = str(home) + os.pathsep + os.environ['PATH']
+    widths = (1440, 960, 720)
+    results = []
+
+    def key(*args):
+        subprocess.run(['xdotool', *args], check=True, timeout=5)
+
+    def state():
+        return json.loads(bus.call_blocking(f'org.kde.dolphin-{app.pid}', '/dolphin/Dolphin_1',
+            'org.kde.dolphin.MainWindow', 'monetFilesState', '', (), timeout=2))
+
+    def paths():
+        snapshot = state()
+        return [Path(tab['folders'][0]) for tab in snapshot['tabs']] if snapshot else []
+
+    def tabs():
+        # Qt exposes the tab rectangles but keeps its native close widgets private.
+        bar = find(None, 'page tab list', node_only=True)
+        if bar:
+            bar.clearCache()
+            return [tab.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                    for tab in bar if tab and tab.getRoleName() == 'page tab']
+        return []
+
+    def pixels(value):
+        return str(round(value * scale))
+
+    def click(box):
+        key('mousemove', pixels(box.x + box.width / 2), pixels(box.y + box.height / 2), 'click', '1')
+
+    for layout in ('monet', 'explorer', 'this-pc'):
+        subprocess.run(['kwriteconfig6', '--file', str(config / 'dolphinrc'), '--group', 'Monet',
+                        '--key', 'ExplorerLayout', str(layout != 'monet').lower()], check=True)
+        opened = [data / 'monet/This PC'] if layout == 'this-pc' else folders
+        app = subprocess.Popen(['dolphin', '--new-window', *opened], stdout=log, stderr=log, start_new_session=True)
+        try:
+            window = wait(lambda: subprocess.run(['xdotool', 'search', '--onlyvisible', '--pid', str(app.pid)],
+                          capture_output=True, text=True).stdout.splitlines())[0]
+            key('windowfocus', '--sync', window)
+            if layout != 'this-pc':
+                wait(lambda: len(tabs()) == 4)
+                # Inactive tabs are lazy. Visit every folder before asking for the native state.
+                key('key', '--delay', '120', 'alt+1', 'alt+2', 'alt+4', 'alt+3')
+            wait(lambda: paths() == opened)
+            for width in widths:
+                key('windowsize', window, pixels(width), pixels(640))
+                time.sleep(.4)
+                shot = gui.primaryScreen().grabWindow(int(window))
+                assert shot.width() == round(width * scale), (layout, width, shot.size())
+                assert shot.save(str(output / f'{layout}-{width}.png'))
+                if layout != 'explorer':
+                    continue
+                assert state()['active'] == 2
+                address = wait(lambda: find('Go to Location on Path', 'button'))
+                search = wait(lambda: find('Search ' + long_name.name, 'text'))
+                assert abs(address.y - search.y) <= 1 and abs(address.height - search.height) <= 1, (address, search)
+                add = wait(lambda: find('Open a new tab', 'button'))
+                row = tabs()
+                assert len(row) == 4 and row[-1].x + row[-1].width <= add.x
+                assert all(a.x + a.width <= b.x for a, b in zip(row, row[1:]))
+                assert find('More', 'push button menu') and find('Layout', 'push button menu')
+                results.append(dict(width=width, address_height=address.height, search_height=search.height,
+                                    tabs=[[t.x, t.width] for t in row]))
+            if layout == 'this-pc':
+                assert find('Disk Usage', 'button') and find('Layout', 'push button menu')
+                click(wait(lambda: find('System drive', 'list item')))
+                scan = wait(lambda: find('Scan drive', 'button'))
+                assert gui.primaryScreen().grabWindow(int(window)).save(str(output / 'scan-drive.png'))
+                click(scan)
+                args = home / 'scan-args'
+                wait(lambda: args.exists() and args.stat().st_size)
+                assert args.read_text().splitlines() == ['usage', '/var' if Path('/run/ostree-booted').exists() else '/']
+            if layout == 'explorer':
+                # The command moves into More on a smaller window. Qt's
+                # transient popup isn't in the normal AT-SPI widget tree.
+                assert find('Information', 'check box')
+                key('windowsize', window, pixels(604), pixels(640))
+                wait(lambda: not find('Information', 'check box'))
+                assert find('Layout', 'push button menu')
+                click(wait(lambda: find('More', 'push button menu')))
+                key('key', 'Home', 'Return')
+                wait(lambda: find('Information', 'panel'))
+                key('key', 'F11')
+                wait(lambda: not find('Information', 'panel'))
+                key('windowsize', window, pixels(720), pixels(640))
+                wait(lambda: find('Information', 'check box'))
+                # Hit the glyph through the X server, then check every surviving path in order.
+                remaining = folders.copy()
+                for index in (1, 2, 0):
+                    box = wait(lambda: row if len(row := tabs()) == len(remaining) else None)[index]
+                    key('mousemove', pixels(box.x + box.width - 22), pixels(box.y + box.height / 2), 'click', '1')
+                    remaining.pop(index)
+                    wait(lambda: paths() == remaining)
+                assert remaining == [long_name]
+                key('key', 'ctrl+w')
+                assert app.wait(timeout=10) == 0
+        finally:
+            if app.poll() is None:
+                stop(app)
+    result = dict(scale=scale, dark='--dark' in sys.argv, layouts=results, closed_tabs=4)
+    (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+    print(json.dumps(result))
+
+
+def check_transfers(home, config, find, output, log):
+    """Drop actual Dolphin items on tabs, including a separate local filesystem."""
+    from PySide6.QtGui import QGuiApplication
+    import pyatspi
+
+    gui = QGuiApplication([])
+    source, local = home / 'Source', home / 'Local'
+    source.mkdir()
+    local.mkdir()
+    for name in ('Copy', 'Move', 'Cancel', 'Conflict'):
+        (source / (name + '.txt')).write_text('Original ' + name)
+
+    def key(*args):
+        subprocess.run(['xdotool', *args], check=True, timeout=5)
+
+    def capture(name):
+        assert gui.primaryScreen().grabWindow(0).save(str(output / (name + '.png')))
+
+    def drag(name, index, modifier=None, cancel=False):
+        key('key', 'alt+1')
+        item = wait(lambda: find(name + '.txt', 'list item'))
+        bar = wait(lambda: find(None, 'page tab list', node_only=True))
+        tabs = [tab.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                for tab in bar if tab and tab.getRoleName() == 'page tab']
+        assert len(tabs) == 3
+        # Aim at the text, beyond the tree expander and selection toggle.
+        x, y = item.x + 85, item.y + item.height // 2
+        target = tabs[index]
+        end = str(target.x + target.width // 2), str(target.y + target.height // 2)
+        # Clear any prior selection in the empty area below the four files.
+        key('mousemove', str(x), str(y + 200), 'click', '1', 'mousemove', str(x), str(y), 'mousedown', '1')
+        try:
+            key('mousemove', str(x + 24), str(y), 'sleep', '0.15')
+            if modifier:
+                key('keydown', modifier)
+            key('mousemove', str(x + 48), str(y - 20), 'sleep', '0.15',
+                'mousemove', *end, 'sleep', '0.2')
+            capture('drag-' + name + '-' + str(index))
+            if cancel:
+                key('key', 'Escape')
+        finally:
+            key('mouseup', '1')
+            if modifier:
+                key('keyup', modifier)
+
+    explorer = '--explorer' in sys.argv
+    (config / 'dolphinrc').write_text('[Monet]\nExplorerLayout=' + str(explorer).lower() + '\n')
+    with tempfile.TemporaryDirectory(prefix='monet-transfer-', dir='/dev/shm') as other:
+        drive = Path(other) / 'USB #1'
+        drive.mkdir()
+        assert source.stat().st_dev != drive.stat().st_dev
+        (drive / 'Conflict.txt').write_text('Keep me')
+        app = subprocess.Popen(['dolphin', '--new-window', source, local, drive],
+                               stdout=log, stderr=log, start_new_session=True)
+        try:
+            window = wait(lambda: subprocess.run(['xdotool', 'search', '--onlyvisible', '--pid', str(app.pid)],
+                          capture_output=True, text=True).stdout.splitlines())[0]
+            key('windowfocus', '--sync', window, 'windowsize', window, '960', '680')
+            wait(lambda: find(None, 'page tab list'))
+            key('key', '--delay', '180', 'alt+2', 'alt+3', 'alt+1')
+            drag('Copy', 1, 'ctrl')
+            wait(lambda: (local / 'Copy.txt').exists())
+            drag('Copy', 2, 'ctrl')
+            wait(lambda: (drive / 'Copy.txt').exists())
+            drag('Move', 2, 'shift')
+            wait(lambda: (drive / 'Move.txt').exists() and not (source / 'Move.txt').exists())
+            drag('Cancel', 2, cancel=True)
+            drag('Conflict', 2, 'shift')
+            # Cancel the conflict itself, independently of cancelling a drag.
+            both = wait(lambda: find('Keep both', 'button', node_only=True))
+            stack = [both.parent]
+            while stack:
+                node = stack.pop()
+                if node.name == 'Cancel' and node.getRoleName() == 'button':
+                    assert node.queryAction().doAction(0)
+                    break
+                stack.extend(node)
+            else:
+                raise AssertionError('No Cancel button on the name conflict dialog')
+            wait(lambda: not find('Keep both', 'button'))
+            assert (source / 'Conflict.txt').read_text() == 'Original Conflict'
+            assert (drive / 'Conflict.txt').read_text() == 'Keep me'
+            assert len(list(drive.glob('Conflict*'))) == 1
+            drag('Conflict', 2, 'ctrl')
+            keep = wait(lambda: find('Keep both', 'button'))
+            capture('conflict')
+            key('mousemove', str(keep.x + keep.width // 2), str(keep.y + keep.height // 2), 'click', '1')
+            wait(lambda: len(list(drive.glob('Conflict*'))) == 2)
+            assert sorted(p.read_text() for p in drive.glob('Conflict*')) == ['Keep me', 'Original Conflict']
+            assert (drive / 'Conflict.txt').read_text() == 'Keep me'
+            assert (source / 'Conflict.txt').read_text() == 'Original Conflict'
+            for folder in (source, local, drive):
+                assert (folder / 'Copy.txt').read_text() == 'Original Copy'
+            assert (drive / 'Move.txt').read_text() == 'Original Move'
+            assert (source / 'Cancel.txt').read_text() == 'Original Cancel'
+            assert not (drive / 'Cancel.txt').exists()
+            key('key', 'alt+3')
+            wait(lambda: find('Move.txt', 'list item'))
+            capture('transferred')
+            result = dict(all_passed=True, explorer=explorer, local_copy=True, cross_device_copy=True,
+                          cross_device_move=True, cancelled=True, conflict_cancelled=True, keep_both=True)
+            (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+            print(json.dumps(result))
+        except Exception:
+            capture('failure')
+            raise
+        finally:
+            stop(app)
 
 
 def check_explorer(home, config, find, window, output, reopen, custom):
@@ -172,7 +410,75 @@ def check_toolbar(home, bookmark, find, window):
     wait(lambda: find('one.txt') and find('two.txt'))
 
 
-def check_destinations(config, find, window, output):
+def browser_download(home, output, *, changed):
+    """Run the installed Zen binary twice with a disposable profile and a loopback attachment."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    root = home / '.var/app/app.zen_browser.zen/.zen'
+    profile = root / 'monet.default'
+    prefs = profile / 'user.js'
+    downloads = home / 'Downloads'
+    if not changed:
+        profile.mkdir(parents=True)
+        (root / 'profiles.ini').write_text('[Profile0]\nName=Monet\nIsRelative=1\nPath=monet.default\nDefault=1\n')
+        prefs.write_text('user_pref("zen.welcome-screen.seen", true);\n'
+                         'user_pref("browser.startup.homepage_override.mstone", "ignore");\n'
+                         'user_pref("browser.shell.checkDefaultBrowser", false);\n'
+                         'user_pref("browser.warnOnQuitShortcut", false);\n'
+                         'user_pref("browser.tabs.warnOnClose", false);\n'
+                         'user_pref("browser.download.folderList", 1);\n')
+    destination = downloads / 'Incoming' if changed else downloads
+    filename = 'after-restart.txt' if changed else 'before-restart.txt'
+    if changed:
+        assert 'user_pref("browser.download.dir", ' + json.dumps(str(destination)) + ');' in prefs.read_text()
+        assert 'user_pref("zen.welcome-screen.seen", true);' in prefs.read_text()
+    payload = ('Monet browser download: ' + filename + '\n').encode()
+
+    class Attachment(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != '/' + filename:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Disposition', 'attachment; filename="' + filename + '"')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    # Avoid Flatpak's live per-account profile bindings and existing windows.
+    location = subprocess.check_output(['flatpak', 'info', '--show-location', 'app.zen_browser.zen'], text=True).strip()
+    binary = Path(location) / 'files/zen/zen'
+    with ThreadingHTTPServer(('127.0.0.1', 0), Attachment) as server, (output / 'browser.log').open('a') as log:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        browser = subprocess.Popen([binary, '--no-remote', '--new-instance', '--profile', profile,
+            f'http://127.0.0.1:{server.server_port}/{filename}'], start_new_session=True,
+            env=dict(os.environ, LD_LIBRARY_PATH=str(binary.parent), MOZ_ENABLE_WAYLAND='0', GDK_BACKEND='x11'),
+            stdout=log, stderr=log)
+        try:
+            target = destination / filename
+            wait(lambda: target.is_file() and target.read_bytes() == payload, 35)
+            assert list(home.rglob(filename)) == [target]
+            assert not (home / 'Desktop' / filename).exists()
+            time.sleep(1)
+            ids = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--pid', str(browser.pid)], text=True)
+            window = ids.splitlines()[0]
+            subprocess.run(['xdotool', 'windowfocus', '--sync', window, 'key', 'Escape', 'sleep', '0.2',
+                            'key', 'ctrl+q'], check=True)
+            assert browser.wait(timeout=12) == 0
+        except Exception:
+            subprocess.run([sys.executable, '-c',
+                'from PySide6.QtGui import QGuiApplication;import sys;a=QGuiApplication([]);'
+                'a.primaryScreen().grabWindow(0).save(sys.argv[1])', str(output / 'browser-failure.png')])
+            raise
+        finally:
+            server.shutdown()
+            if browser.poll() is None:
+                stop(browser)
+
+
+def check_destinations(home, config, find, window, output, reopen):
     """Use the jump list and folder context menu in this isolated profile."""
     def key(*args):
         subprocess.run(['xdotool', *args], check=True, timeout=5)
@@ -182,11 +488,20 @@ def check_destinations(config, find, window, output):
             'from PySide6.QtGui import QGuiApplication;import sys;a=QGuiApplication([]);'
             'assert a.primaryScreen().grabWindow(0).save(sys.argv[1])', str(output / name)], check=True)
 
-    key('key', 'ctrl+j')
-    time.sleep(.4)
-    capture('jump.png')
-    key('type', 'Downloads')
-    key('key', 'Return')
+    def go_to_downloads(screenshot):
+        key('key', 'ctrl+j')
+        # Like the context menu, the popup lives outside Dolphin's AT-SPI tree.
+        wait(lambda: subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Go to'],
+             capture_output=True, timeout=5).stdout)
+        capture(screenshot)
+        key('type', 'Downloads')
+        key('key', 'Return')
+
+    browser = '--browser-download' in sys.argv
+    if browser:
+        browser_download(home, output, changed=False)
+        key('windowfocus', '--sync', window)
+    go_to_downloads('jump.png')
     wait(lambda: find('download-only.txt') and not find('one.txt'))
     box = wait(lambda: find('Incoming', 'list item'))
     key('mousemove', str(box.x + 90), str(box.y + box.height // 2), 'click', '3')
@@ -199,35 +514,28 @@ def check_destinations(config, find, window, output):
     dialog = wait(lambda: subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', 'Download path changed'],
                       capture_output=True, text=True).stdout.splitlines())
     key('windowfocus', dialog[0], 'key', 'Return')
-    key('windowfocus', window)
-
-
-def check_running(home, data, find, window):
-    """Only the disposable copy should close when Delete sends it to Trash."""
-    def key(*args):
-        subprocess.run(['xdotool', *args], check=True, timeout=5)
-
-    folder = home / 'Running'
-    folder.mkdir()
-    program = folder / 'Sample'
-    shutil.copy(shutil.which('sleep'), program)
-    with subprocess.Popen([program, '60']) as sample, subprocess.Popen(['sleep', '60']) as neighbor:
-        try:
-            key('windowfocus', window, 'key', 'ctrl+l')
-            key('type', str(folder))
-            key('key', 'Return')
-            box = wait(lambda: find('Sample', 'list item'))
-            key('mousemove', str(box.x + 82), str(box.y + box.height // 2), 'click', '1', 'key', 'Delete')
-            accept = wait(lambda: find('Close and continue', 'button'))
-            assert program.exists() and sample.poll() is None
-            key('mousemove', str(accept.x + accept.width // 2), str(accept.y + accept.height // 2), 'click', '1')
-            wait(lambda: sample.poll() is not None)
-            wait(lambda: not program.exists())
-            assert neighbor.poll() is None
-            assert (data / 'Trash/files/Sample').is_file()
-        finally:
-            sample.terminate()
-            neighbor.terminate()
+    # Wait until the helper releases the keyboard before restarting Files.
+    wait(lambda: dialog[0] not in subprocess.run(
+        ['xdotool', 'search', '--onlyvisible', '--name', 'Download path changed'],
+        capture_output=True, text=True, timeout=5).stdout.splitlines())
+    key('windowfocus', '--sync', window)
+    window = reopen(home / 'Desktop')
+    if browser:
+        browser_download(home, output, changed=True)
+        key('windowfocus', '--sync', window)
+    go_to_downloads('jump-after-restart.png')
+    wait(lambda: find('destination-only.txt') and not find('desktop-only.txt'))
+    if browser:
+        wait(lambda: find('after-restart.txt', 'list item'))
+    capture('destination-after-restart.png')
+    key('key', 'alt+Up')
+    wait(lambda: find('download-only.txt'))
+    box = wait(lambda: find('Incoming', 'list item'))
+    key('mousemove', str(box.x + 90), str(box.y + box.height // 2), 'click', '3')
+    time.sleep(.4)
+    capture('current-download-folder.png')
+    key('key', 'Escape')
+    return window
 
 
 def prepare_drives(home, config, data, custom):
@@ -241,8 +549,13 @@ def prepare_drives(home, config, data, custom):
     literal = drive / '100%20'
     literal.mkdir()
     (literal / 'literal-only.txt').touch()
-    landing = refresh(items=[('Home', home, 'user-home'), ('System drive', Path('/'), 'preferences-system-disks'),
-                             ('Bilder & musik', drive, 'drive-removable-media')])
+    items = [('Home', home, 'user-home'), ('System drive', Path('/'), 'preferences-system-disks'),
+             ('Bilder & musik', drive, 'drive-removable-media')]
+    if '--layout-matrix' in sys.argv:
+        # A real second mount for the capacity read. The simulated USB folder
+        # has no mount and must not inherit the host's free space.
+        items.append(('Shared memory', Path('/dev/shm'), 'drive-harddisk'))
+    landing = refresh(items=items)
     (landing / 'landing-only.txt').touch()
     subprocess.run(['kwriteconfig6', '--file', str(config / 'dolphinrc'), '--group', 'General',
                     '--key', 'HomeUrl', str(landing)], check=True)
@@ -374,7 +687,10 @@ def check_preview(home, find, window):
 
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
-    with private_session() as env, patch.dict(os.environ, env, clear=True), desktop():
+    if '--browser-download' in sys.argv and '--destinations' not in sys.argv:
+        raise ValueError('--browser-download requires --destinations')
+    matrix = '--layout-matrix' in sys.argv
+    with private_session() as env, patch.dict(os.environ, env, clear=True), desktop('3000x1500x24' if matrix else '1024x768x24'):
         home, config, data = (Path(os.environ[key]) for key in ('HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'))
         os.environ.update(TMPDIR=os.environ['XDG_RUNTIME_DIR'], QT_LINUX_ACCESSIBILITY_ALWAYS_ON='1',
             QT_ACCESSIBILITY='1', NO_AT_BRIDGE='0', LANG='C.UTF-8', LC_ALL='C.UTF-8', LANGUAGE='en_US:en')
@@ -383,39 +699,51 @@ def main(output):
         (home / 'Desktop/desktop-only.txt').write_text('Leave this file here.')
         (home / 'Downloads/download-only.txt').write_text('A downloaded document.')
         (home / 'Downloads/Designs').mkdir()
-        if '--explorer' in sys.argv or '--explorer-if-present' in sys.argv:
+        if matrix or any(flag in sys.argv for flag in ('--transfers', '--destinations', '--remove-running')):
+            scheme = 'BreezeDark' if '--dark' in sys.argv else 'BreezeLight'
+            shutil.copyfile(f'/usr/share/color-schemes/{scheme}.colors', config / 'kdeglobals')
+            os.environ.update(QT_QPA_PLATFORMTHEME='kde', QT_STYLE_OVERRIDE='Breeze')
+        if matrix or '--explorer' in sys.argv or '--explorer-if-present' in sys.argv:
             (home / 'Travel photographs and documents from past summers').mkdir()
             for name in ('Photographs', 'Receipts', 'Projects'):
                 (home / 'Downloads' / name).mkdir()
             for name in ('Budget.ods', 'Itinerary.pdf', 'Garden.jpg', 'Meeting notes.odt'):
                 (home / 'Downloads' / name).write_text('Example document')
-        if '--destinations' in sys.argv: (home / 'Downloads/Incoming').mkdir()
+        if '--destinations' in sys.argv:
+            (home / 'Downloads/Incoming').mkdir()
+            (home / 'Downloads/Incoming/destination-only.txt').touch()
         (config / 'user-dirs.dirs').write_text('XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
         # Reproduce the old Desktop redirect, including a localized label.
         bookmark = data / 'user-places.xbel'
         bookmark.write_text(places((home / 'Desktop').as_uri()).replace('<title>Downloads</title>', '<title>Personal bookmark</title>').replace('Hämtningar', 'Downloads'))
         assert repair_downloads(bookmark, home / 'Downloads')
         details_layout(data, config, force=True)
+        if '--remove-running' in sys.argv:
+            (config / 'kiorc').write_text('[Confirmations]\nConfirmTrash=true\nConfirmDelete=true\n')
         custom = '--custom-toolbar' in sys.argv
-        child = prepare_drives(home, config, data, custom) if custom or '--drives' in sys.argv else None
+        child = prepare_drives(home, config, data, custom) if matrix or custom or '--drives' in sys.argv else None
         with (output / 'native.log').open('w') as log, accessibility_bus(os.environ, log) as address:
             os.environ['AT_SPI_BUS_ADDRESS'] = address
             app = None
             try:
                 import pyatspi
                 root = pyatspi.Registry.getDesktop(0)
-                def find(name, role=None):
+                def find(name, role=None, *, node_only=False):
                     stack = [root]; seen = 0
                     while stack and seen < 2000:
                         node = stack.pop(); seen += 1
                         try:
-                            if node.name == name and (not role or node.getRoleName() == role) and node.getState().contains(pyatspi.STATE_SHOWING):
+                            if (name is None or node.name == name) and (not role or node.getRoleName() == role) and node.getState().contains(pyatspi.STATE_SHOWING):
                                 bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
                                 if bounds.width > 0 and bounds.height > 0:
-                                    return bounds
+                                    return node if node_only else bounds
                             stack.extend(node[i] for i in reversed(range(min(node.childCount, 200))))
                         except Exception:
                             continue
+                if matrix:
+                    return check_layout_matrix(home, config, data, child, find, output, log)
+                if '--transfers' in sys.argv:
+                    return check_transfers(home, config, find, output, log)
                 def open_window(folder):
                     nonlocal app
                     if app is not None:
@@ -462,8 +790,10 @@ def main(output):
                 # The stock desktop test image also runs this fixture before
                 # the native Monet build. Require the new toolbar on request.
                 toolbar = any(name == 'Files' and role == 'tool bar' for name, role, _ in tree)
-                if '--toolbar' in sys.argv:
+                if '--toolbar' in sys.argv or '--destinations' in sys.argv:
                     assert toolbar, 'Missing Files toolbar'
+                if '--destinations' in sys.argv:
+                    assert not custom, 'Download verification needs the standard Files toolbar'
                 # The stock Dolphin used before packaging has no layout switch.
                 # Once the preview exposes it, exercise real clicks in both layouts.
                 explorer = '--explorer' in sys.argv or ('--explorer-if-present' in sys.argv
@@ -473,14 +803,16 @@ def main(output):
                 if toolbar and not custom:
                     check_toolbar(home, bookmark, find, window)
                     if '--destinations' in sys.argv:
-                        check_destinations(config, find, window, output)
+                        window = check_destinations(home, config, find, window, output, open_window)
                 if child:
                     check_drives(child, find, custom)
                 if '--preview' in sys.argv:
                     check_preview(home, find, window)
                 if '--remove-running' in sys.argv:
-                    check_running(home, data, find, window)
+                    from files_busy import check_running
+                    check_running(home, data, find, window, output, wait)
                 result = dict(all_passed=True, downloads_clicks=1, desktop_unchanged=True, columns=columns, toolbar=toolbar,
+                    browser_download='--browser-download' in sys.argv,
                     destinations='--destinations' in sys.argv, running='--remove-running' in sys.argv,
                     drives=bool(child), custom_toolbar=custom, preview='--preview' in sys.argv, explorer=explorer,
                     scope='Actual Dolphin, private X server and accessibility bus, disposable profile')
@@ -492,4 +824,10 @@ def main(output):
 
 
 if __name__ == '__main__':
+    # Unwind the private desktop, accessibility bus and Files processes even
+    # when the parent times out. They run in their own process groups.
+    def terminate(signum, frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, terminate)
     main(Path(sys.argv[1]).resolve())

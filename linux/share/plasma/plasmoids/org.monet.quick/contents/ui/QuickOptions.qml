@@ -311,10 +311,17 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true; visible: pane.page === "awake"
                     PC.Label { Layout.fillWidth: true; text: pane.page === "awake" ? pane.bridge.quickTools.awakeCaption : ""; wrapMode: Text.Wrap; font.bold: true }
-                    PC.Label { Layout.fillWidth: true; text: i18n("Keep the screen on and pause idle sleep for a while."); wrapMode: Text.Wrap }
+                    PC.Label {
+                        Layout.fillWidth: true
+                        text: pane.page === "awake" && pane.bridge.quickTools.awake.active && !pane.bridge.quickTools.displayHeld
+                            ? i18n("An automatic rule prevents sleep. The screen can still turn off.")
+                            : i18n("Keep the screen on and pause idle sleep for a while.")
+                        wrapMode: Text.Wrap
+                    }
                     Repeater {
                         model: [{mode:"off", seconds:0, label:i18n("Off")}, {mode:"30", seconds:1800, label:i18n("30 minutes")},
-                            {mode:"60", seconds:3600, label:i18n("1 hour")}, {mode:"on", seconds:-1, label:i18n("Until I turn it off")}]
+                            {mode:"60", seconds:3600, label:i18n("1 hour")}, {mode:"120", seconds:7200, label:i18n("2 hours")},
+                            {mode:"on", seconds:-1, label:i18n("Until I turn it off")}]
                         ActionButton {
                             required property var modelData
                             objectName: "quickAwake-" + modelData.mode

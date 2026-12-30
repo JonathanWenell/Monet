@@ -1901,8 +1901,10 @@ Item {
             timer: countdown; now: root.now; message: root.message; formatDuration: root.duration
             offerAwake: root.offerAwake
             awakeActive: !!awakeModel.item?.active
+            awakeStatus: awakeModel.item?.starting || awakeModel.item?.sessionState?.error ? awakeModel.item.statusText : ""
             awakeBusy: !awakeModel.item || awakeModel.item.busy
             onAwakeRequested: root.toggleAwake()
+            onAwakeOptionsRequested: navigation.openDetail("awake")
         }
     }
     Component {

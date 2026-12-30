@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'linux/share/monet'))
 from monet_runtime import awake_session
-from monet_runtime.keep_awake import Controller, DesktopBackend, timer_session
+from monet_runtime.keep_awake import Controller, DesktopBackend, POWER, SCREEN, timer_session
 from tests.test_look import quick_helper
 
 
@@ -26,6 +26,87 @@ class Backend:
 
 
 class KeepAwake(unittest.TestCase):
+    def test_explicit_activity_is_scoped_to_the_unlocked_display_owner(self):
+        backend = DesktopBackend(None, None, None)
+        cookies = [(POWER, ':1.23', 3), (SCREEN, ':1.24', 4)]
+        for locked in (True, False, RuntimeError('unsupported')):
+            with patch.object(backend, 'call', side_effect=[locked if isinstance(locked, Exception) else (locked,), ()]) as call:
+                backend.manual_start(cookies)
+                expected = ['GetActive'] if locked else ['GetActive', 'SimulateUserActivity']
+                self.assertEqual([entry.args[1] for entry in call.call_args_list], expected)
+                self.assertTrue(all(entry.args[0][0] == ':1.24' for entry in call.call_args_list))
+
+    def test_confirm_display_and_repair_a_lost_battery_hold_without_changing_deadline(self):
+        now = [100.]
+        backend = Backend()
+        backend.confirmation = Mock(return_value='waiting')
+        c = Controller(backend, lambda: now[0])
+        request = c.set_duration(1800)
+        self.assertTrue(request['ok'])
+        self.assertFalse(request['state']['active'])
+        self.assertFalse(request['state']['display'])
+        self.assertTrue(request['state']['pending'])
+        now[0] += 5
+        backend.confirmation.return_value = 'active'
+        c.policy_changed()
+        self.assertTrue(c.status()['display'])
+        self.assertTrue(c.status()['active'])
+        self.assertFalse(c.status()['pending'])
+        first = c.cookies
+        c.profile_changed()
+        self.assertIs(c.cookies, first)
+        backend.confirmation.return_value = 'waiting'
+        c.profile_changed()
+        self.assertIsNot(c.cookies, first)
+        self.assertTrue(c.status()['pending'])
+        self.assertEqual(backend.held, 1)
+        backend.confirmation.return_value = 'active'
+        c.policy_changed()
+        self.assertEqual(c.end, 1900.)
+        self.assertTrue(c.status()['display'])
+        c.set_enabled(False)
+        c.policy_changed()
+        self.assertEqual(backend.held, 0)
+
+    def test_respect_blocked_policy_and_bound_unconfirmed_retries(self):
+        backend = Backend()
+        backend.confirmation = Mock(return_value='waiting')
+        c = Controller(backend)
+        c.set_enabled(True)
+        c.policy_changed(timeout=True)
+        last = c.cookies
+        c.policy_changed(timeout=True)
+        self.assertFalse(c.status()['active'])
+        self.assertTrue(c.status()['error'])
+        c.policy_changed()
+        self.assertIs(c.cookies, last)
+        backend.confirmation.return_value = 'blocked'
+        c.policy_changed()
+        self.assertEqual(c.error, 'inhibition-blocked')
+        c.profile_changed()
+        self.assertIs(c.cookies, last)
+        self.assertFalse(c.status()['active'])
+        backend.confirmation.return_value = 'active'
+        c.policy_changed()
+        self.assertTrue(c.status()['active'])
+        self.assertFalse(c.error)
+        c.stop()
+
+    def test_desktop_requires_our_combined_policy_not_an_unrelated_idle_hold(self):
+        backend = DesktopBackend(None, None, None)
+        ours = ('sleep:idle', 'Monet', 'Keep awake', 'block', 3)
+        idle = ('idle', 'Monet', 'Keep awake', 'block', 3)
+        other = ('sleep:idle', 'Player', 'Video', 'block', 3)
+        cookies = [(None, ':1.23', 12)]
+        for requested, active, expected in [([], [idle, other], 'waiting'),
+                                            ([ours], [idle], 'blocked'), ([ours], [ours], 'active')]:
+            props = dict(ActiveInhibitions=active, RequestedInhibitions=requested)
+            with patch.object(backend, 'call', return_value=(props,)) as call:
+                self.assertEqual(backend.confirmation(cookies, True), expected)
+                self.assertEqual(call.call_args.args[0][0], ':1.23')
+        with patch.object(backend, 'call', return_value=({},)):
+            self.assertEqual(backend.confirmation(cookies, True), 'active')  # older desktop
+
     def test_manual_hold_survives_unplug_without_extending_a_timer_or_resuming_paused_rules(self):
         now = [100.]
         backend = Backend()

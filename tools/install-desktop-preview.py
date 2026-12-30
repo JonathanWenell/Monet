@@ -173,6 +173,10 @@ def notch_plan(system_share=Path('/usr/share')):
     quick = quick.replace('package = notch_package() if choice in ("add", "compact", "wide") else "org.monet.notch"', 'package = '+repr(str(destination)))
     files[HELPERS / 'monet_settings_reads.py'] = standalone_settings_reads()
     files[HELPERS / 'monet-notch-layout'] = (quick.encode(),0o755)
+    # Keep Utilities' timer choices paired with the preview's command vocabulary.
+    awake = (ROOT / 'linux/share/monet/utilities/awake_page.py').read_text()
+    files[override / 'awake_page.py'] = (awake.replace("self.owner.helpers / 'monet-quick'",
+        repr(str(HELPERS / 'monet-notch-layout'))).encode(), 0o644)
     launcher = HELPERS / 'monet-notch-utilities'
     shortcuts = (ROOT / 'linux/share/monet/utilities/notch_shortcuts.py').read_text().replace('LAUNCHER = None', 'LAUNCHER = ' + repr(str(launcher)))
     files[override / 'notch_shortcuts.py'] = (shortcuts.encode(), 0o644)
@@ -626,7 +630,7 @@ def menu_search_plan(system_share=Path('/usr/share')):
     template = (ROOT / 'linux/share' / package / 'contents/ui/main.qml').read_text()
     for start, end in (('    readonly property string recentDownloadsSource:', '    readonly property Kicker.RootModel apps:'),
                        ('            if (source === root.recentDownloadsSource)', '            } else if (source === root.launcherGamesSource)'),
-                       ('        readonly property var supplementalResults:', '        function fitPopup()'),
+                       ('        readonly property var supplementalResults:', '        readonly property TaskManager.TasksModel runningTasks:'),
                        ('        readonly property string windowActivation:', '        // Typing anywhere'),
                        ('            function onEverydayReady()', '            function onExpandedChanged()'),
                        ('                onTextChanged: {', '\n                background: Rectangle {'),
@@ -644,6 +648,10 @@ def menu_search_plan(system_share=Path('/usr/share')):
             continue
         data = text.encode() if source == main else source.read_bytes()
         files[DATA / package / source.relative_to(installed)] = (data, 0o644)
+    # Keep launch feedback in search, All apps and pinned apps in sync.
+    for delegate in ('AppRow.qml', 'AppTile.qml'):
+        relative = package / 'contents/ui' / delegate
+        files[DATA / relative] = ((ROOT / 'linux/share' / relative).read_bytes(), 0o644)
     controller = ROOT / 'linux/share/monet/widgets/LaunchController.qml'
     files[DATA / package / 'contents/ui/LaunchController.qml'] = (controller.read_bytes(), 0o644)
     files[DATA / package / 'contents/ui/ActionButton.qml'] = (controller.with_name('ActionButton.qml').read_bytes(), 0o644)
@@ -856,10 +864,11 @@ def settings_plan(system_share=Path('/usr/share'), system_helpers=Path('/usr/lib
     files.update(disk_usage_plan(usage, system_share))
     quick = quick.replace(b'@BINDIR@/monet-files', str(usage).encode())
     quick = quick.replace(b'@DATADIR@', str(private).encode()).replace(b'@LIBEXECDIR@', str(system_helpers).encode()).replace(b'@BINDIR@', b'/usr/bin')
-    # Generated Windows shortcuts outlive the preview and must still open
-    # after its private helper is retired.
+    # Saved app shortcuts must still open after the preview is removed.
     quick = quick.replace(b'Exec={LIBEXECDIR}/monet-quick ', b'Exec=' + str(system_helpers / 'monet-quick').encode() + b' ')
-    for name in ('monet-quick', 'monet-settings', 'monet-store'):
+    quick = quick.replace(b'Exec="{LIBEXECDIR}/monet-quick" native-run ',
+                          b'Exec="' + str(system_helpers / 'monet-quick').encode() + b'" native-run ')
+    for name in ('monet-quick', 'monet-settings', 'monet-store', 'monet-files-tools'):
         quick = quick.replace(('{LIBEXECDIR}/' + name).encode(), str(helpers / name).encode())
     files.update(recovery_helpers(helpers, quick))
     # The preview checks the current drive layout without elevation.

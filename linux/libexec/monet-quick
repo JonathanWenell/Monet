@@ -43,7 +43,8 @@
     monet-quick batteries                everything with a battery (this laptop, mouse, controllers...), as JSON
     monet-quick battery-care             whether the battery can stop at 80%, and where it stops, as JSON
     monet-quick battery-limit 80|100     stop charging at 80% (battery care), or charge to full
-    monet-quick keep-awake off|30|60|on  pause idle screen/lock/sleep timers temporarily
+    monet-quick keep-awake off|30|60|120|on  change the manual screen and sleep timer
+    monet-quick keep-awake stop          also pause currently matching automatic rules
     monet-quick keep-awake-status        connection-owned inhibition and remaining seconds
     monet-quick apps-sound               the apps playing sound and each one's volume, as JSON
     monet-quick app-volume ID[,ID...] 0-200  an app's streams (a browser has one for each tab)
@@ -2626,6 +2627,106 @@ def secure_boot_result():
             f"{LIBEXECDIR}/monet-settings", "security#security-device")
 
 
+def download_guard():
+    # The OS image installs both timers and the engine. A portable desktop
+    # installation on another distribution does not manage system antivirus.
+    shared = Path(DATADIR) / "monet"
+    if not (shared / "security/freshclam.conf").is_file():
+        return None
+    if str(shared) not in sys.path:
+        sys.path.insert(0, str(shared))
+    from monet_runtime.download_protection import Protection
+    state = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state")
+    return Protection(downloads_dir().resolve(), state / "monet/download-protection")
+
+
+def protection_status():
+    import sqlite3
+    try:
+        guard = download_guard()
+        if not guard:
+            return {"state": "unavailable"}
+        result = guard.status()
+        if result["state"] == "active" and not (
+                ok("systemctl", "--user", "is-active", "--quiet", "monet-download-scan.timer", timeout=3)
+                and ok("systemctl", "is-active", "--quiet", "monet-signatures.timer", timeout=3)):
+            result["state"] = "disabled"
+        elif result["state"] == "active" and not ok(
+                "systemctl", "--user", "is-active", "--quiet", "monet-download-watch.service", timeout=3):
+            result["state"] = "periodic"
+        return result
+    except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
+        return {"state": "error"}
+
+
+def check_download(path):
+    """Gate user-requested actions. Background checks never invoke an approval prompt."""
+    import html
+    import sqlite3
+    path = Path(path)
+    try:
+        guard = download_guard()
+        if guard is None:
+            return True
+        reviewed = program_revision(path)
+        if not reviewed:
+            return False
+        result = guard.scan(path.resolve(strict=True))
+    except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
+        result = "error"
+        reviewed = ""
+    if result in ("blocked", "quarantined", "changed", "busy") or not reviewed:
+        message = (tr("A threat was detected. The file is in quarantine. Review it in Settings → Security.")
+                   if result == "quarantined" else tr("A threat was detected. Monet blocked this action but could not isolate the file.")
+                   if result == "blocked" else tr("Monet couldn’t verify the file. Check it and try again."))
+        run("kdialog", "--title", tr("Download protection"), "--error", message, timeout=300)
+        return False
+    if result != "clean":
+        reason = (tr("Malware definitions are out of date.") if result == "stale" else
+                  tr("Monet couldn’t scan the entire file.") if result == "incomplete" else
+                  tr("The malware scanner or its definitions are unavailable."))
+        if not ok("kdialog", "--title", tr("Download protection"), "--warningcontinuecancel",
+                  reason + "\n\n" + html.escape(str(path)) + "\n\n" +
+                  tr("Continue without a complete check? Only continue if you trust the source."), timeout=300):
+            return False
+    return program_revision(path) == reviewed
+
+
+def review_flatpak(path, revision):
+    """Keep the original Store review across a potentially slow check outside the UI thread."""
+    path = Path(path)
+    if (not path.is_absolute() or path.suffix.lower() not in (".flatpak", ".flatpakref")
+            or not revision or program_revision(path) != revision or not check_download(path)
+            or program_revision(path) != revision):
+        return False
+    try:
+        subprocess.Popen(["/usr/bin/bazaar-daemon", path.as_uri()], start_new_session=True)
+    except OSError:
+        return False
+    return True
+
+
+def protection_command(args):
+    import sqlite3
+    try:
+        guard = download_guard()
+        if not guard:
+            return False
+        if args == ["scan"]:
+            return ok("systemctl", "--user", "start", "--no-block", "monet-download-scan.service")
+        if len(args) == 2:
+            return guard.manage(*args)
+        if args == ["background"]:
+            result = guard.scan()
+            if result == "detected":
+                run("notify-send", "--app-name=Monet", "--urgency=critical", "--icon=security-low", "--",
+                    tr("Threat detected"), tr("Review your downloads in Settings → Security."))
+            return result != "error"
+    except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
+        return False
+    return False
+
+
 def security():
     from concurrent.futures import ThreadPoolExecutor
     # Firewall inventory can take several seconds. Probe the independent
@@ -2650,6 +2751,7 @@ def security():
     latest_update = next((event["result"] for event in updates["items"] if event["result"] != "skipped"), None)
     return {
         **boot_state,
+        "downloads": protection_status(),
         "firmwareRestartAvailable": firmware_restart_available(),
         "canAddRecovery": recovery,
         "canCheckRecovery": recovery and os.access("/usr/bin/cryptsetup", os.X_OK),
@@ -3174,7 +3276,7 @@ def native_shortcut_dialog(path):
     return True
 
 
-def native_run(token, options=None):
+def native_run(token, options=None, *, replace=False):
     try:
         executable = native_executable(unhex(token))
         argv = []
@@ -3186,6 +3288,15 @@ def native_run(token, options=None):
                     or any(not isinstance(arg, str) or any(ord(c) < 32 or ord(c) == 127 for c in arg) for arg in argv)
                     or sum(len(arg.encode("utf-8")) for arg in argv) > 8192):
                 raise ValueError(tr("Launch options are invalid. Add the application again."))
+        target = executable.resolve(strict=True)
+        if not check_download(target) or executable.resolve(strict=True) != target:
+            return False
+        if replace:
+            # Keep the launcher's process identity across the reviewed shortcut.
+            # Direct download-open callers still need to return to their UI.
+            os.chdir(executable.parent)
+            os.execv(str(executable), [str(executable), *argv])
+            return False
         subprocess.Popen([str(executable), *argv], cwd=executable.parent, start_new_session=True)
         return True
     except (OSError, ValueError) as error:
@@ -4053,10 +4164,10 @@ def keep_awake_status():
 
 
 def set_keep_awake(mode):
-    durations = {"off": 0, "30": 1800, "60": 3600, "on": -1}
+    durations = {"off": 0, "stop": 0, "30": 1800, "60": 3600, "120": 7200, "on": -1}
     if mode not in durations:
         return dict(ok=False, state=awake_off("request"), error="request")
-    if mode == "off":
+    if mode in ("off", "stop"):
         files = awake_files()
         try:
             with files.startup_lock():
@@ -4070,6 +4181,8 @@ def set_keep_awake(mode):
                     return dict(ok=True, state=awake_off())
         except OSError:
             return dict(ok=False, state=awake_off("timer-storage"), error="timer-storage")
+    if mode == "stop":
+        return awake_reply(busjson("--user", "--", "call", *AWAKE_BUS, "SetEnabled", "b", "false"))
     return awake_reply(busjson("--user", "--", "call", *AWAKE_BUS, "SetDuration", "i", str(durations[mode])))
 
 
@@ -5804,9 +5917,21 @@ def publish_recovery_archive(source, target):
         raise OSError(ctypes.get_errno(), 'Could not publish recovery archive')
 
 
-def troubleshooting():
+def troubleshooting(*, proc=Path("/proc")):
     """Allowlisted facts only. No logs, commands, hostnames, accounts or paths."""
-    disk = storage_capacity()
+    shared = Path(DATADIR) / "monet" if Path(DATADIR).is_absolute() else Path(__file__).resolve().parents[1] / "share/monet"
+    if str(shared) not in sys.path:
+        sys.path.insert(0, str(shared))
+    from monet_runtime import health
+    try:
+        disk = storage_capacity()
+        total, free = disk["total"], disk["free"]
+        if type(total) is not int or type(free) is not int or not (total > 0 and 0 <= free <= total):
+            raise ValueError("Invalid capacity")
+        low = free < max(5 * 1024**3, total * 0.05)
+        volume = str(HOME.stat().st_dev)
+    except (OSError, KeyError, ValueError, TypeError):
+        total = free = low = volume = None
     history = update_history()
     try:
         status = json.loads(run('bootc', 'status', '--json', timeout=8) or '{}').get('status', {})
@@ -5839,15 +5964,24 @@ def troubleshooting():
                  'failed' if fields.get('ActiveState') == 'failed' or fields.get('Result', 'success') != 'success' else
                  'running' if fields.get('ActiveState') in ('active', 'activating') else 'ready')
         services.append(dict(id=unit, area=area, state=state))
-    last = history.get('items', [{}])[0].get('result') if history.get('items') else None
-    low = disk['free'] < max(5 * 1024**3, disk['total'] * 0.05)
+    apps = health.app_failures(run, app_of_unit)
+    pressure = health.pressure(proc)
+    now = time.time()
+    backup = health.backup(BACKUP, services, now)
+    updates = health.updates(history, services, now)
+    last = updates['result']
     snapshots = len(snapshot_names())
-    report = ['Monet recovery check', f'Free disk space: {disk["free"] // 1024**2} MiB',
-              'Low disk space: ' + ('yes' if low else 'no'),
+    report = ['Monet Health', 'Checked (UTC): ' + time.strftime('%Y-%m-%d %H:%M', time.gmtime(now)),
+              'Free disk space: ' + ('unknown' if free is None else f'{free // 1024**2} MiB'),
+              'Low disk space: ' + ('unknown' if low is None else 'yes' if low else 'no'),
               'Rollback available: ' + ('unknown' if rollback is None else 'yes' if rollback else 'no'),
-              f'File snapshots: {snapshots}', 'Latest update: ' + (last or 'unknown')]
+              f'File snapshots: {snapshots}', 'Latest update: ' + (last or 'unknown'),
+              'Update check: ' + updates['state'], 'Backup: ' + backup['state'],
+              'Most recorded failures for one app (24 h): ' + (str(apps['count']) if apps['count'] is not None else 'unknown'),
+              'Resource pressure: ' + pressure['state']]
     report.extend(s['id'] + ': ' + s['state'] for s in services)
-    return dict(ok=True, low=low, free=disk['free'], rollback=rollback, snapshots=snapshots,
+    return dict(ok=True, checked=int(now * 1000), low=low, free=free, total=total, volume=volume,
+                updates=updates, backup=backup, apps=apps, pressure=pressure, rollback=rollback, snapshots=snapshots,
                 update=last, updateKnown=history.get('ok', False), services=services, report='\n'.join(report))
 
 
@@ -9529,6 +9663,8 @@ def program_proton(path, revision=None):
         if revision is not None and (not revision or program_revision(found) != revision):
             program_notice(failed, tr("The download changed. Open the file again to review it."), failed=True)
             return 1
+        if not check_download(found) or (revision is not None and program_revision(found) != revision):
+            return 1
         started = time.monotonic()
         result = subprocess.run(["umu-run", *args], env=env, cwd=found.parent)
     except OSError:
@@ -9979,6 +10115,8 @@ def program_windows(path, files=FILES, *, revision=None):
         revision = program_revision(found)
     if (not revision or revision != program_revision(found) or found.suffix.lower() not in PROGRAM_TYPES
             or not files.is_dir() or not os.access(files, os.W_OK)):
+        return None
+    if not check_download(found) or program_revision(found) != revision:
         return None
     # Reserve names across simultaneous Windows handoffs. The lock goes
     # away with the process and never leaves a lock file on the shared drive.
@@ -12180,6 +12318,8 @@ def windows_setup_state():
         "setupMiB": windows_setup_mib() if reserved else 0,
         "reservationMissing": status == "reserved" and not reserved,
         "mediaLimit": limit,
+        "recoveryPlan": WINDOWS_SETUP_STATUS.with_name("windows-partitions.json").is_file(),
+        "recovery": read_text(WINDOWS_SETUP_STATUS.with_name("windows-recovery")),
         "partitionConflict": drive_issue.get("blocked", False),
         "reviewDrive": bool(drive_issue),
         "reviewVolume": drive_issue.get("volume"),
@@ -12234,6 +12374,45 @@ def check_windows_space():
         return result
     except (OSError, ValueError):
         return {"state": "unknown"}
+
+
+def windows_recovery_review(action):
+    if action not in ("repair", "reinstall"):
+        return {"state": "unsupported"}
+    status = read_text(WINDOWS_SETUP_STATUS)
+    try:
+        if windows_setup_running(status) or status == "pending" or windows_usb_module().active():
+            return {"state": "busy"}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"state": "unknown"}
+    installed = Path(LIBEXECDIR) / "monet-prepare-windows"
+    preview = Path(__file__).with_name("monet-windows-inspect")
+    try:
+        # A preview can inspect the layout but may never elevate a user-writable file.
+        probe = preview if preview.is_file() else installed
+        result = json.loads(run(str(probe), "--review-windows", action) or "{}")
+        if not isinstance(result, dict) or result.get("state") not in ("available", "busy", "unsupported"):
+            return {"state": "unknown"}
+        if result["state"] == "available":
+            if not re.fullmatch("[a-f0-9]{64}", result.get("token", "")):
+                return {"state": "unknown"}
+            if b"--reinstall-windows" not in installed.read_bytes():
+                result["state"] = "update"
+                result.pop("token")
+        return result
+    except (OSError, ValueError, TypeError):
+        return {"state": "unknown"}
+
+
+def start_windows_recovery(action, token):
+    if action not in ("repair", "reinstall") or not re.fullmatch("[a-f0-9]{64}", token):
+        return False
+    review = windows_recovery_review(action)
+    if review.get("state") != "available" or review.get("token") != token:
+        return False
+    return ok("systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no",
+              f"--unit={WINDOWS_SETUP_UNIT}", "pkexec", f"{LIBEXECDIR}/monet-prepare-windows",
+              f"--{action}-windows", token)
 
 
 def start_windows_setup(iso=None, *, retry=False, review=None):
@@ -12663,6 +12842,8 @@ def search_catalog():
          N_("backup; back up; restore files; lost file; deleted document; earlier version; undo file changes; file history; time machine; deja dup"), "backups", "document-revert"),
         ("updates", tr("Check for updates"), tr("Updates · New versions and recovery"),
          N_("update; updates; upgrade; new version; system rollback; previous working version"), "updates", "system-software-update"),
+        ("monet-health", tr("Monet Health"), tr("Recovery · Check storage, backups, updates and app reliability"),
+         N_("monet health; diagnostics; troubleshooting; missed backups; app crashes; memory pressure"), "recovery#health", "utilities-system-monitor"),
         ("desktop-recovery", tr("Undo desktop changes"), tr("Recovery · Review saved settings and shortcuts"),
          N_("recovery; undo desktop changes; restore settings; undo settings update; repair desktop preferences"), "recovery", "document-revert"),
         ("restore-work", tr("Restore work after Windows"), tr("Play on Windows · Reopen apps when you return"),
@@ -12912,7 +13093,9 @@ def downloaded_app_type(path):
     if suffix in PROGRAM_TYPES:
         return "installer" if suffix == ".msi" or re.search(r"setup|install", path.stem, re.I) else "windows"
     if suffix == ".appimage":
-        return "appimage"
+        # Browser downloads usually lack execute permission. Offer the same
+        # reviewed personal copy as Utilities without running the download.
+        return "appimage" if os.access(path, os.X_OK) else "install-appimage"
     # RPMs use Files' extractor and are never executed as programs.
     if suffix == ".rpm":
         return "package"
@@ -13045,7 +13228,8 @@ def downloaded_apps(query, roots=None, limit=8, budget=None, *, recent=False, on
                     location = parent.relative_to(HOME) if parent.is_relative_to(HOME) else Path(os.path.basename(root)) / parent.relative_to(root)
                     label = {"installer": tr("Windows installer"), "windows": tr("Windows program"),
                              "package": tr("Linux package"),
-                             "native": tr("Linux application"), "appimage": tr("Downloaded app")}[kind]
+                             "native": tr("Linux application"), "appimage": tr("Downloaded app"),
+                             "install-appimage": tr("Install AppImage")}[kind]
                     icon = "application-x-ms-dos-executable" if kind in {"installer", "windows"} else "application-x-executable"
                     if kind == "package":
                         if not recent:
@@ -13087,10 +13271,11 @@ def open_downloaded_app(token):
             subprocess.Popen([f"{LIBEXECDIR}/monet-store", "--windows-program", str(path)], start_new_session=True)
             return True
         if kind == "appimage":
-            # Keep the file manager's existing executable/trust prompt.
-            return ok("kioclient", "exec", path.as_uri())
-        if kind == "package":
-            subprocess.Popen([f"{LIBEXECDIR}/monet-files-tools", "unpack", str(path)], start_new_session=True)
+            # Keep the file manager's trust prompt for runnable downloads.
+            return check_download(path) and ok("kioclient", "exec", path.as_uri())
+        if kind in {"package", "install-appimage"}:
+            action = "unpack" if kind == "package" else "install-appimage"
+            subprocess.Popen([f"{LIBEXECDIR}/monet-files-tools", action, str(path)], start_new_session=True)
             return True
         if kind == "native":
             original = path.stat()
@@ -14828,6 +15013,10 @@ def main(argv):
         emit(windows_usb_status(progress_only=cmd == "windows-usb-progress"))
     elif cmd in ("windows-usb-start", "windows-usb-open") and not args:
         return 0 if windows_usb_action(cmd.removeprefix("windows-usb-")) else 1
+    elif cmd == "windows-recovery-review" and len(args) == 1:
+        emit(windows_recovery_review(args[0]))
+    elif cmd == "windows-recovery-start" and len(args) == 2:
+        return 0 if start_windows_recovery(*args) else 1
     elif cmd == "windows-check-space" and not args:
         emit(check_windows_space())
     elif cmd == "windows-reset-failed" and not args:
@@ -15175,6 +15364,12 @@ def main(argv):
         emit(wallet_zen())
     elif cmd == "wallet-browser":
         emit(wallet_browser())
+    elif cmd == "download-scan" and not args:
+        return 0 if protection_command(["background"]) else 1
+    elif cmd == "download-status" and not args:
+        emit(protection_status())
+    elif cmd == "download-protection":
+        emit({"ok": protection_command(args)})
     elif cmd == "security":
         emit(security())
     # Fixes that ask for an administrator's password (monet-secure, through pkexec).
@@ -15451,6 +15646,8 @@ def main(argv):
         emit(faceit())
     elif cmd == "windows-program":
         return 0 if len(args) == 1 and windows_program(args[0]) else 1
+    elif cmd == "review-flatpak":
+        return 0 if len(args) == 2 and review_flatpak(*args) else 1
     elif cmd == "program-info":
         emit(program_info())
     elif cmd == "program-options":
@@ -15552,7 +15749,7 @@ def main(argv):
     elif cmd == "native-shortcut" and len(args) == 1:
         return 0 if native_shortcut_dialog(args[0]) else 1
     elif cmd == "native-run" and len(args) in (1, 2) and re.fullmatch(r"(?:[0-9a-f]{2})+", args[0]):
-        return 0 if native_run(*args) else 1
+        return 0 if native_run(*args, replace=True) else 1
     elif cmd == "windows-files":
         windows_files_note()
     elif cmd == "steam-client" and args:

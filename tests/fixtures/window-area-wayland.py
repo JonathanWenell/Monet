@@ -3,6 +3,7 @@
 Expose only a render node to the disposable container, never the host session,
 physical output-control devices or account. Hardware hotplug remains separate.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -18,11 +19,13 @@ sys.path.insert(0, str(ROOT))
 
 def session(folder, output):
     import dbus
-    from PySide6.QtCore import QMetaObject, QRect, QUrl
+    from PySide6.QtCore import QMetaObject, QPointF, QRect, QSettings, Qt, QUrl
     from PySide6.QtGui import QGuiApplication, QWindow
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtTest import QTest
     from tests import native_window_area as cases
+    from tests.test_settings_navigation import SettingsNavigation
+    from tests.test_store_navigation import StoreNavigation
 
     def doctor(*arguments):
         result = subprocess.run(['kscreen-doctor', *arguments], capture_output=True, text=True, timeout=15)
@@ -35,8 +38,11 @@ def session(folder, output):
     names = [item['name'] for item in config['outputs'] if item['connected']]
     assert len(names) == 2, names
     large, small = names
-    doctor(f'output.{large}.scale.1.25', f'output.{large}.position.0,0',
-           f'output.{small}.scale.2', f'output.{small}.position.1536,0')
+    width = config['outputs'][0]['size']['width']
+    def reset_outputs():
+        doctor(f'output.{large}.scale.1.25', f'output.{large}.position.0,0',
+               f'output.{small}.scale.2', f'output.{small}.position.{round(width / 1.25)},0')
+    reset_outputs()
     os.environ['QT_QUICK_BACKEND'] = 'software'
     applications = Path(os.environ['XDG_DATA_HOME'])/'applications'
     applications.mkdir(parents=True, exist_ok=True)
@@ -72,14 +78,22 @@ def session(folder, output):
         dbus.Interface(bus.get_object('org.kde.KWin', '/Scripting/Script'+str(ident)), 'org.kde.kwin.Script').run()
         scripting.unloadScript(str(path))
 
-    for name, cls in [('settings', cases.SettingsScreens), ('store', cases.StoreScreens)]:
-        doctor(f'output.{large}.scale.1.25', f'output.{large}.position.0,0',
-               f'output.{small}.scale.2', f'output.{small}.position.1536,0')
-        case = cls('test_restored_geometry_and_screen_switch'); cls.setUpClass()
+    # Restoring a saved size can remove the QML size bindings before a move.
+    # Exercise a first launch separately with no saved dimensions.
+    for name, cls, fresh in [('settings', SettingsNavigation, True), ('store', StoreNavigation, True),
+                             ('settings', cases.SettingsScreens, False), ('store', cases.StoreScreens, False)]:
+        reset_outputs()
+        case = cls() if fresh else cls('test_restored_geometry_and_screen_switch')
+        cls.setUpClass()
         app_id = 'monet-area-' + name
         QGuiApplication.instance().setDesktopFileName(app_id)
         os.environ['MONET_NAV_CAPTURE'] = str(output/name)
         try:
+            if fresh:
+                case.keep_window_size = True
+                saved = QSettings()
+                saved.remove('Window' if name == 'settings' else 'Store')
+                saved.sync()
             case.setUp()
             window = case.window
             if observer is None:
@@ -115,7 +129,7 @@ Window {
             assert len(QGuiApplication.screens()) == 2
             assert max(s.availableVirtualGeometry().width() for s in QGuiApplication.screens()) > max(s.geometry().width() for s in QGuiApplication.screens())
 
-            def check(label, target=None):
+            def check(label, target=None, *, chosen=None, inset=False):
                 def fitted():
                     state = task()
                     rect = window.screen().availableGeometry() if window.screen() else QRect()
@@ -125,11 +139,19 @@ Window {
                             and rect.adjusted(-1, -1, 1, 1).contains(QRect(*state['frame']))
                             and abs(state['frame'][2] - window.width()) <= 1
                             and abs(state['frame'][3] - window.height()) <= 1
-                            and window.width() <= case.area.width - 32 and window.height() <= case.area.height - 48)
+                            and window.minimumWidth() <= window.width() <= case.area.width - (32 if inset else 0)
+                            and window.minimumHeight() <= window.height() <= case.area.height - (48 if inset else 0)
+                            and (chosen is None or (window.width(), window.height()) == chosen))
                 try:
                     until(fitted, name + ': ' + label)
+                    if chosen or target:
+                        # Finish processing the compositor's move before a
+                        # subsequent resize can race its pending configure.
+                        QGuiApplication.sync()
+                        QTest.qWait(250)
+                        assert fitted()
                 except AssertionError:
-                    problem = dict(app=name, label=label, target=target,
+                    problem = dict(app=name, label=label, target=target, chosen=chosen,
                         screen=window.screen().name() if window.screen() else None,
                         area=[case.area.width, case.area.height], size=[window.width(), window.height()],
                         minimum=[window.minimumWidth(), window.minimumHeight()], visibility=str(window.visibility()), task=task())
@@ -141,13 +163,61 @@ Window {
                               size=[window.width(), window.height()], dpr=window.devicePixelRatio(), task=task())
                 records.append(record); print(json.dumps(record), flush=True)
 
-            move(app_id, large); check('large output', large)
+            if fresh:
+                move(app_id, large); check('first launch', large)
+                move(app_id, small); check('first move', small)
+                before_scale = window.screen().availableGeometry()
+                width_before = window.width()
+                doctor(f'output.{small}.scale.1.75')
+                until(lambda: window.screen().availableGeometry() != before_scale, 'Scale did not change')
+                check('first rescale', small)
+                assert window.width() == width_before, 'A fitting window grew on rescale'
+                doctor(f'output.{small}.disable')
+                until(lambda: len(QGuiApplication.screens()) == 1, 'Output did not disappear')
+                check('first disconnect', large)
+                doctor(f'output.{small}.enable')
+                until(lambda: len(QGuiApplication.screens()) == 2, 'Output did not return')
+                check('first reconnect')
+                continue
+            move(app_id, large); check('large output', large, inset=True)
+            # The default client may already fit. Transfer an oversized client
+            # too. KWin can constrain it to the exact bounds before Qt sees it.
+            destination = next(s for s in QGuiApplication.screens() if s.name() == small).availableGeometry()
+            oversized = (destination.width() + 140, destination.height() + 180)
+            window.resize(*oversized)
+            check('oversized for destination', large, chosen=oversized)
             search_name = 'settingsSearch' if name == 'settings' else 'storeSearch'
             search = case.item(search_name)
             page = window.property('page') or window.property('section')
             move(app_id, small); check('small output', small)
+            # The inset is a resize target, not a permanent size limit.
+            chosen = (destination.width() - 24, destination.height() - 40)
+            window.resize(*chosen)
+            check('fitting user size', small, chosen=chosen)
+            window.resize(*oversized)
+            check('late oversized resize', small, inset=True)
+            assert window.devicePixelRatio() == 2
             assert case.item(search_name) is search
             assert (window.property('page') or window.property('section')) == page
+            def keyboard():
+                until(window.isActive, 'Window did not receive focus')
+                close = case.item('windowClose')
+                for item in (search, close):
+                    assert item.isVisible() and item.width() > 0 and item.height() > 0
+                    for point in (QPointF(), QPointF(item.width(), item.height())):
+                        pos = item.mapToScene(point)
+                        assert -1 <= pos.x() <= window.width() + 1 and -1 <= pos.y() <= window.height() + 1, pos
+                first = case.item('settingsPage-power' if name == 'settings' else 'storeSection-home')
+                first.forceActiveFocus(Qt.TabFocusReason)
+                if name == 'settings':
+                    QTest.keyClick(window, Qt.Key_F, Qt.ControlModifier)
+                else:
+                    QTest.keyClick(window, Qt.Key_Backtab)
+                until(search.hasActiveFocus, name + ' search lost keyboard focus')
+                QTest.keyClick(window, Qt.Key_Tab)
+                until(lambda: window.activeFocusItem() and not search.hasActiveFocus(), name + ' Tab trapped in search')
+
+            keyboard()
             case.capture('wayland-small')
 
             # xdg-shell has no minimized state in its configure event. Qt can
@@ -160,9 +230,11 @@ Window {
             until(lambda: not task().get('minimized') and window.isExposed(), 'Did not restore')
             check('minimized move and restore', large)
 
-            window.showMaximized(); until(lambda: window.visibility() == QWindow.Maximized, 'Did not maximize')
+            window.showMaximized()
+            until(lambda: task().get('maximized') and window.visibility() == QWindow.Maximized, 'Did not maximize')
             move(app_id, small)
-            until(lambda: window.screen().name() == small, 'Maximized move did not reach output')
+            until(lambda: window.screen().name() == small and task().get('maximized'),
+                  'Maximized move did not reach output')
             QMetaObject.invokeMethod(window, 'fitAvailableScreen')
             assert window.visibility() == QWindow.Maximized and task().get('maximized'), task()
             window.showNormal(); check('normal after maximized move')
@@ -170,7 +242,8 @@ Window {
             window.showFullScreen()
             until(lambda: task().get('fullscreen') and window.visibility() == QWindow.FullScreen, 'Did not enter fullscreen')
             move(app_id, large)
-            until(lambda: window.screen().name() == large, 'Fullscreen move did not reach output')
+            until(lambda: window.screen().name() == large and task().get('fullscreen'),
+                  'Fullscreen move did not reach output')
             QMetaObject.invokeMethod(window, 'fitAvailableScreen')
             assert window.visibility() == QWindow.FullScreen and task().get('fullscreen'), task()
             window.showNormal(); check('normal after fullscreen move')
@@ -189,6 +262,7 @@ Window {
             check('output enabled')
             assert case.item(search_name) is search
             assert (window.property('page') or window.property('section')) == page
+            keyboard()
         finally:
             if hasattr(case, 'window'): case.tearDown()
             case.doCleanups(); cls.tearDownClass()
@@ -196,12 +270,13 @@ Window {
     result = dict(ok=True, records=records, checks=['two actual Wayland outputs', 'virtual desktop wider than one output',
         'native compositor window moves', 'mixed output scales', 'same app state and QObject tree',
         'minimized move and restore', 'maximized move remains maximized', 'live fractional scale',
-        'fullscreen move remains fullscreen', 'output disable/re-enable', 'working OpenGL compositor'])
+        'fullscreen move remains fullscreen', 'output disable/re-enable', 'working OpenGL compositor',
+        'late oversized resize', 'fitting user size retained', 'keyboard navigation and visible controls'])
     (output/'result.json').write_text(json.dumps(result, indent=2)+'\n')
     return 0
 
 
-def parent(output):
+def parent(output, ultrawide):
     from tools.test import private_session, stop
     output.mkdir(parents=True, exist_ok=True)
     with private_session() as env:
@@ -217,8 +292,9 @@ def parent(output):
                                                        'session', str(folder), str(output)])+'\n')
         script.chmod(0o700)
         with (output/'kwin.log').open('w') as log:
+            width, height = (3440, 1440) if ultrawide else (1920, 1080)
             process = subprocess.Popen([str(binary), '--virtual', '--output-count', '2', '--socket', 'monet-area-test',
-                '--width', '1920', '--height', '1080', '--no-lockscreen', '--no-global-shortcuts', '--no-kactivities',
+                '--width', str(width), '--height', str(height), '--no-lockscreen', '--no-global-shortcuts', '--no-kactivities',
                 '--exit-with-session', str(script)], env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             try: code = process.wait(timeout=90)
             finally: stop(process)
@@ -228,5 +304,9 @@ def parent(output):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == 'session': sys.exit(session(Path(sys.argv[2]), Path(sys.argv[3])))
-    parent(Path(sys.argv[1]).resolve())
+    if sys.argv[1:2] == ['session']: sys.exit(session(Path(sys.argv[2]), Path(sys.argv[3])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--ultrawide', action='store_true', help='Use two 3440×1440 virtual outputs')
+    args = parser.parse_args()
+    parent(args.output.resolve(), args.ultrawide)

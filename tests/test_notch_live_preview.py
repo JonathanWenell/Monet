@@ -103,6 +103,30 @@ class LivePreview(unittest.TestCase):
         exported=set(json.loads(re.search(r'property var keys: (.*)',source)[1]))
         self.assertEqual(exported,keys)
 
+class LiveSessionLog(unittest.TestCase):
+    def test_waits_for_complete_records_even_when_a_character_is_split(self):
+        from tests.notch_log import latest_notch_state, notch_states
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'session.log'
+            first = b'qml: MONET_LIVE_STATE {"id":1}\n'
+            second = 'qml: MONET_LIVE_STATE {"page":"väder"}\n'.encode()
+            log.write_bytes(first[:-1])
+            self.assertEqual(latest_notch_state(log), {})
+            prefix = first + b'unrelated output\n'
+            for end in range(len(second)):
+                log.write_bytes(prefix + second[:end])
+                self.assertEqual(latest_notch_state(log), {'id': 1})
+            log.write_bytes(prefix + second)
+            self.assertEqual(list(notch_states(log)), [{'page': 'väder'}, {'id': 1}])
+
+    def test_rejects_malformed_complete_records(self):
+        from tests.notch_log import latest_notch_state
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'session.log'
+            log.write_bytes(b'MONET_LIVE_STATE {"id":1}\nMONET_LIVE_STATE {"id":\n')
+            with self.assertRaises(json.JSONDecodeError):
+                latest_notch_state(log)
+
 class NativeLivePreview(unittest.TestCase):
     def test_real_pages_updates_and_native_editor_lifecycle(self):
         import subprocess

@@ -14,7 +14,73 @@ import "FocusNavigation.js" as FocusNavigation
 
 ColumnLayout {
     id: windowsColumn
+    property bool advancedOpen: sheet.currentAnchor === "windows-usb"
+    Connections {
+        target: sheet
+        function onCurrentAnchorChanged() {
+            if (sheet.currentAnchor === "windows-usb") windowsColumn.advancedOpen = true
+        }
+    }
+    property var recovery: ({})
+    property int reviewNumber: 0
+    readonly property string recoveryMode: sheet.windowsSetup.recovery || ""
+    readonly property bool recoveryPending: sheet.windowsSetup.status === "pending"
+        && ["repair", "reinstall"].includes(recoveryMode)
+    readonly property bool canRecover: setupCurrent && sheet.windowsSetup.recoveryPlan === true
+        && !setupActive && !sheet.asking && !sheet.switching && !sheet.windowsCheckFailed
+        && ["installed", "staged", "failed", "not-found", "no-space", "download-failed"].includes(sheet.windowsSetup.status)
+    readonly property bool needsRepair: canRecover && (canFindWindows || partitionConflict || recoveryMode.endsWith("-failed")
+        || (sheet.windowsSetup.status === "failed" && ["repair", "reinstall"].includes(recoveryMode)))
+    readonly property bool reviewing: !!recovery.action
+    readonly property bool showGames: sheet.pc.windows === "Ready" && !reviewing && !setupActive && !recoveryPending
+    readonly property bool replacing: recovery.action === "reinstall"
+    onCanRecoverChanged: if (!canRecover && reviewing) closeRecovery()
+    function closeRecovery() {
+        const button = replacing ? "reinstallWindows" : (needsRepair ? "repairWindows" : "repairWindowsReady")
+        ++reviewNumber
+        recovery = ({})
+        eraseConsent.checked = false
+        if (canRecover) sheet.focusControl(button)
+    }
+    function reviewRecovery(action) {
+        if (!canRecover || reviewing) return
+        const ticket = ++reviewNumber
+        sheet.windowsSetupProblem = ""
+        eraseConsent.checked = false
+        recovery = { action: action, state: "checking" }
+        sheet.ask("windows-recovery-review " + action, (out, code) => {
+            if (!windowsColumn || ticket !== reviewNumber || !canRecover) return
+            const result = code === 0 ? sheet.json(out, {}) : {}
+            if (result.state === "available" && (!/^[a-f0-9]{64}$/.test(result.token || "")
+                    || !result.windows || !result.setup || !result.windowsGiB || !result.setupGiB))
+                result.state = "unknown"
+            recovery = Object.assign({}, result, { action: action })
+            sheet.focusControl("cancelWindowsRecovery")
+        })
+    }
+    function confirmRecovery() {
+        if (!canRecover || recovery.state !== "available" || (replacing && !eraseConsent.checked)) return
+        const command = "windows-recovery-start " + recovery.action + " " + recovery.token
+        closeRecovery()
+        sheet.startWindowsRecovery(command)
+    }
+    readonly property string recoveryDetail: {
+        const data = recovery
+        if (data.state === "checking") return i18n("Checking the internal drive…")
+        if (data.state === "busy") return i18n("Close the Windows drive in Files and wait for other setup tasks to finish. Then try again.")
+        if (data.state === "update") return replacing
+            ? i18n("This preview needs the updated Monet system installer to reinstall Windows. Nothing has been erased.")
+            : i18n("This version can look for an existing Windows boot file and restart if it finds one. Rebuilding missing files needs the updated Monet system installer.")
+        if (data.state !== "available") return i18n("Monet couldn’t verify the reserved Windows and setup partitions. Check the drive in Storage. No files were changed.")
+        if (replacing) return i18n("This erases Windows, apps and all files on %1 (%2 GiB). Back up your Windows files first.", data.windows, data.windowsGiB)
+            + "\n" + i18n("Monet also clears the reserved setup partition %1 (%2 GiB). Your Monet files stay on this PC.", data.setup, data.setupGiB)
+        return i18n("Keep your Windows apps and files on %1. Monet restores the boot entry first. If startup files need rebuilding, Monet replaces the contents of the reserved setup partition %2. You choose when to restart.", data.windows, data.setup)
+    }
     function cancelConfirmation() {
+        if (reviewing) {
+            closeRecovery()
+            return true
+        }
         if (sheet.asking === null) return false
         sheet.asking = null
         sheet.focusControl("windowsSwitch")
@@ -24,7 +90,7 @@ ColumnLayout {
     readonly property bool setupCurrent: sheet.windowsSetupCurrent ?? (typeof sheet.windowsSetup.status === "string")
     readonly property bool setupCheckFailed: sheet.windowsSetupMisses > 1 && sheet.pc.windows !== "Ready"
     readonly property bool checkingSetup: !setupCurrent && sheet.pc.windows !== "Ready" && !reviewDrive
-    readonly property string setupState: sheet.pc.windows === "Ready" ? ""
+    readonly property string setupState: sheet.pc.windows === "Ready" && !recoveryPending && !sheet.windowsSetup.active ? ""
         : sheet.windowsSetup.interrupted ? "interrupted" : (sheet.windowsSetup.status ?? sheet.pc.setup ?? "")
     readonly property bool setupActive: sheet.windowsSetupStarting || sheet.windowsSetup.active === true || setupState === "preparing"
     readonly property int setupPercent: setupState === "preparing" ? Math.max(0, Math.min(100, sheet.windowsSetup.percent || 0)) : 0
@@ -34,7 +100,7 @@ ColumnLayout {
     readonly property var reviewVolume: partitionConflict ? sheet.windowsSetup.reviewVolume : null
     readonly property var mediaLimit: setupState === "no-space" ? sheet.windowsSetup.mediaLimit : null
     readonly property bool reviewSetupSpace: !!mediaLimit && sheet.windowsSetup.reviewSetupSpace === true
-    readonly property bool needsSetup: windowsColumn.setupCurrent && (reviewToken !== "" || (!missingReservation && !partitionConflict
+    readonly property bool needsSetup: windowsColumn.setupCurrent && !needsRepair && (reviewToken !== "" || (!missingReservation && !partitionConflict
         && (setupState !== "failed" || sheet.windowsSetup.status === "failed")
         && (setupState !== "no-space" || sheet.windowsSetup.status === "no-space")
         && ["reserved", "waiting", "preparing", "download-failed", "failed", "no-space", "interrupted"].includes(setupState)))
@@ -117,7 +183,8 @@ ColumnLayout {
         entry: sheet.entry("windows")
         art: sheet.art
         text: i18n("Play on Windows")
-        detail: sheet.pc.windows === "Ready" ? i18n("Games that need Windows, a restart away.")
+        detail: windowsColumn.needsRepair || windowsColumn.reviewing ? i18n("Repair or reinstall Windows on this PC without a USB stick.")
+            : sheet.pc.windows === "Ready" ? i18n("Games that need Windows, a restart away.")
             : i18n("Windows is optional. You can play compatible games directly in Monet.")
     }
     SettingsControls.Card {
@@ -143,7 +210,7 @@ ColumnLayout {
     }
     SettingsControls.Card {
         tone: look
-        visible: (!sheet.windowsCheckFailed || !!sheet.pc.windows || !!windowsColumn.setupState)
+        visible: !windowsColumn.reviewing && (!sheet.windowsCheckFailed || !!sheet.pc.windows || !!windowsColumn.setupState)
             && (!windowsColumn.setupCheckFailed || windowsColumn.setupActive || windowsColumn.reviewDrive)
         GridLayout {
             Layout.fillWidth: true
@@ -174,6 +241,8 @@ ColumnLayout {
                             : sheet.asking ? i18n("Restart in Windows?")
                             : windowsColumn.setupActive ? (sheet.windowsSetup.message || i18n("Getting Windows ready"))
                             : windowsColumn.checkingSetup ? i18n("Checking Windows…")
+                            : windowsColumn.needsRepair ? i18n("Check Windows startup")
+                            : windowsColumn.setupState === "pending" && windowsColumn.recoveryMode === "repair" ? i18n("Windows repair is ready")
                             : windowsColumn.setupState === "pending" ? i18n("Windows is ready to install")
                             : windowsColumn.setupState === "interrupted" ? i18n("Windows setup did not finish")
                             : windowsColumn.reviewDrive ? i18n("Check the space reserved for Windows")
@@ -207,13 +276,16 @@ ColumnLayout {
                             : sheet.switchProblem !== "" ? sheet.switchProblem
                             : windowsColumn.setupActive ? i18n("You can keep using Monet while Windows is prepared. Monet asks before restarting.")
                             : windowsColumn.checkingSetup ? ""
+                            : windowsColumn.needsRepair ? i18n("Try repairing startup first. Your Windows files and apps stay in place.")
+                            : !sheet.asking && windowsColumn.recoveryMode === "repaired" && sheet.pc.windows === "Ready" ? i18n("Windows startup has been repaired. Restart when you’re ready.")
+                            : windowsColumn.setupState === "pending" && windowsColumn.recoveryMode === "repair" ? i18n("Save your work. Windows will rebuild its startup files and return to Monet.")
                             : windowsColumn.setupState === "pending" ? i18n("Restart to install Windows. Your PC may restart several times. Choose your local password when Windows opens, then return to Monet.")
                                 + (typeof sheet.info.battery === "number" && !sheet.info.plugged ? " " + i18n("Plug in the charger first.") : "")
                             : windowsColumn.setupState === "interrupted" ? i18n("This PC returned to Monet before Windows setup finished. Try again to resume the prepared installation.")
                             : windowsColumn.reviewVolume ? i18n("“%1” (%2) may already contain files. Monet stopped before formatting it. Review the drive and back up anything you need. A different ISO won’t fix this.", windowsColumn.reviewVolume.name, sheet.bytes(windowsColumn.reviewVolume.size))
                             : windowsColumn.reviewDrive ? i18n("The space reserved for Windows may already contain files. Monet stopped before formatting it. Review the drive and back up anything you need. A different ISO won’t fix this.")
                             : windowsColumn.setupState === "failed" ? (sheet.windowsSetup.message
-                                || i18n("Open Check Monet below for details about the failure."))
+                                || i18n("Open Advanced options and choose Check Monet for details."))
                             : windowsColumn.mediaLimit ? windowsColumn.capacityDetail
                             : windowsColumn.setupState === "no-space" ? (sheet.windowsSetup.message || i18n("Check that your disk has room reserved for Windows and enough free space in Monet to download it."))
                             : windowsColumn.reviewToken ? windowsColumn.spaceDetail
@@ -234,7 +306,7 @@ ColumnLayout {
                                 + (typeof sheet.info.battery === "number" && !sheet.info.plugged ? " " + i18n("Plug in the charger first.") : "")
                             : sheet.asking ? i18n("Your PC restarts in Windows. Open apps close, so save your work first.")
                             : sheet.pc.windows === "Ready" || (sheet.pc.windows || "") === "" ? i18n("Games that need Windows start there, and you come back here when you quit.")
-                            : i18n("Windows: %1. Check Monet below to see what's missing.", i18n(sheet.pc.windows))
+                            : i18n("Windows status is %1. Open Advanced options to check Monet.", i18n(sheet.pc.windows))
                         color: look.dim
                         font.pixelSize: Math.max(15, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) - 1)
                         wrapMode: Text.Wrap
@@ -264,13 +336,21 @@ ColumnLayout {
                 }
             }
             RowLayout {
-                visible: sheet.asking !== null || switchButton.available
+                visible: sheet.asking !== null || switchButton.available || windowsColumn.needsRepair
                     || ((windowsColumn.noWindows || windowsColumn.needsSetup || windowsColumn.reviewDrive) && !windowsColumn.setupActive)
                 Layout.alignment: Qt.AlignRight
                 spacing: 10
                 SettingsControls.Pill {
+                    objectName: "repairWindows"
+                    tone: look
+                    kind: "sun"
+                    text: i18n("Repair Windows…")
+                    visible: windowsColumn.needsRepair
+                    onClicked: windowsColumn.reviewRecovery("repair")
+                }
+                SettingsControls.Pill {
                     objectName: "reviewWindowsDrive"
-                    visible: windowsColumn.reviewDrive && !windowsColumn.setupActive && !sheet.asking && !sheet.switching
+                    visible: windowsColumn.reviewDrive && !windowsColumn.needsRepair && !windowsColumn.setupActive && !sheet.asking && !sheet.switching
                     tone: look
                     kind: windowsColumn.partitionConflict ? "sun" : "plain"
                     text: i18n("Review drive")
@@ -279,7 +359,7 @@ ColumnLayout {
                 SettingsControls.Pill {
                     id: checkButton
                     objectName: "checkWindowsSpace"
-                    visible: windowsColumn.setupCurrent && windowsColumn.canCheckSpace && !windowsColumn.setupActive && !sheet.asking && !sheet.switching
+                    visible: windowsColumn.setupCurrent && windowsColumn.canCheckSpace && !windowsColumn.setupActive && !sheet.asking && !sheet.switching && !windowsColumn.needsRepair
                         && !(windowsColumn.mediaLimit && (windowsColumn.reviewToken || windowsColumn.setupIso))
                     tone: look
                     kind: windowsColumn.space.state ? "plain" : "sun"
@@ -325,11 +405,12 @@ ColumnLayout {
                     id: switchButton
                     objectName: "windowsSwitch"
                     visible: available
-                    readonly property bool available: (sheet.pc.windows === "Ready" || (windowsColumn.setupCurrent && (windowsColumn.setupState === "pending" || windowsColumn.canFindWindows)))
+                    readonly property bool available: !windowsColumn.needsRepair && (sheet.pc.windows === "Ready" || (windowsColumn.setupCurrent && (windowsColumn.setupState === "pending" || windowsColumn.canFindWindows)))
                         && !sheet.switching && !windowsColumn.setupActive && !windowsColumn.needsSetup
                     text: windowsColumn.canFindWindows ? (sheet.asking ? i18n("Find & restart") : i18n("Find Windows…"))
                         : sheet.asking && sheet.asking.id ? i18n("Restart & Play")
                         : sheet.asking ? i18n("Restart")
+                        : windowsColumn.setupState === "pending" && windowsColumn.recoveryMode === "repair" ? i18n("Restart and repair")
                         : windowsColumn.setupState === "pending" ? i18n("Restart and install")
                         : i18n("Restart in Windows")
                     onClicked: {
@@ -386,16 +467,312 @@ ColumnLayout {
         }
     }
     SettingsControls.Card {
+        tone: look
+        visible: windowsColumn.canRecover && !windowsColumn.reviewing
+        SettingsControls.SettingRow {
+            tone: look
+            visible: !windowsColumn.needsRepair
+            title: i18n("Windows startup")
+            detail: i18n("Fix startup problems and keep your Windows apps and files.")
+            SettingsControls.Pill {
+                tone: look
+                objectName: "repairWindowsReady"
+                text: i18n("Repair Windows…")
+                onClicked: windowsColumn.reviewRecovery("repair")
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            divider: false
+            title: i18n("Start over")
+            detail: i18n("Reinstalling erases your Windows files and apps. You can review the drive first.")
+            SettingsControls.Pill {
+                tone: look
+                objectName: "reinstallWindows"
+                text: i18n("Reinstall Windows…")
+                onClicked: windowsColumn.reviewRecovery("reinstall")
+            }
+        }
+    }
+    SettingsControls.Card {
+        tone: look
+        visible: windowsColumn.reviewing && windowsColumn.canRecover
+        SettingsControls.SettingRow {
+            objectName: "windowsRecoverySummary"
+            tone: look
+            wrapTitle: true
+            title: windowsColumn.replacing ? i18n("Reinstall Windows 11?") : i18n("Repair Windows startup?")
+            detail: windowsColumn.recoveryDetail
+            divider: false
+        }
+        Text {
+            Layout.fillWidth: true
+            Layout.leftMargin: 18
+            Layout.rightMargin: 18
+            visible: windowsColumn.recovery.state === "available"
+            text: windowsColumn.replacing
+                ? i18n("Keep this PC plugged in with 20 GiB free in Monet. The download is checked before Windows is erased.")
+                : i18n("If boot files are missing, Monet downloads repair files from Microsoft. No USB stick is needed.")
+            color: look.dim
+            wrapMode: Text.Wrap
+        }
+        QQC2.CheckBox {
+            id: eraseConsent
+            objectName: "windowsEraseConsent"
+            Layout.leftMargin: 14
+            Layout.rightMargin: 14
+            Layout.fillWidth: true
+            visible: windowsColumn.replacing && windowsColumn.recovery.state === "available"
+            text: i18n("I understand that all my Windows files will be erased.")
+            contentItem: Text {
+                leftPadding: eraseConsent.mirrored ? 0 : eraseConsent.indicator.width + eraseConsent.spacing
+                rightPadding: eraseConsent.mirrored ? eraseConsent.indicator.width + eraseConsent.spacing : 0
+                verticalAlignment: Text.AlignVCenter
+                text: eraseConsent.text
+                color: look.ink
+                wrapMode: Text.Wrap
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: 16
+            spacing: 10
+            Item { Layout.fillWidth: true }
+            SettingsControls.Pill {
+                tone: look
+                objectName: "cancelWindowsRecovery"
+                text: i18n("Cancel")
+                onClicked: windowsColumn.closeRecovery()
+            }
+            SettingsControls.Pill {
+                tone: look
+                objectName: "confirmWindowsRecovery"
+                visible: windowsColumn.recovery.state === "available"
+                enabledPill: !windowsColumn.replacing || eraseConsent.checked
+                kind: windowsColumn.replacing ? "sun" : "lily"
+                text: windowsColumn.replacing ? i18n("Erase and reinstall") : i18n("Repair startup")
+                onClicked: windowsColumn.confirmRecovery()
+            }
+            SettingsControls.Pill {
+                tone: look
+                objectName: "legacyWindowsRecovery"
+                visible: windowsColumn.recovery.state === "update"
+                text: windowsColumn.replacing || !windowsColumn.canFindWindows ? i18n("Updates") : i18n("Find Windows…")
+                onClicked: {
+                    if (windowsColumn.replacing || !windowsColumn.canFindWindows) sheet.open("updates")
+                    else {
+                        windowsColumn.closeRecovery()
+                        sheet.asking = ({})
+                    }
+                }
+            }
+        }
+    }
+    SettingsControls.Card {
+        tone: look
+        visible: windowsColumn.canRecover && !windowsColumn.reviewing && (!!sheet.windowsSetupProblem || windowsColumn.recoveryMode.endsWith("-failed"))
+        SettingsControls.SettingRow {
+            tone: look
+            wrapTitle: true
+            divider: false
+            title: i18n("Windows recovery stopped")
+            detail: sheet.windowsSetupProblem || sheet.windowsSetup.message || i18n("Check the drive before trying again.")
+        }
+    }
+    SettingsControls.Card {
+        tone: look
+        visible: !windowsColumn.reviewing && windowsColumn.canCheckSpace && ["existing", "short", "unsupported", "update"].includes(windowsColumn.space.state)
+        SettingsControls.SettingRow {
+            tone: look
+            id: spaceOptions
+            readonly property bool needsUpdate: windowsColumn.space.state === "update"
+            title: needsUpdate ? i18n("Monet updates") : i18n("Other installation options")
+            detail: needsUpdate ? "" : i18n("You can also install Windows separately on another drive. Monet checks for Windows at startup.")
+            SettingsControls.Pill {
+                tone: look
+                objectName: "windowsSpaceNext"
+                text: spaceOptions.needsUpdate ? i18n("Updates") : i18n("View drives")
+                onClicked: sheet.open(spaceOptions.needsUpdate ? "updates" : "storage#disks")
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            title: i18n("Windows 11 installation media")
+            SettingsControls.Pill {
+                tone: look
+                text: i18n("Open Microsoft’s download page")
+                onClicked: sheet.ask("windows-setup-download-page")
+            }
+        }
+    }
+    SettingsControls.Card {
+        tone: look
+        visible: !windowsColumn.reviewing && windowsColumn.needsSetup && !windowsColumn.setupActive
+        SettingsControls.SettingRow {
+            tone: look
+            visible: !windowsColumn.setupActive && windowsColumn.setupState !== "interrupted"
+            title: i18n("Local Windows account")
+            detail: i18n("When Windows opens, choose a password for your new local administrator account. Your Monet password stays separate. Windows needs a license and may still ask for a Microsoft account.")
+        }
+        SettingsControls.SettingRow {
+            visible: !windowsColumn.setupActive && windowsColumn.setupState !== "interrupted"
+            tone: look
+            title: i18n("Windows 11 ISO")
+            detail: windowsColumn.isoName
+            SettingsControls.Pill {
+                objectName: "chooseWindowsIso"
+                tone: look
+                kind: windowsColumn.setupState === "download-failed" && windowsColumn.isoName === "" ? "sun" : "plain"
+                text: windowsColumn.isoName === "" ? i18n("Choose ISO…") : i18n("Change ISO…")
+                onClicked: windowsIsoPicker.open()
+            }
+        }
+        SettingsControls.SettingRow {
+            visible: !windowsColumn.setupActive && windowsColumn.setupState !== "interrupted" && windowsColumn.setupIso === ""
+            tone: look
+            divider: false
+            title: i18n("Need an ISO?")
+            SettingsControls.Pill {
+                objectName: "windowsIsoPage"
+                tone: look
+                text: i18n("Open Microsoft’s download page")
+                onClicked: sheet.ask("windows-setup-download-page", (out, code) => {
+                    if (code !== 0) sheet.windowsSetupProblem = i18n("Monet couldn't open Microsoft’s download page.")
+                })
+            }
+        }
+    }
+    Shared.LibraryStatus {
+        id: gameStatus
+        objectName: "windowsLibraryStatus"
+        Layout.fillWidth: true
+        // ColumnLayout owns the row height here, including when Retry appears.
+        height: undefined
+        tone: look
+        visible: windowsColumn.showGames && !sheet.windowsCheckFailed && (!loaded || failed)
+        busy: sheet.windowsGamesLoading || (!loaded && !failed)
+        loaded: sheet.windowsGamesLoaded
+        failed: sheet.windowsGamesFailed
+        onRetry: sheet.loadWindowsGames()
+        onRecovered: sheet.focusControl("windowsSwitch")
+        Connections {
+            target: sheet
+            function onWindowsGamesRead(ok) { gameStatus.finish(ok) }
+        }
+    }
+    GridLayout {
+        Layout.fillWidth: true
+        visible: sheet.games.length > 0 && windowsColumn.showGames
+        columns: 4
+        columnSpacing: 12
+        rowSpacing: 12
+        Repeater {
+            model: sheet.games
+            SettingsControls.Cover {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.preferredHeight: implicitHeight
+                name: modelData.name
+                artwork: modelData.art
+                glaze: sheet.glaze(modelData.name)
+                // Plays in Monet too: no restart needed.
+                here: modelData.here === true
+                onPicked: {
+                    sheet.switchProblem = ""
+                    sheet.asking = modelData
+                }
+            }
+        }
+    }
+    Text {
+        horizontalAlignment: Text.AlignLeft
+        Layout.fillWidth: true
+        objectName: "windowsGamesEmpty"
+        visible: sheet.windowsGamesLoaded && !sheet.windowsGamesFailed && sheet.games.length === 0 && windowsColumn.showGames
+        text: i18n("Your Windows games show up here once Windows has started with Monet Bridge.")
+        color: look.dim
+        font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)
+        wrapMode: Text.Wrap
+    }
+    // Trips that make the next ones smoother: signed in everywhere, everything up to date.
+    SettingsControls.Card {
+        tone: look
+        visible: windowsColumn.showGames
+        SettingsControls.SettingRow {
+            tone: look
+            title: i18n("Install each game once")
+            detail: i18n("After Windows starts with Monet Bridge, add Windows games to Steam here. Choose it when installing or move a download there from Steam’s Installed Files.")
+            SettingsControls.Pill {
+                tone: look
+                objectName: "windowsSharedGames"
+                text: i18n("Windows games")
+                onClicked: sheet.open("games#shared")
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            title: i18n("Game launchers")
+            detail: i18n("Sign in once to Steam, Riot, Battle.net and the rest in Windows, and the games you play from here start without asking. If you use Discord here, it comes along, so a call carries on in Windows.")
+            SettingsControls.Pill {
+                tone: look
+                text: i18n("Sign in…")
+                enabledPill: !sheet.switching
+                onClicked: {
+                    sheet.switchProblem = ""
+                    sheet.asking = { task: "launchers" }
+                }
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            divider: false
+            title: i18n("Update Windows games")
+            detail: (sheet.gamesUpdated > 0
+                     ? i18n("Last done %1.", Qt.formatDate(new Date(sheet.gamesUpdated * 1000), Locale.ShortFormat)) + " " : "")
+                + i18n("Windows updates itself and your games, then switches the PC off. Good before you go to bed.")
+            SettingsControls.Pill {
+                tone: look
+                text: i18n("Update & switch off")
+                enabledPill: !sheet.switching
+                onClicked: {
+                    sheet.switchProblem = ""
+                    sheet.asking = { task: "update" }
+                }
+            }
+        }
+    }
+    Loader {
+        Layout.fillWidth: true
+        visible: windowsColumn.showGames || (sheet.returnInfo.available === true && !windowsColumn.reviewing && !windowsColumn.recoveryPending)
+        sourceComponent: returnSummary
+    }
+    SettingsControls.Card {
+        tone: look
+        visible: !windowsColumn.setupActive && !windowsColumn.reviewing && !sheet.asking && !sheet.switching
+        SettingsControls.SettingRow {
+            tone: look
+            divider: false
+            title: i18n("Advanced options")
+            detail: i18n("Optional installation media and diagnostics")
+            SettingsControls.Pill {
+                tone: look
+                objectName: "windowsAdvanced"
+                text: windowsColumn.advancedOpen ? i18n("Hide options") : i18n("Show options")
+                onClicked: windowsColumn.advancedOpen = !windowsColumn.advancedOpen
+            }
+        }
+    }
+    SettingsControls.Card {
         id: usb
         tone: look
-        visible: !windowsColumn.setupActive && !sheet.asking && !sheet.switching
+        visible: windowsColumn.advancedOpen && !windowsColumn.reviewing && !windowsColumn.setupActive && !sheet.asking && !sheet.switching
         property var info: ({})
         property bool busy: false
         property bool failed: false
         property int missed: 0
         // A restart confirmation briefly hides the row. Cancelling it
         // should only restore focus, without repeating the inventory.
-        readonly property bool observing: sheet.pollingActive && sheet.page === "windows" && !windowsColumn.setupActive
+        readonly property bool observing: sheet.pollingActive && sheet.page === "windows" && windowsColumn.advancedOpen && !windowsColumn.setupActive
         readonly property bool ready: info.state === "ready"
         readonly property bool working: info.state === "working"
         function refresh(full = false) {
@@ -487,175 +864,9 @@ ColumnLayout {
     }
     SettingsControls.Card {
         tone: look
-        visible: windowsColumn.canCheckSpace && ["existing", "short", "unsupported", "update"].includes(windowsColumn.space.state)
-        SettingsControls.SettingRow {
-            tone: look
-            id: spaceOptions
-            readonly property bool needsUpdate: windowsColumn.space.state === "update"
-            title: needsUpdate ? i18n("Monet updates") : i18n("Other installation options")
-            detail: needsUpdate ? "" : i18n("You can also install Windows separately on another drive. Monet checks for Windows at startup.")
-            SettingsControls.Pill {
-                tone: look
-                objectName: "windowsSpaceNext"
-                text: spaceOptions.needsUpdate ? i18n("Updates") : i18n("View drives")
-                onClicked: sheet.open(spaceOptions.needsUpdate ? "updates" : "storage#disks")
-            }
-        }
-        SettingsControls.SettingRow {
-            tone: look
-            title: i18n("Windows 11 installation media")
-            SettingsControls.Pill {
-                tone: look
-                text: i18n("Open Microsoft’s download page")
-                onClicked: sheet.ask("windows-setup-download-page")
-            }
-        }
-    }
-    SettingsControls.Card {
-        tone: look
-        visible: windowsColumn.needsSetup && !windowsColumn.setupActive
-        SettingsControls.SettingRow {
-            tone: look
-            visible: !windowsColumn.setupActive && windowsColumn.setupState !== "interrupted"
-            title: i18n("Local Windows account")
-            detail: i18n("When Windows opens, choose a password for your new local administrator account. Your Monet password stays separate. Windows needs a license and may still ask for a Microsoft account.")
-        }
-        SettingsControls.SettingRow {
-            visible: !windowsColumn.setupActive && windowsColumn.setupState !== "interrupted"
-            tone: look
-            title: i18n("Windows 11 ISO")
-            detail: windowsColumn.isoName
-            SettingsControls.Pill {
-                objectName: "chooseWindowsIso"
-                tone: look
-                kind: windowsColumn.setupState === "download-failed" && windowsColumn.isoName === "" ? "sun" : "plain"
-                text: windowsColumn.isoName === "" ? i18n("Choose ISO…") : i18n("Change ISO…")
-                onClicked: windowsIsoPicker.open()
-            }
-        }
-        SettingsControls.SettingRow {
-            visible: !windowsColumn.setupActive && windowsColumn.setupState !== "interrupted" && windowsColumn.setupIso === ""
-            tone: look
-            divider: false
-            title: i18n("Need an ISO?")
-            SettingsControls.Pill {
-                objectName: "windowsIsoPage"
-                tone: look
-                text: i18n("Open Microsoft’s download page")
-                onClicked: sheet.ask("windows-setup-download-page", (out, code) => {
-                    if (code !== 0) sheet.windowsSetupProblem = i18n("Monet couldn't open Microsoft’s download page.")
-                })
-            }
-        }
-    }
-    Shared.LibraryStatus {
-        id: gameStatus
-        objectName: "windowsLibraryStatus"
-        Layout.fillWidth: true
-        // ColumnLayout owns the row height here, including when Retry appears.
-        height: undefined
-        tone: look
-        visible: sheet.pc.windows === "Ready" && !sheet.windowsCheckFailed && (!loaded || failed)
-        busy: sheet.windowsGamesLoading || (!loaded && !failed)
-        loaded: sheet.windowsGamesLoaded
-        failed: sheet.windowsGamesFailed
-        onRetry: sheet.loadWindowsGames()
-        onRecovered: sheet.focusControl("windowsSwitch")
-        Connections {
-            target: sheet
-            function onWindowsGamesRead(ok) { gameStatus.finish(ok) }
-        }
-    }
-    GridLayout {
-        Layout.fillWidth: true
-        visible: sheet.games.length > 0 && sheet.pc.windows === "Ready"
-        columns: 4
-        columnSpacing: 12
-        rowSpacing: 12
-        Repeater {
-            model: sheet.games
-            SettingsControls.Cover {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                Layout.preferredHeight: implicitHeight
-                name: modelData.name
-                artwork: modelData.art
-                glaze: sheet.glaze(modelData.name)
-                // Plays in Monet too: no restart needed.
-                here: modelData.here === true
-                onPicked: {
-                    sheet.switchProblem = ""
-                    sheet.asking = modelData
-                }
-            }
-        }
-    }
-    Text {
-        horizontalAlignment: Text.AlignLeft
-        Layout.fillWidth: true
-        objectName: "windowsGamesEmpty"
-        visible: sheet.windowsGamesLoaded && !sheet.windowsGamesFailed && sheet.games.length === 0 && sheet.pc.windows === "Ready"
-        text: i18n("Your Windows games show up here once Windows has started with Monet Bridge.")
-        color: look.dim
-        font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)
-        wrapMode: Text.Wrap
-    }
-    // Trips that make the next ones smoother: signed in everywhere, everything up to date.
-    SettingsControls.Card {
-        tone: look
-        visible: sheet.pc.windows === "Ready"
-        SettingsControls.SettingRow {
-            tone: look
-            title: i18n("Install each game once")
-            detail: i18n("After Windows starts with Monet Bridge, add Windows games to Steam here. Choose it when installing or move a download there from Steam’s Installed Files.")
-            SettingsControls.Pill {
-                tone: look
-                objectName: "windowsSharedGames"
-                text: i18n("Windows games")
-                onClicked: sheet.open("games#shared")
-            }
-        }
-        SettingsControls.SettingRow {
-            tone: look
-            title: i18n("Game launchers")
-            detail: i18n("Sign in once to Steam, Riot, Battle.net and the rest in Windows, and the games you play from here start without asking. If you use Discord here, it comes along, so a call carries on in Windows.")
-            SettingsControls.Pill {
-                tone: look
-                text: i18n("Sign in…")
-                enabledPill: !sheet.switching
-                onClicked: {
-                    sheet.switchProblem = ""
-                    sheet.asking = { task: "launchers" }
-                }
-            }
-        }
-        SettingsControls.SettingRow {
-            tone: look
-            divider: false
-            title: i18n("Update Windows games")
-            detail: (sheet.gamesUpdated > 0
-                     ? i18n("Last done %1.", Qt.formatDate(new Date(sheet.gamesUpdated * 1000), Locale.ShortFormat)) + " " : "")
-                + i18n("Windows updates itself and your games, then switches the PC off. Good before you go to bed.")
-            SettingsControls.Pill {
-                tone: look
-                text: i18n("Update & switch off")
-                enabledPill: !sheet.switching
-                onClicked: {
-                    sheet.switchProblem = ""
-                    sheet.asking = { task: "update" }
-                }
-            }
-        }
-    }
-    Loader {
-        Layout.fillWidth: true
-        visible: sheet.pc.windows === "Ready" || sheet.returnInfo.available === true
-        sourceComponent: returnSummary
-    }
-    SettingsControls.Card {
-        tone: look
-        visible: !windowsColumn.setupActive && !["pending", "reserved", "waiting"].includes(windowsColumn.setupState)
-            || windowsColumn.missingReservation
+        visible: windowsColumn.advancedOpen && !windowsColumn.reviewing && !sheet.asking && !sheet.switching
+            && !windowsColumn.setupActive && (!["pending", "reserved", "waiting"].includes(windowsColumn.setupState)
+            || windowsColumn.missingReservation)
         SettingsControls.SettingRow {
             tone: look
             divider: false
@@ -686,7 +897,7 @@ ColumnLayout {
     // Ready when you come back: off until it's chosen, as it signs in without asking first.
     SettingsControls.Card {
         tone: look
-        visible: sheet.pc.windows === "Ready"
+        visible: windowsColumn.showGames
         SettingsControls.SettingRow {
             checkable: true
             checked: sheet.ready.on === true

@@ -1827,8 +1827,7 @@ def review_type():
                 else:
                     return False
             elif action == "options" and request["kind"] in ("bundle", "external"):
-                # The desktop aliases for Bazaar open Monet. Use the actual reviewer.
-                command = ["/usr/bin/bazaar-daemon", path.as_uri()]
+                command = [f"{LIBEXECDIR}/monet-quick", "review-flatpak", str(path), revision]
             else:
                 return False
             try:

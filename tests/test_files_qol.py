@@ -953,6 +953,42 @@ class NativeWidgets(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux Files')
 class ThisPC(unittest.TestCase):
+    def test_remount_at_same_location_refreshes_only_the_changed_shortcut(self):
+        from monet_files import computer
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+                'XDG_DATA_HOME': temp, 'XDG_RUNTIME_DIR': str(Path(temp) / 'runtime')}):
+            root = Path(temp)
+            disk = root / 'USB #1'
+            items = [('System drive', Path('/'), 'preferences-system-disks'), ('Photos', disk, 'drive-removable-media')]
+            with (patch('monet_files.drives.mounts', return_value={disk: ('42', '/dev/sdb', 'ext4')}) as mounts,
+                  patch.object(computer, 'mount_generations', return_value={'42': '2147483674'}) as generations):
+                landing = computer.refresh(items=items)
+                system = (landing / 'System drive').stat()
+                shortcut = landing / 'Photos'
+                self.assertIn('X-Monet-MountId=42\n', shortcut.read_text())
+                self.assertIn('X-Monet-UniqueId=2147483674\n', shortcut.read_text())
+                generations.return_value = {'42': '2147483675'}
+                computer.refresh(items=items)
+                self.assertIn('X-Monet-UniqueId=2147483675\n', shortcut.read_text())
+                mounts.return_value = {disk: ('85', '/dev/sdb', 'ext4')}
+                computer.refresh(items=items)
+                self.assertIn('X-Monet-MountId=85\n', shortcut.read_text())
+                mounts.side_effect = OSError()
+                computer.refresh(items=items)
+                self.assertIn('X-Monet-MountId=0\n', shortcut.read_text())
+                self.assertEqual((landing / 'System drive').stat(), system)
+                self.assertFalse(disk.exists())
+
+    def test_mount_generations_are_bounded_and_optional(self):
+        from monet_files import computer
+        with patch('subprocess.run', return_value=subprocess.CompletedProcess(
+                [], 0, stdout=b'42 2147483674\ninvalid\n12 /bad\n')) as run:
+            self.assertEqual(computer.mount_generations(), {'42': '2147483674'})
+            self.assertIn('--kernel=listmount', run.call_args.args[0])
+            self.assertEqual(run.call_args.kwargs['timeout'], 2)
+            run.side_effect = subprocess.TimeoutExpired('findmnt', 2)
+            self.assertEqual(computer.mount_generations(), {})
+
     def test_drive_index_tracks_visible_names_and_removal_without_accessing_targets(self):
         from monet_files import computer
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {

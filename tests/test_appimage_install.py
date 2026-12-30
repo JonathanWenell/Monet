@@ -29,6 +29,13 @@ class AppImageInstall(unittest.TestCase):
         self.q.downloads_dir = lambda: self.downloads
         self.management = runpy.run_path(str(ROOT / 'linux/share/monet/monet_runtime/app_management.py'))
 
+    def test_blocked_download_cannot_publish_an_application(self):
+        with patch.object(self.q, "check_download", return_value=False) as gate:
+            with self.assertRaises(ValueError):
+                self.f.install_appimage(self.q, self.path, "My app")
+        gate.assert_called_once_with(self.path)
+        self.assertFalse(self.q.DATA_HOME.exists())
+
     def install(self):
         entry, identity = self.f.install_appimage(self.q, self.path, 'My app')
         fields = self.q.desktop_entry(entry.read_text())
@@ -114,6 +121,15 @@ class AppImageInstall(unittest.TestCase):
         link.symlink_to(self.path)
         self.assertFalse(self.f.can_trash_download(self.q, link))
 
+    def test_scan_distinguishes_dotted_app_names_from_shared_libraries(self):
+        self.path.rename(self.downloads / 'org.something.Editor.AppImage')
+        for name in ('libeditor.so', 'libeditor.so.1'):
+            library = self.downloads / name
+            library.write_bytes(b'\x7fELF')
+            library.chmod(0o755)
+        items = self.f.scan_apps(self.downloads)['items']
+        self.assertEqual([(item['name'], item['kind']) for item in items], [('org.something.Editor', 'appimage')])
+
     @unittest.skipUnless(QApplication, "native Qt installer")
     def test_utilities_picker_cancel_and_appimage_validation(self):
         from PySide6.QtWidgets import QFileDialog, QMessageBox
@@ -136,6 +152,20 @@ class AppImageInstall(unittest.TestCase):
             pick.return_value = str(self.path), ''
             self.assertEqual(self.f.main(), 1)
             self.assertIn('AppImage', warning.call_args.args[2])
+            # A search result supplies the path directly. Still reject a renamed script.
+            pick.reset_mock()
+            warning.reset_mock()
+            sys.argv.append(str(self.path))
+            self.assertEqual(self.f.main(), 1)
+            pick.assert_not_called()
+            self.assertIn('AppImage', warning.call_args.args[2])
+            self.path.write_bytes(self.image)
+            self.path.chmod(0o600)
+            with patch.object(self.f, 'make_shortcut_dialog') as review:
+                review.return_value.exec.return_value = 0
+                self.assertEqual(self.f.main(), 1)
+                review.assert_called_once_with(str(self.path), appimage_only=True)
+                pick.assert_not_called()
         self.assertFalse(self.q.DATA_HOME.exists())
 
     @unittest.skipUnless(QApplication, "native Qt installer")

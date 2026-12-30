@@ -248,11 +248,12 @@ def publish(version, number, repositories, registry, releases, delete):
 
 def notes(version, number, text):
     this = runpy.run_path(str(ROOT / "tools/release-notes.py"))["this_release"](text)
+    this = this.replace("/blob/HEAD/docs/INSTALL.md", f"/blob/v{version}-beta.{number}/docs/INSTALL.md")
     return (f"**Monet {version} beta {number}: not fully tested yet.** It's for people who'd like to try "
             "what's next and say what they find. A PC gets it only when someone chooses Install beta in "
             "Settings → Updates, with Show beta versions on. When Monet "
             f"{version} itself is released, a PC on this beta moves to it by itself, with its daily update.\n\n"
-            f"On Windows, run **Monet-{version}-Make-USB-Stick.exe** from this beta. It downloads this "
+            f"To install Monet on a new PC from Windows, run **Monet-{version}-Make-USB-Stick.exe** from this beta. It downloads this "
             "beta’s Setup ISO and makes one writable FAT32 partition. Back up the stick first. "
             "Creating the installer erases it.\n\n" + this)
 

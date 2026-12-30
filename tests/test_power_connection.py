@@ -107,6 +107,33 @@ class BatteryEstimate(unittest.TestCase):
         self.assertEqual(charging['minutes'], 60)
         self.assertIsNone(charging['watts'])
 
+    def test_unplug_discards_stale_charging_state_and_time_to_full(self):
+        reads = quick_helper().settings_reads()
+        props = self.reading(State=1, TimeToFull=3600)
+        unplugged = reads.battery_state(props, plugged=False)
+        self.assertFalse(unplugged['plugged'])
+        self.assertFalse(unplugged['charging'])
+        self.assertIsNone(unplugged['minutes'])
+        self.assertIsNone(unplugged['watts'])
+        self.assertEqual(unplugged['energyWh'], 33.1)
+        for plugged in (True, None):
+            charging = reads.battery_state(props, plugged=plugged)
+            self.assertTrue(charging['charging'])
+            self.assertEqual(charging['minutes'], 60)
+
+    def test_kernel_fallback_respects_disconnected_charger(self):
+        reads = quick_helper().settings_reads()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bat = root / 'BAT0'
+            bat.mkdir()
+            (bat / 'status').write_text('Charging\n')
+            (bat / 'capacity').write_text('70\n')
+            for plugged in (True, False, None):
+                sample = reads.battery_state(None, plugged=plugged, supplies=root)
+                self.assertIs(sample['plugged'], plugged is not False)
+                self.assertIs(sample['charging'], plugged is not False)
+
     def test_health_aggregates_wh_and_excludes_peripherals(self):
         q = quick_helper()
         with tempfile.TemporaryDirectory() as folder:

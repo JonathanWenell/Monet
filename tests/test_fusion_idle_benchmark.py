@@ -1,4 +1,4 @@
-"""Verify the minimized Fusion benchmark without accessing a running app."""
+"""Verify the Fusion benchmark without accessing a running app."""
 import json
 from pathlib import Path
 import runpy
@@ -13,6 +13,33 @@ bench = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools/bench-fu
 
 
 class IdleBenchmark(unittest.TestCase):
+    def test_device_accounting_uses_one_layer_and_all_scopes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scopes = []
+            for name in ('first', 'second'):
+                scope = Path(tmp) / name
+                scope.mkdir()
+                (scope / 'io.stat').write_text('259:0 rbytes=1024 wbytes=4096 rios=1 wios=2\n'
+                                               '252:0 rbytes=1024 wbytes=4096 rios=1 wios=2\n')
+                scopes.append(scope)
+            self.assertEqual(bench['device_bytes'](scopes, '259:0'), dict(rbytes=2048, wbytes=8192))
+
+    def test_background_requires_mapped_editors_and_stops_on_focus(self):
+        connection, window = Mock(), Mock(id=51)
+        active = connection.screen.return_value.root.get_property.return_value
+        xlib = SimpleNamespace(X=SimpleNamespace(IsViewable=2), Xatom=Mock())
+        with patch.dict(sys.modules, {'Xlib': xlib}):
+            active.value = [50]
+            window.get_attributes.return_value.map_state = 2
+            bench['background_check'](connection, [window])
+            active.value = [51]
+            with self.assertRaisesRegex(RuntimeError, 'background'):
+                bench['background_check'](connection, [window])
+            active.value = [50]
+            window.get_attributes.return_value.map_state = 0
+            with self.assertRaisesRegex(RuntimeError, 'mapped'):
+                bench['background_check'](connection, [window])
+
     def test_webview_gpu_policy_comes_from_the_fusion_host_only(self):
         policy = bench["webview_policy"]
         host = (b"msedgewebview2.exe\0--webview-exe-name=Fusion360.exe\0"

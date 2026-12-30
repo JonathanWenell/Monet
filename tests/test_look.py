@@ -3007,11 +3007,17 @@ class MonetSettings(unittest.TestCase):
             self.assertEqual(quick.MANGOHUD_CONF.read_text(), "fps\n")
 
     def test_whats_new_comes_from_this_releases_notes(self):
-        found = quick_helper().whats_new((ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8"))
+        notes = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+        found = quick_helper().whats_new(notes)
         self.assertEqual(found["version"], (ROOT / "VERSION").read_text().strip())
         self.assertGreaterEqual(len(found["items"]), 4)
+        current = notes.split("### New in ", 2)[1]
+        titles = re.findall(r"(?m)^- \*\*(.+?)\*\*", current)
+        self.assertEqual([item["title"] for item in found["items"]],
+                         [title.rstrip(".:") for title in titles])
         for item in found["items"]:
             self.assertTrue(item["title"] and item["text"][-1] in ".!?", item)
+            self.assertNotIn("**", item["text"])
         self.assertIn('cp "$ROOT/RELEASE_NOTES.md" "$OUT/share/monet/release-notes.md"', (ROOT / "tools/package.sh").read_text())
         self.assertIn('"$DATADIR/monet/release-notes.md"', (ROOT / "linux/install.sh").read_text())
         session = (ROOT / "linux/libexec/monet-session").read_text()

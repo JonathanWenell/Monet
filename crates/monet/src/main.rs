@@ -472,8 +472,11 @@ fn doctor() -> Res<()> {
     }
     match trip::choose(&efi, &paths) {
         Some(w) => ok(&format!("Windows found ({}, entry {:04X})", w.option.description, w.number)),
+        None if state_dir().join("windows-partitions.json").is_file()
+            && matches!(windows_setup_status(), Some(Outcome::Installed | Outcome::Staged)) =>
+            bad("Windows has no usable boot entry. Open Settings → Play on Windows → Repair Windows."),
         None if windows.is_empty() => ok("Monet only. Windows is optional."),
-        None => bad("None of the Windows boot entries can start. Choose Play and Monet makes a new one."),
+        None => bad("None of the Windows boot entries can start. Check the drive in Settings → Play on Windows."),
     }
     if trip::firmware_skips_boot_next(&paths) {
         warn("This PC skips one-time starts, so Monet puts Windows first for each trip and back after.");

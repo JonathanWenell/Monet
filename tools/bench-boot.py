@@ -21,13 +21,28 @@ import time
 
 
 
+def focused_controls(image):
+    """Check both full-resolution focus edges and the action button."""
+    def orange(x, y):
+        r, g, b = image.getpixel((x, y))
+        return r > 165 and r > 1.65 * g and b < 120
+    return (image.size == (1280, 800) and orange(1065, 441)
+            and all(orange(x, y) for x in (820, 920, 1010) for y in (434, 481))
+            and not orange(920, 457))
+
+
 def login_controls(image):
     """Find a wide orange input outline/button in Monet's right-hand login panel.
 
     Excludes the clock's small orange dot, round avatars, black power screens,
     and text glyphs. Daemon activation is independently required by the caller.
     """
-    image = image.convert('RGB').resize((320, 200))
+    image = image.convert('RGB')
+    # Software rendering can lose the thin outline during downsampling.
+    # The installed greeter must also show the clock in this fixed layout.
+    if focused_controls(image) and login_clock(image):
+        return True
+    image = image.resize((320, 200))
     pixels = image.load()
     points = {(x, y) for y in range(40, 190) for x in range(145, 315)
               if (lambda r, g, b: r > 95 and r > g * 1.65 and g > b * 1.1 and g < 150)(*pixels[x, y])}

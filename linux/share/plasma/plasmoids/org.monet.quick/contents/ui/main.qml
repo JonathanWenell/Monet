@@ -889,11 +889,11 @@ PlasmoidItem {
                     title: i18n("Keep awake")
                     icon: "video-display"
                     speed: root.speed
-                    active: tools.awake.active === true
+                    active: tools.displayHeld
                     available: tools.awakeReady && !tools.awakeBusy
                     detail: tools.awakeCaption
                     page: "awake"
-                    onToggled: tools.setAwake(active ? "off" : "30")
+                    onToggled: tools.setAwake(active || (tools.awake.pending && tools.awake.duration) ? "stop" : "on")
                     onOpened: root.openOptions("awake", awakeTile)
                 }
                 Tile {

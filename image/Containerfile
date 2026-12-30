@@ -58,6 +58,9 @@ RUN case "$(rpm -q --qf '%{VERSION}' qt6-qtbase.x86_64):$(rpm -q --qf '%{VERSION
 # RPM triggers run tmpfiles and populate the journal catalog and random seed.
 # Keep that per-machine state out of the layer that creates it. Removing it in
 # finish-image.sh would still leave the seed in a distributed lower layer.
+# FreshClam satisfies data(clamav) and populates its own StateDirectory at
+# runtime. Keep Fedora's unused signature snapshot and empty default scan
+# directories out of /var. Unexpected data must fail the build.
 RUN --mount=type=tmpfs,target=/run \
     --mount=type=tmpfs,target=/tmp \
     --mount=type=tmpfs,target=/var/lib/systemd \
@@ -66,7 +69,8 @@ RUN --mount=type=tmpfs,target=/run \
     --mount=type=bind,from=repositories,source=/out,target=/monet-repos,ro \
     --mount=type=bind,source=image,target=/monet-native-runtime,ro \
     mkdir -p /var/cache/libdnf5 && cp -a /monet-repos/. /var/cache/libdnf5/ \
- && dnf5 -y install filelight flatpak-libs \
+ && dnf5 -y install --exclude=clamav-data filelight flatpak-libs bubblewrap kdialog /usr/bin/clamscan /usr/bin/freshclam \
+ && rmdir -- /var/lib/clamav /var/spool/quarantine \
  && dnf5 -y install wimlib-utils mtools gnome-disk-utility ntfsprogs ntfs-3g dosfstools exfatprogs e2fsprogs udisks2 efibootmgr python3 python3-numpy python3-pillow python3-zxing-cpp rsync \
     python3-pyside6 python3-pynacl python3-dbus python3-evdev python3-pyudev python3-gobject libgudev ibus ibus-panel ibus-setup at-spi2-core lz4-libs binutils \
     cryptsetup tpm2-tss rclone procps-ng kvantum fwupd mokutil sbsigntools wmctrl xprop python3-xlib \

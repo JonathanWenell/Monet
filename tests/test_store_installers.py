@@ -96,7 +96,9 @@ class InstallerFiles(unittest.TestCase):
             start.assert_not_called()
             shop.reviewInstaller(path.as_uri())
             self.assertTrue(shop.continueInstaller())
-            start.assert_called_once_with(["/usr/bin/bazaar-daemon", path.as_uri()], start_new_session=True)
+            revision = ":".join(map(str, store.installer_revision(str(path))))
+            start.assert_called_once_with([f"{store.LIBEXECDIR}/monet-quick", "review-flatpak", str(path), revision],
+                                          start_new_session=True)
             self.assertFalse(shop.continueInstaller())
             path = self.root / "Installer with spaces.msi"
             path.write_bytes(b"fixture")

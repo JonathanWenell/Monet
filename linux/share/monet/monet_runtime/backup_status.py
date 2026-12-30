@@ -16,21 +16,31 @@ def cache_filtered(snapshot):
     return len(marker) == 32 and bytes(16) not in (marker[:16], marker[16:])
 
 
-def preferences(path):
+def preferences(path, *, strict=False):
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as source:
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-                return {}
+                raise ValueError("Invalid backup record")
             data = json.loads(source.read(65536))
-    except (OSError, ValueError, RecursionError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError) as error:
+        if strict:
+            raise ValueError("Unreadable backup record") from error
         return {}
     if not isinstance(data, dict):
+        if strict:
+            raise ValueError("Invalid backup record")
         return {}
     for key in ("drive", "label", "error"):
         if data.get(key) is not None and not isinstance(data[key], str):
+            if strict:
+                raise ValueError("Invalid backup field")
             data.pop(key)
     for key in ("last", "reminded", "pid", "percent"):
         if data.get(key) is not None and (type(data[key]) is not int or data[key] < 0):
+            if strict:
+                raise ValueError("Invalid backup field")
             data.pop(key)
     return data
 

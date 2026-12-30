@@ -115,6 +115,7 @@ regional="$SRC/libexec/monet_region.py"
 install -D -m 644 "$regional" "$LIBEXECDIR/monet_region.py"
 put 755 "$SRC/libexec/monet-region" "$LIBEXECDIR/monet-region"
 put 755 "$SRC/libexec/monet-files" "$BINDIR/monet-files"
+put 644 "$SRC/share/thumbnailers/monet-print.thumbnailer" "$DATADIR/thumbnailers/monet-print.thumbnailer"
 put 755 "$SRC/libexec/monet-file-jobs" "$LIBEXECDIR/monet-file-jobs"
 put 644 "$SRC/systemd/user/monet-screenshot-ready.timer" "$USERUNITDIR/monet-screenshot-ready.timer"
 put 644 "$SRC/systemd/user/app-org.kde.spectacle.service.d/monet.conf" "$USERUNITDIR/app-org.kde.spectacle.service.d/monet.conf"
@@ -645,6 +646,10 @@ trusted_path() {
     done
 }
 install -d -m 755 /etc/polkit-1/rules.d
+put 644 "$SRC/tmpfiles/monet-polkit-actions.conf" "$TMPFILESDIR/monet-polkit-actions.conf"
+if [ "$IMAGE" != 1 ]; then
+    systemd-tmpfiles --create "$TMPFILESDIR/monet-polkit-actions.conf"
+fi
 switch="$LIBEXECDIR/monet-switch"
 if ! trusted_path "$switch" || ! trusted_path "$real_switch" ||
    ! trusted_path "$BINDIR/monet" || ! trusted_path "$(readlink -f "$BINDIR/monet")"; then
@@ -657,6 +662,19 @@ chmod 644 /etc/polkit-1/rules.d/49-monet.rules.tmp
 mv -f /etc/polkit-1/rules.d/49-monet.rules{.tmp,}
 
 if [ "$IMAGE" = 1 ]; then
+    # The OS supplies ClamAV. Keep definition updates separate from per-user file access.
+    for tool in clamscan freshclam bwrap kdialog; do test -x "/usr/bin/$tool"; done
+    /usr/bin/bwrap --help | grep -q -- --ro-bind-fd
+    put 644 "$SRC/security/monet-av.conf" /usr/lib/sysusers.d/monet-av.conf
+    put 644 "$SRC/tmpfiles/monet-signatures.conf" /usr/lib/tmpfiles.d/monet-signatures.conf
+    put 644 "$SRC/security/freshclam.conf" "$DATADIR/monet/security/freshclam.conf"
+    for suffix in service timer; do
+        put 644 "$SRC/systemd/monet-signatures.$suffix" "$UNITDIR/monet-signatures.$suffix"
+        put 644 "$SRC/systemd/user/monet-download-scan.$suffix" "$USERUNITDIR/monet-download-scan.$suffix"
+    done
+    put 644 "$SRC/systemd/user/monet-download-watch.service" "$USERUNITDIR/monet-download-watch.service"
+    systemctl enable monet-signatures.timer
+    systemctl --global enable monet-download-scan.timer
     systemctl enable monet-sync.service monet-windows-setup.service monet-update.timer monet-apps.timer monet-charge.service
     systemctl enable monet-login-brightness.service
     systemctl --global enable monet-screenshot-ready.timer monet-brightness.service monet-secure-boot-result.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-files-place.path monet-this-pc.service

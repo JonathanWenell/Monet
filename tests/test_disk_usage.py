@@ -1,5 +1,6 @@
 """Disk Usage never needs to scan or trash the tester's personal data."""
 import errno
+from dataclasses import replace
 import os
 from pathlib import Path
 import sys
@@ -12,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get('MONET_FIND_TEST_SOURCE', str(ROOT / 'linux/share/monet')))
 from monet_files.usage import PREVIEW, ScanIndex, can_trash, scan
+from monet_files.usage_changes import ENTRIES, PER_DIRECTION, ROOTS, Mount, Sample, ScanHistory, Scope, compare
 
 try:
     from PySide6.QtCore import Qt, QTimer
@@ -56,6 +58,247 @@ class DiskUsageTests(unittest.TestCase):
         self.assertIsNone(window.worker)
         self.assertTrue(window.report.complete)
         QTest.qWait(20)
+
+    def scope(self, root=None, generation='301'):
+        root = root or self.root
+        return Scope(root, Mount(root, '1', '/dev/sample', 'ext4'), generation, (1, 2), frozenset())
+
+    def test_comparison_rejects_replaced_drives_roots_and_different_exclusions(self):
+        scope = self.scope()
+        a = Sample(scope, 100, 10, 0, False, (('Photo', 10, False),))
+        for different in (replace(scope, generation='302'), replace(scope, directory=(1, 3)),
+                          replace(scope, root=self.downloads), replace(scope, excluded=frozenset({'/media'})),
+                          replace(scope, mount=replace(scope.mount, device='/dev/other'))):
+            change = compare(a, replace(a, scope=different, total=20, finished=110))
+            self.assertIsNone(change.previous)
+            self.assertIsNone(change.net)
+            self.assertEqual(change.changes, ())
+
+    def test_history_limits_scopes_and_retains_two_samples_per_root(self):
+        history = ScanHistory()
+        for i in range(ROOTS + 2):
+            scope = self.scope(self.root / str(i))
+            for tick in range(3):
+                history.accept(Sample(scope, tick, 10, 0, False, ()))
+        self.assertEqual(len(history.samples), ROOTS)
+        self.assertNotIn(self.root / '1', history.samples)
+        for pair in history.samples.values():
+            self.assertEqual([s.finished for s in pair], [1, 2])
+
+    def test_comparison_keeps_both_directions_and_never_treats_truncation_as_removal(self):
+        from monet_files.usage import Item
+        history, scope = ScanHistory(), self.scope()
+        report = self.read()
+        items = [Item(self.root / str(i), 10000 - i, False, ()) for i in range(ENTRIES + 1)]
+        older, _ = ScanHistory.prepare(replace(report, items=items), scope, {}, 10)
+        self.assertEqual(len(older.entries), ENTRIES)
+        self.assertTrue(older.limited)
+        history.accept(older)
+        items[0] = replace(items[0], path=self.root / 'untracked')
+        for i in range(1, 101):
+            items[i] = replace(items[i], size=items[i].size + (i if i % 2 else -i))
+        _, changes = ScanHistory.prepare(replace(report, items=items), scope, history.baselines(), 11)
+        self.assertTrue(changes.limited)
+        self.assertEqual(len(changes.changes), 2 * PER_DIRECTION)
+        self.assertEqual([row.delta for row in changes.changes[:2]], [-100, 99])
+        self.assertTrue(all(row.before and row.after for row in changes.changes))
+        self.assertEqual(ScanHistory.prepare(replace(report, complete=False), scope, {}, 12), (None, None))
+
+    def test_scope_must_stay_stable_until_the_walk_finishes(self):
+        for name, answers in [('monet_files.usage.ScanIndex.mount_generation', ['12', '13']),
+                              ('monet_files.usage.mounted_folders', [set(), {str(self.downloads)}])]:
+            with patch(name, side_effect=answers), self.assertRaises(OSError) as exc:
+                self.read(index=ScanIndex())
+            self.assertEqual(exc.exception.errno, errno.ESTALE)
+
+    def test_growth_needs_two_complete_measurements_and_both_thresholds(self):
+        from monet_files.usage import Item
+        from monet_files.usage_changes import GROWTH_BYTES
+        item = Item(self.root / 'index', 4 * GROWTH_BYTES, False, ())
+        old = Sample(self.scope(), 1, item.size, 0, False, (), (item,))
+        new = replace(old, finished=2, watched=(replace(item, size=item.size + GROWTH_BYTES),))
+        alert, = compare(old, new).alerts
+        self.assertEqual((alert.path, alert.delta), (item.path, GROWTH_BYTES))
+        self.assertFalse(compare(new, old).alerts)
+        for invalid in [replace(old, watched=()), replace(old, skipped=1),
+                        replace(old, scope=self.scope(generation='other')),
+                        replace(old, watched=(replace(item, path=self.root / 'other'),))]:
+            self.assertFalse(compare(invalid, new).alerts)
+        for size, delta in [(100, GROWTH_BYTES - 1), (10 * GROWTH_BYTES, GROWTH_BYTES)]:
+            smaller = replace(old, watched=(replace(item, size=size),))
+            larger = replace(new, watched=(replace(item, size=size + delta),))
+            self.assertFalse(compare(smaller, larger).alerts)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_growth_breakdown_uses_measured_index_and_backup_without_another_walk(self):
+        from monet_files.usage_window import FileButton
+        data = self.root / 'data'
+        database = data / 'baloo/index'
+        backup = self.root / 'Monet Backup'
+        paths = (database, backup / 'copy', self.downloads / 'Monet Backup/copy')
+        for path in paths:
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'1' * 4096)
+        with patch.dict(os.environ, XDG_DATA_HOME=str(data)), \
+                patch.object(ScanIndex, 'mount_at', return_value=self.scope().mount), \
+                patch.object(ScanIndex, 'mount_generation', return_value='301'), \
+                patch('monet_files.usage_changes.GROWTH_BYTES', 4096), \
+                patch('monet_files.usage_window.scan', wraps=scan) as walk:
+            window = self.show_folder(self.root)
+            self.wait_for_scan(window)
+            self.assertFalse(window.report.comparison.alerts)
+            for path in paths:
+                path.write_bytes(b'2' * 32768)
+            window.refresh()
+            self.wait_for_scan(window)
+            self.assertEqual({a.path for a in window.report.comparison.alerts}, {database, backup})
+
+            def open_first():
+                dialog = self.app.activeModalWidget()
+                buttons = dialog.findChildren(FileButton)
+                if buttons:
+                    buttons[0].click()
+                else:
+                    dialog.reject()
+
+            QTimer.singleShot(20, open_first)
+            window.details.click()
+            self.assertIn(window.folder, (database.parent, backup))
+            self.assertTrue(window.report.complete)
+            window.previous()
+            self.assertEqual(walk.call_count, 2)
+            window.refresh()
+            self.wait_for_scan(window)
+            self.assertFalse(window.report.comparison.alerts)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_scan_changes_follow_refresh_and_history_while_removed_rows_are_read_only(self):
+        from monet_files.usage_window import CHANGES
+        removed = self.root / 'Removed'
+        removed.write_bytes(b'old')
+        old_size = removed.stat().st_blocks * 512
+        with patch.object(ScanIndex, 'mount_generation', return_value='301'), \
+                patch('monet_files.usage_window.scan', wraps=scan) as walk:
+            window = self.show_folder(self.root)
+            self.wait_for_scan(window)
+            window.tabs.setCurrentIndex(CHANGES)
+            self.assertTrue(window.empty.isVisible())
+            first = window.report.comparison.finished
+            removed.unlink()
+            added = self.downloads / 'New'
+            added.write_bytes(b'a' * 32768)
+            os.link(added, self.downloads / 'Another name')
+            window.reload.click()
+            self.wait_for_scan(window)
+            current = window.report.comparison
+            self.assertEqual(current.previous, first)
+            expected = added.stat().st_blocks * 512
+            self.assertEqual(current.net, expected - old_size)
+            self.assertEqual([(row.path, row.delta) for row in window.rows.rows],
+                             [(self.downloads, expected), (removed, -old_size)])
+            self.assertTrue(window.empty.isHidden())
+            index = window.rows.index(1, 0)
+            window.list.setCurrentIndex(index)
+            self.assertFalse(window.reveal.isEnabled())
+            self.assertFalse(window.remove.isEnabled())
+            self.assertFalse(window.rows.flags(index) & Qt.ItemIsDragEnabled)
+            self.assertIsNone(window.rows.mimeData([index]))
+            with patch('monet_files.usage_window.subprocess.Popen') as launch:
+                window.activate(index)
+                window.show_file()
+                window.preview()
+                launch.assert_not_called()
+            window.search.setText('down')
+            self.assertEqual(window.rows.rowCount(), 1)
+            window.activate(window.rows.index(0, 0))
+            self.assertEqual(window.folder, self.downloads)
+            window.previous()
+            self.assertEqual(window.tabs.currentIndex(), CHANGES)
+            self.assertEqual(window.search.text(), 'down')
+            self.assertEqual(window.report.comparison, current)
+            self.assertEqual(walk.call_count, 2)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_incomplete_coverage_hides_unknown_losses_and_keeps_good_baseline(self):
+        from monet_files.usage_window import CHANGES, space_sections
+        private = self.downloads / 'Private'
+        private.mkdir()
+        (private / 'hidden').write_bytes(b'x' * 16384)
+        original_open = os.open
+
+        def guarded(path, *args, **kwargs):
+            if str(path) == str(private):
+                raise PermissionError(errno.EACCES, 'private')
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(ScanIndex, 'mount_generation', return_value='301'):
+            window = self.show_folder(self.root)
+            self.wait_for_scan(window)
+            first = window.report.comparison.finished
+            window.tabs.setCurrentIndex(CHANGES)
+            (self.cache / 'new').write_bytes(b'x' * 8192)
+            with patch('monet_files.usage.os.open', guarded):
+                for _ in range(2):
+                    window.refresh()
+                    self.wait_for_scan(window)
+                    self.assertEqual(window.report.unreadable, ((private, errno.EACCES),))
+                    self.assertEqual(window.report.comparison.previous, first)
+                    self.assertIsNone(window.report.comparison.net)
+                    self.assertEqual([r.path for r in window.rows.rows], [self.cache])
+                    self.assertIn(str(private), str(space_sections(window.report, window.drive, 0)))
+            window.refresh()
+            self.wait_for_scan(window)
+            self.assertEqual(window.report.comparison.previous, first)
+            self.assertEqual([r.path for r in window.rows.rows], [self.cache])
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_cancelled_and_retired_walk_cannot_advance_history(self):
+        release, entered = threading.Event(), threading.Event()
+
+        def late(*args, **kwargs):
+            result = scan(*args, **kwargs)
+            entered.set()
+            release.wait(4)
+            return result
+
+        with patch.object(ScanIndex, 'mount_generation', return_value='301'):
+            window = self.show_folder(self.root)
+            self.wait_for_scan(window)
+            first = window.report.comparison.finished
+            (self.root / 'New').write_bytes(b'x' * 8192)
+            with patch('monet_files.usage_window.scan', late):
+                window.refresh()
+                retired = window.worker
+                try:
+                    self.assertTrue(entered.wait(2))
+                    window.stop.click()
+                finally:
+                    release.set()
+                    retired.join(2)
+            self.app.processEvents()
+            self.assertEqual(len(window.scans.samples[self.root]), 1)
+            window.refresh()
+            self.wait_for_scan(window)
+            self.assertEqual(window.report.comparison.previous, first)
+            self.assertGreater(window.report.comparison.net, 0)
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_drive_sample_and_live_free_space_are_separate(self):
+        from monet_files.usage import Reading
+        from monet_files.usage_window import amount, space_sections, capacity_amount
+        old = os.statvfs_result((4096, 4096, 10000, 3000, 2500, 0, 0, 0, 0, 0))
+        live = os.statvfs_result((4096, 4096, 10000, 2000, 1500, 0, 0, 0, 0, 0))
+        reading = Reading(self.root, 123, old, self.scope(), 3)
+        report = replace(self.read(), reading=reading, size=4096 * 6000)
+        parts = space_sections(report, live, 321)
+        self.assertIn(capacity_amount(1500 * 4096), parts[0][1])
+        self.assertIn(capacity_amount(500 * 4096), parts[0][1])
+        self.assertIn(capacity_amount(7000 * 4096), parts[2][1])
+        self.assertIn(amount(1000 * 4096), parts[2][1])
+        self.assertIn('3', parts[-2][1])
+        overlap = space_sections(replace(report, size=4096 * 8000), live, 321)
+        self.assertIn(amount(1000 * 4096), overlap[2][1])
+        self.assertNotEqual(overlap[2][1], parts[2][1])
 
     @unittest.skipUnless(QApplication, 'Qt Widgets')
     def test_copy_and_drag_from_disk_usage_leave_source_alone_across_tabs(self):
@@ -849,6 +1092,95 @@ class DiskUsageTests(unittest.TestCase):
         result = self.read()
         self.assertEqual(len(result.largest), 5)
         self.assertFalse(result.suggestions)
+
+    @patch('monet_files.usage.MIB', 1)
+    def test_temporary_and_leftover_candidates_stay_inside_review_locations(self):
+        for folder, name in [(self.cache, 'a.tmp'), (self.downloads, 'b.old'), (self.root, 'document.old'),
+                             (self.cache, 'old.part'), (self.trash, 'c.tmp'), (self.cache, 'steam.tmp')]:
+            path = folder / name
+            path.write_bytes(b'data' * 1024)
+            os.utime(path, (1, 1))
+        (self.cache / 'recent.tmp').write_bytes(b'data' * 1024)
+        ideas = {i.path.name: i.reason for i in self.read().suggestions}
+        self.assertEqual(ideas, {'a.tmp': 'temporary', 'b.old': 'leftover'})
+
+    def test_estimates_require_complete_exclusive_maps_and_matching_drive(self):
+        from monet_files import usage_cleanup as cleanup, saved_index
+
+        def mapping(flags):
+            def ioctl(fd, request, buf):
+                saved_index.HEADER.pack_into(buf, 0, 0, 4096, 0, 1, 128, 0)
+                saved_index.EXTENT.pack_into(buf, saved_index.HEADER.size, 0, 8192, 4096, flags)
+            return ioctl
+
+        for flags, result in [(1, (4096, False)), (0x2001, (None, True)), (0, (None, False)),
+                              (0x201, (None, False)), (5, (None, False))]:
+            with patch.object(cleanup.fcntl, 'ioctl', mapping(flags)):
+                self.assertEqual(cleanup.exclusive_blocks(1, 4096), result)
+        self.assertIsNone(cleanup.free_change(('first', 10), ('second', 11)))
+        self.assertIsNone(cleanup.free_change(None, ('first', 5)))
+        self.assertEqual(cleanup.free_change(('first', 10), ('first', 8)), -2)
+
+    def test_review_uses_apparent_size_and_rejects_replaced_or_protected_files(self):
+        from monet_files import usage_cleanup
+        path = self.downloads / 'old'
+        with path.open('wb') as stream:
+            stream.write(b'x' * 4096)
+            stream.truncate(1024 * 1024)
+        os.utime(path, (1, 1))
+        item = self.read().suggestions[0]
+        result = usage_cleanup.review(item)
+        self.assertEqual(result.apparent, 1024 * 1024)
+        self.assertTrue(result.owner)
+        self.assertLessEqual(result.estimate or 0, item.size)
+        with patch('monet_files.drives.SNAPSHOTS', self.downloads):
+            self.assertFalse(can_trash(item, self.root, self.trash))
+        path.write_text('replacement')
+        self.assertIsNone(usage_cleanup.review(item))
+
+    @unittest.skipUnless(QApplication, 'Qt Widgets')
+    def test_cleanup_review_defaults_to_cancel_and_rechecks_after_confirmation(self):
+        from monet_files.usage_window import QMessageBox
+        source = self.downloads / 'old'
+        source.write_bytes(b'old' * 4096)
+        os.utime(source, (1, 1))
+        window = self.show_folder(self.root)
+        self.wait_for_scan(window)
+        window.home, window.downloads = self.root, self.downloads
+        window.refresh()
+        self.wait_for_scan(window)
+        window.tabs.setCurrentIndex(2)
+        window.list.setCurrentIndex(window.rows.index(0, 0))
+        deadline = time.monotonic() + 3
+        while window.check and time.monotonic() < deadline:
+            time.sleep(.01)
+            self.app.processEvents()
+        self.assertTrue(window.remove.isEnabled())
+        dialogs = []
+        original = QMessageBox.exec
+
+        def respond(box):
+            dialogs.append(box.informativeText())
+            self.assertEqual(box.defaultButton(), box.button(QMessageBox.Cancel))
+            button = box.defaultButton()
+            if len(dialogs) == 2:
+                source.write_text('replacement')
+                button = next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.AcceptRole)
+            QTimer.singleShot(10, button.click)
+            return original(box)
+
+        with patch.object(QMessageBox, 'exec', respond), patch.object(QMessageBox, 'warning') as warning, \
+                patch('monet_files.usage_window.QFile') as file, patch('monet_files.removal.prepare') as prepare:
+            window.confirm()
+            self.assertIn(str(source), dialogs[0])
+            self.assertIn(window.review.owner, dialogs[0])
+            self.assertEqual(source.read_bytes(), b'old' * 4096)
+            warning.assert_not_called()
+            window.confirm()
+            warning.assert_called_once()
+            self.assertEqual(source.read_text(), 'replacement')
+            prepare.assert_not_called()
+            file.assert_not_called()
 
     @patch('monet_files.usage.MIB', 1)
     def test_home_used_as_cache_does_not_make_my_documents_cleanup_candidates(self):

@@ -172,7 +172,9 @@ rm -f /etc/systemd/user/monet-game-names.path /etc/systemd/user/monet-game-names
 systemctl unmask uupd.timer ublue-update.timer rpm-ostreed-automatic.timer bootc-fetch-apply-updates.timer \
     flatpak-system-update.timer >/dev/null 2>&1 || true
 systemctl --global unmask flatpak-user-update.timer >/dev/null 2>&1 || true
-rm -f /etc/polkit-1/rules.d/49-monet.rules /etc/xdg/autostart/monet-session.desktop \
+# Local action policies belong to the applications that installed them.
+rm -f /etc/tmpfiles.d/monet-polkit-actions.conf /etc/polkit-1/rules.d/49-monet.rules \
+    /etc/xdg/autostart/monet-session.desktop \
     /etc/xdg/plasma-workspace/env/monet-names.sh /etc/xdg/plasma-workspace/env/monet-motion.sh \
     /etc/xdg/plasma-workspace/env/monet-accessibility.sh \
     /etc/udev/rules.d/90-monet-system.rules
@@ -201,6 +203,7 @@ rm -f /etc/firewalld/policies/monet-allowed.xml /var/lib/monet/firewall-allowed.
 rm -f "$PREFIX/libexec/monet-measure"
 rm -f "$PREFIX/bin/monet" "$PREFIX/libexec/monet-switch"
 rm -f "$PREFIX/bin/monet-files" "$PREFIX/libexec/monet-file-jobs"
+rm -f "$PREFIX/share/thumbnailers/monet-print.thumbnailer"
 rm -f "$PREFIX/libexec/monet_quick.py" "$PREFIX/libexec/__pycache__"/monet_quick.*.pyc
 rm -f "$PREFIX/libexec/monet_store.py" "$PREFIX/libexec/__pycache__"/monet_store.*.pyc
 rm -f "$PREFIX/libexec/monet_settings.py" "$PREFIX/libexec/__pycache__"/monet_settings.*.pyc

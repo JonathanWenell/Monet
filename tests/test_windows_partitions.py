@@ -29,6 +29,38 @@ class ManualWindowsMedia(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.folder = Path(self.temporary.name)
 
+    def test_recovery_only_authorizes_the_installed_preparer_after_fresh_review(self):
+        q = self.quick
+        q.LIBEXECDIR = str(self.folder / "system")
+        installed = Path(q.LIBEXECDIR) / "monet-prepare-windows"
+        installed.parent.mkdir()
+        installed.write_text("older installer")
+        q.__file__ = str(self.folder / "monet_quick.py")
+        preview = self.folder / "monet-windows-inspect"
+        preview.write_text("--reinstall-windows")
+        token = "b" * 64
+        probe = json.dumps(dict(state="available", token=token))
+        usb = SimpleNamespace(active=lambda: False)
+        with patch.object(q, "windows_setup_running", return_value=False), \
+                patch.object(q, "windows_usb_module", return_value=usb), \
+                patch.object(q, "read_text", return_value="installed"), \
+                patch.object(q, "run", return_value=probe) as inspect, patch.object(q, "ok", return_value=True) as launch:
+            self.assertEqual(q.windows_recovery_review("repair"), {"state": "update"})
+            inspect.assert_called_once_with(str(preview), "--review-windows", "repair")
+            self.assertFalse(q.start_windows_recovery("reinstall", token))
+            installed.write_text("--repair-windows --reinstall-windows")
+            self.assertFalse(q.start_windows_recovery("reinstall", "a" * 64))
+            self.assertFalse(q.start_windows_recovery("format", token))
+            usb.active = lambda: True
+            self.assertFalse(q.start_windows_recovery("reinstall", token))
+            usb.active = lambda: False
+            inspect.return_value = "{}"
+            self.assertFalse(q.start_windows_recovery("repair", token))
+            launch.assert_not_called()
+            inspect.return_value = probe
+            self.assertTrue(q.start_windows_recovery("repair", token))
+            self.assertEqual(launch.call_args.args[-4:], ("pkexec", str(installed), "--repair-windows", token))
+
     def write_iso(self, path, blocks_written=24):
         sector = 2048
         descriptor = bytearray(sector)
@@ -218,7 +250,7 @@ class ManualWindowsMedia(unittest.TestCase):
         (custom / "Windows 11 linked.iso").symlink_to(iso)
         with patch.object(self.quick, "HOME", self.folder), \
                 patch.object(self.quick, "downloads_dir", return_value=custom), \
-                patch.object(self.quick, "read_text", side_effect=["download-failed", "0\tMicrosoft blocked the automatic download"]), \
+                patch.object(self.quick, "read_text", side_effect=["download-failed", "0\tMicrosoft blocked the automatic download", ""]), \
                 patch.object(self.quick, "ok", return_value=False):
             self.assertEqual(self.quick.windows_setup_state()["iso"], iso.as_uri())
             newer = custom / "Win11_x64.iso"
@@ -885,6 +917,56 @@ class ExistingMonetDisk(unittest.TestCase):
             partitions=[dict(uuid=p["partuuid"], start=p["start"], size=p["size"] // 512, type=p["parttype"])
                         for p in self.disk["children"]])
 
+    def test_internal_recovery_is_bound_to_the_action_and_both_volumes(self):
+        p = self.p
+        parts = self.disk["children"]
+        for part in parts:
+            part["partlabel"] = None
+        for index, name, label, fs in [(3, p.WINDOWS_LABEL, "MONETWIN", "ntfs"),
+                                        (4, p.SETUP_LABEL, "MONETSETUP", "vfat")]:
+            parts.append(dict(path=f"/dev/fixture{index}", type="part", parttype=p.BASIC_DATA,
+                              partuuid=str(index) * 32, partlabel=name, fstype=fs, uuid=label + "1",
+                              label=label, start=index * (100 << 21), size=10 << 30,
+                              ro=False, mountpoints=[None]))
+        def review(action="repair"):
+            return p.inspect_recovery([self.disk], action)
+        token = review()["token"]
+        self.assertNotEqual(review("reinstall")["token"], token)
+        for obj, change in [(self.disk, dict(ptuuid="other")), (parts[0], dict(start=4096)),
+                            (parts[2], dict(uuid="other")), (parts[3], dict(uuid="other"))]:
+            with patch.dict(obj, change):
+                self.assertNotEqual(review()["token"], token)
+        for part in parts[2:]:
+            with patch.dict(part, mountpoints=["/mounted"]):
+                self.assertEqual(review(), {"state": "busy"})
+            with patch.dict(part, label="other"):
+                self.assertEqual(review(), {"state": "unsupported"})
+        with patch.dict(self.disk, rm=True):
+            self.assertEqual(review(), {"state": "unsupported"})
+
+    def test_repair_media_accepts_mixed_case_efi_and_excludes_installation_files(self):
+        p = self.p
+        source, setup = p.STATE / "source", p.STATE / "setup"
+        setup.mkdir()
+        sentinel = setup / "previous"
+        sentinel.touch()
+        for name in ("sources/boot.wim", "sources/install.swm", "EFI/Boot/bootx64.efi",
+                     "EFI/Microsoft/Boot/BCD", "Boot/boot.sdi", "autounattend.xml"):
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
+        link = source / "Boot/link"
+        link.symlink_to(sentinel)
+        with self.assertRaises(p.Stop):
+            p.stage_repair(setup, source, {})
+        self.assertTrue(sentinel.exists())
+        link.unlink()
+        with patch.object(p, "write_setup_handoff") as seal:
+            p.stage_repair(setup, source, {})
+            seal.assert_called_once_with(setup, {}, repair=True)
+        self.assertEqual({f.relative_to(setup).as_posix() for f in setup.rglob("*") if f.is_file()},
+                         {"sources/boot.wim", "efi/Boot/bootx64.efi", "efi/Microsoft/Boot/BCD", "boot/boot.sdi"})
+
     def test_free_filesystem_bytes_and_interior_gaps_are_not_install_targets(self):
         for field, value in [("ro", True), ("rm", True), ("pttype", "dos")]:
             self.assertEqual(self.p.inspect_space([dict(self.disk, **{field: value})])["state"], "unsupported")
@@ -1110,6 +1192,131 @@ class Recovery(unittest.TestCase):
 
     def appends(self):
         return [kwargs["stdin"] for cmd, kwargs in self.calls if cmd[:2] == ("sfdisk", "--append")]
+
+    def recovery_fixture(self):
+        p = self.p
+        esp = self.table["partitions"][0]
+        esp.update(type=p.EFI_SYSTEM, name="EFI System")
+        self.fs[esp["node"]] = dict(TYPE="vfat", VERSION="FAT32", UUID="ABCD-EF34")
+        win, setup, _ = p.make_partitions(self.disk)
+        self.calls.clear()
+        self.windows = True
+        p.STATUS = p.STATE / "windows-setup"
+        p.set_status("installed")
+        p.root_disk = lambda: self.disk
+        p.recovery_review = lambda action: dict(state="available", token="a"*64, drive=self.disk,
+                                               windows=win, setup=setup, windowsId="0123456789ABCDEF", setupId="1234-ABCD")
+        p.run = lambda *a, **k: True if a[0] == "ntfs-3g.probe" else self.command(*a, **k)
+        return win, setup
+
+    def test_explicit_recovery_requires_current_ownership_serial_and_inactive_volumes(self):
+        win, setup = self.recovery_fixture()
+        p = self.p
+        original = self.receipt.read_bytes()
+        with self.assertRaises(p.Stop):
+            p.recovery_target("reinstall", "b"*64)
+        self.mounted = True
+        with self.assertRaises(p.Stop):
+            p.recovery_target("repair", "a"*64)
+        self.mounted = False
+        for path in (win, setup):
+            with patch.dict(self.fs[path], UUID="ABCD-4321"):
+                with self.assertRaises(p.Stop):
+                    p.recovery_target("reinstall", "a"*64)
+        self.table["partitions"][0]["start"] += 1
+        with self.assertRaises(p.Stop):
+            p.recovery_target("reinstall", "a"*64)
+        self.assertEqual(self.receipt.read_bytes(), original)
+        self.assertEqual(self.formats(), [])
+        self.assertEqual(self.appends(), [])
+
+    def test_planned_windows_with_old_filesystem_is_never_an_ordinary_retry(self):
+        win, setup = self.recovery_fixture()
+        p = self.p
+        plan = json.loads(self.receipt.read_text())
+        for part in plan["owned"]:
+            part.pop("fs_uuid")
+            part["phase"] = "planned"
+        p.save_partition_plan(plan)
+        self.fs[setup] = {}
+        original = p.recovery_review
+        p.recovery_review = lambda action: dict(original(action), setupId=None)
+        with self.assertRaises(p.Stop):
+            p.make_partitions(self.disk)
+        self.assertEqual(p.recovery_target("repair", "a"*64)[2][0]["path"],win)
+        self.windows = False
+        with self.assertRaises(p.Stop):
+            p.recovery_target("reinstall", "a"*64)
+        self.assertFalse(self.formats())
+
+    def test_missing_entry_repair_does_not_download_format_or_restart(self):
+        self.recovery_fixture()
+        p = self.p
+        with patch.object(p,"restore_windows_entry",return_value=True), patch.object(p,"download_windows") as download, \
+                patch.object(p,"boot_setup_once") as arm:
+            self.assertEqual(p.recover_windows("repair","a"*64),0)
+            download.assert_not_called()
+            arm.assert_not_called()
+        self.assertEqual(p.STATUS.read_text(),"installed")
+        self.assertEqual((p.STATE/"windows-recovery").read_text(),"repaired")
+        self.assertFalse(self.formats())
+
+    def test_entry_registration_requires_both_boot_files_and_preserves_boot_order(self):
+        self.recovery_fixture()
+        p = self.p
+        plan = json.loads(self.receipt.read_text())
+        folder = self.root / "esp/EFI/Microsoft/Boot"
+        folder.mkdir(parents=True)
+        esp = self.table["partitions"][0]
+        real = p.run
+        writes = []
+        def firmware(*args, **kwargs):
+            if args[0] != "efibootmgr":
+                return real(*args,**kwargs)
+            if "--create-only" in args:
+                writes.append(args)
+                return True
+            return ("Boot0005* Windows Boot Manager\tHD(1,GPT,"+esp["uuid"]+
+                    ",0x800,0x800)/\\EFI\\Microsoft\\Boot\\bootmgfw.efi\n") if writes else ""
+        p.run = firmware
+        failed = p.STATE / "bad-entries"
+        failed.write_text("0002\n0005\n0003")
+        with patch.object(p,"recovery_mount",return_value=nullcontext(self.root/"esp")):
+            (folder/"bootmgfw.efi").write_bytes(b"MZ")
+            self.assertFalse(p.restore_windows_entry(self.disk,plan))
+            self.assertEqual(writes,[])
+            self.assertEqual(failed.read_text(), "0002\n0005\n0003")
+            (folder/"BCD").write_bytes(b"regf")
+            self.assertTrue(p.restore_windows_entry(self.disk,plan))
+            self.assertEqual(failed.read_text(), "0002\n0003")
+            failed.write_text("0005\n0003")
+            self.assertFalse(p.restore_windows_entry(self.disk,plan))
+            self.assertEqual(failed.read_text(), "0005\n0003")
+            self.assertTrue(p.restore_windows_entry(self.disk,plan,after_repair=True))
+            self.assertEqual(failed.read_text(), "0003")
+        self.assertEqual(len(writes),1)
+        self.assertEqual(writes[0][1:6],("--create-only","-d",self.disk,"-p",1))
+        self.assertFalse(self.formats())
+
+    def test_reinstall_rechecks_after_download_and_before_format(self):
+        win, setup = self.recovery_fixture()
+        p = self.p
+        disk,plan,devices,review = p.recovery_target("reinstall","a"*64)
+        for key in (win, setup):
+            with patch.dict(self.fs[key],UUID="another-volume"):
+                with self.assertRaises(p.Stop):
+                    p.replace_windows_volume(disk,plan,devices,review)
+        with patch.object(p,"root_disk",return_value="/dev/different"):
+            with self.assertRaises(p.Stop):
+                p.replace_windows_volume(disk,plan,devices,review)
+        self.assertFalse(self.formats())
+        with patch.object(p,"require_setup_payload"), patch.object(p,"check_work_dir"), \
+                patch.object(p,"region",return_value=("en-US","en-US","us","UTC")), \
+                patch.object(p,"download_windows",side_effect=p.Stop("download-failed","damaged media")):
+            self.assertEqual(p.recover_windows("reinstall","a"*64),2)
+        self.assertEqual(p.STATUS.read_text(),"installed")
+        self.assertFalse(self.formats())
+        self.assertEqual(self.appends(), [])
 
     def test_media_size_includes_boot_files_and_only_applicable_drivers(self):
         self.p.SETUP_MIB = 8192

@@ -1373,8 +1373,20 @@ def handoff_status(root):
     return "starting"
 
 
+def startup_diagnostic(window_seen, status):
+    """Opt-in test output. Never include the launch command or application data."""
+    if os.environ.get("MONET_FUSION_STARTUP_DIAGNOSTICS") != "1":
+        return
+    window = "seen" if window_seen else "unseen"
+    code = str(status) if type(status) is int else "pending"
+    try:
+        os.write(2, f"Monet Fusion launcher: window={window} status={code}\n".encode("ascii"))
+    except OSError:
+        pass  # A closed test terminal must not interrupt a launch.
+
+
 def wait_for_handoff(root, process, deadline):
-    """The CLI can exit before Wine starts, or stay until Fusion closes."""
+    """Return whether a window was observed. The CLI may exit before Wine starts."""
     detached = False
     until = deadline
     delay = 0.1
@@ -1389,16 +1401,17 @@ def wait_for_handoff(root, process, deadline):
             except subprocess.TimeoutExpired:
                 pass
             else:
+                startup_diagnostic(False, status)
                 if status:
                     raise OSError("Fusion launch failed")
                 detached = True
                 delay = 0.1  # Start checking promptly after a late handoff.
 
         if time.monotonic() >= deadline:
-            return
+            return False
         state = handoff_status(root)
         if state == "ready":
-            return
+            return True
         # Allow a gap even if the updater changes Wine servers. If nothing
         # starts, release the lock for a manual retry. Never replay a launch.
         if detached and state == "empty":
@@ -1409,6 +1422,7 @@ def wait_for_handoff(root, process, deadline):
     # without handing off. An updater still running at the deadline is fine.
     if until < deadline:
         raise OSError("No Fusion process appeared after the launcher exited")
+    return False
 
 
 def launch_problem():
@@ -1462,7 +1476,20 @@ def open_second_window(home, apps):
         return "Monet couldn’t confirm a second window. Check Fusion for a message."
 
 
-def startup_power(cancel, deadline):
+def startup_editor(root, previous):
+    """Look only for the editor in this bottle, never the updater or its helpers."""
+    def editor(pid):
+        try:
+            return client_program(Path("/proc") / pid, root) == b"360"
+        except OSError:
+            return False  # The process can exit while procfs is being read.
+
+    if previous and editor(previous):
+        return previous
+    return next((pid for pid in bottle_pids(application_scopes()) if pid != previous and editor(pid)), None)
+
+
+def startup_power(cancel, deadline, root=None):
     """Borrow Performance during loading only. Never set the user's power profile."""
     try:
         import dbus
@@ -1495,9 +1522,21 @@ def startup_power(cancel, deadline):
         cookie = profiles.HoldProfile("performance", "Starting Autodesk Fusion", "monet-autodesk-fusion",
                                       dbus_interface=name, timeout=3)
         try:
+            editor = None
+            missing = False
             while (remaining := deadline - time.monotonic()) > 0:
                 if cancel.wait(min(1, remaining)) or not available("performance"):
                     break  # Unplug, thermal limit or manual switch. Never reacquire.
+                if root is not None:
+                    # The splash can satisfy the launcher handoff and then exit.
+                    # Allow slow starts and one missed poll during a PID handoff.
+                    current = startup_editor(root, editor)
+                    if current:
+                        editor, missing = current, False
+                    elif editor:
+                        if missing:
+                            break
+                        missing = True
         finally:
             profiles.ReleaseProfile(cookie, dbus_interface=name, timeout=3)
     except (dbus.DBusException, OSError):
@@ -1548,12 +1587,12 @@ def open_fusion(home, apps):
                 import threading
                 cancel = threading.Event()
                 try:
-                    threading.Thread(target=startup_power, args=(cancel, time.monotonic() + 40),
+                    threading.Thread(target=startup_power, args=(cancel, time.monotonic() + 40, root),
                                      name="Fusion startup power", daemon=False).start()
                 except RuntimeError:
                     pass
             try:
-                wait_for_handoff(root, process, deadline)
+                window_seen = wait_for_handoff(root, process, deadline)
             except Exception:
                 if cancel is not None:
                     cancel.set()
@@ -1562,9 +1601,22 @@ def open_fusion(home, apps):
     # the original startup budget without blocking settings or a new launch.
     if process.returncode is None:
         try:
-            process.wait(timeout=max(0, deadline - time.monotonic()))
+            status = process.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            pass
+            startup_diagnostic(window_seen, None)
+            return
+        startup_diagnostic(window_seen, status)
+        # A splash can complete the handoff before Bottles reports a failure.
+        # Allow the same updater gap as wait_for_handoff, outside both locks.
+        # A normal close, surviving editor or replacement launcher needs no alert.
+        if status and handoff_status(root) == "empty":
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(4, remaining))
+            if handoff_status(root) == "empty":
+                if cancel is not None:
+                    cancel.set()
+                raise OSError("Fusion launch failed after the first window appeared")
 
 
 def refresh_shortcuts(apps, root, launcher, identity, icon):

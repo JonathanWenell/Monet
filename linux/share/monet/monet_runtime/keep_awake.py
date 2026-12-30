@@ -15,6 +15,8 @@ INTERFACE = NAME
 POWER = ('org.kde.Solid.PowerManagement', '/org/kde/Solid/PowerManagement/PolicyAgent',
          'org.kde.Solid.PowerManagement.PolicyAgent')
 SCREEN = ('org.freedesktop.ScreenSaver', '/ScreenSaver', 'org.freedesktop.ScreenSaver')
+PROPERTIES = 'org.freedesktop.DBus.Properties'
+REQUEST = ('Monet', 'Keep awake')
 XML = '''<node><interface name="org.monet.KeepAwake">
 <signal name="StatusChanged"><arg type="s"/></signal>
 <method name="GetStatus"><arg type="s" direction="out"/></method>
@@ -40,13 +42,14 @@ class Controller:
         self.watching = False
         self.rule_display = self.holding_display = False
         self.rules_paused = False
+        self.confirmed = self.retried = False
 
     def status(self):
         remaining = max(0, math.ceil(self.end-self.clock())) if self.end else 0
-        return dict(active=self.cookies is not None, duration=self.duration, end=self.end,
+        return dict(active=self.confirmed, duration=self.duration, end=self.end,
                     remaining=remaining, indefinite=self.duration == -1,
-                    pending=bool((self.duration or self.reasons and not self.rules_paused) and self.cookies is None), error=self.error,
-                    reasons=self.reasons, display=self.holding_display, watching=self.watching,
+                    pending=bool((self.duration or self.reasons and not self.rules_paused) and not self.confirmed), error=self.error,
+                    reasons=self.reasons, display=self.confirmed and self.holding_display, watching=self.watching,
                     rulesPaused=self.rules_paused)
 
     def set_duration(self, seconds):
@@ -78,6 +81,8 @@ class Controller:
         if duration:
             self.rules_paused = False
         self.duration, self.end = duration, end
+        if duration and self.error == 'backend-unavailable':
+            self.release()
         self.acquire()
         self.changed()
 
@@ -91,30 +96,60 @@ class Controller:
         self.changed()
 
     def profile_changed(self):
-        # PowerDevil delays new inhibitions for several seconds. Keep the
-        # connection-owned pair across AC/battery switches and retry only a
-        # pending request. Never reset the deadline or promote an AC rule.
-        if self.duration and not self.expired():
+        if self.expired():
+            return
+        if self.cookies is not None:
+            self.check_policy()
+        elif self.duration:
             self.acquire()
-            self.changed()
+        self.changed()
 
-    def acquire(self):
+    def acquire(self, *, retry=False):
         if not (self.duration or self.reasons and not self.rules_paused):
             self.release()
             self.error = ''
             return
         display = bool(self.duration or self.rule_display)
         if self.cookies is not None and self.holding_display == display:
-            self.error = ''
+            self.check_policy()
             return
         try:
             cookies = self.backend.acquire() if display else self.backend.acquire(keep_display=False)
             self.release()
             self.cookies, self.holding_display = cookies, display
-            self.error = ''
+            self.retried, self.error = retry, ''
+            self.check_policy()
         except (OSError, RuntimeError):
             self.release()
             self.error = 'backend-unavailable'
+
+    def check_policy(self, timeout=False):
+        # A cookie means the desktop accepted the request. PowerDevil can
+        # still defer, reject or drop it without changing its D-Bus owner.
+        check = getattr(self.backend, 'confirmation', None)
+        try:
+            result = check(self.cookies, self.holding_display) if check else 'active'
+        except (OSError, RuntimeError):
+            result = 'unknown'
+        previous, self.confirmed = self.confirmed, result == 'active'
+        if self.confirmed:
+            self.retried, self.error = False, ''
+        elif result == 'blocked':
+            # Keep the request so the desktop can restore it if allowed.
+            self.error = 'inhibition-blocked'
+        elif result == 'waiting' and not self.retried and (previous or timeout):
+            self.release()
+            self.acquire(retry=True)
+        elif timeout:
+            self.error = 'backend-unavailable'
+
+    def policy_changed(self, timeout=False):
+        if self.cookies is None or self.expired():
+            return
+        before = self.confirmed, self.error, self.cookies
+        self.check_policy(timeout)
+        if before != (self.confirmed, self.error, self.cookies) or timeout:
+            self.changed()
 
     def backend_changed(self):
         # Release the surviving old cookie before reacquiring the pair. The backend
@@ -137,6 +172,7 @@ class Controller:
         return False
 
     def release(self):
+        self.confirmed = False
         if self.cookies is not None:
             self.backend.release(self.cookies)
             self.cookies, self.holding_display = None, False
@@ -168,9 +204,9 @@ class DesktopBackend:
         cookies = []
         try:
             # ChangeScreenSettings (4) implies InterruptSession (1) in PowerDevil.
-            requests = [(POWER, 'AddInhibition', '(uss)', (5 if keep_display else 1, 'Monet', 'Keep awake'))]
+            requests = [(POWER, 'AddInhibition', '(uss)', (5 if keep_display else 1, *REQUEST))]
             if keep_display:
-                requests.append((SCREEN, 'Inhibit', '(ss)', ('Monet', 'Keep awake')))
+                requests.append((SCREEN, 'Inhibit', '(ss)', REQUEST))
             for endpoint, method, signature, args in requests:
                 owner = self.owner(endpoint[0])
                 cookie = self.call((owner, *endpoint[1:]), method, signature, args)[0]
@@ -181,6 +217,35 @@ class DesktopBackend:
             self.release(cookies)
             raise
         return cookies
+
+    def confirmation(self, cookies, keep_display):
+        owner = cookies[0][1]
+        props, = self.call((owner, POWER[1], PROPERTIES), 'GetAll', '(s)', (POWER[2],))
+        if 'ActiveInhibitions' not in props:
+            return 'active'  # Older PowerDevil only exposes the returned cookies.
+        # KWin also forwards a separate idle-only request. It cannot prove
+        # the sleep + display request was granted, nor can another app's hold.
+        wanted = {'sleep', 'idle'} if keep_display else {'sleep'}
+        def matches(key):
+            return any((who, why) == REQUEST and mode == 'block' and set(what.split(':')) == wanted
+                       for what, who, why, mode, flags in props.get(key, ()))
+        if matches('ActiveInhibitions'):
+            return 'active'
+        return 'blocked' if matches('RequestedInhibitions') else 'waiting'
+
+    def manual_start(self, cookies):
+        # A new inhibition prevents the *next* idle dim. It does not undo
+        # one already in progress. Count the explicit click once, without
+        # writing a brightness level or forcing a powered-off output on.
+        for endpoint, owner, _ in cookies:
+            if endpoint != SCREEN:
+                continue
+            screen = (owner, *SCREEN[1:])
+            try:
+                if self.call(screen, 'GetActive', '()', ()) == (False,):
+                    self.call(screen, 'SimulateUserActivity', '()', ())
+            except (OSError, RuntimeError):
+                pass  # Some desktops only implement Inhibit and UnInhibit.
 
     def release(self, cookies):
         for endpoint, owner, cookie in reversed(cookies):
@@ -217,8 +282,24 @@ def main():
     loop = GLib.MainLoop()
     session = timer_session(backend)
     controller = Controller(backend, remember=lambda duration, end: awake_session.save_timer(session, duration, end))
+    confirmation_timer = confirming = None
+
+    def overdue():
+        nonlocal confirmation_timer, confirming
+        confirmation_timer = confirming = None
+        controller.policy_changed(timeout=True)
+        return False
 
     def publish():
+        nonlocal confirmation_timer, confirming
+        # PowerDevil normally enforces the request after five seconds. Use
+        # signals, plus one deadline per attempt in case a signal is missed.
+        waiting = controller.cookies if not controller.confirmed and not controller.error else None
+        if waiting is not confirming:
+            if confirmation_timer is not None:
+                GLib.source_remove(confirmation_timer)
+            confirming = waiting
+            confirmation_timer = GLib.timeout_add(6500, overdue) if waiting else None
         connection.emit_signal(None, PATH, NAME, 'StatusChanged',
                                GLib.Variant('(s)', (json.dumps(controller.status()),)))
     controller.changed = publish
@@ -263,7 +344,10 @@ def main():
             if idle_exit is not None:
                 GLib.source_remove(idle_exit)
                 idle_exit = None
+            was_manual = bool(controller.duration)
             result = (controller.set_duration if method == 'SetDuration' else controller.set_enabled)(args.unpack()[0])
+            if not was_manual and result['ok'] and controller.duration:
+                backend.manual_start(controller.cookies)
             arm_expiry()
             if not controller.duration and not monitor.rules:
                 # The inhibitors are already gone. Keep the bus name briefly so a
@@ -289,11 +373,18 @@ def main():
                 GLib.idle_add(quit_if_idle)
 
     def profile_changed(*_):
-        if controller.duration:
+        if controller.duration or controller.cookies:
             controller.profile_changed()
             arm_expiry()
             if not controller.duration:
                 GLib.idle_add(quit_if_idle)
+
+    def policy_changed(bus, sender, path, interface, signal_name, parameters):
+        if not controller.cookies or sender != controller.cookies[0][1]:
+            return
+        _, changed, invalidated = parameters.unpack()
+        if any(key in changed or key in invalidated for key in ('ActiveInhibitions', 'RequestedInhibitions')):
+            controller.policy_changed()
 
     # A boottime deadline includes explicit suspend and needs no periodic wakeups.
     # Older portable Python builds use the existing clock check.
@@ -338,6 +429,8 @@ def main():
         for name in (POWER[0], SCREEN[0], KWIN, SYSTEMD)]
     subscriptions.append(connection.signal_subscribe(POWER[0], POWER[0], 'profileChanged',
         '/org/kde/Solid/PowerManagement', None, Gio.DBusSignalFlags.NONE, profile_changed))
+    subscriptions.append(connection.signal_subscribe(POWER[0], PROPERTIES, 'PropertiesChanged',
+        POWER[1], POWER[2], Gio.DBusSignalFlags.NONE, policy_changed))
     for signum in (signal.SIGINT, signal.SIGTERM):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, quit_later)
 
@@ -362,6 +455,8 @@ def main():
         loop.run()
     finally:
         monitor.deadline_changed = lambda: None
+        if confirmation_timer is not None:
+            GLib.source_remove(confirmation_timer)
         if timer is not None:
             GLib.source_remove(timer)
         if deadline_fd is not None:

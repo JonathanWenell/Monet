@@ -164,7 +164,18 @@ class NativeNavigation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             log = root / 'fixture.log'
-            with log.open('w') as stream:
-                result = subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/files-navigation-native.py'),
-                    str(root / 'files'), '--explorer-if-present'], stdout=stream, stderr=stream, timeout=120)
-            self.assertEqual(result.returncode, 0, log.read_text())
+            command = [sys.executable, str(ROOT / 'tests/fixtures/files-navigation-native.py'),
+                       str(root / 'files'), '--explorer-if-present']
+            with log.open('w') as stream, subprocess.Popen(command, stdout=stream, stderr=stream) as fixture:
+                try:
+                    fixture.wait(timeout=120)
+                finally:
+                    # subprocess.run(timeout=...) kills the interpreter before
+                    # its fixture cleanup can stop the separate desktop.
+                    if fixture.poll() is None:
+                        fixture.terminate()
+                        try:
+                            fixture.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            fixture.kill()
+            self.assertEqual(fixture.returncode, 0, log.read_text())

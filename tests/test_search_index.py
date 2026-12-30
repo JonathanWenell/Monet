@@ -18,12 +18,15 @@ class CopyWatch(unittest.TestCase):
             request = Path(tmp) / 'request'
             staged = Path(tmp) / 'staged'
             writer = Path(tmp) / 'writer.py'
+            # Truncation alone wakes inotify. Use one same-size write so the
+            # watcher cannot kill the fixture between truncation and the edit.
             writer.write_text(
                 "import os, pathlib, sys, time\n"
                 "pathlib.Path(sys.argv[3]).write_text(str(os.getpid()))\n"
-                "pathlib.Path(sys.argv[2]).write_bytes(b'changed')\n"
+                "with open(sys.argv[2], 'r+b', buffering=0) as f:\n"
+                "    f.write(b'changed')\n"
                 "time.sleep(3)\n")
-            index.write_bytes(b'original')
+            index.write_bytes(b'initial')
             request.touch()
             with search.watch_changes(index, request) as events, patch.object(search, '__file__', str(writer)):
                 if events is None:

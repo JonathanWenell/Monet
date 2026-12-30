@@ -1,5 +1,174 @@
 # Testing Monet on real hardware
 
+## AppImage installation and local authorization
+
+Run `python3 tools/test.py tests.test_polkit_actions tests.test_appimage_install tests.test_downloaded_apps`.
+On a disposable Monet system, check a clean boot and an upgrade from 0.9.9-5.
+
+1. Verify that `/etc/polkit-1/actions` is a root-owned directory with mode
+   `0755` on a fresh install and that `/usr` remains read-only. Existing
+   local policies and stricter directory permissions should survive an upgrade.
+2. Download a trusted Raspberry Pi Imager 2.0.12 AppImage without marking
+   it executable. Find it in the application menu and choose **Install AppImage**.
+   Cancel once and check that nothing was installed. Repeat, confirm, then
+   open the installed copy from the menu.
+3. Choose **Install Authorization**. Cancel the administrator prompt first
+   and confirm that no policy was written. Approve on a second attempt.
+   Check that the new policy appears under `/etc/polkit-1/actions` and that
+   `pkaction --verbose --action-id <id>` reports `auth_admin` for all three
+   defaults. Close Imager and reopen the same installed copy after a reboot.
+   It should no longer ask to install the policy. Administrator authentication
+   still applies. No drive needs to be written.
+
+## Print previews in Files
+
+Install the native Files pair and account preview from the same revision.
+Use the preview launchers on PATH. The graphical tests use a private bus,
+home, cache and X server. Choose new output directories.
+
+```sh
+python3 -B tools/test.py tests.test_print_preview tests.test_files_qol
+python3 -B tests/fixtures/files-print-native.py target/prints-light
+python3 -B tests/fixtures/files-print-native.py target/prints-dark --dark
+python3 -B tests/fixtures/files-thumbnail-native.py "$HOME/.local/share/monet-desktop-preview/native/dolphin" target/photos
+```
+
+1. In Windows Explorer, check Details and Icons in a folder containing a
+   3MF with embedded plates, a small 3MF build without artwork, an STL,
+   G-code with thumbnail comments and a PNG. Confirm five cached thumbnails
+   and check that reopening leaves their timestamps intact.
+2. Select the first project and press **Alt+P**. Check the information panel
+   follows selection. Press **Space**, then **Right** and **Left** to change
+   print plates. **Escape** closes the preview. Check **Ctrl+Shift+D** and
+   **F3** both toggle split view.
+3. Turn previews off using View, close Files and reopen it. The saved
+   choice must survive. Check the Monet layout and This PC separately.
+   Confirm that ordinary office documents keep their own preview provider.
+4. Check Stop, Escape and refresh in the photo test. After returning to the
+   original tab, the last selected row must remain visible. If the scroll
+   range changes during layout, a view anchored at its end can follow that
+   end. A selection or non-end scroll change still fails the test.
+
+The print worker reads PNG or JPEG artwork from local 3MF archives and
+embedded PNG or JPEG thumbnail comments near the start or end of G-code.
+For geometry it draws an approximate shaded view of up to 100,000 triangles
+from one core 3MF model or STL up to 12 MiB. Include a small ZIP64 project
+without cover art, such as a 3MF exported by Assimp. Verify the thumbnail
+and Space preview. Check that malformed directories and archives exceeding
+4,096 entries or 2 MiB of directory data fall back to a normal file icon.
+Only a slicer can confirm print settings and paths.
+
+## 0.9.9-6 · Monet Health in Recovery
+
+Use a private account and a disposable display for the interactive checks.
+Run the navigation matrix in a desktop test environment with Xvfb. Choose
+a fresh output directory for each matrix.
+
+```sh
+python3 -B tools/test.py tests.test_monet_health tests.test_maintenance tests.test_backup_jobs tests.test_backup_restore tests.test_monitor_alerts tests.test_everyday_search tests.test_native_preview tests.test_words tests.test_update_recovery tests.test_storage_volumes tests.test_settings_feedback tests.test_settings_navigation
+python3 -B tests/fixtures/settings-navigation.py target/health-navigation --scales 1.25 1.5 2 --fonts 10 14 --module tests.test_settings_navigation.SettingsNavigation.test_monet_health_previews_results_and_keeps_keyboard_actions_in_view
+python3 -B tools/make-translations.py --check
+```
+
+1. Search for Monet Health in English or Monet Hälsa in Swedish. Confirm
+   Recovery opens without running the check. Press Enter to start. Confirm
+   the last check time and the visible report before choosing Copy. Check
+   that it contains no account names, unit identifiers for individual apps,
+   document names, paths or log messages. No repair should run.
+2. Change used space in the disposable account, then check again in the
+   same window. Expect a difference only for two successful readings with
+   the same device and capacity. A failed refresh must preserve the earlier
+   reading, display its time and show the error. Opening a new window resets
+   the comparison.
+3. Use Tab to reach Storage, Backups, Update history, Updates and Task
+   Manager. Check the focused action stays visible. Simulate failed jobs,
+   unreadable data and malformed replies using the tests above. Leave real
+   services and backup destinations unchanged.
+
+Health uses a day since the last completed daily backup and seven days
+since the last update record as review thresholds. Two distinct crash
+records grouped under a single app over 24 hours trigger a warning. The
+query covers up to 200 records for the current user. A helper can contribute
+to that count. An empty or inaccessible journal cannot rule out failures.
+For resource pressure, both the 10-second and 60-second stall averages must
+reach 10% for full memory stalls or 50% for partial CPU stalls. These are
+diagnostic thresholds. Confirm the cause in the linked pages.
+
+## 0.9.9-6 · Window position after a display change
+
+Run these commands inside the private desktop test container with the source
+mounted read-only, a writable results directory and the Intel render node.
+Keep the account, host bus, host display and physical display controls outside
+the container. Use fresh output directories for each run.
+
+```sh
+python3 -B tests/fixtures/window-area-wayland.py /results/standard
+python3 -B tests/fixtures/window-area-wayland.py /results/ultrawide --ultrawide
+python3 -B tests/fixtures/editor-displays-wayland.py
+python3 -B tests/fixtures/panel-displays-wayland.py /results/panels
+python3 -B tests/fixtures/menu-popup-wayland.py /results/menu --moves 5
+python3 -B tests/fixtures/menu-popup-wayland.py /results/transfers --widget transfers --moves 5
+```
+
+For Settings and Store, compare the native frame with its own usable output
+after a move, a resize, a state change and an output disconnect or reconnect.
+Both 1920×1080 and 3440×1440 pairs run at 125% and 200%, then 175% on the
+second output. Allow a pending compositor move to settle before initiating a
+new resize. Check a fresh launch before restoring an oversized saved window.
+Move the new window to the second screen and change its scale to 175%.
+Verify that a fitting width stays unchanged and the entire frame remains
+on the first screen when the second disappears. Repeat after reconnecting.
+Verify the close button and search field stay inside the client
+and that keyboard focus can enter and leave search after a reconnect.
+
+The 0.9.7 fixture below assumed a permanent 32×48 allowance. A fitting normal
+window now retains its chosen size. Require the allowance when Monet corrects
+an oversized client. A 1100×720 resize arriving late on a 960×540 output left
+both apps 66 logical pixels off the bottom before the fix. The client already
+reported 928×492. Check the origin too. KWin now reports y=24 on that output.
+Also check maximize, minimize and fullscreen against the native task model.
+Virtual outputs cover the compositor's behavior. Record physical hotplug and
+sleep separately.
+
+For the menu and Transfers, repeat the panel move while the popup stays
+open. Check both the 10-point and 14-point sessions. Compare KWin's actual
+frame with the usable rectangle relative to the panel's screen, including
+its origin. Setting a Wayland window's x coordinate directly can change
+Qt's reading while the compositor leaves part of the window on the wrong
+display. Check native placement after moving back too. Repeat the menu
+fixture with `--source` pointing to the rendered account preview in the
+test container. Keep the desktop's real Plasma session running.
+
+## Keep awake on battery
+
+Run `python3 -B tools/test.py tests.test_keep_awake tests.test_notch_awake tests.test_awake_rules tests.test_quick_options tests.test_widget_activity tests.test_notch_compact_panel`
+with the desktop fixtures available. Check for skips. Use a disposable
+session with no other holds for the following checks. Keep the lid open.
+
+1. Note the battery display timeout, brightness, lock policy and sleep
+   settings. On battery, wait for the display to dim. Start Keep awake
+   from the notch. The original brightness should return. Check that the
+   button stays unchecked while the desktop is deciding. Compare the
+   notch, Quick Settings and Settings → Power & Sleep.
+2. Leave the machine untouched past the usual screen timeout. Check that
+   the display stays lit and record the time without input. On KDE, compare
+   the selected brightness and dimming percentage in `kscreen-doctor -o`.
+   A running application or a sleep-only hold cannot verify the display.
+3. Use the arrow beside Keep awake in Time to select a duration. Change it
+   from Quick Settings. Check that the same deadline appears in Settings.
+   Disconnect and reconnect the charger, then the external display.
+   Verify that neither change resets the deadline or leaves a stale hold.
+4. On a saved, disposable desktop, lock manually and resume. Repeat with
+   manual suspend. Check a timer that is still running and one that expired
+   during sleep. Verify that manual lock still requires authentication when
+   configured and that Keep awake never unlocks the screen.
+5. Test a sleep-only automatic rule. A single click should add a screen
+   hold. Stopping only the manual timer should leave the rule in effect.
+   Turn off the main toggle during an active display rule, then clear the
+   rule condition. Check that the saved rule still works on the next match.
+6. Finish with all test holds released. Confirm that dimming, display off
+   and automatic locking follow the original policy. Restore any test rules.
+
 ## Local build cleanup
 
 From the development checkout, preview candidates with
@@ -298,7 +467,8 @@ grid separately, alternating versions after one warm-up per version.
 Enable microphone and Keep awake in Quick Settings. Open Night Light
 for at least two refresh intervals. Neither hidden control should
 poll. Return to the tiles and check both refresh immediately. The
-Keep awake detail view should still update its own status.
+Keep awake detail view should still update its own status. Include the
+[battery and display checks](#keep-awake-on-battery) for a laptop.
 
 Hide the notch during a countdown and cover it with Quick Settings.
 Check for unnecessary second updates and confirm that only the owner
@@ -619,6 +789,34 @@ buffer allocation warning. KWin tried AYUV and then successfully used
 ABGR8888 at the same dimensions. All eight Task Manager checks passed.
 Keep that warning separate from the button tests when investigating
 rendering failures.
+
+## Internal Windows recovery in 0.9.9-6
+
+Run the Windows partition, WinPE deployment, USB media and Settings navigation
+tests, then run `cargo test -p monet-setup-check`. With a recognized installation
+and stale boot entries, check that **Repair Windows…** appears first. Opening
+the page must leave the USB builder idle. Expand **Advanced options** and
+check the USB status and diagnostics. Verify direct navigation to
+`windows#windows-usb`, Escape, consent reset, a changed review, an active USB
+job and the older installed helper. A preview must never elevate its own copy.
+
+Use an isolated UEFI virtual machine with snapshots, a single disposable GPT
+disk and no USB storage. Keep an independent copy of the Windows files and
+the EFI fallback loader. Record partition GUIDs, extents and filesystem IDs.
+
+1. Remove only the Windows firmware entry. Repair must register the existing
+   loader without a download, format, restart or change to BootOrder.
+2. On a clone, remove the Microsoft boot files. Check that the prepared
+   repair contains no install image or answer file. Boot the reserved setup
+   partition once. Verify the Windows loader, BCD, matching completion
+   record, original fallback loader and unchanged sample Windows files.
+   The next Monet startup must finish the repair without another restart.
+3. Use a separate snapshot for **Erase and reinstall**. Check cancellation
+   first. A changed partition, busy volume or failed verification must stop
+   before Windows is formatted. Confirm that only the reviewed Windows NTFS
+   volume gets a new serial, the reserved setup space holds the verified
+   install image and the Monet data and partition table survive. Boot the
+   internal installer and verify the completed Windows checkpoint.
 
 ## Windows drive checks in 0.9.9-5
 
@@ -11279,3 +11477,259 @@ mode should stop warming after its one spare shelf. `spotify_layout_watch.test.j
 checks that nested cards keep play controls but share their shelf's visibility
 boundary, retained offscreen content is deferred, and removed shelves release observers.
 `spotify_layout.test.js` also checks adaptive decoration and visible controls.
+
+## 0.9.9-6 Beta 2 performance measurements
+
+Use the same laptop, power profile, compositor and workload for both sides.
+Record the median and maximum of at least five runs. Six runs balance which
+variant goes first. Keep the system page cache intact. A fresh application
+cache measures a different cost from the first launch after a reboot.
+
+Point `FILES_RELEASE` at a verified Files launcher built from the release tag.
+Check the executable recorded in each sample to catch an unintended fallback.
+Use equivalent launcher checks on both sides. Set `PREVIEW_HELPERS` to the
+installed directory containing both Settings and Store commands. When the
+user Flathub catalog is absent, omit `--include-user-catalog` on both sides.
+Run in a new output directory each time.
+
+```bash
+out=$(mktemp -d target/desktop-timing-XXXXXX)
+for mode in fresh warm; do
+    flags=()
+    if [ "$mode" = warm ]; then
+        flags=(--reuse-cache --prime-cache)
+    fi
+    python3 -B tools/bench-files-opening.py --baseline "$FILES_RELEASE" \
+        --entries 1000 --samples 6 --idle-seconds 2 "${flags[@]}" --output "$out/files-$mode"
+    python3 -B tools/bench-app-readiness.py --baseline v0.9.9-5 --installed-layout \
+        --wayland --capture --include-user-catalog --candidate-helpers "$PREVIEW_HELPERS" \
+        --samples 6 --idle-seconds 2 "${flags[@]}" --output "$out/apps-$mode.json"
+done
+python3 -B tools/bench-session-history.py --include-fusion --samples 5 --output "$out/history.json"
+```
+
+The priming launches are recorded separately and excluded from measured
+samples. Confirm the power readings before and after each run agree.
+Check for failed helpers, source changes, catalog cache hits on warm runs
+and misses on fresh runs. Files must both map and finish the requested local
+listing. Settings and Store must submit a frame after initial data settles.
+The optional idle interval begins a second after readiness, cache settlement
+and capture. CPU is a percentage of one logical CPU. Linux process accounting
+includes reaped children. Storage byte counters exclude reads served from RAM
+and can stay zero on temporary memory-backed profiles.
+
+Session history exports durations from the Wayland login to the graphical
+session target and, when requested, Fusion's internal startup milestones.
+These are historical samples with uncontrolled power and cache state.
+For paired timings use matched installations, record the visible desktop
+and first responding editor separately, and identify any sign-in delays.
+Keep existing sessions open.
+
+For an already minimized editor use `python3 -B tools/bench-fusion-idle.py`.
+If the editor is open and unfocused, `--background` measures that state and
+stops on a focus or visibility change. Keep the two states separate. Use
+`--io-device MAJOR:MINOR` to select one storage layer for the editor scopes.
+Counting both a mapped volume and the underlying device duplicates I/O.
+
+### Live Fusion startup
+
+Use a clean test session with no open Fusion editor or pending launcher.
+Leave unrelated Wine sessions alone. Record the Fusion build, Monet launcher
+and palette helper hashes, graphics settings, displays, power mode and
+workload. Keep the saved sign-in and caches intact. Separate the first
+launch after boot, ordinary warm starts and starts with surviving Autodesk
+helpers. Alternate release and preview order across five or more pairs
+where practical. Keep the same sign-in flow, charger state and starting
+profile. On AC the launcher can temporarily request performance mode.
+Compare like transitions and check that the request ends. Exclude pairs
+with missing power readings or a change to the user's chosen profile.
+
+Run the observer in one terminal. Use a new directory for every attempt.
+It reads process and X11 window metadata without sending input or launching
+Fusion. It stops after ten minutes or an explicit abort.
+
+```sh
+python3 -B tools/bench-fusion-startup.py target/fusion-01 watch
+```
+
+Once armed, mark the start in a second terminal and immediately run the
+verified account launcher once. Keep the dispatch method the same throughout.
+
+```sh
+python3 -B tools/bench-fusion-startup.py target/fusion-01 start
+```
+
+For an early-exit investigation, set `MONET_FUSION_STARTUP_DIAGNOSTICS=1`
+only for that invocation of the verified preview launcher. The optional
+standard-error line starts with `Monet Fusion launcher:` and reports
+`window=seen` or `window=unseen` at the time the launcher checked the
+child's status. Keep only that line. Other programs can write personal
+information to the same stream. A negative status identifies a signal.
+`pending` means the child was still running at the deadline. A zero status
+can mean Bottles handed off to Wine before a window appeared. It does
+not confirm that the editor responded.
+
+Use the same command with the last argument changed for subsequent events.
+Mark `prompt` when sign-in appears and `returned` on return to Fusion. Leave
+authentication to the account owner. Use `no-prompt` only after observing
+the whole interval. Omitted observations remain unknown. Mark `responded`
+when the editor visibly responds to a consistent action such as Ctrl+O
+opening the file dialog. Dismiss it without opening a personal document.
+Use `abort` for an interrupted trial.
+
+Review `result.json` for the process, first mapped window (possibly a splash),
+sign-in and response times. Include operator delay in the latter. Report the
+median and slowest comparable runs, power changes and excluded trials.
+Short-lived children can inherit the editor command line. The observer
+records ambiguous samples and waits for one verified editor before accepting
+a response. A changed editor identity or persistent second client ends the run.
+If the previously identified editor disappears, look for `failure.json`.
+It records the first process observation, whether a window was mapped and
+the first missing sample. Compare that evidence with the launcher line.
+The observer cannot determine the cause of an exit. Exclude these trials
+from the timing comparison and keep any raw application logs private.
+
+### Live Fusion redraws
+
+Open one saved, disposable design with a bright canvas and toolbar. Verify
+the model is visible before starting. Use the same theme, size, graphics
+profile and power mode throughout a comparison. The read-only observer
+requires python-xlib, Pillow, XRes and a little-endian X11 or XWayland
+display. It checks the Monet editor, process start time and window owner.
+A missing, ambiguous or replaced editor ends the run.
+
+```sh
+python3 -B tools/bench-fusion-repaint.py target/fusion-repaint-01 --seconds 45
+```
+
+Choose a new directory and 1 to 300 seconds (default 30). Return focus to
+the unobscured editor. First record a quiet interval. Repeat with single
+resizes, continuous resizing, floating tools, focus changes, minimize and
+restore, and a monitor transition where available. Record each action and
+leave several seconds at the final size. Check the original model and
+toolbar visually before moving the camera. The observer never sends input,
+requests a repaint or saves images, window titles or process identifiers.
+
+The tool samples up to 20 times per second. It checks three four-pixel-wide
+strips through the toolbar and canvas. A strip is dark when at least 95%
+of its sampled pixels have all RGB components below 16. A light strip has
+at most 20% such pixels. All three strips in each region must agree.
+
+- `canvas_dark` means the toolbar stayed light. `both_dark` means both
+  regions were dark. `lit` means both were light. Other readings are `mixed`.
+- `samples.jsonl` records elapsed milliseconds, read cost, state and eligible
+  dimensions. Hidden, background, clipped or changing windows are excluded.
+  A run without eligible samples fails and leaves the trace for review.
+- `result.json` reports counts, the longest sampling gap and separate dark
+  intervals. `next_lit_ms` is the timestamp of an immediately following light
+  sample at the same size, with a gap of at most 250 ms. A later blackout
+  can follow several light samples. Review the entire trace.
+
+A dark theme, occlusion or the model itself may affect the readings. Record
+independent visual evidence of how much of the window went black and whether
+it returned without input. X11 strips alone cannot establish what the
+compositor presented, whether the image was correct or how long it persisted.
+
+#### Checking whether the same view returned
+
+A stale Home view can register as `lit`. Start with a visible, stationary
+model and use the optional comparison when the final window size and camera
+should match the starting view.
+
+```sh
+python3 -B tools/bench-fusion-repaint.py target/fusion-compare-01 --seconds 60 --compare-canvas
+```
+
+The first eligible `lit` sample becomes the in-memory reference. The tool
+compares the RGB values of the three canvas strips. It saves only the
+category in `canvas` and totals in `canvas_counts`. A run with no lit
+reference fails and keeps its trace.
+
+- `reference` marks the first lit sample. Check visually that this is the intended design.
+- `same` and `different` describe exact strip comparisons at the original size. Even a selection highlight may change the result. Inspect the rest of the model separately.
+- `other_size` skips the comparison until the window returns to its starting dimensions. Hidden or background windows contribute no pixels.
+
+Include two separate trials. First, change the window size while Fusion is
+minimized and restore it. Then open the same saved copy after a long idle
+session. Record the toolbar and model separately, including any leftover
+Home content. Compare with a local image export if available. A successful
+viewport refresh or a correct export can coexist with a black canvas.
+
+If the problem persists, confirm the test file is saved, quit normally from
+empty Home, reopen the copy and compare the same view. Do not exit with
+unsaved work or stop other Wine sessions. Record any temporary recovery and
+any later recurrence separately. Keep personal designs and account details
+out of shared evidence.
+
+### Isolated sign-in and Fusion components
+
+Keep the existing desktop and editor open. Run with the account launchers,
+Xvfb, python-xlib and Pillow available. Use a new output directory. Set
+`GREETER_RELEASE` and `GREETER_PREVIEW` to verified native Monet greeters that
+support `--test`. When login sources and binaries are identical, the paired
+runs are a repeatability check. Compare their hashes before interpreting any
+timing differences.
+
+~~~bash
+out=$(mktemp -d target/session-timing-XXXXXX)
+python3 -B tools/bench-session-components.py greeter --samples 6 \
+    --baseline "$GREETER_RELEASE" --candidate "$GREETER_PREVIEW" --output "$out/greeter"
+git show v0.9.9-5:linux/share/monet/store-app/fusion_panels.py > "$out/fusion_panels.py"
+preview="$HOME/.local/share/monet-desktop-preview"
+python3 -B tools/bench-session-components.py panel --samples 20 \
+    --baseline "$out/fusion_panels.py" \
+    --candidate "$preview/own-windows/share/monet/store-app/fusion_panels.py" \
+    --output "$out/panels"
+~~~
+
+The greeter runs on a private 1280 × 800 display with mock authentication.
+The clock and form must be visible before one generated key is sent. A masked
+character must appear. No form is submitted. Retained images cover the
+control strip only. Fresh and primed cache timings begin at process creation.
+The panel test uses the real worker and synthetic X11 windows and records
+the first completed clip and restoration on exit. Check the power readings,
+control captures and restoration failure counts. These component tests leave
+boot, session startup, Autodesk sign-in and first responsive editor unmeasured.
+
+### Dock and All apps under repeatable load
+
+Use an installed Monet dock, the matching account menu and the native launch
+module. The fixture starts a private KWin and Plasma with a disposable home
+and bus. It clicks a pinned icon and the All apps row, then minimizes the
+test client and clicks again. It checks process counts, active and minimized
+state, focus events and window ownership. A fresh launch includes the test
+client's Python and Qt startup. Timings begin at the target button press,
+excluding navigation to the All apps list.
+
+Choose the same four available logical CPUs for both series. The following
+example uses CPUs 12 through 15 on the development laptop. Keep the system
+power mode and other workload steady. The load requires libshaderc and libopus.
+
+~~~bash
+menu="$HOME/.local/share/plasma/plasmoids/org.monet.menu"
+qml="$HOME/.local/share/monet-desktop-preview/native/launcher/qml"
+out=$(mktemp -d target/launch-timing-XXXXXX)
+for mode in idle loaded; do
+    flags=()
+    if [ "$mode" = loaded ]; then flags=(--load); fi
+    taskset -c 12-15 python3 -B tests/fixtures/launch-load-wayland.py \
+        --menu "$menu" --qml "$qml" --output "$out/$mode" --pairs 10 "${flags[@]}" || exit 1
+    python3 -B tools/report-launch-load.py "$out/$mode" || exit 1
+done
+~~~
+
+Four workers compile generated fragment shaders, a socket pair transfers
+24 MiB/s to a circular memory file and two Opus streams process generated
+audio every 20 ms. Confirm the progress logs span the first click through
+the last activation. Repeat the same click counts with actual Steam download,
+shader processing and voice traffic before closing the live workload check.
+
+To exercise the installed Files preview, repeat both runs with a new output
+directory and add `--files-preview` to the fixture command. The private
+desktop uses a test entry for Dolphin. Each launch opens a folder containing
+1,000 temporary files. The test checks the installed binary, window owner and
+active folder before minimizing or closing that window. Times end when
+KWin reports focus. Folder verification is a separate check. The observer
+waits up to 20 seconds for activation. The report counts successful clicks
+over the original six-second window separately as `over_6s`. Keep slow
+activations visible when comparing misses and duplicates.

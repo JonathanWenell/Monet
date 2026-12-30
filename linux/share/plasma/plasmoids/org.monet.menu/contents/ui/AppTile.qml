@@ -44,7 +44,13 @@ Item {
             implicitWidth: 44
             implicitHeight: 44
             Kirigami.Icon { anchors.fill: parent; source: tile.icon; opacity: tile.launching ? 0.4 : 1 }
-            PC.BusyIndicator { anchors.centerIn: parent; width: 28; height: 28; running: tile.launching && tile.visible; visible: tile.launching }
+            Loader {
+                anchors.centerIn: parent
+                width: 28
+                height: 28
+                active: tile.launching && tile.visible
+                sourceComponent: PC.BusyIndicator { running: true }
+            }
         }
         Text {
             Layout.fillWidth: true

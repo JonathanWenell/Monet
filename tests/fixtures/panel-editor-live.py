@@ -32,16 +32,18 @@ with private_session() as env:
             env=env, capture_output=True, text=True, timeout=10)
         result.check_returncode()
         return json.loads(result.stdout)['data'][0]
-    def editor_windows(phase):
+    def shell_windows(phase):
         query = ('import json,runpy,sys; m=runpy.run_path(sys.argv[1],run_name="fixture"); '
                  'print(json.dumps(m["kwin_script"](sys.argv[2])))')
-        body = 'reply(workspace.stackingOrder.filter(w=>w.pid==='+str(shell.pid)+').map(w=>({id:String(w.internalId),title:w.caption,normal:w.normalWindow,dialog:w.dialog,pid:w.pid,x:w.frameGeometry.x,y:w.frameGeometry.y,width:w.frameGeometry.width,height:w.frameGeometry.height})));'
+        body = 'reply(workspace.stackingOrder.filter(w=>w.pid==='+str(shell.pid)+').map(w=>({id:String(w.internalId),title:w.caption,normal:w.normalWindow,dialog:w.dialog,dock:w.dock,minimized:w.minimized,pid:w.pid,x:w.frameGeometry.x,y:w.frameGeometry.y,width:w.frameGeometry.width,height:w.frameGeometry.height})));'
         result = subprocess.run([sys.executable, '-c', query, str(ROOT/'linux/libexec/monet-resume'), body],
                                 env=env, capture_output=True, text=True, timeout=10)
         result.check_returncode()
         windows = json.loads(result.stdout)
         (output/('windows-'+phase+'.json')).write_text(json.dumps(windows,indent=2))
-        return [window for window in windows if window['normal']]
+        return windows
+    def editor_windows(phase):
+        return [window for window in shell_windows(phase) if window['normal']]
     try:
         # Provide Monet resources from this checkout, so the same test also
         # runs on the stock Plasma test image without changing /usr/share.
@@ -133,7 +135,13 @@ with private_session() as env:
             except (subprocess.CalledProcessError, ValueError): pass
             time.sleep(.1)
         else: raise AssertionError('Private panel did not start')
-        time.sleep(.5)
+        # The scripting API can list a tray before Plasma maps its panel.
+        # A configuration request at that point can be accepted and lost.
+        deadline = time.monotonic() + 15
+        while not any(w['dock'] and not w['minimized'] and w['width'] > 0 and w['height'] > 0
+                      for w in shell_windows('panel')):
+            assert time.monotonic() < deadline, 'Private tray panel did not map'
+            time.sleep(.1)
         evaluate('var p=panelById('+str(ids[0][0])+');p.addWidget("org.monet.sound");p.addWidget("org.monet.battery");')
         helper=Path(env['HOME'])/'.local/libexec/monet-desktop-preview/layout-editor/monet-quick'
         result=subprocess.run([str(helper),'panel-items',str(ids[0][0]),'edit',str(ids[0][1])],env=env,capture_output=True,text=True,timeout=20)

@@ -5,6 +5,8 @@
 #include "dolphintabbar.h"
 #include "this-pc.h"
 #include <QDockWidget>
+#include <QLineEdit>
+#include <KUrlNavigator>
 #include <QMainWindow>
 #include <QPointer>
 #include <QProxyStyle>
@@ -22,6 +24,32 @@
 
 namespace MonetExplorer
 {
+// A style can give the navigator a different height from its size hint.
+// Follow the laid-out field, including changes to fonts and edit mode.
+class SearchField final : public QLineEdit
+{
+public:
+    using QLineEdit::QLineEdit;
+
+    void follow(KUrlNavigator *address)
+    {
+        if (!address || address == m_address) return;
+        if (m_address) m_address->removeEventFilter(this);
+        m_address = address;
+        address->installEventFilter(this);
+        setFixedHeight(address->isVisible() ? address->height() : address->sizeHint().height());
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == m_address && (event->type() == QEvent::Resize || event->type() == QEvent::Show))
+            setFixedHeight(m_address->height());
+        return QLineEdit::eventFilter(watched, event);
+    }
+private:
+    QPointer<KUrlNavigator> m_address;
+};
+
 // Original line icons on a 24 px grid. Render once per palette for crisp
 // small buttons and high-DPI displays without changing the desktop theme.
 inline QIcon symbol(const QString &name, const QPalette &palette)

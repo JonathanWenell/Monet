@@ -27,10 +27,13 @@ private Q_SLOTS:
             bar.setExpanding(false);
             bar.setUsesScrollButtons(true);
             bar.addTab(QStringLiteral("Desktop"));
+            bar.setTabData(0, QStringLiteral("/home/Desktop"));
             bar.setStyle(new TabStyle(&bar));
             bar.setStyleSheet(TabStyle::buttonSheet(false));
             bar.addTab(QString(120, QLatin1Char('x')));
+            bar.setTabData(1, QStringLiteral("/home/Travel photographs and documents from past summers"));
             bar.addTab(QStringLiteral("Desktop"));
+            bar.setTabData(2, QStringLiteral("/home/Archive/Desktop"));
             bar.resize(800, TabStyle::tabHeight(bar.fontMetrics()));
             bar.show();
             QSignalSpy closed(&bar, &QTabBar::tabCloseRequested);
@@ -69,7 +72,47 @@ private Q_SLOTS:
             }
             const auto first = QStyle::visualRect(direction, bar.rect(), bar.tabRect(bar.count() - 3));
             QVERIFY(first.left() >= 0 && first.left() < 6);
+            while (bar.count() > 3) bar.removeTab(bar.count() - 1);
+            bar.addTab(QStringLiteral("USB #1"));
+            bar.setTabData(3, QStringLiteral("/media/USB #1"));
+            QPixmap folder(18, 18);
+            folder.fill(Qt::yellow);
+            for (int i = 0; i < bar.count(); ++i) bar.setTabIcon(i, QIcon(folder));
+            for (const int width : {1440, 960, 720, 604, 720}) {
+                bar.resize(width - 56, bar.height());
+                QCoreApplication::processEvents();
+                for (int i = 0; i < bar.count(); ++i) {
+                    auto *button = bar.tabButton(i, side);
+                    QVERIFY(button && button->isVisible());
+                    const auto tab = bar.tabRect(i);
+                    QVERIFY(bar.rect().contains(tab));
+                    QVERIFY(tab.adjusted(6, 3, -6, -3).contains(button->geometry()));
+                    QCOMPARE(bar.childAt(button->geometry().center()), button);
+                }
+            }
+            connect(&bar, &QTabBar::tabCloseRequested, &bar, &QTabBar::removeTab);
+            for (int index : {2, 0, 1, 0}) {
+                QStringList expected;
+                for (int i = 0; i < bar.count(); ++i) {
+                    if (i != index) expected << bar.tabData(i).toString();
+                }
+                QTest::mouseClick(bar.tabButton(index, side), Qt::LeftButton);
+                QCoreApplication::processEvents();
+                QCOMPARE(closed.size(), 1);
+                QCOMPARE(closed.takeFirst().first().toInt(), index);
+                QCOMPARE(bar.count(), expected.size());
+                for (int i = 0; i < bar.count(); ++i) QCOMPARE(bar.tabData(i).toString(), expected[i]);
+            }
         }
+    }
+    void explorerCommandsUseMeasuredWidths()
+    {
+        const auto narrow = MonetExplorer::commands(520, 36, 55, 100, 54);
+        QVERIFY(narrow.overflow > 0 && !narrow.showNew);
+        const auto wide = MonetExplorer::commands(960, 36, 55, 100, 54);
+        QVERIFY(wide.showLayout && wide.showView && wide.showNew && !wide.overflow);
+        const auto translated = MonetExplorer::commands(760, 36, 90, 180, 90);
+        QVERIFY(translated.showNew && !translated.showView && !translated.showLayout);
     }
     void explorerSizesFollowTheAvailablePane()
     {

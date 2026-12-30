@@ -22,9 +22,10 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.test import private_session, stop
+from tools import bench_activity as activity
 
 
-def sample(program, workload, output, cache=None, timeout=15, library=None):
+def sample(program, workload, output, cache=None, timeout=15, library=None, idle_seconds=0):
     import dbus
     with private_session() as env:
         folder = Path(env['HOME']).parent
@@ -94,9 +95,12 @@ def sample(program, workload, output, cache=None, timeout=15, library=None):
                 assert abs((time.time()*1000-wall) - (time.monotonic()-started)*1000) < 50, 'Wall clock changed during mapping measurement'
                 assert mapped['ready'] is not False, 'Mapped client was not ready for painting'
                 mapped_ms = round(mapped['wall']-wall,3)
-                return dict(mapped_window_ms=mapped_ms, listing_ready_ms=ready,
+                result = dict(mapped_window_ms=mapped_ms, listing_ready_ms=ready,
                     window_and_listing_ms=max(mapped_ms,ready), ready_for_painting=mapped['ready'],
                     executable=str(Path(f'/proc/{app.pid}/exe').resolve()))
+                if idle_seconds:
+                    result['idle'] = activity.idle(app, idle_seconds)
+                return result
             finally:
                 if app is not None: stop(app)
                 stop(compositor)
@@ -111,7 +115,9 @@ def main():
     parser.add_argument('--native-pair',type=Path,help='Also measure the verified native pair directly, without account-wrapper startup')
     parser.add_argument('--reuse-cache',action='store_true')
     parser.add_argument('--output',type=Path,required=True)
+    activity.add_options(parser)
     args=parser.parse_args()
+    if args.prime_cache and not args.reuse_cache: parser.error('--prime-cache requires --reuse-cache')
     if not 1<=args.samples<=20 or not 1<=args.entries<=20000: parser.error('samples: 1–20; entries: 1–20000')
     for path in (args.baseline,args.candidate):
         if not path.is_file(): parser.error('Missing executable: '+str(path))
@@ -135,17 +141,24 @@ def main():
         caches={name:folder/(name+'-cache') for name in programs}
         for path in caches.values():path.mkdir(mode=0o700)
         readings={name:[] for name in programs}
-        for index in range(args.samples):
-            order=list(programs);order=order[index%len(order):]+order[:index%len(order)]
-            if index%2:order.reverse()
+        report['priming'] = {}
+        for index in range(-int(args.prime_cache), args.samples):
+            order = activity.run_order(programs, index)
             for variant in order:
                 output=args.output/(variant+'-'+str(index));output.mkdir()
+                before = activity.power_state()
                 reading=sample(programs[variant],workload,output,caches[variant] if args.reuse_cache else None,
-                    library=args.native_pair if variant=='native' else None)
-                readings[variant].append(reading)
+                    library=args.native_pair if variant=='native' else None,
+                    idle_seconds=args.idle_seconds if index >= 0 else 0)
+                reading.update(power_before=before, power_after=activity.power_state(), position=order.index(variant))
+                if index < 0:
+                    report['priming'][variant] = reading
+                else:
+                    readings[variant].append(reading)
         for variant,values in readings.items():
+            keys = ('mapped_window_ms', 'listing_ready_ms', 'window_and_listing_ms')
             report['samples'][variant]=dict(raw=values, medians={key:round(statistics.median(v[key] for v in values),3)
-                for key in ('mapped_window_ms','listing_ready_ms','window_and_listing_ms')})
+                for key in keys}, maxima={key:max(v[key] for v in values) for key in keys})
     (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({key:value['medians'] for key,value in report['samples'].items()},indent=2))
 

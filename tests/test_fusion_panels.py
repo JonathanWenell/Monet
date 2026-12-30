@@ -103,8 +103,46 @@ d.close()
                     received.append((event.window, event.x, event.y, event.width, event.height, event.count))
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([self.d], [], [], remaining)[0]:
-                self.assertIsNone(self.worker.poll())
+                if duration:
+                    self.assertIsNone(self.worker.poll())
                 return received
+
+    def close_last_tool(self, tool):
+        # KWin removes this PID from FusionPanels as soon as the last tool
+        # disappears. The service then closes the worker's input channel.
+        tool.unmap()
+        self.d.sync()
+        self.worker.stdin.close()
+        self.assertEqual(self.worker.wait(5), 0)
+        self.d.sync()
+        return self.redraws(0)
+
+    def test_last_tool_close_repaints_even_when_its_worker_exits_immediately(self):
+        tool = self.panel()
+        self.start()
+        self.layout(None)
+        self.wait_shape(tool, [])
+        self.layout([])
+        self.wait_shape(tool, None)
+        self.assertEqual(self.redraws(.3), [(self.design, 0, 0, 1000, 800, 0)])
+        self.assertEqual(self.close_last_tool(tool), [(self.design, 0, 0, 1000, 800, 0)])
+
+    def test_last_tool_close_leaves_hidden_editor_alone(self):
+        tool = self.panel()
+        self.start()
+        self.layout(None)
+        self.wait_shape(tool, [])
+        self.assertEqual(self.close_last_tool(tool), [])
+
+    def test_last_tool_close_skips_an_editor_that_was_unmapped_during_shutdown(self):
+        tool = self.panel()
+        self.start()
+        self.layout(None)
+        self.wait_shape(tool, [])
+        self.layout([])
+        self.wait_shape(tool, None)
+        self.design.unmap()
+        self.assertEqual(self.close_last_tool(tool), [])
 
     def test_restore_and_resize_repaint_once_without_polling_or_feedback(self):
         from Xlib import X
@@ -148,6 +186,7 @@ d.close()
         self.assertEqual(self.redraws(.3), [])
 
     def test_partial_cover_preserves_holes_and_wine_updates_and_restores_on_disconnect(self):
+        from Xlib import Xatom
         from Xlib.ext import shape
         tool = self.panel()
         others = [self.panel(unmanaged=False), self.panel(modal=True), self.panel(owner=False)]
@@ -170,6 +209,8 @@ d.close()
         self.worker.stdin.close()
         self.assertEqual(self.worker.wait(5), 0)
         self.wait_shape(tool, latest)
+        marker = self.d.intern_atom("_MONET_FUSION_PANEL_SHAPE")
+        self.assertIsNone(tool.get_property(marker, Xatom.STRING, 0, 16384))
 
     def test_new_popups_and_recovery_after_worker_loss(self):
         tool = self.panel()

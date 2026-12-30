@@ -143,14 +143,15 @@ def battery_state(upower, plugged=None, supplies=Path("/sys/class/power_supply")
     if (props.get("IsPresent") and props.get("Type") == 2
             and number(props.get("Percentage")) and props["Percentage"] <= 100):
         state = props.get("State")
-        seconds = props.get("TimeToEmpty") if state == UPOWER_DISCHARGING else props.get("TimeToFull") if state == UPOWER_CHARGING else 0
         connected = plugged if plugged is not None else state != UPOWER_DISCHARGING
-        # During a charger transition UPower may still carry the old estimate.
-        time_valid = number(seconds, 1) and not (connected and state == UPOWER_DISCHARGING)
+        # UPower can still report the previous direction just after a charger change.
+        charging = connected and state == UPOWER_CHARGING
+        discharging = not connected and state == UPOWER_DISCHARGING
+        seconds = props.get("TimeToFull") if charging else props.get("TimeToEmpty") if discharging else None
         watts = props.get("EnergyRate")
-        return {"battery": round(props["Percentage"]), "charging": state == UPOWER_CHARGING,
-                "plugged": connected, "minutes": max(1, round(seconds / 60)) if time_valid else None,
-                "watts": round(watts, 1) if number(watts, .01) and not connected and state == UPOWER_DISCHARGING else None,
+        return {"battery": round(props["Percentage"]), "charging": charging,
+                "plugged": connected, "minutes": max(1, round(seconds / 60)) if number(seconds, 1) else None,
+                "watts": round(watts, 1) if discharging and number(watts, .01) else None,
                 "energyWh": round(props["Energy"], 1) if number(props.get("Energy")) else None,
                 "fullWh": round(props["EnergyFull"], 1) if number(props.get("EnergyFull"), .01) else None}
     for bat in sorted(supplies.glob("BAT*")):
@@ -158,8 +159,9 @@ def battery_state(upower, plugged=None, supplies=Path("/sys/class/power_supply")
             level, text = int((bat / "capacity").read_text()), (bat / "status").read_text().strip()
         except (OSError, ValueError):
             continue
-        return {"battery": level, "charging": text == "Charging",
-                "plugged": plugged if plugged is not None else text != "Discharging", "minutes": None}
+        connected = plugged if plugged is not None else text != "Discharging"
+        return {"battery": level, "charging": connected and text == "Charging",
+                "plugged": connected, "minutes": None}
     return {"battery": None, "charging": False, "plugged": True, "minutes": None}
 
 

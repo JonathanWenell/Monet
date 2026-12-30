@@ -16,4 +16,5 @@ if __name__ == '__main__':
         if not helper.is_absolute():
             helper = Path(__file__).resolve().with_name('monet-files-tools')
         os.execv(helper, [str(helper), *sys.argv[1:]])
-    sys.exit(main(sys.argv[1:]))
+    libexec = Path('@LIBEXECDIR@')
+    sys.exit(main(sys.argv[1:], libexec=libexec if libexec.is_absolute() else Path(__file__).resolve().parent))

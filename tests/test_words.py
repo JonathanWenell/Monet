@@ -37,6 +37,33 @@ class Catalogs(unittest.TestCase):
         # Russian counts 1, 3 and 5 games three ways.
         self.assertEqual(len({words.ngettext("%1 game", "%1 games", n) for n in (1, 3, 5)}), 3)
 
+    def test_swedish_storage_review_keeps_amounts_and_growth_thresholds(self):
+        words = gettext.translation("monet", localedir=LOCALE, languages=["sv"])
+        for text in ("Changes since last scan", "Space details", "Review cleanup",
+                     "Flagged because growth reached both %1 and %2% of the earlier size.",
+                     "Unknown because this file shares blocks.",
+                     "Up to %1 after removal from Trash", "Actual change in free space"):
+            with self.subTest(message=text):
+                translated = words.gettext(text)
+                self.assertNotEqual(translated, text)
+                self.assertCountEqual(re.findall(r"%\d+", translated), re.findall(r"%\d+", text))
+
+    def test_swedish_download_protection_preserves_counts_and_restore_warning(self):
+        words = gettext.translation("monet", localedir=LOCALE, languages=["sv"])
+        for text in ("Download protection", "Malware definitions are out of date.",
+                     "Pending: %1   Incomplete: %2   In quarantine: %3",
+                     "Permanently delete this quarantined file?", "Restore", "Confirm",
+                     "Continue without a complete check? Only continue if you trust the source.",
+                     "Only add apps from sources you trust. They can access your personal files."):
+            with self.subTest(message=text):
+                translated = words.gettext(text)
+                self.assertNotEqual(translated, text)
+                self.assertCountEqual(re.findall(r"%\d+", translated), re.findall(r"%\d+", text))
+        warning = words.gettext("Return a non-executable copy to Downloads with a .blocked extension? "
+                                "It may still be dangerous.")
+        self.assertIn(".blocked", warning)
+        self.assertIn("farlig", warning)
+
     def test_swedish_setup_translates_disk_review_progress_and_recovery(self):
         setup = gettext.translation('monet-setup', localedir=ROOT / 'setup/locale', languages=['sv'])
         for text in ('Choose where to install', 'Erase drive & install',

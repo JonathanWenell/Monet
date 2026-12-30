@@ -169,6 +169,22 @@ def publish_drives(folder, drives):
         pass  # The shortcuts and ordinary navigation still work without it.
 
 
+def mount_generations():
+    """Map reusable mountinfo IDs to the kernel's unique IDs without probing paths."""
+    import subprocess
+    try:
+        rows = subprocess.run(['findmnt', '--kernel=listmount', '--raw', '--noheadings',
+                               '--output', 'ID,UNIQ-ID'], capture_output=True, timeout=2, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    result = {}
+    for line in rows.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and all(value.isdigit() for value in fields):
+            result[fields[0].decode()] = fields[1].decode()
+    return result
+
+
 def refresh(folder=None, items=None):
     folder = folder or location()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -178,6 +194,7 @@ def refresh(folder=None, items=None):
         fcntl.flock(lock, fcntl.LOCK_EX)
         wanted = set()
         drives = {}
+        table = None
         for name, target, icon in entries() if items is None else items:
             # The filename is also the label in Dolphin's local file view.
             label = "".join(" " if ord(c) < 32 or c in "/\\" else c for c in name).strip(" .")
@@ -190,6 +207,20 @@ def refresh(folder=None, items=None):
             wanted.add(dest)
             group = "pinned" if icon == PIN_ICON else "folders" if icon in FOLDER_ICONS else "drives"
             data = OWNED + f"X-Monet-Group={group}\nName={dest.name}\nIcon={icon}\nURL={target.as_uri()}\n".encode()
+            if group == "drives" and target != Path("/"):
+                # A replacement can have the same path, label and icon. Change
+                # just that shortcut so KDirLister invalidates its old reading.
+                if table is None:
+                    from .drives import mounts
+                    generations = mount_generations()
+                    try:
+                        table = mounts()
+                    except OSError:
+                        table = {}
+                mount_id = table[target][0] if target in table else "0"
+                data += f"X-Monet-MountId={mount_id}\n".encode()
+                if mount_id in generations:
+                    data += f"X-Monet-UniqueId={generations[mount_id]}\n".encode()
             old = existing(dest)
             if old != data:
                 with tempfile.NamedTemporaryFile(dir=folder, prefix=".link-", delete=False) as stream:

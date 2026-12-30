@@ -130,14 +130,18 @@ ColumnLayout {
             }
         }
     }
-    Row {
+    Flow {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
         spacing: 8
         SettingsControls.Pill {
+            width: Math.min(implicitWidth, parent.width)
             tone: look
             text: i18n("More lock screen settings…")
             onClicked: sheet.ask("kde screenlocker")
         }
         SettingsControls.Pill {
+            width: Math.min(implicitWidth, parent.width)
             tone: look
             text: i18n("More recent files settings…")
             onClicked: sheet.ask("kde recentfiles")

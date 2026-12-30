@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=@BINDIR@/monet-files
+Exec=@BINDIR@/monet-files thumbnail %i %o %s
+MimeType=model/3mf;model/stl;text/x.gcode;

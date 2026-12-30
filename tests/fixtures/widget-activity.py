@@ -429,7 +429,8 @@ print(json.dumps(result))
                 before = len(commands())
                 time.sleep(.55)
                 calls = [args for _, args in commands()[before:]]
-                assert states()[-1]['wants'] == [True, False] and calls and all(a == ['keep-awake-status'] for a in calls), calls
+                # StatusChanged keeps the panel current. No polling helper for a steady hold.
+                assert states()[-1]['wants'] == [True, False] and not calls, calls
                 marker.unlink()
                 until(lambda s: not s['page'] and s['awake'] is False
                       and any(args == ['sound', 'devices'] for _, args in commands()[before:]))

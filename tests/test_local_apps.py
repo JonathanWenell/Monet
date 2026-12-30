@@ -30,6 +30,31 @@ class LocalApps(unittest.TestCase):
             self.assertTrue(self.q.native_run(token))
             launch.assert_called_once_with([str(self.program)], cwd=self.program.parent, start_new_session=True)
 
+    def test_native_command_keeps_the_reviewed_process_and_literal_arguments(self):
+        shortcut = self.q.native_shortcut(self.program, "My app", self.apps, arguments='"$(touch NO)" "%U"')
+        command = self.q.desktop_entry(shortcut.read_text())["Exec"].split()[1:]
+        with patch.object(self.q, "check_download", return_value=True) as review, \
+                patch.object(self.q.os, "chdir") as chdir, \
+                patch.object(self.q.os, "execv", side_effect=SystemExit) as execute, \
+                patch.object(self.q.subprocess, "Popen") as spawn:
+            with self.assertRaises(SystemExit):
+                self.q.main(command)
+            review.assert_called_once_with(self.program.resolve())
+            chdir.assert_called_once_with(self.program.parent)
+            execute.assert_called_once_with(str(self.program), [str(self.program), "$(touch NO)", "%U"])
+            spawn.assert_not_called()
+
+    def test_native_command_denied_review_never_changes_directory_or_executes(self):
+        command = ["native-run", str(self.program).encode().hex()]
+        with patch.object(self.q, "check_download", return_value=False), \
+                patch.object(self.q.os, "chdir") as chdir, \
+                patch.object(self.q.os, "execv") as execute, \
+                patch.object(self.q.subprocess, "Popen") as spawn:
+            self.assertEqual(self.q.main(command), 1)
+            chdir.assert_not_called()
+            execute.assert_not_called()
+            spawn.assert_not_called()
+
     def test_repeat_is_idempotent_and_personal_edits_are_kept(self):
         entry = self.q.native_shortcut(self.program, "My app", self.apps)
         self.assertEqual(self.q.native_shortcut(self.program, "My app", self.apps), entry)

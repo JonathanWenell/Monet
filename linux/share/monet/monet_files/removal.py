@@ -31,8 +31,29 @@ def locks(files):
     return result
 
 
-def running(paths):
-    """Match executable paths, never process names or an arbitrary argument."""
+def writing(proc, candidates):
+    """Include open writers without advisory locks. Never open a selected document."""
+    try:
+        with os.scandir(proc / 'fd') as handles:
+            for handle in handles:
+                try:
+                    match = candidates.get(os.readlink(handle.path))
+                    if not match:
+                        continue
+                    path, identity = match
+                    with (proc / 'fdinfo' / handle.name).open() as details:
+                        flags = next(line for line in details if line.startswith('flags:'))
+                    if int(flags.split()[1], 8) & os.O_ACCMODE and file_key(handle.stat()) == identity:
+                        return path
+                except (OSError, StopIteration, ValueError, IndexError):
+                    continue  # The descriptor may already have closed.
+    except OSError:
+        pass
+    return None
+
+
+def running(paths, *, writers=False):
+    """Match file identities, never process names or an arbitrary argument."""
     files, folders = {}, {}
     for path in paths:
         try:
@@ -48,6 +69,7 @@ def running(paths):
     locked = locks(files) if files else {}
     if not (files or folders):
         return {}
+    candidates = {str(path): (path, key) for key, path in files.items()} if writers else {}
     matches = {}
     for proc in Path('/proc').iterdir():
         if not proc.name.isdigit() or int(proc.name) in (1, os.getpid(), os.getppid()):
@@ -61,6 +83,8 @@ def running(paths):
                 continue
             key = file_key((proc / 'exe').stat())
             target = files.get(locked.get(pid)) or files.get(key)
+            if not target and candidates:
+                target = writing(proc, candidates)
             if not target and folders:
                 target = next((p for p in exe.parents if p in folders and file_key(p.stat()) == folders[p]), None)
             if not target and any(parent.name.startswith('.mount_') for parent in exe.parents):
@@ -93,7 +117,7 @@ def running(paths):
 
 
 def close_programs(paths, confirm=None, timeout=4):
-    """Compare again after review and bind each signal to a live PID handle."""
+    """Portable-app uninstall only. Files requests a window close in prepare()."""
     paths = list(map(Path, paths))
     matches = running(paths)
     if not matches:
@@ -110,71 +134,119 @@ def close_programs(paths, confirm=None, timeout=4):
                 continue
             except (OSError, AttributeError):
                 return False
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            live = running(paths)
-            if not live:
-                return True
-            if any(pid not in handles or matches.get(pid) != row for pid, row in live.items()):
+        live = running(paths)
+        if any(pid not in handles or matches.get(pid) != row for pid, row in live.items()):
+            return False
+        pending = set()
+        for pid in live:
+            try:
+                signal.pidfd_send_signal(handles[pid], signal.SIGTERM)
+                pending.add(handles[pid])
+            except ProcessLookupError:
+                pass
+            except OSError:
                 return False
-            if sig == signal.SIGKILL and (not confirm or not confirm(live, True)):
-                return False
-            if sig == signal.SIGKILL and running(paths) != live:
-                return not running(paths)
-            pending = set()
-            for pid in live:
-                try:
-                    signal.pidfd_send_signal(handles[pid], sig)
-                    pending.add(handles[pid])
-                except ProcessLookupError:
-                    pass
-                except OSError:
-                    return False
-            deadline = time.monotonic() + timeout
-            while pending and time.monotonic() < deadline:
-                ready, _, _ = select.select(list(pending), [], [], max(0, deadline - time.monotonic()))
-                pending.difference_update(ready)
-            if not pending:
-                break
+        deadline = time.monotonic() + timeout
+        while pending and time.monotonic() < deadline:
+            ready, _, _ = select.select(list(pending), [], [], max(0, deadline - time.monotonic()))
+            pending.difference_update(ready)
     return not running(paths)
 
 
-def prepare(paths, parent=None):
-    """The native caller still owns deletion, undo and Trash confirmation."""
-    app = None
-    cancelled = False
-    paths = list(map(Path, paths))
+def owner_window(libexec, pid, expected=None):
+    """Use Monet's existing KWin bridge. Never guess which of several windows to close."""
+    import json
+    import runpy
+    if libexec is None:
+        return None
+    try:
+        script = runpy.run_path(str(libexec / 'monet-resume'))['kwin_script']
+        return script("""
+const owners = workspace.windowList().filter(w => !w.deleted && w.pid === %d
+    && (w.normalWindow || w.dialog));
+const w = owners.length === 1 ? owners[0] : null;
+const id = w && w.normalWindow && !w.transient && !w.dialog && w.closeable ? String(w.internalId) : null;
+if (id && id === %s) w.closeWindow();
+reply(id);
+""" % (int(pid), json.dumps(expected)))
+    except (OSError, RuntimeError, KeyError, ImportError):
+        return None  # The owner can still be closed manually and checked again.
 
+
+def review_removal(paths, review, window):
+    """Retry the original selection only. A window close never implies consent to discard."""
     def identities():
         return [file_key(path.lstat()) for path in paths]
 
-    def review(matches, force):
-        nonlocal app, cancelled
-        from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QApplication, QMessageBox
+    initial = identities()
+    owners = running(paths, writers=True)
+    requested = False
+    while owners:
+        pid = next(iter(owners)) if len(owners) == 1 else None
+        handle = window(pid) if pid and not requested else None
+        choice = review(owners, bool(handle))
+        if choice not in ('close', 'retry') or identities() != initial:
+            return False
+        live = running(paths, writers=True)
+        if any(owners.get(key) != row for key, row in live.items()):
+            return False
+        if choice == 'close' and handle and pid in live:
+            # KWin rechecks the exact window ID, PID and any open dialog.
+            # Leave Save/Discard/Cancel to the app. Retry never sends a second close.
+            window(pid, handle)
+            requested = True
+        owners = live
+    return identities() == initial
+
+
+def prepare(paths, parent=None, *, libexec=None):
+    """The native caller still owns deletion, undo and Trash confirmation."""
+    app = None
+    cancelled = False
+
+    def application():
+        nonlocal app
+        from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication(['monet-files'])
+
+    def review(matches, can_close):
+        nonlocal cancelled
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QMessageBox
+        application()
         dialog = QMessageBox(parent)
         dialog.setWindowTitle(tr('Files'))
         dialog.setTextFormat(Qt.PlainText)
-        dialog.setText(tr('Force quit these apps?') if force else tr('Close these apps to continue?'))
-        rows = sorted({name + '  ·  ' + str(target) for _, _, name, target in matches.values()})
-        dialog.setInformativeText('\n'.join(rows[:8]) + '\n\n' + tr('Save your work first. Unsaved changes may be lost.'))
+        dialog.setText(tr('An app is using the selection'))
+        rows = sorted({f'{name} (PID {pid})  ·  {target}' for pid, (_, _, name, target) in matches.items()})
+        hint = (tr('Close the app normally, or save your work and close the file yourself. Then retry.')
+                if can_close else tr('Finish saving or closing the file in the app, then retry.'))
+        dialog.setInformativeText('\n'.join(rows[:8]) + '\n\n' + hint)
         if len(rows) > 8:
             dialog.setDetailedText('\n'.join(rows))
-        accept = dialog.addButton(tr('Force quit') if force else tr('Close and continue'), QMessageBox.AcceptRole)
-        dialog.addButton(QMessageBox.Cancel)
-        dialog.setDefaultButton(QMessageBox.Cancel)
+        close = dialog.addButton(tr('Close app'), QMessageBox.ActionRole) if can_close else None
+        retry = dialog.addButton(QMessageBox.Retry)
+        cancel = dialog.addButton(QMessageBox.Cancel)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
         dialog.exec()
-        cancelled = dialog.clickedButton() != accept
-        return not cancelled
+        if close and dialog.clickedButton() == close:
+            return 'close'
+        if dialog.clickedButton() == retry:
+            return 'retry'
+        cancelled = True
+        return 'cancel'
 
     try:
-        before = identities()
-        if close_programs(paths, review) and before == identities():
+        def window(pid, expected=None):
+            application()
+            return owner_window(libexec, pid, expected)
+        if review_removal(list(map(Path, paths)), review, window):
             return True
     except OSError:
         pass
     if not cancelled:
-        from PySide6.QtWidgets import QApplication, QMessageBox
-        app = QApplication.instance() or QApplication(['monet-files'])
+        from PySide6.QtWidgets import QMessageBox
+        application()
         QMessageBox.warning(parent, tr('Item was kept'), tr('An app is still running or the selection changed. Refresh and try again.'))
     return False

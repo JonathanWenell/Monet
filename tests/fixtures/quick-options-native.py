@@ -34,7 +34,7 @@ elif args==['outputs']: result=[]
 elif args and args[0]=='sound': result=sound()
 elif args==['keep-awake-status']: result=awake()
 elif args and args[0]=='keep-awake':
-    state['awake']=args[1]!='off';state['duration']={'off':0,'30':1800,'60':3600,'on':-1}[args[1]]
+    state['awake']=args[1] not in ('off','stop');state['duration']={'off':0,'stop':0,'30':1800,'60':3600,'120':7200,'on':-1}[args[1]]
     result=dict(ok=True,state=awake())
 elif args and args[0]=='mic-mute':
     if not state.get('failMic'): state['muted']=args[2]=='on'

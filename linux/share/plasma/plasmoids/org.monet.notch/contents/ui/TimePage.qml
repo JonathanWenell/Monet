@@ -13,8 +13,10 @@ TimeScrollView {
     readonly property double watchStart: Number(settings.watchStart) || 0
     property bool offerAwake: false
     property bool awakeActive: false
+    property string awakeStatus: ""
     property bool awakeBusy: false
     signal awakeRequested()
+    signal awakeOptionsRequested()
     function focusAwake() { awakeButton.forceActiveFocus(Qt.BacktabFocusReason) }
 
     property int mode: 0 // Timer, focus, stopwatch
@@ -182,13 +184,22 @@ TimeScrollView {
                     Accessible.checkable: true; Accessible.checked: checked
                 }
                 IslandButton {
-                    id: options; caption: true; checkable: true
-                    visible: page.mode === 1 && !page.timer.active
-                    text: i18n("Focus options")
+                    objectName: "notchAwakeOptions"
+                    visible: page.offerAwake
+                    icon.name: "go-next-symbolic"
+                    text: i18n("Keep awake options")
+                    onClicked: page.awakeOptionsRequested()
+                    C.ToolTip.visible: hovered || visualFocus
+                    C.ToolTip.text: text
                 }
             }
+            IslandButton {
+                id: options; caption: true; checkable: true
+                visible: page.mode === 1 && !page.timer.active
+                text: i18n("Focus options")
+            }
         }
-        C.Label { font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!text; text: page.message || page.timer.completion }
+        C.Label { font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!text; text: page.message || page.timer.completion || page.awakeStatus }
         IslandButton {
             caption: true; visible: !!page.timer.completion; text: i18n("Dismiss"); onClicked: page.timer.dismiss()
         }

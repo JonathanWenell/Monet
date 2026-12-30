@@ -11,6 +11,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.test import private_session, private_plasmashell, stop
+from tests.notch_log import latest_notch_state, notch_states
 
 
 def run(output, width=464, scale=1, motion=True, capture=False):
@@ -144,8 +145,9 @@ print(json.dumps(result))
                 launch(['/usr/libexec/kactivitymanagerd'])
                 launch([sys.executable, str(ROOT/'tests/fixtures/media-keys-wayland.py'), '--player', 'Music'])
                 launch([private_plasmashell(env),'--no-respawn'])
-                until(lambda: 'MONET_LIVE_STATE ' in logpath.read_text(), 'Notch did not load', 30)
-                state=lambda: json.loads([line.split('MONET_LIVE_STATE ',1)[1] for line in logpath.read_text().splitlines() if 'MONET_LIVE_STATE ' in line][-1])
+                def state():
+                    return latest_notch_state(logpath)
+                until(state, 'Notch did not load', 30)
                 widget=int(state()['id'])
                 launcher=Path(env['HOME'])/'.local/libexec/monet-desktop-preview/monet-notch-utilities'
                 launch([str(launcher),'--pad-service'])
@@ -155,7 +157,7 @@ print(json.dumps(result))
                 until(lambda: client.poll() is not None, 'Live client stalled', 150)
                 assert client.returncode == 0,logpath.read_text()[-8000:]
                 until(lambda: not state()['active'] and not state()['opened'], 'Preview affected the desktop notch', 10)
-                states=[json.loads(line.split('MONET_LIVE_STATE ',1)[1]) for line in logpath.read_text().splitlines() if 'MONET_LIVE_STATE ' in line]
+                states=list(notch_states(logpath))
                 assert any(state['editing'] and state['opened'] for state in states), 'Desktop edit mode did not open'
                 assert state()['route']=='sections', 'Desktop route was not restored'
                 failures=[line for line in logpath.read_text().splitlines() if any(word in line for word in ('TypeError:','ReferenceError:','Binding loop','Cannot assign','is not a type','is not available','is unavailable','is not an Item','Cannot create new component'))]

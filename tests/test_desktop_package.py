@@ -38,6 +38,39 @@ class DesktopPackage(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'repeated'):
                 CHECK['check_office'](self.share, self.work)
 
+    def test_print_thumbnailer_and_second_plate_use_installed_launcher(self):
+        launcher = self.share.parent / 'bin/monet-files'
+        launcher.parent.mkdir()
+        launcher.symlink_to(ROOT / 'linux/libexec/monet-files')
+        entry = self.share / 'thumbnailers/monet-print.thumbnailer'
+        entry.parent.mkdir()
+        source = (ROOT / 'linux/share/thumbnailers/monet-print.thumbnailer').read_text()
+        entry.write_text(source.replace('@BINDIR@', '/usr/bin'))
+        CHECK['check_print_previews'](self.share, self.work)
+        self.assertTrue((self.work / 'No cover.png').is_file())
+        self.assertTrue((self.work / 'Triangle.png').is_file())
+        # A thumbnailer can exit successfully yet return stale or wrong geometry.
+        run = subprocess.run
+
+        def different_mesh(command, **kwargs):
+            if Path(command[2]).suffix == '.stl':
+                Path(command[2]).write_text(Path(command[2]).read_text().replace('vertex 2', 'vertex 4'))
+            return run(command, **kwargs)
+
+        mismatch = self.work / 'different'
+        mismatch.mkdir()
+        with patch('subprocess.run', side_effect=different_mesh):
+            with self.assertRaisesRegex(RuntimeError, 'previews disagree'):
+                CHECK['check_print_previews'](self.share, mismatch)
+        retry = self.work / 'retry'
+        retry.mkdir()
+        with patch('subprocess.check_output', return_value=json.dumps(dict(kind='image', pages=2, index=0))):
+            with self.assertRaisesRegex(RuntimeError, 'second print plate'):
+                CHECK['check_print_previews'](self.share, retry)
+        entry.write_text(source)
+        with self.assertRaisesRegex(RuntimeError, 'registration'):
+            CHECK['check_print_previews'](self.share, self.work)
+
     def test_presentation_cannot_also_be_an_archive(self):
         entry = self.entries / 'monet-archive.desktop'
         entry.write_text(entry.read_text().replace('MimeType=', 'MimeType=application/vnd.openxmlformats-officedocument.presentationml.presentation;'))

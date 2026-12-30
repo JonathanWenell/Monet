@@ -2,7 +2,10 @@
 import sys
 
 
-def main(args):
+def main(args, *, libexec=None):
+    if len(args) == 4 and args[0] == 'thumbnail':
+        from .print_preview import thumbnail
+        return thumbnail(*args[1:])
     if args == ['prepare-remove']:
         import json
         from pathlib import Path
@@ -10,7 +13,7 @@ def main(args):
         paths = json.load(sys.stdin)
         if not isinstance(paths, list) or not all(isinstance(p, str) and Path(p).is_absolute() for p in paths):
             return 2
-        return 0 if prepare(paths) else 3
+        return 0 if prepare(paths, libexec=libexec) else 3
     if args and args[0] == 'find' and len(args) <= 2:
         from .find_window import show
         return show(*args[1:])

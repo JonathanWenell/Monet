@@ -48,7 +48,14 @@ Item {
             implicitWidth: 28
             implicitHeight: 28
             Kirigami.Icon { anchors.fill: parent; source: row.icon; opacity: row.launching ? 0.4 : 1 }
-            PC.BusyIndicator { anchors.centerIn: parent; width: 22; height: 22; running: row.launching && row.visible; visible: row.launching }
+            // Most rows are idle. Files and settings never need a launch spinner.
+            Loader {
+                anchors.centerIn: parent
+                width: 22
+                height: 22
+                active: row.launching && row.visible
+                sourceComponent: PC.BusyIndicator { running: true }
+            }
         }
         ColumnLayout {
             Layout.fillWidth: true

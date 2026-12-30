@@ -1,0 +1,13 @@
+[Unit]
+Description=Check new downloads during this session
+PartOf=graphical-session.target
+Wants=monet-download-watch.service
+ConditionUser=!@system
+
+[Timer]
+OnActiveSec=20s
+OnUnitInactiveSec=45s
+AccuracySec=5s
+
+[Install]
+WantedBy=graphical-session.target

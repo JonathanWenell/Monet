@@ -77,6 +77,21 @@ class BootTiming(unittest.TestCase):
             self.assertTrue(bench.login_clock(image))
             self.assertTrue(bench.login_controls(image))
 
+    @unittest.skipUnless(HAVE_PIL, "requires Pillow for actual boot frames")
+    def test_software_rendered_focus_outline_needs_the_clock_and_button(self):
+        # A current native greeter strip, captured after a mock keypress.
+        with Image.open(ROOT/'tests/fixtures/boot-login-software.png') as strip:
+            frame = Image.new('RGB', (1280, 800), '#242321')
+            frame.paste(strip, (800, 430))
+            self.assertTrue(bench.focused_controls(frame))
+            self.assertTrue(bench.password_bullet(frame))
+            self.assertFalse(bench.login_controls(frame))
+            with Image.open(ROOT/'tests/fixtures/boot-login-clock.png') as clock:
+                frame.paste(clock.resize(frame.size).crop((0, 0, 600, 800)))
+            self.assertTrue(bench.login_controls(frame))
+            frame.paste('#242321', (1040, 430, 1100, 488))
+            self.assertFalse(bench.login_controls(frame))
+
     @unittest.skipUnless(HAVE_PIL,"requires Pillow for actual boot frames")
     def test_uniform_screens_and_a_small_brand_dot_are_not_ready(self):
         from PIL import ImageDraw

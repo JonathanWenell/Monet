@@ -40,6 +40,7 @@ impl Fixture {
         };
         let mut job = Job {
             version: 1,
+            repair_boot: false,
             id: "22222222-2222-2222-2222-222222222222".into(),
             partitions: Manifest {
                 version: 1,
@@ -99,6 +100,7 @@ impl Fixture {
 }
 #[derive(Default)]
 struct Fake {
+    repair: bool,
     checks: usize,
     applies: usize,
     boots: usize,
@@ -145,6 +147,14 @@ impl Backend for Fake {
         }
     }
     fn boot(&mut self, target: &Path) -> Result<(), String> {
+        if self.repair {
+            self.boots += 1;
+            return if self.fail_boot {
+                Err("repair failed".into())
+            } else {
+                Ok(())
+            };
+        }
         let state: deployment::Checkpoint =
             serde_json::from_slice(&fs::read(target.join(CHECKPOINT)).unwrap()).unwrap();
         assert_eq!(state.phase, Phase::Applied); // Enable boot only after the no-reapply checkpoint.
@@ -419,4 +429,38 @@ fn target_symlink_cannot_redirect_bridge_copies_outside_the_prepared_volume() {
     host.fail_boot = false;
     assert!(f.run(&mut host).unwrap_err().contains("symbolic link"));
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+}
+
+#[test]
+fn repair_only_rebuilds_boot_files_and_leaves_existing_checkpoint_alone() {
+    let mut f = Fixture::new();
+    f.job.repair_boot = true;
+    assert!(f.job.validate().is_err());
+    f.job.files.clear();
+    f.data = serde_json::to_vec(&f.job).unwrap();
+    let mut host = Fake {
+        repair: true,
+        ..Default::default()
+    };
+    let receipt = f.setup.join("monet-repaired.txt");
+    let checkpoint = f.target.join(CHECKPOINT);
+    fs::write(&checkpoint, b"old installation").unwrap();
+    assert!(f.run(&mut host).is_err());
+    assert_eq!(host.boots, 0);
+    fs::create_dir_all(f.target.join("Windows/System32/config")).unwrap();
+    for file in ["winload.efi", "config/SYSTEM"] {
+        fs::write(f.target.join("Windows/System32").join(file), "original").unwrap();
+    }
+    host.fail_boot = true;
+    assert!(f.run(&mut host).is_err());
+    assert!(!receipt.exists());
+    host.fail_boot = false;
+    f.run(&mut host).unwrap();
+    assert_eq!(
+        fs::read_to_string(receipt).unwrap(),
+        deployment::digest(&f.data)
+    );
+    assert_eq!(fs::read(&checkpoint).unwrap(), b"old installation");
+    assert_eq!((host.applies, host.boots), (0, 2));
+    assert!(host.staged_infs.is_empty());
 }

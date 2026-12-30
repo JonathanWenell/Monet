@@ -1,5 +1,5 @@
 """Allocated space in a folder. No persistent index, symlink traversal or automatic cleanup."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import errno
 import heapq
 from itertools import islice
@@ -11,6 +11,7 @@ import stat
 import time
 import zlib
 from . import drives
+from .usage_changes import Comparison, Mount, Scope
 
 MIB = 1024 ** 2
 TOP = 100
@@ -28,6 +29,15 @@ class Item:
 
 
 @dataclass(frozen=True)
+class Reading:
+    root: Path
+    finished: float
+    drive: os.statvfs_result | None
+    scope: Scope | None
+    versions: int
+
+
+@dataclass(frozen=True)
 class Report:
     folder: Path
     items: list
@@ -38,10 +48,20 @@ class Report:
     complete: bool
     size: int
     versions: int = 0
+    comparison: Comparison | None = field(default=None, compare=False)
+    reading: Reading | None = field(default=None, compare=False)
+    unreadable: tuple = ()
+    watched: tuple = ()
 
 
 def identity(info):
     return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def capacity_path(path):
+    if (path == Path('/') or path.is_relative_to('/usr')) and Path('/run/ostree-booted').exists():
+        return Path('/var')
+    return path
 
 
 def mounted_folders():
@@ -80,17 +100,42 @@ class ScanIndex:
         self.pages = {}
         self.live = {}
         self.mount = None
+        self.scope = None
+        self.unreadable = []
+        self.reading = None
 
     def begin(self, root):
         self.root = root
         self.pages.clear()
         self.live.clear()
+        self.unreadable.clear()
+        self.scope = None
+        self.reading = None
         self.mount = self.mount_at(root)
+        self.generation = self.mount_generation(self.mount)
 
     @staticmethod
     def mount_at(folder):
         table = drives.mounts()
-        return next((table[p] for p in (folder, *folder.parents) if p in table), None)
+        return next((Mount(p, *table[p]) for p in (folder, *folder.parents) if p in table), None)
+
+    @staticmethod
+    def mount_generation(mount):
+        # A mountinfo number can be recycled immediately. Use the same
+        # kernel generation as This PC, only from the scan worker.
+        from .computer import mount_generations
+        return mount_generations().get(mount.key) if mount else None
+
+    def finish(self, original, excluded, current_exclusions, versions, drive):
+        mount = self.mount_at(self.root)
+        generation = self.mount_generation(mount)
+        if mount != self.mount or generation != self.generation or excluded != current_exclusions:
+            raise OSError(errno.ESTALE, 'Drive or scan boundary changed during scan')
+        if mount and generation:
+            if versions:
+                excluded = excluded | {str(drives.SNAPSHOTS)}
+            self.scope = Scope(self.root, mount, generation, identity(original)[:2], excluded)
+        self.reading = Reading(self.root, time.time(), drive, self.scope, versions)
 
     def store(self, frame, visited, skipped, size):
         # Store names relative to their folder. Millions of Path and stat objects
@@ -118,7 +163,9 @@ class ScanIndex:
         rows, largest, review, visited, skipped, size = marshal.loads(zlib.decompress(data) if length > 512 else data)
         if largest is None:
             largest = heapq.nlargest(TOP, ((n, name, key, '') for n, name, _, key, _ in rows if n))
-        return _report(folder, rows, largest, review, visited, skipped, True, size)
+        report = _report(folder, rows, largest, review, visited, skipped, True, size)
+        issues = tuple(row for row in self.unreadable if row[0].is_relative_to(folder)) if skipped else ()
+        return replace(report, unreadable=issues, reading=self.reading)
 
 
 class _Folder:
@@ -157,7 +204,13 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
     if index is not None:
         index.begin(root)
     downloads, cache, trash = (str(Path(path).resolve()) for path in (downloads, cache, trash))
-    ignore = mounted_folders() | {'/sys', '/dev', '/proc', '/run', '/sysroot'}
+
+    def boundaries():
+        prefix = os.path.join(str(root), '')
+        return frozenset(path for path in mounted_folders() if path.startswith(prefix) and path != str(root))
+
+    excluded = boundaries()
+    ignore = set(excluded) | {'/sys', '/dev', '/proc', '/run', '/sysroot'}
     versions = drives.earlier_versions(root)
     if versions:
         ignore.add(str(drives.SNAPSHOTS))
@@ -165,6 +218,12 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
         ignore.discard('/var')  # Monet's writable data
     cutoff = (time.time() if now is None else now) - 90 * 86400
     home = str(Path.home().resolve())
+    # The same two locations used by Monet's search and external backup jobs.
+    # Capture their allocated bytes only when this walk already measures them.
+    data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    search_index = str(data / 'baloo/index')
+    backup = str(index.mount.path / 'Monet Backup') if index and index.mount else None
+    watched = []
     if downloads == home:
         downloads = ''  # Some desktops set Downloads to the entire home folder.
     if cache in ('/', home):
@@ -175,6 +234,12 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
     original = root.lstat()
     top = _Folder(str(root), identity(original), 0, 0, 0)
     stack = [top]
+
+    def missed(path, code):
+        nonlocal skipped
+        skipped += 1
+        if index is not None and len(index.unreadable) < 12:
+            index.unreadable.append((Path(path), code))
 
     def publish():
         # The user can enter a partially measured folder without restarting
@@ -208,19 +273,26 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
     def suggestion(entry, path, scope, info, allocated):
         if info.st_nlink != 1 or scope is None:
             return ''
+        name = entry.name.casefold()
+        if name.endswith(('.part', '.crdownload', '.download', '.!qb')):
+            return ''
+        if scope == 'cache' and any(term in path[len(cache):].casefold()
+                                    for term in ('shader', 'nvidia', 'vulkan', 'glcache', 'dxvk', 'steam')):
+            return ''
+        if info.st_mtime <= cutoff and allocated >= 100 * MIB:
+            if name.endswith(('.tmp', '.temp')):
+                return 'temporary'
+            if name.endswith(('.old', '.previous')):
+                return 'leftover'
+            if scope == 'cache':
+                return 'cache'
         if scope == 'downloads':
-            if entry.name.lower().endswith(('.part', '.crdownload', '.download', '.!qb')):
-                return ''
             if info.st_mtime <= cutoff:
                 return 'old'
-            if allocated >= 100 * MIB and entry.name.lower().endswith(('.iso', '.dmg', '.msi', '.exe', '.zip', '.tar.gz')):
+            if allocated >= 100 * MIB and name.endswith(('.iso', '.dmg', '.msi', '.exe', '.zip', '.tar.gz')):
                 return 'installer'
             if allocated >= 500 * MIB:
                 return 'large'
-        elif scope == 'cache' and info.st_mtime <= cutoff and allocated >= 100 * MIB:
-            name = path[len(cache):].casefold()
-            if not any(term in name for term in ('shader', 'nvidia', 'vulkan', 'glcache', 'dxvk', 'steam')):
-                return 'cache'
         return ''
 
     def measure(frame, entry, scope):
@@ -237,7 +309,7 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
         except OSError as error:
             if error.errno in (errno.ENODEV, errno.ENXIO):
                 raise
-            skipped += 1
+            missed(path, error.errno)
             return
         if stat.S_ISDIR(info.st_mode):
             frame.pending.append((path, info))
@@ -251,6 +323,8 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
                 allocated = 0
             seen.add(key[:2])
         total += allocated
+        if path == search_index and info.st_nlink == 1:
+            watched.append(Item(Path(path), allocated, False, key))
         frame.add((allocated, entry.name, False, key, False))
         if allocated:
             _keep(frame.largest, (allocated, path, key, ''))
@@ -281,6 +355,8 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
                     errors = skipped - frame.skipped
                     if index is not None:
                         index.store(frame, visited - frame.visited, errors, total - frame.offset - frame.blocks)
+                    if frame.path == backup and not errors:
+                        watched.append(Item(Path(frame.path), total - frame.offset, True, frame.key))
                     stack[-1].finish_child(frame, total - frame.offset, errors)
                     continue
                 path, expected = parent.pending.pop()
@@ -292,7 +368,7 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
                     fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
                     try:
                         if not os.path.samestat(expected, os.fstat(fd)):
-                            skipped += 1
+                            missed(path, errno.ESTALE)
                             continue
                         with os.scandir(fd) as sub:
                             scope = cleanup_scope(frame.prefix)
@@ -305,12 +381,23 @@ def scan(folder, downloads, cache, trash, *, cancelled=lambda: False, progress=N
                 except OSError as error:
                     if error.errno in (errno.ENODEV, errno.ENXIO):
                         raise
-                    skipped += 1
+                    missed(path, error.errno)
     if cancelled():
         return None
+    result = _report(root, top.rows, top.largest, top.review, visited, skipped, True, total, versions)
+    if index is not None:
+        # Sample before validating the drive so a remount during a slow
+        # capacity read cannot attach the new drive's data to this walk.
+        try:
+            drive = os.statvfs(capacity_path(root))
+        except OSError:
+            drive = None
+        index.finish(original, excluded, boundaries(), versions, drive)
+        if str(root) == backup and not skipped:
+            watched.append(Item(root, total, True, top.key))
+        result = replace(result, reading=index.reading, unreadable=tuple(index.unreadable), watched=tuple(watched))
     if not os.path.samestat(original, root.lstat()):
         raise OSError(errno.ESTALE, 'Folder changed during scan')
-    result = _report(root, top.rows, top.largest, top.review, visited, skipped, True, total, versions)
     if index is not None:
         index.live = {root: result}
     return result
@@ -335,8 +422,11 @@ def can_trash(item, home, trash, protected=()):
         if not personal_volume(volume):
             return False
         base = volume.root
+        if path.is_relative_to(base / 'Monet Backup'):
+            return False
     if (item.partial or path == base or path in protected
             or path.is_relative_to(trash) or trash.is_relative_to(path)
+            or path.is_relative_to(drives.SNAPSHOTS) or drives.SNAPSHOTS.is_relative_to(path)
             or (item.folder and any(Path(folder).is_relative_to(path) for folder in protected))):
         return False
     relative = path.relative_to(base)

@@ -23,6 +23,7 @@ class EverydaySearch(unittest.TestCase):
 
     def test_everyday_phrases_reach_the_intended_destinations(self):
         for query, target in (("make text bigger", "accessibility#size"),
+                              ("Monet Health", "recovery#health"), ("missed backups", "recovery#health"),
                               ("install Windows", "windows"), ("jump to Windows", "windows"),
                               ("download Windows 11", "windows"),
                               ("install Fortnite", "games#eac"), ("Proton runtime", "games#eac"),
@@ -552,7 +553,13 @@ class SettingsSearchUI(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Return); QTest.qWait(180)
         self.assertFalse(self.window.property("searchProblem"))
         self.assertEqual(self.window.property("page"), "sound")
-        self.type_query("headphone"); QTest.qWait(210)
+        self.type_query("headphone")
+        # The debounce and the reply run on different event-loop turns.
+        # Wait for this query's reply, including on a busy software renderer.
+        deadline = time.monotonic() + 2
+        while self.window.property("searchBusy") and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertEqual(self.window.property("searchReady"), "headphone")
         self.assertTrue(self.window.property("searchResults").toVariant())
         self.assertTrue(self.search.hasActiveFocus(), self.window.activeFocusItem().objectName())
         QTest.keyClick(self.window, Qt.Key_Escape); QTest.qWait(180)
@@ -648,7 +655,8 @@ Window {
         function i18nc(context, text) { return typeof fixtureWords === "undefined" ? text : fixtureWords.i18nc(context, text) }
         function i18nd(domain, text, argument) { return text.replace("%1", argument) }
         function launch(model, index) { launched = "native-" + index }
-        function isStarting(id) { return false }
+        property string startingApp: ""
+        function isStarting(id) { return startingApp !== "" && startingApp === id }
         property bool nativeLauncher: false
         property bool acceptApp: true
         property var nativeRequests: []

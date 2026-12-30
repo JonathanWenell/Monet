@@ -35,7 +35,13 @@ def wait(check, timeout=15):
     raise AssertionError('Native thumbnail fixture timed out')
 
 with private_session() as env:
-    env.update(QT_QPA_PLATFORM='xcb', LD_LIBRARY_PATH=str(bundle), QT_FORCE_STDERR_LOGGING='1',
+    # A sealed bundle need not include the SONAME link. Never accidentally
+    # benchmark the system copy of the library that owns the preview queue.
+    library, = [bundle/name for name in metadata['files'] if name.startswith('libdolphinprivate.so.')]
+    libdir = Path(env['HOME'])/'lib'
+    libdir.mkdir()
+    (libdir/'libdolphinprivate.so.6').symlink_to(library)
+    env.update(QT_QPA_PLATFORM='xcb', LD_LIBRARY_PATH=str(libdir), QT_FORCE_STDERR_LOGGING='1',
                QT_STYLE_OVERRIDE='kvantum', QT_QPA_PLATFORMTHEME='kde', XDG_CURRENT_DESKTOP='KDE')
     env['TMPDIR'] = env['XDG_RUNTIME_DIR']
     config = Path(env['XDG_CONFIG_HOME']); home = Path(env['HOME']); cache = Path(env['XDG_CACHE_HOME'])
@@ -84,6 +90,7 @@ with private_session() as env:
                 s = state()
                 return s if s and s['tabs'][s['active']]['folders'] == [str(folder)] else None
             wait(lambda: ready(local))
+            assert str(library.resolve()) in Path(f'/proc/{app.pid}/maps').read_text()
             window = subprocess.check_output(['xdotool','search','--onlyvisible','--pid',str(app.pid)],env=env,text=True).splitlines()[0]
             def xdo(*args): subprocess.run(['xdotool',*args],env=env,check=True,stdout=subprocess.DEVNULL)
             def key(*args): xdo('windowfocus','--sync',window,'key','--clearmodifiers',*args)
@@ -95,7 +102,8 @@ with private_session() as env:
             wait(lambda: state()['tabs'][0]['views'][0]['scroll'][1] > 0)
             wait(lambda: not call(name,path,'org.kde.KMainWindow','actionIsEnabled',GLib.Variant('(s)',('stop',)))[0])
             before = state()['tabs'][0]
-            key('ctrl+t');wait(lambda: len(state()['tabs']) == 2)
+            # A tab in the middle of construction has no serializable view yet.
+            key('ctrl+t');wait(lambda: (s := state()) and len(s['tabs']) == 2)
             assert not thumbnails()
             navigate(photos);wait(lambda: ready(photos))
             wait(lambda: len(thumbnails()) > 0)
@@ -116,6 +124,10 @@ with private_session() as env:
             assert max(growth) < 2000, 'No remaining photo workload when leaving the view'
             assert max(timings) < 250, timings
             assert any(stop_enabled), 'Thumbnail generation has no active Stop/loading control'
+            wait(lambda: not call(name,path,'org.kde.KMainWindow','actionIsEnabled',GLib.Variant('(s)',('stop',)))[0])
+            nearby = thumbnails()
+            last_name = hashlib.md5((photos/'Photo-01999.jpg').as_uri().encode()).hexdigest()+'.png'
+            assert len(nearby) < 250 and all(t.name != last_name for t in nearby), 'Eager offscreen previews'
             subprocess.run([sys.executable,'-c',
                 'from PySide6.QtGui import QGuiApplication;import sys;app=QGuiApplication([]);'
                 'assert app.primaryScreen().grabWindow(int(sys.argv[1])).save(sys.argv[2])',
@@ -124,6 +136,7 @@ with private_session() as env:
             # belongs to the current tab, even when another tab has work.
             key('ctrl+End')
             wait(lambda: call(name,path,'org.kde.KMainWindow','actionIsEnabled',GLib.Variant('(s)',('stop',)))[0])
+            wait(lambda: any(t.name == last_name for t in thumbnails()))
             key('ctrl+shift+Tab');wait(lambda: state()['active'] == 0)
             assert not call(name,path,'org.kde.KMainWindow','actionIsEnabled',GLib.Variant('(s)',('stop',)))[0]
             key('ctrl+Tab');wait(lambda: state()['active'] == 1)
@@ -155,7 +168,7 @@ with private_session() as env:
             started=time.monotonic();navigate(local);wait(lambda: ready(local),5)
             navigation_ms=(time.monotonic()-started)*1000
             wait(lambda: ready(local))
-            key('ctrl+w');wait(lambda: len(state()['tabs']) == 1)
+            key('ctrl+w');wait(lambda: (s := state()) and len(s['tabs']) == 1)
             (artifacts/'original-before.json').write_text(json.dumps(before,indent=2)+'\n')
             (artifacts/'original-after.json').write_text(json.dumps(state()['tabs'][0],indent=2)+'\n')
             def original_preserved():
@@ -165,7 +178,12 @@ with private_session() as env:
                     # The status bar/viewport can finish laying out while the
                     # other tab is open. Preserve offsets, clamped only to the
                     # current legal range, as the recovery contract specifies.
+                    # End selected the last row. If the view stays pinned to
+                    # the bottom, a taller scroll range changes its offset too.
+                    at_end = 0 < saved['scroll'][1] == saved['maximum'][1]
                     saved['scroll']=[min(value,limit) for value,limit in zip(saved['scroll'],live['maximum'])]
+                    if at_end and live['scroll'][1] == live['maximum'][1]:
+                        saved['scroll'][1] = live['maximum'][1]
                     saved['maximum']=live['maximum']
                     if saved['scroll'][1] <= 0: return False
                 return actual == expected
@@ -176,6 +194,7 @@ with private_session() as env:
             key('ctrl+q');wait(lambda: app.poll() is not None,5)
             assert app.returncode == 0, 'Native Files did not close cleanly'
             result={'pair':metadata['files'],'photos':2000,'dimensions':[4800,3200],
+                'cached_after_two_pages':len(nearby),'last_preview_loaded_on_demand':True,
                 'distinct_seed_images':4,'unique_photo_paths':True,'file_payloads_shared_by_hardlink':True,
                 'native_thumbnail_uri_verified':True,'thumbnail_counts_during_rpc':growth,
                 'rpc_ms':timings,'maximum_rpc_ms':max(timings),'navigation_ms_including_native_typing':navigation_ms,

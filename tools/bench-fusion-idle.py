@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Measure a minimized Fusion on Linux. No window, account or scheduler changes.
+"""Measure Fusion on Linux while minimized or, on request, open in the background.
 
 The total covers each distinct Fusion Bottles scope once. Role estimates use processes
 present at both ends of a sample. Short-lived work remains in the total.
+No window, account or scheduler changes.
 """
 import argparse
 from collections import Counter
@@ -140,7 +141,30 @@ def scope_snapshot(scopes, policies):
     return start, total, ticks
 
 
-def measure(seconds, connection):
+def device_bytes(groups, device):
+    """Use one device only. A mapped volume and its physical disk can report the same I/O."""
+    totals = dict(rbytes=0, wbytes=0)
+    for group in groups:
+        for line in (group / 'io.stat').read_text().splitlines():
+            name, *fields = line.split()
+            if name == device:
+                counters = dict(field.split('=', 1) for field in fields)
+                for key in totals:
+                    totals[key] += int(counters[key])
+    return totals
+
+
+def background_check(connection, windows):
+    from Xlib import X, Xatom
+    active = connection.screen().root.get_property(connection.intern_atom('_NET_ACTIVE_WINDOW'),
+                                                   Xatom.WINDOW, 0, 1)
+    if not active or len(active.value) != 1 or any(w.id == active.value[0] for w in windows):
+        raise RuntimeError("Keep the Fusion editor in the background during measurement")
+    if any(w.get_attributes().map_state != X.IsViewable for w in windows):
+        raise RuntimeError("Background measurement requires mapped editor windows")
+
+
+def measure(seconds, connection, *, background=False, device=None):
     from Xlib import X, Xatom
 
     root = fusion["bottle"](Path.home())
@@ -173,23 +197,31 @@ def measure(seconds, connection):
     state = connection.intern_atom("_NET_WM_STATE")
     minimized = connection.intern_atom("_NET_WM_STATE_HIDDEN")
     for window in windows:
-        window.change_attributes(event_mask=X.StructureNotifyMask)
+        mask = X.StructureNotifyMask | (X.FocusChangeMask if background else 0)
+        window.change_attributes(event_mask=mask)
 
     def check():
         if running() != owners or fusion["design_windows"](connection, owners.keys()) != windows:
             raise RuntimeError("The set of Fusion windows changed during measurement")
-        for window in windows:
-            flags = window.get_property(state, Xatom.ATOM, 0, 64)
-            if not flags or minimized not in flags.value or window.get_attributes().map_state != X.IsUnmapped:
-                raise RuntimeError("Keep all Fusion windows minimized during measurement")
+        if background:
+            background_check(connection, windows)
+        else:
+            for window in windows:
+                flags = window.get_property(state, Xatom.ATOM, 0, 64)
+                if not flags or minimized not in flags.value or window.get_attributes().map_state != X.IsUnmapped:
+                    raise RuntimeError("Keep all Fusion windows minimized during measurement")
         while connection.pending_events():
-            if connection.next_event().type in (X.MapNotify, X.DestroyNotify):
+            event = connection.next_event().type
+            if background and event in (X.UnmapNotify, X.FocusIn):
+                raise RuntimeError("Background editor focus or visibility changed")
+            if event in (X.MapNotify, X.DestroyNotify):
                 raise RuntimeError("Fusion reopened or exited during measurement")
 
     hz = os.sysconf("SC_CLK_TCK")
     check()
     policies = set()
     readings = [scope_snapshot(groups, policies)]
+    storage = [device_bytes(groups, device)] if device else []
     for elapsed in range(3, seconds + 1, 3):
         time.sleep(max(0, readings[0][0] + elapsed - time.monotonic()))
         check()
@@ -197,9 +229,20 @@ def measure(seconds, connection):
         if abs(current[0] - readings[0][0] - elapsed) > 1:
             raise RuntimeError("Measurement interrupted. Retry with the computer awake.")
         readings.append(current)
+        if device:
+            storage.append(device_bytes(groups, device))
     check()
     result = report(readings, hz)
     result.update(windows=len(windows), editors=len(owners), scopes=len(groups))
+    result['window_state'] = 'mapped-background' if background else 'minimized'
+    if device:
+        result['io_device'] = device
+        result['io_samples_3s'] = []
+        for first, last in zip(storage, storage[1:]):
+            delta = {key: last[key] - value for key, value in first.items()}
+            if min(delta.values()) < 0:
+                raise RuntimeError('Storage counters reset during measurement')
+            result['io_samples_3s'].append(delta)
     result["webview2_gpu_policy"] = (next(iter(policies)) if len(policies) == 1
                                      else "mixed" if policies else "unknown")
     return result
@@ -208,16 +251,22 @@ def measure(seconds, connection):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=int, default=90, help="Multiple of 30, from 30 to 600")
+    parser.add_argument("--background", action="store_true", help="Require a mapped, unfocused editor instead of a minimized one")
+    parser.add_argument("--io-device", help="Also sample one block device by major:minor, e.g. 259:0")
     args = parser.parse_args()
     if not 30 <= args.seconds <= 600 or args.seconds % 30:
         parser.error("--seconds must be a multiple of 30 from 30 to 600")
+    if args.io_device is not None and (not re.fullmatch(r'[0-9]+:[0-9]+', args.io_device)
+                                       or not (Path('/sys/dev/block') / args.io_device).exists()):
+        parser.error("--io-device requires an existing block device in major:minor form")
     try:
         from Xlib import error as xerror
     except ImportError:
         raise SystemExit("Install python3-xlib to measure the Fusion window.")
     try:
         with closing(fusion["window_display"]()) as connection:
-            print(json.dumps(measure(args.seconds, connection), sort_keys=True, indent=2))
+            print(json.dumps(measure(args.seconds, connection, background=args.background, device=args.io_device),
+                             sort_keys=True, indent=2))
     except (xerror.DisplayError, xerror.ConnectionClosedError, xerror.XError):
         raise SystemExit("Fusion closed or the desktop connection was lost.")
     except (OSError, RuntimeError, ValueError) as error:

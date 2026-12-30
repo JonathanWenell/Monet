@@ -131,11 +131,19 @@ class RemainingPages(unittest.TestCase):
     def test_timer_presets_set_duration_and_do_not_start_the_timer(self):
         view, root = self.scene('''QtObject { id: config; objectName: "settings"; ''' + settings_properties() + ''' }
             Monet.NotchTimer { id: timer; objectName: "timer"; settings: config }
-            Monet.TimePage { anchors.fill: parent; timer: timer; now: 0; message: ""; formatDuration: s=>String(s); offerAwake: true }
+            property bool opened: false
+            property bool toggled: false
+            Monet.TimePage { anchors.fill: parent; timer: timer; now: 0; message: ""; formatDuration: s=>String(s); offerAwake: true
+                onAwakeOptionsRequested: parent.opened = true
+                onAwakeRequested: parent.toggled = true
+            }
         ''', 288)
         self.click(view, self.item(root, 'notchTimerPreset-45'))
         self.assertEqual(root.findChild(QObject, 'settings').property('timerMinutes'), 45)
         self.assertFalse(root.findChild(QObject, 'timer').property('active'))
+        self.click(view, self.item(root, 'notchAwakeOptions'))
+        self.assertTrue(root.property('opened'))
+        self.assertFalse(root.property('toggled'))
 
     def test_clipboard_literal_search_pin_copy_and_bounded_edit_keep_original_entry(self):
         view, root = self.scene('''ListModel {

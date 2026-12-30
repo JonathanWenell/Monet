@@ -1,3 +1,31 @@
+# Monet 0.9.9-6 beta development
+
+This beta builds on [0.9.9-5](https://github.com/JonathanWenell/Monet/releases/tag/v0.9.9-5). To update an existing Monet installation, turn on **Settings → Updates → Show beta versions**, choose **Install beta**, then restart.
+
+[What changed](../RELEASE_NOTES.md) · [Windows recovery](INSTALL.md#repair-or-reinstall-windows-without-a-usb-stick-in-the-099-6-beta) · [Test procedures](TESTING.md)
+
+## What to try
+
+- Back up your Windows files. Restart into the beta, open **Settings → Play on Windows** and try **Repair Windows…** if startup is broken. Once Windows is available, choose **Restart in Windows**. Check that you can sign in and use **Back to Monet** to return. **Reinstall Windows…** is a separate, destructive option. It erases the Windows partition and clears the reserved setup partition. Test it only on a backed-up installation you intend to replace.
+- In Files, use both layouts. Narrow the window, switch tabs and transfer a file to another drive. Check the download destination after restarting Files.
+- In Zen, save a file outside Downloads. Minimize Files and click the folder beside the download. Check that Files comes forward with the saved file selected.
+- Use a trusted AppImage in a temporary folder. Cancel the installation review first. Confirm the original is unchanged, then install it and open the copy from Applications.
+- On the OS image, open **Settings → Security → Download protection**. Check the definition date, save a text file and a ZIP in Downloads and choose **Scan now**. Check the last scan time and review any incomplete files. Try reopening the same installed AppImage during another scan. Follow the [download protection checks](DOWNLOAD-PROTECTION.md#release-checks) for the full test.
+- In Disk Usage, scan a drive, add a file, then refresh. Check **Changes**, **Space details** and **Cleanup ideas**. Review the selected file before confirming anything.
+- Start an app from **Pinned** and open the menu again while it loads. Check that only the starting app has a spinner. Switch to **All apps**, then search for a file and close the menu. Check that the spinner disappears after the app opens.
+- With a saved test design in Fusion, close the last floating tool, change focus and restore the window. Try restoring at a different size. Record whether the entire window goes dark or the toolbar stays visible. Check that the original model returns without moving it.
+- Resize Fusion with and without Measure open. Record whether the toolbar stays visible, how long the canvas takes to return and whether every body matches the design browser. Reopen a local archive and check that its solid bodies appear alongside imported meshes.
+- After a normal exit, reopen Fusion while its background services are still running. Check for one responsive editor. On AC, verify that Monet releases its temporary performance request after startup or an early editor exit.
+- Move Settings, Store and the applications menu between displays with different scales. Check the title bar and search field stay reachable. Disconnect the second display and check again.
+- On battery, click **Keep awake** in the notch. Wait for the desktop to confirm it. Open **Time**, choose the arrow beside **Keep awake** and set a 30-minute timer. Check the same countdown in **Settings → Power & Sleep**. End it and check that normal dimming resumes. See [battery and display checks](TESTING.md#keep-awake-on-battery).
+- Search for **Monet Health** in Settings. Run the check, review the report, then run it again in the same window to see the change in used space. Follow the links to the detailed pages. Check that unavailable readings are clearly labeled.
+
+## Known Fusion display issue
+
+After a long session, a design can show a black canvas or a leftover Home view even when the toolbar works. In a laptop test, reopening the file in the same session did not help. Quitting Fusion normally and reopening the saved design restored the model. **Save your work and confirm it is saved before quitting.** If you cannot confirm a save, keep the editor open. Avoid force-quitting Fusion or stopping Wine. See [how to record a redraw problem](TESTING.md#live-fusion-redraws).
+
+---
+
 # Monet 0.9.9-5 beta development
 
 This beta builds on [0.9.9-5 beta 7](https://github.com/JonathanWenell/Monet/actions/runs/52353706576).

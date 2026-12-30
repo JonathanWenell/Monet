@@ -265,14 +265,18 @@ ColumnLayout {
             }
         }
     }
-    Row {
+    Flow {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
         spacing: 8
         SettingsControls.Pill {
+            width: Math.min(implicitWidth, parent.width)
             tone: look
             text: i18n("More mouse & keyboard settings…")
             onClicked: sheet.ask("kde input")
         }
         SettingsControls.Pill {
+            width: Math.min(implicitWidth, parent.width)
             tone: look
             text: i18n("Change shortcuts…")
             onClicked: sheet.ask("kde keys")

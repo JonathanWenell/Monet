@@ -31,6 +31,14 @@ patch('src/dolphinmainwindow.cpp', '    m_tabWidget->setTabBarAutoHide(!GeneralS
 # view-only Space handler distinguish previews from inline editing.
 patch('src/dolphinmainwindow.cpp',
       '    actionCollection()->setDefaultShortcut(toggleSelectionModeAction, Qt::Key_Space);\n', '')
+# Keep the native panel, its shortcut editor and F11. Alt+P opens the same
+# selection-following preview from the keyboard, even in a narrow window.
+info_panel = '    createPanelAction(QIcon::fromTheme(QStringLiteral("documentinfo")), Qt::Key_F11, infoDock, QStringLiteral("show_information_panel"));'
+patch('src/dolphinmainwindow.cpp', info_panel, info_panel + '''
+    actionCollection()->setDefaultShortcuts(actionCollection()->action(QStringLiteral("show_information_panel")),
+                                            {Qt::Key_F11, Qt::ALT | Qt::Key_P});''')
+patch('src/dolphinmainwindow.cpp', 'actionCollection()->setDefaultShortcut(m_splitViewMenuAction, Qt::Key_F3);',
+      'actionCollection()->setDefaultShortcuts(m_splitViewMenuAction, {Qt::Key_F3, Qt::CTRL | Qt::SHIFT | Qt::Key_D});')
 patch('src/dolphinui.rc', '<Action name="manage_disk_space" />',
       '<Action name="monet_preview" />\n            <Action name="monet_transfers" />\n            <Action name="manage_disk_space" />')
 # Keep the native path and search on the navigation row. File actions have
@@ -222,7 +230,7 @@ if 'enum class OwnDefaultStyle {' in (root/'src/views/viewproperties.h').read_te
         setSortOrder(Qt::AscendingOrder);
         setSortFoldersFirst(true);
         setGroupedSorting(false);
-        setPreviewsShown(false);
+        setPreviewsShown(true);
         break;
     case OwnDefaultStyle::Trash:''')
     downloads_style = '''    case OwnDefaultStyle::Downloads:
@@ -268,25 +276,29 @@ else:
 # comparator must never read a link, consult a mount or translate a label.
 model = 'src/kitemviews/kfileitemmodel.cpp'
 patch('src/kitemviews/kfileitemmodel.h', '    struct ItemData {',
-      '    struct ItemData {\n        int monetGroup = -1;\n        QUrl monetDrive;\n        QString monetFree;\n        quint64 monetRequest = 0;\n        double monetUsed = -1;')
+      '    struct ItemData {\n        int monetGroup = -1;\n        QUrl monetDrive;\n        QString monetFree;\n        quint64 monetTotal = 0;\n        QPair<quint64, quint64> monetMountId{};\n        quint64 monetRequest = 0;\n        double monetUsed = -1;')
 patch(model, '#include "kfileitemmodel.h"', '#include "kfileitemmodel.h"\n#include "../this-pc.h"')
 patch(model, '    itemDataList.reserve(items.count());',
       '    itemDataList.reserve(items.count());\n    const bool computer = !parentItem && MonetComputer::isLanding(parentUrl);')
 patch(model, '        itemData->item = item;',
-      '        itemData->item = item;\n        if (computer) itemData->monetGroup = MonetComputer::group(item.localPath(), &itemData->monetDrive);')
+      '        itemData->item = item;\n        if (computer) itemData->monetGroup = MonetComputer::group(item.localPath(), &itemData->monetDrive, &itemData->monetMountId);')
 patch(model, '            m_itemData[indexForItem]->item = newItem;', '''            auto *updated = m_itemData[indexForItem];
             updated->item = newItem;
             if (updated->monetGroup != MonetComputer::Ordinary) {
-                const int next = MonetComputer::group(newItem.localPath(), &updated->monetDrive);
+                const int next = MonetComputer::group(newItem.localPath(), &updated->monetDrive, &updated->monetMountId);
                 if (updated->monetGroup != next) {
                     updated->monetGroup = next;
                     changedRoles.insert("text");
                 }
                 updateDriveSpace(updated);
+                changedRoles.insert("monetUsed");
+                changedRoles.insert("monetFree");
+                changedRoles.insert("monetPath");
+                changedRoles.insert("monetSpace");
             }''')
 patch(model, '                itemData->item = newItem;',
       '                itemData->item = newItem;\n'
-      '                if (itemData->monetGroup != MonetComputer::Ordinary) { itemData->monetGroup = MonetComputer::group(newItem.localPath(), &itemData->monetDrive); updateDriveSpace(itemData); }')
+      '                if (itemData->monetGroup != MonetComputer::Ordinary) { itemData->monetGroup = MonetComputer::group(newItem.localPath(), &itemData->monetDrive, &itemData->monetMountId); updateDriveSpace(itemData); }')
 patch(model, '    // Show hidden files and folders last', '''
     if (a->monetGroup != b->monetGroup && groupedSorting() && groupRole() == QByteArrayLiteral("text")) {
         return a->monetGroup < b->monetGroup;
@@ -320,9 +332,7 @@ patch('src/dolphinurlnavigator.cpp', '    setUrlEditable(settings->editableUrl()
 with (root/'src/dolphinmainwindow.cpp').open('a') as stream:
     stream.write('\n' + (here/'experience.cpp').read_text())
 
-# Keep two pages warm on either side, rather than decoding five pages each
-# way. Visible items retain priority; large photo folders do less speculative
-# thumbnail and metadata work while the user is navigating.
+# Limit metadata lookahead. thumbnail-jobs.py separately bounds preview work.
 patch('src/kitemviews/kfileitemmodelrolesupdater.cpp', 'const int ReadAheadPages = 5;', 'const int ReadAheadPages = 2;')
 patch('src/kitemviews/kfileitemmodelrolesupdater.cpp', 'const int MaxBlockTimeout = 200;', 'const int MaxBlockTimeout = 32;')
 
@@ -408,25 +418,35 @@ patch(model, '    Q_EMIT itemsInserted(itemRanges);', '''    for (auto *entry : 
     Q_EMIT itemsInserted(itemRanges);''')
 patch(model, 'void KFileItemModel::insertItems(QList<ItemData *> &newItems)', '''void KFileItemModel::updateDriveSpace(ItemData *entry)
 {
+    // A link may be removed and re-created at the same path while a
+    // previous job is in flight. Per-entry counters would restart at 1.
+    static quint64 sequence = 0;
     entry->monetUsed = -1;
     entry->monetFree.clear();
-    const auto request = ++entry->monetRequest;
+    entry->monetTotal = 0;
+    entry->monetRequest = 0;
+    if (entry->monetGroup != MonetComputer::Drives) return;
     const QUrl target = entry->monetDrive;
-    if (entry->monetGroup != MonetComputer::Drives || !target.isLocalFile() || !target.authority().isEmpty()) return;
-    // The OSTree root is a read-only composefs snapshot (always 0 B
-    // available). Query the writable system volume, keeping the link at /.
-    const bool system = target.path() == QLatin1String("/") && QFile::exists(QStringLiteral("/run/ostree-booted"));
-    auto *job = KIO::fileSystemFreeSpace(system ? QUrl::fromLocalFile(QStringLiteral("/var")) : target);
-    connect(job, &KJob::result, this, [this, job, target, request, link = entry->item.url()] {
-        if (job->error() || !job->size() || job->availableSize() > job->size()) return;
-        const int row = index(link);
-        if (row < 0) return;
-        auto *current = m_itemData.at(row);
-        if (current->monetGroup != MonetComputer::Drives || current->monetDrive != target || current->monetRequest != request) return;
-        current->monetUsed = 1.0 - double(job->availableSize()) / double(job->size());
-        current->monetFree = MonetComputer::capacity(job->availableSize());
-        Q_EMIT itemsChanged(KItemRangeList() << KItemRange(row, 1), {"monetFree", "monetUsed"});
-    });
+    const auto link = entry->item.url();
+    const auto mount = entry->monetMountId;
+    if (MonetComputer::mounted(target, mount)) {
+        const auto request = entry->monetRequest = ++sequence;
+        auto *job = KIO::fileSystemFreeSpace(MonetComputer::capacityUrl(target));
+        connect(job, &KJob::result, this, [this, job, target, request, link, mount] {
+            const int row = index(link);
+            if (row < 0) return;
+            auto *current = m_itemData.at(row);
+            if (current->monetGroup != MonetComputer::Drives || current->monetDrive != target
+                || current->monetRequest != request || current->monetMountId != mount) return;
+            current->monetRequest = 0;
+            if (!job->error() && job->size() && job->availableSize() <= job->size() && MonetComputer::mounted(target, mount)) {
+                current->monetUsed = 1.0 - double(job->availableSize()) / double(job->size());
+                current->monetFree = MonetComputer::capacity(job->availableSize());
+                current->monetTotal = job->size();
+            }
+            Q_EMIT itemsChanged(KItemRangeList() << KItemRange(row, 1), {"monetFree", "monetUsed", "monetSpace"});
+        });
+    }
 }
 
 void KFileItemModel::insertItems(QList<ItemData *> &newItems)''')
@@ -435,32 +455,35 @@ void KFileItemModel::insertItems(QList<ItemData *> &newItems)''')
 patch(model, '    m_dirLister = new KDirLister(this);', """    m_dirLister = new KDirLister(this);
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive || !MonetComputer::isLanding(directory())) return;
-        for (auto *entry : std::as_const(m_itemData))
-            if (entry->monetGroup == MonetComputer::Drives) updateDriveSpace(entry);
+        KItemRangeList changed;
+        for (int i = 0; i < count(); ++i) {
+            auto *entry = m_itemData.at(i);
+            if (entry->monetGroup != MonetComputer::Drives) continue;
+            updateDriveSpace(entry);
+            changed << KItemRange(i, 1);
+        }
+        if (!changed.isEmpty()) Q_EMIT itemsChanged(changed, {"monetFree", "monetUsed", "monetSpace"});
     });""")
 # 26.12 returns a SmallHash with the URL injected at read time. Add the
 # drive fields to that result so ordinary items retain their URL too.
 url_role = '        result.insert(sharedValue("url"), data->item.url());'
+drive_roles = '''if (data->monetGroup != MonetComputer::Ordinary) {
+    result.insert("monetGroup", data->monetGroup);
+    if (data->monetGroup == MonetComputer::Drives) {
+        result.insert("monetFree", data->monetFree);
+        result.insert("monetUsed", data->monetUsed);
+        result.insert("monetPath", data->monetDrive.toLocalFile());
+        const auto summary = data->monetTotal
+            ? i18nd("monet", "%1 free of %2", data->monetFree, MonetComputer::capacity(data->monetTotal))
+            : (data->monetRequest ? i18nd("monet", "Checking…") : i18nd("monet", "Unavailable"));
+        result.insert("monetSpace", summary);
+    }
+}'''
 if url_role in (root/model).read_text():
-    patch(model, url_role, url_role + '''
-        if (data->monetGroup != MonetComputer::Ordinary) {
-            result.insert("monetGroup", data->monetGroup);
-            if (data->monetGroup == MonetComputer::Drives) {
-                result.insert("monetFree", data->monetFree);
-                result.insert("monetUsed", data->monetUsed);
-            }
-        }''')
+    patch(model, url_role, url_role + '\n' + indent(drive_roles, ' ' * 8))
 else:
-    patch(model, '        return data->values;', '''        if (data->monetGroup != MonetComputer::Ordinary) {
-            auto values = data->values;
-            values.insert("monetGroup", data->monetGroup);
-            if (data->monetGroup == MonetComputer::Drives) {
-                values.insert("monetFree", data->monetFree);
-                values.insert("monetUsed", data->monetUsed);
-            }
-            return values;
-        }
-        return data->values;''')
+    patch(model, '        return data->values;', '        auto result = data->values;\n'
+          + indent(drive_roles, ' ' * 8) + '\n        return result;')
 widget = 'src/kitemviews/kstandarditemlistwidget.cpp'
 # Keep the expansion target and label reachable even deep in the tree.
 patch(widget, '            const qreal x = expandedParentsCount * widgetHeight + inc;', '''            const bool tree = property("monetFolderTree").toBool()
@@ -510,35 +533,62 @@ patch(widget, '            QString iconName = values["iconName"].toString();', '
                 && scene()->views().first()->window()->property("monetExplorerLayout").toBool()) {
                 iconName = QStringLiteral(":/monet/explorer-folder.svg");
             }''')
+# Keep the landing page's grid local to this view, even when navigating
+# between two icon-mode folders without changing the saved zoom level.
+patch('src/views/dolphinitemlistview.h', '    void readSettings();', '''    void readSettings();
+    void setMonetLanding(bool landing)
+    {
+        if (property("monetLanding").toBool() == landing) return;
+        setProperty("monetLanding", landing);
+        updateGridSize();
+    }''')
+patch('src/views/dolphinview.cpp', 'void DolphinView::applyViewProperties(const ViewProperties &props)\n{',
+      '''void DolphinView::applyViewProperties(const ViewProperties &props)
+{
+    m_view->setMonetLanding(MonetComputer::isLanding(url()));''')
+patch(items, '        maxTextLines = IconsModeSettings::maximumTextLines();',
+      '''        maxTextLines = IconsModeSettings::maximumTextLines();
+        if (property("monetLanding").toBool()) {
+            const auto sample = QStringLiteral("888.8 GB");
+            const int label = option.fontMetrics.horizontalAdvance(i18nd("monet", "%1 free of %2", sample, sample));
+            itemWidth = qMax(itemWidth, qBound(202, label + 32, 320));
+        }''')
 patch(widget, '        textHeight += additionalRolesSpacing;', '''        textHeight += additionalRolesSpacing;
-        if (view->model()->data(index).contains("monetUsed")) textHeight += option.fontMetrics.height() + 14;''')
+        if (view->model()->data(index).contains("monetUsed")) textHeight += 2 * option.fontMetrics.height() + 22;''')
 patch(widget, '    painter->drawStaticText(textInfo->pos, textInfo->staticText);\n\n    bool clipAdditionalInfoBounds = false;', '''    painter->drawStaticText(textInfo->pos, textInfo->staticText);
 
     if (m_layout == IconsLayout && data().contains("monetUsed")) {
         const double used = data().value("monetUsed").toDouble();
         const int line = styleOption().fontMetrics.height();
-        const qreal width = qMin(160.0, size().width() - 12);
-        if (width > 0 && used >= 0) {
+        const qreal width = size().width() - 24;
+        if (width > 0) {
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing);
-            const QRectF track((size().width() - width) / 2, size().height() - line - 10, width, 5);
+            const QRectF track(12, size().height() - line - 14, width, 6);
             auto ink = textColor(*widget);
             auto base = ink;
             base.setAlpha(38);
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(base);
-            painter->drawRoundedRect(track, 2.5, 2.5);
-            painter->setBrush(used >= 0.9 ? QColor(207, 97, 63) : widget->palette().color(QPalette::Link));
-            QRectF fill = track;
-            fill.setWidth(track.width() * used);
-            if (widget->layoutDirection() == Qt::RightToLeft) fill.moveRight(track.right());
-            painter->drawRoundedRect(fill, 2.5, 2.5);
-            const QString free = data().value("monetFree").toString();
-            const auto label = i18nd("monet", "%1 free", free);
-            painter->setPen(ink);
+            if (used >= 0) {
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(base);
+                painter->drawRoundedRect(track, 3, 3);
+                painter->setBrush(used >= 0.9 ? QColor(207, 97, 63) : widget->palette().color(QPalette::Link));
+                QRectF fill = track;
+                fill.setWidth(track.width() * used);
+                if (widget->layoutDirection() == Qt::RightToLeft) fill.moveRight(track.right());
+                painter->drawRoundedRect(fill, 3, 3);
+            }
+            const auto label = data().value("monetSpace").toString();
+            const auto path = data().value("monetPath").toString();
             const QFontMetrics fm(painter->font());
-            painter->drawText(QRectF(2, size().height() - line - 2, size().width() - 4, line), Qt::AlignCenter,
-                              fm.horizontalAdvance(label) <= size().width() - 4 ? label : fm.elidedText(free, Qt::ElideRight, size().width() - 4));
+            auto secondary = ink;
+            secondary.setAlpha(190);
+            painter->setPen(secondary);
+            painter->drawText(QRectF(4, track.top() - line - 4, size().width() - 8, line), Qt::AlignCenter,
+                              fm.elidedText(path, Qt::ElideMiddle, size().width() - 8));
+            painter->setPen(ink);
+            painter->drawText(QRectF(2, size().height() - line - 3, size().width() - 4, line), Qt::AlignCenter,
+                              fm.elidedText(label, Qt::ElideMiddle, size().width() - 4));
             painter->restore();
         }
     }
@@ -549,8 +599,10 @@ patch('src/views/dolphinview.cpp', '        int folderCount = 0;\n        int fi
             const auto selection = selectedItems();
             if (selection.size() == 1) {
                 const auto item = selection.first();
-                const QString free = m_model->data(m_model->index(item)).value("monetFree").toString();
-                Q_EMIT statusBarTextChanged(free.isEmpty() ? item.text() : item.text() + QStringLiteral(" · ") + i18nd("monet", "%1 free", free));
+                const auto roles = m_model->data(m_model->index(item));
+                const auto space = roles.value("monetSpace").toString();
+                Q_EMIT statusBarTextChanged(space.isEmpty() ? item.text()
+                    : item.text() + QStringLiteral(" · ") + roles.value("monetPath").toString() + QStringLiteral(" · ") + space);
             } else {
                 Q_EMIT statusBarTextChanged(i18ncp("@info:status", "1 item selected", "%1 items selected", selection.size()));
             }
@@ -676,10 +728,25 @@ static void monetFolderActions(QMenu *menu, const QUrl &url, bool drive = false)
             KJobWidgets::setWindow(job, menu->parentWidget());
             job->start();
         });
+        return action;
     };
     drive = drive || url.path() == QStringLiteral("/");
-    if (!drive && url.toLocalFile() != QDir::homePath())
-        offer(i18nd("monet", "Set as download path"), QStringLiteral("folder-download"), QStringLiteral("downloads"), url);
+    if (!drive && QDir::cleanPath(url.toLocalFile()) != QDir::homePath()) {
+        // Read the live XDG setting each time the menu opens. Avoid probing
+        // or resolving a destination that might be on a disconnected drive.
+        const auto downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        const bool current = !downloads.isEmpty() && QDir::cleanPath(url.toLocalFile()) == QDir::cleanPath(downloads);
+        auto *action = offer(current ? i18nd("monet", "Download folder") : i18nd("monet", "Set as download path"),
+                             QStringLiteral("folder-download"), QStringLiteral("downloads"), url);
+        const auto tip = i18nd("monet", "Downloads") + QStringLiteral("  ·  ") + downloads;
+        action->setToolTip(tip);
+        action->setStatusTip(tip);
+        if (current) {
+            action->setCheckable(true);
+            action->setChecked(true);
+            action->setEnabled(false);
+        }
+    }
     offer(drive ? i18nd("monet", "Scan drive") : i18nd("monet", "Scan this folder"),
           QStringLiteral("filelight"), QStringLiteral("usage"), drive ? MonetComputer::capacityUrl(url) : url);
     menu->addSeparator();
@@ -701,8 +768,10 @@ patch(context, '    addMenu(newFileMenu->menu());', '''    addMenu(newFileMenu->
     monetFolderActions(this, m_baseUrl);''')
 patch(context, '        // single files', '''        if (MonetComputer::isLanding(m_baseUrl) && m_fileInfo.url().isLocalFile()) {
             QUrl target;
-            const auto group = MonetComputer::group(m_fileInfo.url().toLocalFile(), &target);
-            if (group != MonetComputer::Other) monetFolderActions(this, target, group == MonetComputer::Drives);
+            MonetComputer::MountId mount{};
+            const auto group = MonetComputer::group(m_fileInfo.url().toLocalFile(), &target, &mount);
+            if (group != MonetComputer::Other && (group != MonetComputer::Drives || MonetComputer::mounted(target, mount)))
+                monetFolderActions(this, target, group == MonetComputer::Drives);
         }
         // single files''')
 
@@ -716,8 +785,12 @@ patch(view, 'void DolphinView::trashSelectedItems()', '''static void monetPrepar
     for (const auto &url : urls)
         if (MonetComputer::plainFolder(url)) targets.append(url.toLocalFile());
     const auto helper = QStandardPaths::findExecutable(QStringLiteral("monet-files"));
-    if (targets.isEmpty() || helper.isEmpty()) {
+    if (targets.isEmpty()) {
         resume();
+        return;
+    }
+    if (helper.isEmpty()) {
+        Q_EMIT view->errorMessage(i18nd("monet", "Could not check running apps. Try again."), 0);
         return;
     }
     if (view->property("monetRemoving").toBool()) return;

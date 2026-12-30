@@ -12,6 +12,27 @@ inline int sidebarWidth(int window, int line)
     return qMin(preferred, qBound(120, window / 4, 288));
 }
 
+// Budget each group before showing it. The final spacer leaves the pane
+// controls distinct from the edit actions even with long translations.
+struct Commands {
+    int overflow;
+    bool showNew, showView, showLayout;
+};
+
+inline Commands commands(int width, int icon, int newText, int viewText, int layoutText)
+{
+    constexpr int spacing = 4;
+    const int slot = icon + spacing;
+    // Twelve actions, two separators, outer padding and room for the
+    // stretch widget and the style's toolbar extension.
+    int spare = width - 2 * (13 + spacing) - 18 - 15 * slot;
+    const int overflow = qBound(0, (-spare + slot - 1) / slot, 3);
+    spare += overflow * slot;
+    const bool showNew = spare >= newText;
+    const bool showView = showNew && spare >= newText + viewText;
+    return {overflow, showNew, showView, showView && spare >= newText + viewText + layoutText};
+}
+
 struct Columns {
     int name, modified, type, size;
 };

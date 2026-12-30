@@ -138,6 +138,36 @@ class SettingsNavigation(unittest.TestCase):
         loader = editor.parentItem() if editor is not None else None
         return loader is not None and loader.property("item") == editor
 
+    def test_monet_health_previews_results_and_keeps_keyboard_actions_in_view(self):
+        self.open("recovery#health")
+        self.wait_for(lambda: self.window.property("pageReady"))
+        self.assertNotIn(["helper", "troubleshooting"], self.helper.commands)
+        data = dict(ok=True, checked=int(time.time()*1000), services=[], rollback=True,
+                    free=2_000_000_000, total=100_000_000_000, volume="12", low=True,
+                    apps=dict(state="repeated", count=2), backup=dict(state="overdue", last=1700000000000),
+                    updates=dict(state="failed", last=1700000000000), pressure=dict(state="cpu", cpu=61, memory=0),
+                    report="Monet Health\nFree disk space: 1907 MiB\nLow disk space: yes")
+        self.helper.replies["troubleshooting"] = json.dumps(data)
+        check = self.item("checkRecoveryHealth")
+        check.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait_for(lambda: self.item("recoveryReport").isVisible())
+        self.assertEqual(self.item("recoveryReport").property("text"), data["report"])
+        scroller = self.item("settingsScroller")
+        for action in ("healthOpenStorage", "healthOpenBackups", "healthOpenUpdates", "healthAppUpdates", "healthTaskManager"):
+            QTest.keyClick(self.window, Qt.Key_Tab)
+            button = self.item(action)
+            self.wait_for(button.hasActiveFocus)
+            self.wait_for(lambda: button.mapToItem(scroller, QPointF()).y() >= -1
+                          and button.mapToItem(scroller, QPointF(0, button.height())).y() <= scroller.height() + 1)
+            self.assertLessEqual(button.mapToScene(QPointF(button.width(), 0)).x(), self.window.width() + 1)
+            if action in ("healthOpenStorage", "healthTaskManager"):
+                QTest.qWait(250)
+                self.capture(action)
+        self.assertEqual(self.helper.commands.count(["helper", "troubleshooting"]), 1)
+        self.assertFalse(any(c[1] in ("search-open", "rollback", "update", "restart", "backup-now")
+                             for c in self.helper.commands))
+
     def test_notch_editor_loads_on_first_request_and_keeps_its_tab(self):
         card = self.item("search-notch")
         self.assertIsNone(self.window.findChild(QObject, "notchVisualEditor"))
@@ -1411,6 +1441,98 @@ class SettingsNavigation(unittest.TestCase):
         self.assertEqual([c[1:] for c in self.helper.commands if c[1] == "windows-setup-start"],
                          [["windows-setup-start"]])
 
+    def recovery_page(self, state="available", status="installed", *, ready=False):
+        self.helper.replies.update({
+            "about": json.dumps({"windows": "Ready" if ready else "Not found", "setup": status}),
+            "windows-setup-status": json.dumps(dict(status=status, active=False, recoveryPlan=True,
+                                                       partitionConflict=status == "failed")),
+            "library": "[]", "windows-usb-status": '{"state":"ready","edition":"Windows 11 Home"}',
+            "windows-recovery-review": json.dumps(dict(state=state, token="a"*64, drive="/dev/test",
+                windows="/dev/test4", setup="/dev/test5", windowsGiB=126, setupGiB=10))})
+        self.open("windows")
+        self.wait_for(self.item("reinstallWindows").isVisible)
+
+    def recovery_key(self, name):
+        item = self.item(name)
+        self.wait_for(item.isVisible)
+        item.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Return)
+
+    def test_windows_recovery_review_and_explicit_reinstall(self):
+        self.recovery_page()
+        self.assertFalse(self.item("windowsUsb").isVisible())
+        self.assertNotIn(["helper", "windows-usb-status"], self.helper.commands)
+        self.capture("windows-recovery")
+        self.recovery_key("reinstallWindows")
+        self.wait_for(self.item("windowsEraseConsent").isVisible)
+        detail = self.item("windowsRecoverySummary").property("detail")
+        for text in ("/dev/test4", "/dev/test5", "126", "10"):
+            self.assertIn(text, detail)
+        confirm = self.item("confirmWindowsRecovery")
+        self.assertFalse(confirm.isEnabled())
+        self.capture("windows-reinstall")
+        consent = self.item("windowsEraseConsent")
+        consent.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Space)
+        self.wait_for(confirm.isEnabled)
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(self.item("reinstallWindows").isVisible)
+        self.assertFalse(any(c[1] in ("windows-recovery-start", "restart") for c in self.helper.commands))
+        self.recovery_key("reinstallWindows")
+        self.wait_for(consent.isVisible)
+        self.assertFalse(consent.property("checked"))
+        consent.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Space)
+        self.wait_for(confirm.isEnabled)
+        self.helper.held_commands.add("windows-recovery-start")
+        self.recovery_key("confirmWindowsRecovery")
+        self.wait_for(lambda: ["helper","windows-recovery-start","reinstall","a"*64] in self.helper.commands)
+        self.assertFalse(self.item("reinstallWindows").isVisible())
+        self.assertFalse(any(c[1] in ("windows-setup-start", "restart", "windows-usb-start") for c in self.helper.commands))
+
+    def test_windows_boot_repair_is_separate_from_reinstall_and_restart(self):
+        self.recovery_page(status="failed")
+        self.assertFalse(self.item("startWindowsSetup").isVisible())
+        self.recovery_key("repairWindows")
+        self.wait_for(self.item("confirmWindowsRecovery").isVisible)
+        self.assertFalse(self.item("windowsEraseConsent").isVisible())
+        self.capture("windows-repair")
+        self.helper.replies["windows-setup-status"] = '{"status":"pending","recovery":"repair","active":false}'
+        self.recovery_key("confirmWindowsRecovery")
+        self.wait_for(lambda: ["helper","windows-recovery-start","repair","a"*64] in self.helper.commands)
+        self.wait_for(self.item("windowsSwitch").isVisible)
+        self.assertEqual(self.item("windowsSwitch").property("text"), self.words.i18n("Restart and repair"))
+        self.assertFalse(any(c[1] in ("windows-setup-start", "windows", "restart") for c in self.helper.commands))
+
+    def test_windows_advanced_options_are_on_demand(self):
+        self.recovery_page(ready=True)
+        self.assertTrue(self.item("repairWindowsReady").isVisible())
+        self.assertTrue(self.item("windowsSwitch").isVisible())
+        self.assertFalse(self.item("windowsUsb").isVisible())
+        self.recovery_key("windowsAdvanced")
+        self.wait_for(self.item("windowsUsb").isVisible)
+        self.wait_for(lambda: ["helper","windows-usb-status"] in self.helper.commands)
+        self.recovery_key("windowsAdvanced")
+        self.wait_for(lambda: not self.item("windowsUsb").isVisible())
+        self.open("windows#windows-usb")
+        self.wait_for(self.item("windowsUsb").isVisible)
+        self.assertFalse(any(c[1] in ("windows-usb-open","windows-usb-start") for c in self.helper.commands))
+
+    def test_windows_recovery_older_system_never_runs_an_untrusted_helper(self):
+        self.recovery_page(state="update")
+        self.recovery_key("reinstallWindows")
+        self.wait_for(self.item("legacyWindowsRecovery").isVisible)
+        self.assertFalse(self.item("confirmWindowsRecovery").isVisible())
+        self.assertFalse(self.item("windowsEraseConsent").isVisible())
+        self.recovery_key("cancelWindowsRecovery")
+        self.recovery_key("repairWindows")
+        self.wait_for(self.item("legacyWindowsRecovery").isVisible)
+        self.recovery_key("legacyWindowsRecovery")
+        self.wait_for(self.item("windowsSwitch").isVisible)
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait_for(self.item("repairWindows").isVisible)
+        self.assertFalse(any(c[1] in ("windows-recovery-start","windows","restart") for c in self.helper.commands))
+
     def test_windows_partition_conflict_opens_system_drive_without_starting_setup(self):
         disk = dict(name="Test SSD", path="/dev/test", table="gpt", size=512 << 30,
                     system=True, locked=True, usb=False, partitions=[], gaps=[])
@@ -1426,7 +1548,7 @@ class SettingsNavigation(unittest.TestCase):
         self.wait_for(review.isVisible)
         for name in ("startWindowsSetup", "prepareWindowsIso", "chooseWindowsIso", "windowsIsoPage"):
             self.assertFalse(self.item(name).isVisible(), name)
-        self.assertTrue(self.item("windowsUsb").isVisible())
+        self.assertFalse(self.item("windowsUsb").isVisible())
         self.assertIn("MONETWIN", self.item("windowsSetupDetail").property("text"))
         self.capture("windows-drive-conflict")
         review.forceActiveFocus()
@@ -1452,6 +1574,56 @@ class SettingsNavigation(unittest.TestCase):
         self.assertLessEqual(point.y() + min(item.height(), view.height()), view.height() + 1, item.objectName())
         self.assertGreaterEqual(point.x(), -1, item.objectName())
         self.assertLessEqual(point.x() + item.width(), view.width() + 1, item.objectName())
+
+    def test_long_sidebar_label_wraps_without_covering_the_next_page(self):
+        from PySide6.QtQuick import QQuickItem
+        row = self.item("settingsPage-input")
+        below = self.item("settingsPage-power")
+        label = next(item for item in row.findChildren(QQuickItem)
+                     if item.inherits("QQuickText") and item.property("text") == self.words.i18n("Mouse & Keyboard"))
+        row.forceActiveFocus(Qt.TabFocusReason)
+        # Exercise a long translation on the normal sidebar even with the default font.
+        label.setProperty("text", "Mouse, keyboard and touchpad preferences")
+        for width in (760, 1000):
+            self.window.resize(width, 520)
+            QTest.qWait(80)
+            self.assertFalse(label.property("truncated"))
+            self.assertGreater(label.property("lineCount"), 1)
+            self.assert_visible_in(label, row)
+            self.assertLessEqual(row.y() + row.height(), below.y() + 1)
+        QTest.keyClick(self.window, Qt.Key_Tab)
+        self.wait_for(below.hasActiveFocus)
+        self.assert_visible_in(below, self.item("settingsNavigation"))
+
+    def test_external_settings_buttons_fit_and_keep_the_page_inside_the_window(self):
+        from PySide6.QtQuick import QQuickItem
+        loader = self.item("settingsPageLoader")
+        for page, first, second in (
+                ("input", "More mouse & keyboard settings…", "Change shortcuts…"),
+                ("privacy", "More lock screen settings…", "More recent files settings…")):
+            with self.subTest(page=page):
+                self.open(page)
+                self.wait_for(lambda: self.window.property("pageReady"))
+                column = loader.property("item")
+
+                def action(caption):
+                    return next(item for item in column.findChildren(QQuickItem)
+                                if item.activeFocusOnTab() and item.property("text") == self.words.i18n(caption))
+
+                left, right = action(first), action(second)
+                left.forceActiveFocus(Qt.TabFocusReason)
+                QTest.qWait(120)
+                self.assert_visible_in(left, self.item("settingsScroller"))
+                QTest.keyClick(self.window, Qt.Key_Tab)
+                self.wait_for(right.hasActiveFocus)
+                QTest.qWait(120)
+                self.assert_visible_in(right, self.item("settingsScroller"))
+                for child in column.childItems():
+                    if child.isVisible():
+                        self.assertLessEqual(child.x() + child.width(), loader.width() + 1)
+                self.assertTrue(left.x() + left.width() <= right.x() + 1
+                                or left.y() + left.height() <= right.y() + 1)
+                self.capture("more-actions-" + page)
 
     def test_sidebar_draws_nearby_art_once_and_keeps_each_pages_own_mark(self):
         nav = self.item("settingsNavigation")

@@ -450,6 +450,19 @@ PlasmoidItem {
             const limitHeight = maximumContentHeight + Math.max(0, window.height - height)
             if (window.width > limitWidth) window.width = limitWidth
             if (window.height > limitHeight) window.height = limitHeight
+            // A panel can change screens before Plasma updates its popup
+            // anchor. Ask Plasma to place it again once the move settles.
+            const screen = Plasmoid.containment?.screenGeometry
+            const area = Plasmoid.containment?.availableScreenRect
+            if (screen && area && area.width >= window.width && area.height >= window.height
+                    && typeof window.queuePositionUpdate === "function") {
+                const left = screen.x + area.x
+                const top = screen.y + area.y
+                if (window.x < left || window.x + window.width > left + area.width
+                        || window.y < top || window.y + window.height > top + area.height) {
+                    window.queuePositionUpdate()
+                }
+            }
             window.update()
         }
         onMaximumContentWidthChanged: Qt.callLater(fitPopup)
@@ -458,6 +471,7 @@ PlasmoidItem {
         onHeightChanged: Qt.callLater(fitPopup)
         Connections {
             target: page.Window.window
+            function onScreenChanged() { Qt.callLater(page.fitPopup) }
             function onXChanged() { Qt.callLater(page.fitPopup) }
             function onYChanged() { Qt.callLater(page.fitPopup) }
         }

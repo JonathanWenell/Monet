@@ -1,6 +1,6 @@
 # Install Monet
 
-This guide covers the **0.9.9-5 development preview**. Use matching Setup media for these
+This guide covers the **0.9.9-6 beta**. Use matching Setup media for these
 options. Earlier releases may reserve space and start Windows setup automatically.
 Check the [release page](https://github.com/JonathanWenell/Monet/releases)
 for available builds. Some PCs need a firmware setting enabled to trust Linux boot media.
@@ -45,7 +45,7 @@ remaining space is available for files smaller than 4 GiB each.
 
 On Windows
 
-1. Download **Monet-0.9.9-5-Make-USB-Stick.exe** from the release you want.
+1. Download **Monet-0.9.9-6-Make-USB-Stick.exe** from the release you want.
    Open it and allow Windows to make changes. Windows may show a SmartScreen
    warning because the USB maker is unsigned. Check the source before proceeding.
 2. Select your USB stick, click **Make USB stick** and check the drive and
@@ -99,7 +99,7 @@ On earlier Monet builds, other Linux systems or macOS
 1. Start with one FAT32 volume named `MONETLIVE`. On Monet you can use
    **Settings → Storage → Disks and partitions → Show details → Reset USB
    stick**. For a stick of at least 2 GB, **Monet Setup** is preselected.
-2. Open **Monet-0.9.9-5-Setup.iso** as an archive. Confirm that
+2. Open **Monet-0.9.9-6-Setup.iso** as an archive. Confirm that
    `EFI/BOOT/grub.cfg` mentions `MONETLIVE`. Copy the **EFI**, **LiveOS**
    and **images** folders directly to the top level and eject the stick.
 
@@ -111,7 +111,7 @@ Keep the label and folders intact while you still need to boot Setup.
 Writing a raw ISO with a disk imaging tool creates a read-only installer
 volume and a separate boot partition. This is still needed for earlier
 versions without `MONETLIVE`. To use the Fedora fallback on Windows, drop
-**Monet-0.9.9-5-Installer.iso** onto **Make-USB-Stick.exe** and review the
+**Monet-0.9.9-6-Installer.iso** onto **Make-USB-Stick.exe** and review the
 separate partition warning. Decline any requests to format those volumes
 while you still need the installer.
 
@@ -176,7 +176,7 @@ before changing firmware security settings.
    On a PC with TPM 2.0, **Encrypt Monet** is selected by default. Keep the
    recovery key shown at completion; it also unlocks the disk if the TPM cannot.
 
-Use the 0.9.9-5 Setup stick for the drive review and installation recovery
+Use the 0.9.9-6 Setup stick for the drive review and installation recovery
 described here. Resume needs the recovery information saved by the Setup stick
 that started the installation.
 
@@ -317,6 +317,32 @@ before approving installation.
    If setup ran offline, connect to the internet in Windows and open
    **Install Steam** on its desktop. Use **Back to Monet** to return.
 
+### Repair or reinstall Windows without a USB stick in the 0.9.9-6 beta
+
+Open **Settings → Play on Windows**. If Monet recognizes the Windows
+installation it prepared on this PC, it can reuse the reserved setup
+partition. Leave the charger connected and close the Windows drive in
+Files. Back up important files before you start.
+
+- If Windows won't start, choose **Repair Windows…** first. Review the
+  partitions and choose **Repair startup**. When the Windows loader and
+  boot configuration are present, Monet can restore a missing firmware
+  entry immediately. If startup files need rebuilding, Monet downloads
+  Microsoft recovery files and replaces the contents of the reserved setup
+  partition. Save your work and choose **Restart and repair**. The repair
+  keeps Windows apps and personal files and returns you to Monet.
+- To start over, choose **Reinstall Windows…**. Allow 20 GiB of free
+  space in Monet. Verify the devices and sizes before checking the box.
+  **Erase and reinstall deletes the Windows installation, all Windows
+  apps and files, and the contents of the reserved setup partition.**
+  Monet checks the Windows image before erasing Windows. Choose
+  **Restart and install** when ready. Follow the first sign-in steps above.
+
+If Monet can't match the saved layout, stop and check **Settings → Storage**.
+Recovery requires the matching beta system update. An account preview on an
+older system can still offer **Find Windows…** for an existing boot loader.
+Use **Advanced options** for **Check Monet** or the separate USB installer.
+
 ## 5. Play a Windows Steam game
 
 Search for **ROB RUN** in **Games**. If it isn't in your library yet,
@@ -420,8 +446,9 @@ at the end of the drive. A legacy installation can use a larger setup area
 only after you review the new layout. No existing partition is resized.
 If the setup area is already fixed, choose a smaller Windows 11 ISO.
 
-**Make a Windows installer stick.** In **Play on Windows**, choose **Create
-USB image**. Allow 28 GiB of working space with the current Windows download.
+**Make a Windows installer stick.** In **Play on Windows**, expand
+**Advanced options** in the beta and choose **Create USB image**.
+Allow 28 GiB of working space with the current Windows download.
 If Downloads is on another drive, keep 10 GiB free there for the image.
 If creation stops, choose **Try again**. Monet checks the saved Windows
 download and clears its abandoned working files. When the image is ready, choose

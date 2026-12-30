@@ -100,6 +100,8 @@ def plan(bundles,p=None,*,files_only=False):
     put(p.CONFIG/'systemd/user/plasma-dolphin.service.d/monet-native.conf',
         ('[Service]\nExecStart=\nExecStart='+str(p.BIN/'dolphin')+' --daemon\n').encode())
     put(p.BIN/'monet-files',p.render(ROOT/'linux/libexec/monet-files'),0o755)
+    put(p.DATA/'thumbnailers/monet-print.thumbnailer',
+        p.render(ROOT/'linux/share/thumbnailers/monet-print.thumbnailer',bindir=p.BIN))
     put(p.DATA/'applications/monet-office.desktop',
         p.render(ROOT/'linux/share/applications/monet-office.desktop',bindir=p.BIN))
     for source in (ROOT/'linux/share/monet/monet_files').glob('*.py'):

@@ -101,11 +101,11 @@ MonetWindow {
     function fitAvailableScreen() {
         if (availableWidth <= 0 || availableHeight <= 0
                 || visibility === Window.Maximized || visibility === Window.FullScreen || visibility === Window.Minimized) return
-        // Preserve a fitting size through Wayland's transient Windowed state.
-        if (width > availableWidth || width < minimumWidth)
-            width = Math.max(minimumWidth, Math.min(width, availableWidth - 32))
-        if (height > availableHeight || height < minimumHeight)
-            height = Math.max(minimumHeight, Math.min(height, availableHeight - 48))
+        // Apply the default size only at startup. Assigning even a fitting
+        // size releases the initial bindings so a scale change cannot grow
+        // a window across the edge of its output. Keep user sizes that fit.
+        width = Math.max(minimumWidth, width > availableWidth ? availableWidth - 32 : width)
+        height = Math.max(minimumHeight, height > availableHeight ? availableHeight - 48 : height)
     }
     onAvailableWidthChanged: Qt.callLater(fitAvailableScreen)
     onAvailableHeightChanged: Qt.callLater(fitAvailableScreen)
@@ -163,13 +163,14 @@ MonetWindow {
         }
         scheduleFocusReveal()
     }
-    // Wayland can deliver a configure for the old size after a screen change.
+    // Fit a late Wayland resize before the oversized frame reaches KWin.
+    // Shrinking on the next event can leave the bottom of the window off-screen.
     onWidthChanged: {
-        if (width > availableWidth - 32 || width < minimumWidth) Qt.callLater(fitAvailableScreen)
+        if (width > availableWidth || width < minimumWidth) fitAvailableScreen()
         scheduleFocusReveal()
     }
     onHeightChanged: {
-        if (height > availableHeight - 48 || height < minimumHeight) Qt.callLater(fitAvailableScreen)
+        if (height > availableHeight || height < minimumHeight) fitAvailableScreen()
         scheduleFocusReveal()
     }
     // A window can stay on the front page for the whole visit. Keep each

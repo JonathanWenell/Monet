@@ -448,6 +448,47 @@ class FusionStartupPower(unittest.TestCase):
         self.profiles.Set.assert_not_called()
         self.bus.close.assert_called_once()
 
+    def test_splash_exit_releases_power_even_if_autodesk_helpers_remain(self):
+        root = Path("/fixture")
+
+        def program(path, prefix):
+            self.assertEqual(prefix, root)
+            if path.name == "42" and 3 <= self.clock <= 5:
+                return b"360"
+            if path.name == "47":
+                return b"launcher"
+            return None
+
+        with patch.object(fusion, "bottle_pids", return_value=["47", "42", "51"]), \
+                patch.object(fusion, "client_program", side_effect=program):
+            fusion.startup_power(self.cancel, 40, root)
+        self.assertEqual(self.clock, 7)
+        self.profiles.HoldProfile.assert_called_once()
+        self.profiles.ReleaseProfile.assert_called_once_with(
+            123, dbus_interface="net.hadess.PowerProfiles", timeout=3)
+        self.profiles.Set.assert_not_called()
+        self.bus.close.assert_called_once()
+
+    def test_a_single_missing_sample_and_a_new_editor_pid_keep_the_same_hold(self):
+        def program(path, prefix):
+            if self.clock == 5:
+                raise ProcessLookupError
+            if path.name == ("42" if self.clock < 5 else "43"):
+                return b"360"
+
+        with patch.object(fusion, "bottle_pids", return_value=["42", "43"]), \
+                patch.object(fusion, "client_program", side_effect=program):
+            fusion.startup_power(self.cancel, 12, Path("/fixture"))
+        self.assertEqual(self.clock, 12)
+        self.profiles.HoldProfile.assert_called_once()
+        self.profiles.ReleaseProfile.assert_called_once()
+
+    def test_slow_launch_without_a_verified_editor_keeps_the_deadline(self):
+        with patch.object(fusion, "bottle_pids", return_value=[]):
+            fusion.startup_power(self.cancel, 8, Path("/fixture"))
+        self.assertEqual(self.clock, 8)
+        self.profiles.ReleaseProfile.assert_called_once()
+
     def test_does_not_override_another_hold_a_user_choice_or_throttling(self):
         for state in [dict(ActiveProfileHolds=[{}]), dict(ActiveProfile="power-saver"),
                       dict(ActiveProfile="performance"), dict(PerformanceDegraded="high-operating-temperature"),
@@ -1543,6 +1584,7 @@ class FusionSetup(unittest.TestCase):
                 fusion.open_fusion(self.home, self.apps)
             self.assertIs(worker.call_args.kwargs["target"], fusion.startup_power)
             self.assertTrue(worker.call_args.kwargs["args"][0].is_set())
+            self.assertEqual(worker.call_args.kwargs["args"][2], self.root)
             worker.return_value.start.side_effect = RuntimeError("unavailable")
             fusion.open_fusion(self.home, self.apps)
             self.assertEqual(start.call_count, 3)
@@ -1563,6 +1605,84 @@ class FusionSetup(unittest.TestCase):
             fusion.open_fusion(self.home, self.apps)
             self.assertEqual(start.return_value.wait.call_count, 2)
             self.handoff.assert_called_once()
+
+    def test_error_after_splash_stops_the_hold_and_reports_once_outside_the_locks(self):
+        self.standard_profile()
+        self.assertEqual(self.finish(), "ready")
+        self.config.write_bytes(self.config.read_bytes() + b"DXVK: dxvk-3.1.1\n")
+        self.handoff.side_effect = ["ready", "empty", "empty"]
+
+        def unlocked(seconds):
+            self.assertGreater(seconds, 0)
+            for path in (self.root, self.root / "drive_c"):
+                with fusion.bottle_lock(path) as acquired:
+                    self.assertTrue(acquired)
+
+        with patch.object(fusion, "wine_session", return_value=None), \
+                patch.object(fusion.subprocess, "Popen") as start, patch.object(threading, "Thread") as worker, \
+                patch.object(fusion.time, "sleep", side_effect=unlocked) as pause:
+            start.return_value.returncode = None
+            start.return_value.wait.side_effect = [subprocess.TimeoutExpired("launch", .1), 1]
+            with self.assertRaisesRegex(OSError, "Fusion launch failed"):
+                fusion.open_fusion(self.home, self.apps)
+            start.assert_called_once()
+            pause.assert_called_once()
+            self.assertTrue(worker.call_args.kwargs["args"][0].is_set())
+
+    def test_late_cli_failure_allows_a_running_editor_or_replacement_updater(self):
+        for remaining in (["ready"], ["starting"], ["empty", "starting"], ["empty", "ready"]):
+            with self.subTest(remaining=remaining), patch.object(fusion, "wine_session", return_value=None), \
+                    patch.object(fusion.subprocess, "Popen") as start, patch.object(fusion.time, "sleep") as pause:
+                self.handoff.side_effect = ["ready", *remaining]
+                start.return_value.returncode = None
+                start.return_value.wait.side_effect = [subprocess.TimeoutExpired("launch", .1), 1]
+                fusion.open_fusion(self.home, self.apps)
+                start.assert_called_once()
+                self.assertEqual(pause.call_count, len(remaining) - 1)
+
+    def test_optional_startup_trace_keeps_only_the_cli_status_and_window_observation(self):
+        timeout = subprocess.TimeoutExpired("private launch command", .1)
+        for responses, expected, fails in (
+                ([7], "window=unseen status=7", True),
+                ([timeout, -9], "window=seen status=-9", True),
+                ([timeout, 0], "window=seen status=0", False),
+                ([timeout, timeout], "window=seen status=pending", False)):
+            with self.subTest(expected), patch.dict(os.environ, MONET_FUSION_STARTUP_DIAGNOSTICS="1"), \
+                    patch.object(fusion, "wine_session", return_value=None), \
+                    patch.object(fusion.subprocess, "Popen") as start, patch.object(fusion.time, "sleep"), \
+                    patch.object(fusion.os, "write") as write:
+                self.handoff.side_effect = ["ready", "empty", "empty"]
+                start.return_value.returncode = None
+                start.return_value.wait.side_effect = responses
+                if fails:
+                    with self.assertRaises(OSError):
+                        fusion.open_fusion(self.home, self.apps)
+                else:
+                    fusion.open_fusion(self.home, self.apps)
+                write.assert_called_once_with(2, f"Monet Fusion launcher: {expected}\n".encode())
+                start.assert_called_once()
+
+    def test_startup_trace_is_optional_and_cannot_interrupt_the_launch(self):
+        with patch.object(fusion, "wine_session", return_value=None), \
+                patch.object(fusion.subprocess, "Popen") as start, \
+                patch.object(fusion.os, "write", side_effect=BrokenPipeError) as write, \
+                patch.dict(os.environ, MONET_FUSION_STARTUP_DIAGNOSTICS="0"):
+            start.return_value.wait.return_value = start.return_value.returncode = 0
+            fusion.open_fusion(self.home, self.apps)
+            write.assert_not_called()
+            os.environ["MONET_FUSION_STARTUP_DIAGNOSTICS"] = "1"
+            fusion.open_fusion(self.home, self.apps)
+            write.assert_called_once_with(2, b"Monet Fusion launcher: window=unseen status=0\n")
+            self.assertEqual(start.call_count, 2)
+
+    def test_running_cli_at_end_of_startup_budget_does_not_report_a_failure(self):
+        with patch.object(fusion, "wine_session", return_value=None), patch.object(fusion.subprocess, "Popen") as start:
+            start.return_value.returncode = None
+            start.return_value.wait.side_effect = subprocess.TimeoutExpired("launch", .1)
+            fusion.open_fusion(self.home, self.apps)
+            start.assert_called_once()
+            self.handoff.assert_called_once()
+            self.assertEqual(start.return_value.wait.call_count, 2)
 
     def test_setup_cannot_write_while_the_launcher_is_starting(self):
         during = []

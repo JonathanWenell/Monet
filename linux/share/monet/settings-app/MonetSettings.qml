@@ -35,18 +35,18 @@ Shared.MonetWindow {
     function fitAvailableScreen() {
         if (availableWidth <= 0 || availableHeight <= 0
                 || visibility === Window.Maximized || visibility === Window.FullScreen || visibility === Window.Minimized) return
-        // Wayland can briefly report Windowed while minimizing a maximized
-        // window. Keep a fitting size instead of shrinking it to the margins.
-        if (width > availableWidth || width < minimumWidth)
-            width = Math.max(minimumWidth, Math.min(width, availableWidth - 32))
-        if (height > availableHeight || height < minimumHeight)
-            height = Math.max(minimumHeight, Math.min(height, availableHeight - 48))
+        // Apply the default size only at startup. Assigning even a fitting
+        // size releases the initial bindings so a scale change cannot grow
+        // a window across the edge of its output. Keep user sizes that fit.
+        width = Math.max(minimumWidth, width > availableWidth ? availableWidth - 32 : width)
+        height = Math.max(minimumHeight, height > availableHeight ? availableHeight - 48 : height)
     }
     onAvailableWidthChanged: Qt.callLater(fitAvailableScreen)
     onAvailableHeightChanged: Qt.callLater(fitAvailableScreen)
-    // Wayland can deliver a configure for the old size after a screen change.
-    onWidthChanged: if (width > availableWidth || width < minimumWidth) Qt.callLater(fitAvailableScreen)
-    onHeightChanged: if (height > availableHeight || height < minimumHeight) Qt.callLater(fitAvailableScreen)
+    // Fit a late Wayland resize before the oversized frame reaches KWin.
+    // Shrinking on the next event can leave the bottom of the window off-screen.
+    onWidthChanged: if (width > availableWidth || width < minimumWidth) fitAvailableScreen()
+    onHeightChanged: if (height > availableHeight || height < minimumHeight) fitAvailableScreen()
     onVisibleChanged: if (visible) Qt.callLater(fitAvailableScreen)
     onVisibilityChanged: state => { if (state === Window.Windowed) Qt.callLater(fitAvailableScreen) }
     // See-through: the glass column's glass is WindowGlass (Games' and the Store's too).
@@ -371,7 +371,7 @@ Shared.MonetWindow {
           words: i18nc("Settings search words, space-separated",
                       "updates update version upgrade new reset restore rollback") },
         { id: "recovery", name: i18n("Recovery"), swatch: "backups", glyph: "M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3h3",
-          words: i18nc("Settings search words, space-separated", "recovery undo desktop settings preferences shortcuts update restore repair") },
+          words: i18nc("Settings search words, space-separated", "recovery undo desktop settings preferences shortcuts update restore repair health diagnostics") },
         { id: "about", name: i18n("About Monet"), glyph: "M12 7.5h.01M12 11v6",
           words: i18nc("Settings search words, space-separated",
                       "about pc computer specs graphics gpu processor cpu memory ram storage disk version report logs problem")
@@ -710,6 +710,33 @@ Shared.MonetWindow {
         }
         onRejected: sheet.retainedExport = null
     }
+    function validHealth(result) {
+        if (result.ok !== true || !Array.isArray(result.services)
+                || !result.services.every(item => item && ["ready", "running", "failed", "unavailable"].includes(item.state))
+                || (result.rollback !== null && typeof result.rollback !== "boolean")
+                || typeof result.report !== "string" || !result.report.trim()) return false
+        // A Settings window can outlive a helper update.
+        if (result.checked === undefined) return typeof result.low === "boolean"
+        const time = stamp => Number.isSafeInteger(stamp) && stamp > 0 && stamp <= result.checked
+        const metric = value => value === null || (Number.isFinite(value) && value >= 0 && value <= 100)
+        const disk = result.low === null ? result.free === null && result.total === null
+            : typeof result.low === "boolean" && Number.isSafeInteger(result.free) && result.free >= 0
+                && Number.isSafeInteger(result.total) && result.total > 0 && result.free <= result.total
+                && typeof result.volume === "string" && result.volume.length > 0
+        return disk && time(result.checked) && result.checked <= Date.now() + 60000
+            && ["unconfigured", "recent", "overdue", "never", "running", "failed", "unavailable"].includes(result.backup?.state)
+            && (time(result.backup.last) || (result.backup.last === null && !["overdue", "recent"].includes(result.backup.state)))
+            && ["done", "stale", "skipped", "running", "failed", "unavailable"].includes(result.updates?.state)
+            && (time(result.updates.last) || (result.updates.last === null && !["stale", "done", "skipped"].includes(result.updates.state)))
+            && ["repeated", "observed", "unavailable"].includes(result.apps?.state)
+            && (result.apps.state === "unavailable" ? result.apps.count === null
+                : Number.isInteger(result.apps.count) && result.apps.count > 0
+                    && (result.apps.count >= 2) === (result.apps.state === "repeated"))
+            && ["cpu", "memory", "unavailable", "normal"].includes(result.pressure?.state)
+            && metric(result.pressure.cpu) && metric(result.pressure.memory)
+            && (!["normal", "cpu"].includes(result.pressure.state) || result.pressure.cpu !== null)
+            && (!["normal", "memory"].includes(result.pressure.state) || result.pressure.memory !== null)
+    }
     function checkHealth() {
         if (healthBusy) return
         healthBusy = true
@@ -717,11 +744,21 @@ Shared.MonetWindow {
         ask("troubleshooting", (out, code) => {
             sheet.healthBusy = false
             const result = sheet.json(out, {}) || {}
-            if (result.ok === true && code === 0 && Array.isArray(result.services)
-                    && result.services.every(item => item && ["ready", "running", "failed", "unavailable"].includes(item.state))
-                    && typeof result.low === "boolean" && (result.rollback === null || typeof result.rollback === "boolean")
-                    && typeof result.report === "string") sheet.health = result
-            else sheet.healthError = i18n("The recovery check could not finish. Try again.")
+            if (code !== 0 || !sheet.validHealth(result)) {
+                sheet.healthError = sheet.health.ok
+                    ? i18n("Couldn't refresh Monet Health. The previous report is still shown.")
+                    : i18n("The recovery check could not finish. Try again.")
+                return
+            }
+            // Compare only two successful checks of the same volume in this
+            // window. No scan history or device identifier goes into the report.
+            const previous = sheet.health
+            if (result.checked && result.volume && previous.volume === result.volume
+                    && previous.total === result.total && previous.checked < result.checked) {
+                result.growth = previous.free - result.free
+                result.report += "\n" + i18n("Change in used space since the previous check (bytes) %1", result.growth)
+            }
+            sheet.health = result
         })
     }
     property string storageProblem: ""
@@ -1060,9 +1097,24 @@ Shared.MonetWindow {
                 sheet.windowsSetupMisses = Math.min(2, sheet.windowsSetupMisses + 1)
                 return
             }
+            if (info.recovery === "repaired" && !info.active && (windowsSetup.active || windowsSetup.recovery !== "repaired" || !windowsSetupCurrent))
+                sheet.checkWindows()
             sheet.windowsSetup = info
             sheet.windowsSetupMisses = 0
             sheet.windowsSetupCurrent = true
+        })
+    }
+
+    function startWindowsRecovery(command) {
+        if (!windowsSetupCurrent || windowsSetupStarting || windowsSetup.active) return
+        windowsSetupStarting = true
+        windowsSetupCurrent = false
+        windowsSetupProblem = ""
+        doctorReport = ""
+        ask(command, (out, code) => {
+            if (code !== 0) sheet.windowsSetupProblem = i18n("The drive changed or recovery could not start. Check the drive again.")
+            sheet.windowsSetupStarting = false
+            sheet.refreshWindowsSetup()
         })
     }
 
@@ -2406,6 +2458,9 @@ Shared.MonetWindow {
             return { title: i18n("An update is ready."), detail: i18n("Restart to finish installing it."), action: i18n("Restart"), command: "restart" }
         if (s.autoUpdates === "off" || s.lastUpdateFailed === true || firmwareState === "available" || (firmwareState === "done" && firmwareRestart))
             return { title: i18n("Updates need a look."), anchor: "security-updates" }
+        if (s.downloads && s.downloads.state !== "unavailable"
+                && (s.downloads.state !== "active" || s.downloads.count || s.downloads.pending || s.downloads.incomplete))
+            return { title: i18n("Review download protection."), anchor: "security-downloads" }
         if (s.secureBoot !== "on" || s.encrypted !== true || s.encryptionSetup !== "complete"
                 || s.firewall !== "on" || !s.network || s.network.complete !== true
                 || s.selinux !== "enforcing" || s.autoUpdates !== "on" || s.updateWaiting !== false
@@ -2705,11 +2760,11 @@ Shared.MonetWindow {
         })
     }
     function changeKeepAwake(seconds) {
-        if (keepAwakeBusy || ![-1, 0, 1800, 3600].includes(seconds)) return
+        if (keepAwakeBusy || ![-1, 0, 1800, 3600, 7200].includes(seconds)) return
         keepAwakeBusy = true
         keepAwakeProblem = ""
         const revision = ++keepAwakeRevision
-        const mode = seconds === -1 ? "on" : seconds === 0 ? "off" : seconds === 1800 ? "30" : "60"
+        const mode = seconds === -1 ? "on" : seconds === 0 ? "off" : String(seconds / 60)
         ask("keep-awake " + mode, (out, code) => {
             sheet.keepAwakeBusy = false
             if (revision !== sheet.keepAwakeRevision) return
@@ -2724,9 +2779,12 @@ Shared.MonetWindow {
     function keepAwakeDescription() {
         if (keepAwakeBusy) return i18n("Changing…")
         if (keepAwakeProblem) return keepAwakeProblem
+        if (keepAwakeInfo.error === "inhibition-blocked") return i18n("Power management blocked Keep awake.")
         if (keepAwakeInfo.error === "interrupted") return i18n("Keep awake stopped unexpectedly. Choose a duration to start it again.")
         if (keepAwakeInfo.error) return i18n("Keep awake is unavailable. Choose a duration to try again.")
+        if (keepAwakeInfo.pending) return i18n("Turning on…")
         if (!keepAwakeInfo.active) return i18n("Uses your screen, lock and sleep settings")
+        if (keepAwakeInfo.display === false) return i18n("An automatic rule prevents sleep. The screen can still turn off.")
         if (keepAwakeInfo.duration === 0 && keepAwakeInfo.reasons && keepAwakeInfo.reasons.length)
             return i18n("An automatic rule is keeping this PC awake")
         if (keepAwakeInfo.indefinite) return i18n("Until turned off or you sign out")
@@ -3661,7 +3719,7 @@ Shared.MonetWindow {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
                                         text: modelData.name
-                                        wrapMode: side.compact ? Text.Wrap : Text.NoWrap
+                                        wrapMode: Text.Wrap
                                         color: look.ink
                                         opacity: navItem.current ? 1 : 0.88
                                         font.pixelSize: Math.max(16, Math.round(Kirigami.Theme.defaultFont.pointSize * 4 / 3) + 0)

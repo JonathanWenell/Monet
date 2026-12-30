@@ -25,8 +25,8 @@ def install_archive_actions(root):
 
 
 @contextmanager
-def desktop():
-    process = subprocess.Popen(['Xvfb', '-displayfd', '1', '-screen', '0', '1024x768x24', '-nolisten', 'tcp'],
+def desktop(screen='1024x768x24'):
+    process = subprocess.Popen(['Xvfb', '-displayfd', '1', '-screen', '0', screen, '-nolisten', 'tcp'],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
     try:
         assert select.select([process.stdout], [], [], 10)[0], 'Private X server did not start'
