@@ -33,7 +33,10 @@ It downloads and tests upstream signatures in `/var/lib/clamav/monet` at boot
 and every two hours. Definitions older than 72 hours are reported as stale
 using the daily database build time. First use needs network access. The
 updater cannot read home directories. Each graphical session runs its own
-low-priority user service after login and about 45 seconds after each sweep.
+low-priority user service after login. A GIO watcher requests a scan four
+seconds after a file is created, closed or renamed in the top-level Downloads
+folder. It follows changes to the XDG download location. A timer requests a
+sweep about 45 seconds after the last run to catch missed events and subfolders.
 There is no always-resident ClamAV daemon.
 
 The scanner runs in Bubblewrap with private process and network namespaces,
@@ -52,7 +55,7 @@ inside an encrypted archive.
 
 The background sweep uses the account's XDG Downloads folder. It inspects
 up to 8,192 entries, four levels deep, on the same filesystem and batches up
-to 64 stable files at a time. Hidden entries, links, zero-length files and
+to 64 stable files at a time. Hidden directories, links, zero-length files and
 partial download suffixes are skipped. A 512 MiB input limit, 768 MiB
 expanded scan limit and 120-second engine deadline bound each invocation.
 The cache uses device, inode, size, change and modification times, plus
@@ -71,7 +74,10 @@ as the user, or guarantee protection against new malware or ransomware.
 
 Run the following from the checkout with ClamAV and the desktop test
 dependencies installed. The engine fixture uses a harmless local signature
-and files created in a temporary directory, including a ZIP member.
+and files created in a temporary directory, including a ZIP member. On a
+booted image set `MONET_TEST_DOWNLOAD_SANDBOX=1` to exercise the production
+Bubblewrap command. The default engine test also works in containers where
+nested user namespaces are disabled.
 
 ```sh
 python3 tools/test.py tests.test_download_protection tests.test_polkit_actions \
@@ -83,7 +89,7 @@ Before distributing the beta, exercise a fresh install and an upgrade from
 0.9.9-5 in a disposable, SELinux-enforcing Monet VM.
 
 1. Complete [AppImage and local authorization checks](TESTING.md#appimage-installation-and-local-authorization).
-   Verify both timers are active after login. Inspect the services with
+   Verify both timers and the download watcher are active after login. Inspect the services with
    `journalctl -u monet-signatures.service` and
    `journalctl --user -u monet-download-scan.service`. Check for SELinux
    denials. Verify automatic updates and signature readability by a second
@@ -105,9 +111,8 @@ Before distributing the beta, exercise a fresh install and an upgrade from
 
 ## Next priorities
 
-1. Close the gap between a download finishing and the next sweep with
-   filesystem events and a bounded retry queue. Keep periodic reconciliation
-   for browser renames, removable storage and missed events.
+1. Measure detection latency on removable media and very large folders.
+   Prioritize a bounded retry queue for files missed during other scans.
 2. Add publisher and signature provenance to the installer review. Prioritize
    unverified native downloads and third-party Flatpak sources.
 3. Exercise restore from versioned backups and ransomware recovery. Evaluate

@@ -24716,7 +24716,7 @@ msgstr ""
 msgid "Review download protection."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:450 linux/libexec/monet-quick:2678 linux/libexec/monet-quick:2684
+#: linux/share/monet/settings-app/SettingsSecurity.qml:450 linux/libexec/monet-quick:2681 linux/libexec/monet-quick:2687
 msgid "Download protection"
 msgstr ""
 
@@ -24736,7 +24736,7 @@ msgstr ""
 msgid "Waiting for the first malware definitions. Connect to the internet."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:495 linux/libexec/monet-quick:2681
+#: linux/share/monet/settings-app/SettingsSecurity.qml:495 linux/libexec/monet-quick:2684
 msgid "Malware definitions are out of date."
 msgstr ""
 
@@ -24750,102 +24750,107 @@ msgid ""
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsSecurity.qml:498
-msgid "Only part of the Downloads folder could be checked."
+msgid ""
+"Only scheduled scans are running. New downloads may take longer to check."
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsSecurity.qml:499
-msgid "A scan failed. Check again before opening downloaded files."
+msgid "Only part of the Downloads folder could be checked."
 msgstr ""
 
 #: linux/share/monet/settings-app/SettingsSecurity.qml:500
+msgid "A scan failed. Check again before opening downloaded files."
+msgstr ""
+
+#: linux/share/monet/settings-app/SettingsSecurity.qml:501
 msgid "ClamAV checks files in Downloads on this PC. Files are not uploaded."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:508
+#: linux/share/monet/settings-app/SettingsSecurity.qml:509
 msgid "Scan now"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:519
+#: linux/share/monet/settings-app/SettingsSecurity.qml:520
 msgid "Definitions from %1"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:520
+#: linux/share/monet/settings-app/SettingsSecurity.qml:521
 msgid "Malware definitions"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:521
+#: linux/share/monet/settings-app/SettingsSecurity.qml:522
 msgid "Last check: %1"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:522
+#: linux/share/monet/settings-app/SettingsSecurity.qml:523
 msgid "Pending: %1   Incomplete: %2   In quarantine: %3"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:524
+#: linux/share/monet/settings-app/SettingsSecurity.qml:525
 msgid "Some files may be encrypted, unreadable or larger than 512 MiB."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:544
+#: linux/share/monet/settings-app/SettingsSecurity.qml:545
 msgid "Permanently delete this quarantined file?"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:545
+#: linux/share/monet/settings-app/SettingsSecurity.qml:546
 msgid ""
 "Return a non-executable copy to Downloads with a .blocked extension? It may still be dangerous."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:546
+#: linux/share/monet/settings-app/SettingsSecurity.qml:547
 msgid "In quarantine"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:546
+#: linux/share/monet/settings-app/SettingsSecurity.qml:547
 msgid "Threat detected. File could not be isolated."
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:547
+#: linux/share/monet/settings-app/SettingsSecurity.qml:548
 msgid "Restored as a .blocked file"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:547
+#: linux/share/monet/settings-app/SettingsSecurity.qml:548
 msgid "Deleted"
 msgstr ""
 
-#: linux/share/monet/settings-app/SettingsSecurity.qml:573
+#: linux/share/monet/settings-app/SettingsSecurity.qml:574
 msgid "Confirm"
 msgstr ""
 
-#: linux/libexec/monet-quick:2675
+#: linux/libexec/monet-quick:2678
 msgid ""
 "A threat was detected. The file is in quarantine. Review it in Settings → Security."
 msgstr ""
 
-#: linux/libexec/monet-quick:2676
+#: linux/libexec/monet-quick:2679
 msgid ""
 "A threat was detected. Monet blocked this action but could not isolate the file."
 msgstr ""
 
-#: linux/libexec/monet-quick:2677
+#: linux/libexec/monet-quick:2680
 msgid "Monet couldn’t verify the file. Check it and try again."
 msgstr ""
 
-#: linux/libexec/monet-quick:2682
+#: linux/libexec/monet-quick:2685
 msgid "Monet couldn’t scan the entire file."
 msgstr ""
 
-#: linux/libexec/monet-quick:2683
+#: linux/libexec/monet-quick:2686
 msgid "The malware scanner or its definitions are unavailable."
 msgstr ""
 
-#: linux/libexec/monet-quick:2686
+#: linux/libexec/monet-quick:2689
 msgid ""
 "Continue without a complete check? Only continue if you trust the source."
 msgstr ""
 
-#: linux/libexec/monet-quick:2719
+#: linux/libexec/monet-quick:2722
 msgid "Threat detected"
 msgstr ""
 
-#: linux/libexec/monet-quick:2719
+#: linux/libexec/monet-quick:2722
 msgid "Review your downloads in Settings → Security."
 msgstr ""
 

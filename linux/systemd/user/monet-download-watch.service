@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch for completed downloads in the current Downloads folder
+PartOf=monet-download-scan.timer graphical-session.target
+ConditionUser=!@system
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 @DATADIR@/monet/monet_runtime/download_watch.py
+Restart=on-failure
+RestartSec=30s
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX

@@ -2650,6 +2650,9 @@ def protection_status():
                 ok("systemctl", "--user", "is-active", "--quiet", "monet-download-scan.timer", timeout=3)
                 and ok("systemctl", "is-active", "--quiet", "monet-signatures.timer", timeout=3)):
             result["state"] = "disabled"
+        elif result["state"] == "active" and not ok(
+                "systemctl", "--user", "is-active", "--quiet", "monet-download-watch.service", timeout=3):
+            result["state"] = "periodic"
         return result
     except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
         return {"state": "error"}

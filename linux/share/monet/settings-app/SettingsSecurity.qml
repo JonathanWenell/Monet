@@ -495,6 +495,7 @@ ColumnLayout {
                 if (d.state === "stale") return i18n("Malware definitions are out of date.")
                 if (d.state === "inactive") return i18n("No recent scan. Check downloads now.")
                 if (d.state === "disabled") return i18n("Automatic scans or definition updates are off. Restart and check again.")
+                if (d.state === "periodic") return i18n("Only scheduled scans are running. New downloads may take longer to check.")
                 if (d.state === "limited") return i18n("Only part of the Downloads folder could be checked.")
                 if (d.state !== "active") return i18n("A scan failed. Check again before opening downloaded files.")
                 return i18n("ClamAV checks files in Downloads on this PC. Files are not uploaded.")

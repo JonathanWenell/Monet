@@ -132,12 +132,14 @@ def candidates(root):
                     if budget == 0:
                         return found, True
                     budget -= 1
-                    if entry.name.startswith('.') or entry.name.lower().endswith(PARTIAL):
+                    if entry.name.lower().endswith(PARTIAL):
                         continue
                     info = entry.stat(follow_symlinks=False)
                     if info.st_dev != device:
                         continue
                     if stat.S_ISDIR(info.st_mode):
+                        if entry.name.startswith('.'):
+                            continue
                         if depth < 4:
                             folders.append((Path(entry.path), depth + 1))
                         else:
@@ -166,6 +168,8 @@ class Protection:
                 token TEXT PRIMARY KEY, result TEXT, timestamp INTEGER);
             CREATE TABLE IF NOT EXISTS restored (
                 token TEXT PRIMARY KEY, name TEXT);
+            CREATE TABLE IF NOT EXISTS denied (
+                token TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS history (
                 id TEXT PRIMARY KEY, name TEXT, result TEXT, signature TEXT, timestamp INTEGER);
             CREATE TABLE IF NOT EXISTS sweep (
@@ -270,12 +274,22 @@ class Protection:
             return self._scan(db, selected)
 
     def _scan(self, db, selected):
+        # A previous detection must not become an overridable warning if definitions
+        # disappear or a new engine fails. Only a successful rescan clears it.
+        denied = False
+        if selected is not None:
+            if selected.is_relative_to(self.state):
+                return 'blocked'
+            current = revision(selected)
+            if not current:
+                return 'changed'
+            denied = db.execute('SELECT 1 FROM denied WHERE token=?', (repr(current),)).fetchone() is not None
         state, _, generation = definitions(self.database, self.scanner)
         if not generation:
-            return state
+            return 'blocked' if denied else state
         with ExitStack() as stack:
             if selected is not None:
-                files, limited = [(selected, revision(selected))], False
+                files, limited = [(selected, current)], False
             else:
                 if self.state.is_relative_to(self.downloads) or self.downloads.is_relative_to(self.state):
                     raise ValueError('Unsafe download directory')
@@ -288,10 +302,6 @@ class Protection:
             pending = incomplete = detections = 0
             failed = False
             for path, before in files:
-                if not before:
-                    return 'changed'
-                if path.is_relative_to(self.state):
-                    return 'blocked'
                 if (selected is None and path.parent == self.downloads and path.name.endswith('.blocked')
                         and db.execute('SELECT 1 FROM restored WHERE token=? AND name=?',
                                        (repr(before), path.name)).fetchone()):
@@ -300,6 +310,8 @@ class Protection:
                 row = db.execute('SELECT result FROM checks WHERE token=?', (token,)).fetchone()
                 if row:
                     if selected is not None:
+                        if denied:
+                            return 'blocked'
                         return state if row[0] == 'clean' and state == 'stale' else row[0]
                     incomplete += row[0] != 'clean'
                     continue
@@ -330,6 +342,12 @@ class Protection:
                 if answer == 'blocked':
                     answer = self.isolate(db, path, fd, before, signature)
                     detections += 1
+                    if answer == 'blocked':
+                        db.execute('INSERT OR IGNORE INTO denied VALUES(?)', (repr(before),))
+                elif answer == 'clean':
+                    db.execute('DELETE FROM denied WHERE token=?', (repr(before),))
+                elif denied:
+                    return 'blocked'
                 if answer in ('clean', 'incomplete', 'blocked'):
                     db.execute('INSERT OR REPLACE INTO checks VALUES(?,?,?)', (token, answer, int(time.time())))
                 if selected is not None:

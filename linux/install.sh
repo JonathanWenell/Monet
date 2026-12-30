@@ -670,6 +670,7 @@ if [ "$IMAGE" = 1 ]; then
         put 644 "$SRC/systemd/monet-signatures.$suffix" "$UNITDIR/monet-signatures.$suffix"
         put 644 "$SRC/systemd/user/monet-download-scan.$suffix" "$USERUNITDIR/monet-download-scan.$suffix"
     done
+    put 644 "$SRC/systemd/user/monet-download-watch.service" "$USERUNITDIR/monet-download-watch.service"
     systemctl enable monet-signatures.timer
     systemctl --global enable monet-download-scan.timer
     systemctl enable monet-sync.service monet-windows-setup.service monet-update.timer monet-apps.timer monet-charge.service

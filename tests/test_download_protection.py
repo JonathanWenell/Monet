@@ -13,6 +13,11 @@ import zipfile
 from linux.share.monet.monet_runtime import download_protection as dp
 from tests.test_look import quick_helper
 
+try:
+    from linux.share.monet.monet_runtime import download_watch as dw
+except ImportError:
+    dw = None
+
 
 class Downloads(unittest.TestCase):
     def setUp(self):
@@ -64,7 +69,8 @@ class Downloads(unittest.TestCase):
         # Test containers can disallow user namespaces. Keep the engine and real fds.
         def direct_engine(scanner, database, fds):
             return [str(scanner), '--database=' + str(database)], {f'/proc/self/fd/{fd}': fd for fd in fds}
-        with patch.object(dp, 'sandbox', direct_engine), \
+        engine = dp.sandbox if os.environ.get('MONET_TEST_DOWNLOAD_SANDBOX') == '1' else direct_engine
+        with patch.object(dp, 'sandbox', engine), \
                 patch.object(dp, 'definitions', return_value=('current', 1, 'local')), \
                 patch.object(dp.time, 'time_ns', return_value=time.time_ns() + 4_000_000_000):
             self.assertEqual(guard.scan(), 'detected')
@@ -188,17 +194,32 @@ class Downloads(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b'external')
         self.assertEqual(self.guard.status()['count'], 0)
 
+    def test_previous_detection_stays_blocked_during_outage_or_failed_rescan(self):
+        other = self.root / 'outside.exe'
+        other.write_bytes(b'fixture')
+        with patch.object(dp, 'verdicts', self.flagged):
+            self.assertEqual(self.guard.scan(other), 'blocked')
+        (self.db / 'daily.cld').unlink()
+        self.assertEqual(self.guard.scan(other), 'blocked')
+        self.daily(3)
+        with patch.object(dp, 'verdicts', return_value={}):
+            self.assertEqual(self.guard.scan(other), 'blocked')
+        with patch.object(dp, 'verdicts', side_effect=lambda s, d, batch: {fd: ('clean', '') for fd in batch}):
+            self.assertEqual(self.guard.scan(other), 'clean')
+        self.assertEqual(self.guard.scan(other), 'clean')
+
     def test_sweep_skips_partial_files_links_and_unstable_files_but_checks_new_blocked_names(self):
         (self.downloads / 'browser.crdownload').write_bytes(b'partial')
         (self.downloads / 'other').symlink_to(self.root, target_is_directory=True)
         other = self.downloads / 'fresh.blocked'
         other.write_bytes(b'fixture')
+        (self.downloads / '.hidden').write_bytes(b'fixture')
         with patch.object(dp, 'verdicts', self.flagged), patch.object(dp.time, 'time_ns', return_value=0):
             self.guard.scan()
-            self.assertEqual(self.guard.status()['pending'], 2)
+            self.assertEqual(self.guard.status()['pending'], 3)
         with patch.object(dp, 'verdicts', self.flagged):
             self.assertEqual(self.background(), 'detected')
-        self.assertEqual(self.guard.status()['count'], 2)
+        self.assertEqual(self.guard.status()['count'], 3)
         self.assertTrue((self.downloads / 'browser.crdownload').exists())
         for unsafe in (Path('/'), Path.home(), self.downloads / 'other'):
             with self.assertRaises(ValueError):
@@ -239,6 +260,38 @@ class Downloads(unittest.TestCase):
             self.assertTrue(q.review_flatpak(path, q.program_revision(path)))
             launch.assert_called_once_with(['/usr/bin/bazaar-daemon', path.as_uri()], start_new_session=True)
 
+    def test_image_blocks_archive_before_extraction_or_queue_submission(self):
+        from tests.test_files_tools import files_tools
+        tool = files_tools()
+        marker = self.root / 'monet/security/freshclam.conf'
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+        target = self.root / 'extracted'
+        guard = Mock()
+        guard.check_download.return_value = False
+        with patch.object(tool, 'DATADIR', str(self.root)), patch.object(tool, 'quick_helper', return_value=guard), \
+                patch.object(tool, 'file_jobs_module') as queue, patch.object(subprocess, 'run') as launch:
+            for background in (True, False):
+                request = dict(action='extract', source=str(self.path), destination=str(target), background=background)
+                with self.assertRaises(ValueError):
+                    tool.extraction_task(request, Mock())
+            self.assertEqual(guard.check_download.call_count, 2)
+            self.assertFalse(target.exists())
+            queue.assert_not_called()
+            launch.assert_not_called()
+
+    def test_detection_stops_proton_before_the_program_starts(self):
+        q = quick_helper()
+        setup = self.downloads / 'setup.exe'
+        setup.write_bytes(b'MZ')
+        with patch.object(q, 'check_download', return_value=False) as gate, patch.object(q, 'program_notice'), \
+                patch.object(q, 'program_environment', return_value={}), patch.object(q, 'program_graphics', return_value={}), \
+                patch.object(q, 'PROGRAMS_PREFIX', self.root / 'proton'), patch.object(shutil, 'which', return_value='umu-run'), \
+                patch.object(subprocess, 'run') as launch:
+            self.assertEqual(q.program_proton(setup, q.program_revision(setup)), 1)
+            gate.assert_called_once_with(setup)
+            launch.assert_not_called()
+
     def test_native_and_windows_handoff_stop_before_execution_or_copy(self):
         q = quick_helper()
         shared = self.root / 'shared'
@@ -253,12 +306,49 @@ class Downloads(unittest.TestCase):
             launch.assert_not_called()
             self.assertEqual(list(shared.iterdir()), [])
 
+    @unittest.skipUnless(dw, 'requires desktop GIO bindings')
+    def test_browser_renames_wake_one_scan_and_follow_a_changed_download_location(self):
+        requests = []
+        config = self.root / 'user-dirs.dirs'
+        config.touch()
+        destination = self.root / 'Hämtade filer'
+        destination.mkdir()
+        context = dw.GLib.MainContext.default()
+
+        def wait(predicate):
+            deadline = time.monotonic() + 3
+            while not predicate() and time.monotonic() < deadline:
+                context.iteration(False)
+                time.sleep(.005)
+            self.assertTrue(predicate())
+
+        with patch.object(dw.GLib, 'get_user_config_dir', return_value=str(self.root)), \
+                patch.object(dw.GLib, 'get_user_special_dir', return_value=str(self.downloads)) as get_dir:
+            watch = dw.Watch(lambda: requests.append('scan'), delay_ms=200)
+            self.addCleanup(watch.close)
+            partial = self.downloads / 'file.part'
+            partial.write_bytes(b'fixture')
+            partial.rename(self.downloads / 'finished')
+            wait(lambda: requests)
+            get_dir.return_value = str(destination)
+            old = watch.folder
+            replacement = self.root / 'config.tmp'
+            replacement.write_text('XDG_DOWNLOAD_DIR="' + str(destination) + '"\n')
+            replacement.replace(config)
+            wait(old.is_cancelled)
+            (self.root / 'moved.tmp').write_bytes(b'fixture')
+            (self.root / 'moved.tmp').rename(destination / 'new file')
+            wait(lambda: len(requests) == 2)
+            self.assertEqual(requests, ['scan', 'scan'])
+
     def test_settings_checks_both_timers_and_no_scans_run_as_root(self):
         q = quick_helper()
         guard = Mock()
         guard.status.side_effect = lambda: dict(state='active')
         with patch.object(q, 'download_guard', return_value=guard), patch.object(q, 'ok', side_effect=[True, False]):
             self.assertEqual(q.protection_status()['state'], 'disabled')
+        with patch.object(q, 'download_guard', return_value=guard), patch.object(q, 'ok', side_effect=[True, True, False]):
+            self.assertEqual(q.protection_status()['state'], 'periodic')
         linux = Path(__file__).resolve().parents[1] / 'linux'
         update = (linux / 'systemd/monet-signatures.service').read_text()
         self.assertIn('User=monet-av', update)

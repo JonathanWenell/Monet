@@ -1,6 +1,7 @@
 [Unit]
 Description=Check new downloads during this session
 PartOf=graphical-session.target
+Wants=monet-download-watch.service
 ConditionUser=!@system
 
 [Timer]
