@@ -849,6 +849,38 @@ class LookFeedback(unittest.TestCase):
         self.wait_for(lambda: not grid.property('compact') and button.x() > description.x() + description.width())
         self.assertGreaterEqual(description.width(), 230)
 
+    def test_download_review_requires_confirmation_and_scan_has_its_own_status(self):
+        key = 'b' * 32
+        downloads = dict(state="active", checked=1000, count=1, events=[
+            dict(id=key, name="<b>sample</b>.exe", signature="Monet.Test", time=1000, result="quarantined")])
+        state = dict(secureBoot="on", encrypted=True, encryptionSetup="complete", downloads=downloads,
+                     firewall="on", selinux="enforcing", autoUpdates="on",
+                     updateWaiting=False, network={"complete": True, "devices": []})
+        self.helper.replies["security"] = json.dumps(state)
+        self.helper.replies["firmware-check"] = '{"ok":true,"updates":[]}'
+        self.helper.replies["download-protection"] = '{"ok":true}'
+        self.helper.replies["download-status"] = json.dumps(dict(downloads, checked=2000))
+        select_settings_page(self.window, "security")
+        self.wait_for(lambda: self.window.property("securityChecked"))
+        self.assertEqual(self.item("security-overview").property("title"), "Review download protection.")
+        self.assertEqual(self.item("security-detection-" + key).property("title"), "<b>sample</b>.exe")
+        QMetaObject.invokeMethod(self.item("security-delete-" + key), "clicked")
+        self.assertIn("Permanently", self.item("security-detection-" + key).property("detail"))
+        QMetaObject.invokeMethod(self.item("security-restore-" + key), "clicked")  # Cancel
+        QMetaObject.invokeMethod(self.item("security-restore-" + key), "clicked")
+        self.assertIn(".blocked", self.item("security-detection-" + key).property("detail"))
+        self.assertFalse(any(c[1] == "download-protection" for c in self.helper.commands))
+        QMetaObject.invokeMethod(self.item("security-confirm-" + key), "clicked")
+        self.wait_for(lambda: not self.window.property("securityFixing"))
+        self.assertIn(["helper", "download-protection", "restore", key], self.helper.commands)
+        scan = self.item("security-download-scan")
+        QMetaObject.invokeMethod(scan, "clicked")
+        self.assertEqual(scan.property("text"), "Checking…")
+        self.assertIn(["helper", "download-protection", "scan"], self.helper.commands)
+        QTest.qWait(3100)
+        self.wait_for(lambda: scan.property("text") == "Scan now")
+        self.assertIn(["helper", "download-status"], self.helper.commands)
+
     def test_security_shows_unknown_and_pending_checks_in_the_overview(self):
         state = dict(secureBoot="on", encrypted=True, encryptionSetup="complete",
                      firewall="unavailable", selinux="enforcing", autoUpdates="on",

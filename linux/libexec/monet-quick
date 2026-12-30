@@ -2626,6 +2626,103 @@ def secure_boot_result():
             f"{LIBEXECDIR}/monet-settings", "security#security-device")
 
 
+def download_guard():
+    # The OS image installs both timers and the engine. A portable desktop
+    # installation on another distribution does not manage system antivirus.
+    shared = Path(DATADIR) / "monet"
+    if not (shared / "security/freshclam.conf").is_file():
+        return None
+    if str(shared) not in sys.path:
+        sys.path.insert(0, str(shared))
+    from monet_runtime.download_protection import Protection
+    state = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state")
+    return Protection(downloads_dir().resolve(), state / "monet/download-protection")
+
+
+def protection_status():
+    import sqlite3
+    try:
+        guard = download_guard()
+        if not guard:
+            return {"state": "unavailable"}
+        result = guard.status()
+        if result["state"] == "active" and not (
+                ok("systemctl", "--user", "is-active", "--quiet", "monet-download-scan.timer", timeout=3)
+                and ok("systemctl", "is-active", "--quiet", "monet-signatures.timer", timeout=3)):
+            result["state"] = "disabled"
+        return result
+    except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
+        return {"state": "error"}
+
+
+def check_download(path):
+    """Gate user-requested actions. Background checks never invoke an approval prompt."""
+    import html
+    import sqlite3
+    path = Path(path)
+    try:
+        guard = download_guard()
+        if guard is None:
+            return True
+        reviewed = program_revision(path)
+        if not reviewed:
+            return False
+        result = guard.scan(path.resolve(strict=True))
+    except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
+        result = "error"
+        reviewed = ""
+    if result in ("blocked", "quarantined", "changed", "busy") or not reviewed:
+        message = (tr("A threat was detected. The file is in quarantine. Review it in Settings → Security.")
+                   if result == "quarantined" else tr("A threat was detected. Monet blocked this action but could not isolate the file.")
+                   if result == "blocked" else tr("Monet couldn’t verify the file. Check it and try again."))
+        run("kdialog", "--title", tr("Download protection"), "--error", message, timeout=300)
+        return False
+    if result != "clean":
+        reason = (tr("Malware definitions are out of date.") if result == "stale" else
+                  tr("Monet couldn’t scan the entire file.") if result == "incomplete" else
+                  tr("The malware scanner or its definitions are unavailable."))
+        if not ok("kdialog", "--title", tr("Download protection"), "--warningcontinuecancel",
+                  reason + "\n\n" + html.escape(str(path)) + "\n\n" +
+                  tr("Continue without a complete check? Only continue if you trust the source."), timeout=300):
+            return False
+    return program_revision(path) == reviewed
+
+
+def review_flatpak(path, revision):
+    """Keep the original Store review across a potentially slow check outside the UI thread."""
+    path = Path(path)
+    if (not path.is_absolute() or path.suffix.lower() not in (".flatpak", ".flatpakref")
+            or not revision or program_revision(path) != revision or not check_download(path)
+            or program_revision(path) != revision):
+        return False
+    try:
+        subprocess.Popen(["/usr/bin/bazaar-daemon", path.as_uri()], start_new_session=True)
+    except OSError:
+        return False
+    return True
+
+
+def protection_command(args):
+    import sqlite3
+    try:
+        guard = download_guard()
+        if not guard:
+            return False
+        if args == ["scan"]:
+            return ok("systemctl", "--user", "start", "--no-block", "monet-download-scan.service")
+        if len(args) == 2:
+            return guard.manage(*args)
+        if args == ["background"]:
+            result = guard.scan()
+            if result == "detected":
+                run("notify-send", "--app-name=Monet", "--urgency=critical", "--icon=security-low", "--",
+                    tr("Threat detected"), tr("Review your downloads in Settings → Security."))
+            return result != "error"
+    except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
+        return False
+    return False
+
+
 def security():
     from concurrent.futures import ThreadPoolExecutor
     # Firewall inventory can take several seconds. Probe the independent
@@ -2650,6 +2747,7 @@ def security():
     latest_update = next((event["result"] for event in updates["items"] if event["result"] != "skipped"), None)
     return {
         **boot_state,
+        "downloads": protection_status(),
         "firmwareRestartAvailable": firmware_restart_available(),
         "canAddRecovery": recovery,
         "canCheckRecovery": recovery and os.access("/usr/bin/cryptsetup", os.X_OK),
@@ -3186,6 +3284,9 @@ def native_run(token, options=None):
                     or any(not isinstance(arg, str) or any(ord(c) < 32 or ord(c) == 127 for c in arg) for arg in argv)
                     or sum(len(arg.encode("utf-8")) for arg in argv) > 8192):
                 raise ValueError(tr("Launch options are invalid. Add the application again."))
+        target = executable.resolve(strict=True)
+        if not check_download(target) or executable.resolve(strict=True) != target:
+            return False
         subprocess.Popen([str(executable), *argv], cwd=executable.parent, start_new_session=True)
         return True
     except (OSError, ValueError) as error:
@@ -9529,6 +9630,8 @@ def program_proton(path, revision=None):
         if revision is not None and (not revision or program_revision(found) != revision):
             program_notice(failed, tr("The download changed. Open the file again to review it."), failed=True)
             return 1
+        if not check_download(found) or (revision is not None and program_revision(found) != revision):
+            return 1
         started = time.monotonic()
         result = subprocess.run(["umu-run", *args], env=env, cwd=found.parent)
     except OSError:
@@ -9979,6 +10082,8 @@ def program_windows(path, files=FILES, *, revision=None):
         revision = program_revision(found)
     if (not revision or revision != program_revision(found) or found.suffix.lower() not in PROGRAM_TYPES
             or not files.is_dir() or not os.access(files, os.W_OK)):
+        return None
+    if not check_download(found) or program_revision(found) != revision:
         return None
     # Reserve names across simultaneous Windows handoffs. The lock goes
     # away with the process and never leaves a lock file on the shared drive.
@@ -13091,7 +13196,7 @@ def open_downloaded_app(token):
             return True
         if kind == "appimage":
             # Keep the file manager's trust prompt for runnable downloads.
-            return ok("kioclient", "exec", path.as_uri())
+            return check_download(path) and ok("kioclient", "exec", path.as_uri())
         if kind in {"package", "install-appimage"}:
             action = "unpack" if kind == "package" else "install-appimage"
             subprocess.Popen([f"{LIBEXECDIR}/monet-files-tools", action, str(path)], start_new_session=True)
@@ -15179,6 +15284,12 @@ def main(argv):
         emit(wallet_zen())
     elif cmd == "wallet-browser":
         emit(wallet_browser())
+    elif cmd == "download-scan" and not args:
+        return 0 if protection_command(["background"]) else 1
+    elif cmd == "download-status" and not args:
+        emit(protection_status())
+    elif cmd == "download-protection":
+        emit({"ok": protection_command(args)})
     elif cmd == "security":
         emit(security())
     # Fixes that ask for an administrator's password (monet-secure, through pkexec).
@@ -15455,6 +15566,8 @@ def main(argv):
         emit(faceit())
     elif cmd == "windows-program":
         return 0 if len(args) == 1 and windows_program(args[0]) else 1
+    elif cmd == "review-flatpak":
+        return 0 if len(args) == 2 and review_flatpak(*args) else 1
     elif cmd == "program-info":
         emit(program_info())
     elif cmd == "program-options":

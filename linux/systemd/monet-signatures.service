@@ -1,0 +1,25 @@
+[Unit]
+Description=Monet malware signature update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=monet-av
+StateDirectory=clamav/monet
+StateDirectoryMode=0755
+UMask=0022
+ExecStart=/usr/bin/freshclam --config-file=@DATADIR@/monet/security/freshclam.conf
+TimeoutStartSec=15min
+Nice=15
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

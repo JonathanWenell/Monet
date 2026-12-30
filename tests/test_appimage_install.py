@@ -29,6 +29,13 @@ class AppImageInstall(unittest.TestCase):
         self.q.downloads_dir = lambda: self.downloads
         self.management = runpy.run_path(str(ROOT / 'linux/share/monet/monet_runtime/app_management.py'))
 
+    def test_blocked_download_cannot_publish_an_application(self):
+        with patch.object(self.q, "check_download", return_value=False) as gate:
+            with self.assertRaises(ValueError):
+                self.f.install_appimage(self.q, self.path, "My app")
+        gate.assert_called_once_with(self.path)
+        self.assertFalse(self.q.DATA_HOME.exists())
+
     def install(self):
         entry, identity = self.f.install_appimage(self.q, self.path, 'My app')
         fields = self.q.desktop_entry(entry.read_text())

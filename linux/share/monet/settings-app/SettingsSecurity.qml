@@ -447,6 +447,142 @@ ColumnLayout {
         }
     }
 
+    SettingsControls.Caption { tone: look; text: i18n("Download protection") }
+    SettingsControls.Card {
+        id: downloadCard
+        tone: look
+        readonly property var info: safetyCard.s.downloads || ({})
+        readonly property bool available: !!info.state && info.state !== "unavailable"
+        readonly property bool ready: available && !sheet.securityChecking && !sheet.securityFixing
+        property double requested: 0
+        property double lastCheck: 0
+        property bool polling: false
+
+        Timer {
+            interval: 3000
+            repeat: true
+            running: downloadCard.requested > 0 && sheet.page === "security"
+            onTriggered: {
+                if (Date.now() - downloadCard.requested > 150000 || sheet.securityProblem
+                        || downloadCard.info.checked > downloadCard.lastCheck) {
+                    downloadCard.requested = 0
+                } else if (downloadCard.ready && !downloadCard.polling) {
+                    downloadCard.polling = true
+                    const checkId = sheet.securityCheckId
+                    sheet.ask("download-status", (out, code) => {
+                        downloadCard.polling = false
+                        if (checkId !== sheet.securityCheckId || !downloadCard.ready) return
+                        const info = code === 0 ? sheet.json(out, {}) : {}
+                        if (info.checked > downloadCard.lastCheck || !info.state || info.state === "error") {
+                            downloadCard.requested = 0
+                            sheet.safety = Object.assign({}, sheet.safety, { downloads: info.state ? info : { state: "error" } })
+                        }
+                    })
+                }
+            }
+        }
+        SettingsControls.SettingRow {
+            objectName: "search-security-downloads"
+            tone: look
+            divider: false
+            title: i18n("Scan downloads")
+            detail: {
+                const d = downloadCard.info
+                if (!sheet.securityChecked) return i18n("Checking this PC…")
+                if (d.state === "unavailable") return i18n("Download scanning is not installed on this system.")
+                if (d.state === "missing") return i18n("ClamAV is missing. Check for system updates.")
+                if (d.state === "waiting") return i18n("Waiting for the first malware definitions. Connect to the internet.")
+                if (d.state === "stale") return i18n("Malware definitions are out of date.")
+                if (d.state === "inactive") return i18n("No recent scan. Check downloads now.")
+                if (d.state === "disabled") return i18n("Automatic scans or definition updates are off. Restart and check again.")
+                if (d.state === "limited") return i18n("Only part of the Downloads folder could be checked.")
+                if (d.state !== "active") return i18n("A scan failed. Check again before opening downloaded files.")
+                return i18n("ClamAV checks files in Downloads on this PC. Files are not uploaded.")
+            }
+            SettingsControls.Pill {
+                objectName: "security-download-scan"
+                tone: look
+                visible: downloadCard.available
+                enabledPill: downloadCard.ready && !downloadCard.requested
+                    && !["waiting", "missing"].includes(downloadCard.info.state)
+                text: downloadCard.requested ? i18n("Checking…") : i18n("Scan now")
+                onClicked: {
+                    downloadCard.lastCheck = downloadCard.info.checked || 0
+                    downloadCard.requested = Date.now()
+                    sheet.fixSecurity("download-protection scan")
+                }
+            }
+        }
+        SettingsControls.SettingRow {
+            tone: look
+            visible: downloadCard.available
+            title: downloadCard.info.updated ? i18n("Definitions from %1", new Date(downloadCard.info.updated).toLocaleString(Qt.locale(), Locale.ShortFormat))
+                                             : i18n("Malware definitions")
+            detail: (downloadCard.info.checked ? i18n("Last check: %1", new Date(downloadCard.info.checked).toLocaleString(Qt.locale(), Locale.ShortFormat)) + "\n" : "")
+                + i18n("Pending: %1   Incomplete: %2   In quarantine: %3", downloadCard.info.pending || 0,
+                       downloadCard.info.incomplete || 0, downloadCard.info.count || 0)
+                + ((downloadCard.info.incomplete || 0) > 0 ? "\n" + i18n("Some files may be encrypted, unreadable or larger than 512 MiB.") : "")
+            SettingsControls.Pill {
+                tone: look
+                text: i18n("Check again")
+                enabledPill: downloadCard.ready
+                onClicked: sheet.loadSecurity()
+            }
+        }
+        Repeater {
+            model: downloadCard.info.events || []
+            SettingsControls.SettingRow {
+                id: detection
+                required property var modelData
+                property string action: ""
+                objectName: "security-detection-" + modelData.id
+                tone: look
+                minimumTextWidth: 280
+                wrapTitle: true
+                title: modelData.name
+                detail: {
+                    if (action === "delete") return i18n("Permanently delete this quarantined file?")
+                    if (action === "restore") return i18n("Return a non-executable copy to Downloads with a .blocked extension? It may still be dangerous.")
+                    const labels = { quarantined: i18n("In quarantine"), blocked: i18n("Threat detected. File could not be isolated."),
+                                     restored: i18n("Restored as a .blocked file"), deleted: i18n("Deleted") }
+                    return (labels[modelData.result] || "") + "\n" + modelData.signature + " · "
+                        + new Date(modelData.time).toLocaleString(Qt.locale(), Locale.ShortFormat)
+                }
+                Row {
+                    spacing: 8
+                    visible: detection.modelData.result === "quarantined"
+                    SettingsControls.Pill {
+                        objectName: "security-restore-" + detection.modelData.id
+                        tone: look
+                        text: detection.action ? i18n("Cancel") : i18n("Restore")
+                        enabledPill: downloadCard.ready
+                        onClicked: detection.action = detection.action ? "" : "restore"
+                    }
+                    SettingsControls.Pill {
+                        objectName: "security-delete-" + detection.modelData.id
+                        tone: look
+                        visible: !detection.action
+                        text: i18n("Delete")
+                        enabledPill: downloadCard.ready
+                        onClicked: detection.action = "delete"
+                    }
+                    SettingsControls.Pill {
+                        objectName: "security-confirm-" + detection.modelData.id
+                        tone: look
+                        visible: !!detection.action
+                        text: i18n("Confirm")
+                        enabledPill: downloadCard.ready
+                        onClicked: {
+                            if (!detection.action) return
+                            sheet.fixSecurity("download-protection " + detection.action + " " + detection.modelData.id)
+                            detection.action = ""
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     SettingsControls.Caption { tone: look; text: i18n("Firewall & networks") }
     SettingsControls.Card {
         tone: look

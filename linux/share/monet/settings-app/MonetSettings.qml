@@ -2406,6 +2406,9 @@ Shared.MonetWindow {
             return { title: i18n("An update is ready."), detail: i18n("Restart to finish installing it."), action: i18n("Restart"), command: "restart" }
         if (s.autoUpdates === "off" || s.lastUpdateFailed === true || firmwareState === "available" || (firmwareState === "done" && firmwareRestart))
             return { title: i18n("Updates need a look."), anchor: "security-updates" }
+        if (s.downloads && s.downloads.state !== "unavailable"
+                && (s.downloads.state !== "active" || s.downloads.count || s.downloads.pending || s.downloads.incomplete))
+            return { title: i18n("Review download protection."), anchor: "security-downloads" }
         if (s.secureBoot !== "on" || s.encrypted !== true || s.encryptionSetup !== "complete"
                 || s.firewall !== "on" || !s.network || s.network.complete !== true
                 || s.selinux !== "enforcing" || s.autoUpdates !== "on" || s.updateWaiting !== false

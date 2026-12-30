@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep Monet malware signatures current
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=2h
+AccuracySec=15s
+RandomizedDelaySec=60s
+
+[Install]
+WantedBy=timers.target

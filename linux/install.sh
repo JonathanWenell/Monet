@@ -661,6 +661,17 @@ chmod 644 /etc/polkit-1/rules.d/49-monet.rules.tmp
 mv -f /etc/polkit-1/rules.d/49-monet.rules{.tmp,}
 
 if [ "$IMAGE" = 1 ]; then
+    # The OS supplies ClamAV. Keep definition updates separate from per-user file access.
+    for tool in clamscan freshclam bwrap kdialog; do test -x "/usr/bin/$tool"; done
+    /usr/bin/bwrap --help | grep -q -- --ro-bind-fd
+    put 644 "$SRC/security/monet-av.conf" /usr/lib/sysusers.d/monet-av.conf
+    put 644 "$SRC/security/freshclam.conf" "$DATADIR/monet/security/freshclam.conf"
+    for suffix in service timer; do
+        put 644 "$SRC/systemd/monet-signatures.$suffix" "$UNITDIR/monet-signatures.$suffix"
+        put 644 "$SRC/systemd/user/monet-download-scan.$suffix" "$USERUNITDIR/monet-download-scan.$suffix"
+    done
+    systemctl enable monet-signatures.timer
+    systemctl --global enable monet-download-scan.timer
     systemctl enable monet-sync.service monet-windows-setup.service monet-update.timer monet-apps.timer monet-charge.service
     systemctl enable monet-login-brightness.service
     systemctl --global enable monet-screenshot-ready.timer monet-brightness.service monet-secure-boot-result.service monet-light.timer monet-light-sync.path monet-fresh.service monet-keys.service monet-names.path monet-frames.path monet-zen.path monet-files-place.path monet-this-pc.service

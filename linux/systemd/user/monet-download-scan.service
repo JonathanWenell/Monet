@@ -1,0 +1,15 @@
+[Unit]
+Description=Check completed downloads with ClamAV
+PartOf=graphical-session.target
+ConditionUser=!@system
+
+[Service]
+Type=oneshot
+ExecStart=@LIBEXECDIR@/monet-quick download-scan
+TimeoutStartSec=3min
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+# Bubblewrap configures loopback inside a private network namespace over netlink.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
