@@ -645,6 +645,10 @@ trusted_path() {
     done
 }
 install -d -m 755 /etc/polkit-1/rules.d
+put 644 "$SRC/tmpfiles/monet-polkit-actions.conf" "$TMPFILESDIR/monet-polkit-actions.conf"
+if [ "$IMAGE" != 1 ]; then
+    systemd-tmpfiles --create "$TMPFILESDIR/monet-polkit-actions.conf"
+fi
 switch="$LIBEXECDIR/monet-switch"
 if ! trusted_path "$switch" || ! trusted_path "$real_switch" ||
    ! trusted_path "$BINDIR/monet" || ! trusted_path "$(readlink -f "$BINDIR/monet")"; then
