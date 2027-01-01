@@ -1,0 +1,113 @@
+{
+  "scope": "Offline analysis of five archived runs of the full 0.9.9-6 beta 1 desktop under QEMU software emulation. These guest-clock timings predate the panel and Bluetooth recovery changes. The runs used several lock screen versions. No physical PC, no live Bluetooth or laptop panel, no end-to-end wake measurement.",
+  "method": "Read matching kernel markers between suspend entry and exit. Intervals overlap. The device duration is reported by the kernel. Other intervals use printk timestamps. Neither a driver callback trace nor a systemd job completion timestamp was available from serial.",
+  "samples_per_run": [
+    1,
+    8,
+    10,
+    8,
+    6
+  ],
+  "mode": "deep",
+  "total_cycles": 33,
+  "summary": {
+    "devices_ms": {
+      "count": 33,
+      "min": 15.0,
+      "median": 50.0,
+      "max": 207.0
+    },
+    "kernel_after_low_level_ms": {
+      "count": 33,
+      "min": 220.447,
+      "median": 782.151,
+      "max": 2809.931
+    },
+    "kernel_after_devices_ms": {
+      "count": 33,
+      "min": 86.375,
+      "median": 484.438,
+      "max": 2404.387
+    },
+    "efi_resync_ms": {
+      "count": 33,
+      "min": 44.776,
+      "median": 407.442,
+      "max": 2199.404
+    },
+    "task_restart_ms": {
+      "count": 33,
+      "min": 8.792,
+      "median": 32.636,
+      "max": 126.954
+    }
+  },
+  "last_six_0.9.9-6-keyboard-wake": [
+    {
+      "mode": "deep",
+      "exit_seen": true,
+      "devices_ms": 74.0,
+      "kernel_after_low_level_ms": 782.71,
+      "kernel_after_devices_ms": 396.76,
+      "task_restart_ms": 38.408,
+      "efi_resync_ms": 331.753,
+      "service_after_kernel_ms": null,
+      "slowest_reported_callback": null
+    },
+    {
+      "mode": "deep",
+      "exit_seen": true,
+      "devices_ms": 81.0,
+      "kernel_after_low_level_ms": 563.65,
+      "kernel_after_devices_ms": 271.14,
+      "task_restart_ms": 71.756,
+      "efi_resync_ms": 165.952,
+      "service_after_kernel_ms": null,
+      "slowest_reported_callback": null
+    },
+    {
+      "mode": "deep",
+      "exit_seen": true,
+      "devices_ms": 53.0,
+      "kernel_after_low_level_ms": 810.027,
+      "kernel_after_devices_ms": 479.591,
+      "task_restart_ms": 86.339,
+      "efi_resync_ms": 344.478,
+      "service_after_kernel_ms": null,
+      "slowest_reported_callback": null
+    },
+    {
+      "mode": "deep",
+      "exit_seen": true,
+      "devices_ms": 97.0,
+      "kernel_after_low_level_ms": 2809.931,
+      "kernel_after_devices_ms": 2404.387,
+      "task_restart_ms": 126.954,
+      "efi_resync_ms": 2199.404,
+      "service_after_kernel_ms": null,
+      "slowest_reported_callback": null
+    },
+    {
+      "mode": "deep",
+      "exit_seen": true,
+      "devices_ms": 31.0,
+      "kernel_after_low_level_ms": 1487.392,
+      "kernel_after_devices_ms": 1160.097,
+      "task_restart_ms": 79.08,
+      "efi_resync_ms": 1032.684,
+      "service_after_kernel_ms": null,
+      "slowest_reported_callback": null
+    },
+    {
+      "mode": "deep",
+      "exit_seen": true,
+      "devices_ms": 40.0,
+      "kernel_after_low_level_ms": 1142.134,
+      "kernel_after_devices_ms": 966.839,
+      "task_restart_ms": 23.183,
+      "efi_resync_ms": 917.548,
+      "service_after_kernel_ms": null,
+      "slowest_reported_callback": null
+    }
+  ]
+}

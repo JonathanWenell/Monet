@@ -89,6 +89,32 @@ Greenboot, app setup, malware signature updates and hardware setup.
 These require a separate check on an installed, networked PC. See the
 [measured results and limitations](benchmarks/0.9.9-6-keyboard-wake.json).
 
+### Laptop panel and Bluetooth recovery
+
+KWin can assign a new output ID to the built-in panel while a wake
+request is pending. Monet now sends the new panel its own request.
+When the Wayland socket is busy, Monet waits for it to become writable,
+then flushes the request without waiting for the next retry timer.
+Closing the lid or losing the active session discards pending writes.
+The existing 1.75-second recovery window and internal-panel limit remain.
+
+With **Restore Bluetooth on wake** enabled, Monet refreshes the device
+list after powering the adapter. A trusted keyboard can reappear before
+BlueZ advertises its input service. Monet rechecks after a 40 ms delay
+when the missing properties arrive, combining bursts of events.
+This only covers previously connected, paired, trusted and unblocked
+input devices. There is no scanning or pairing. The listener stops
+when recovery completes, at the next sleep or when the ten-second
+attempt window expires. The feature remains off by default.
+
+The VM has neither a real laptop panel nor a Bluetooth controller.
+These tests use simulated outputs, a local socket pair and a private
+D-Bus service. They never suspend the host or connect to its devices.
+
+```sh
+python3 tools/test.py tests.test_panel_wake tests.test_bluetooth_sleep
+```
+
 ### Greeter power policy
 
 On a fresh system, systemd-tmpfiles copies the sign-in screen’s power
@@ -114,8 +140,8 @@ does not change who can unlock, when KDE locks or which power action runs.
 For a comparison, run the lab once with the pinned beta and once with
 `--local-startup` in a new output directory. Both runs use the same release
 kernel and desktop. The second run stages the lock screen, brightness
-helper, systemd unit, tmpfiles rule and policy template in the temporary
-guest. It records the SHA-256 of each in
+helper, systemd unit, tmpfiles rule, policy template and both recovery
+modules in the temporary guest. It records the SHA-256 of each in
 `local_startup_sha256`. Use a trusted checkout. The helper runs as root
 inside the guest. The public image cache remains unchanged.
 
@@ -232,7 +258,8 @@ The first wake and all five repeats must each take less than ten seconds
 to show exactly one masked character from one key, with no Shift, retries
 or intervening unlock. The probe must clear, and the same desktop must
 unlock with the lab password at the end. Use `--repeat-wakes N` to select
-one to five repeats. The command exits unsuccessfully on a miss.
+one to nine repeats. Add `--repeat-wakes 9` for ten wakes in total.
+The command exits unsuccessfully on a miss.
 Check `wake_target_met` in `result.json` even if `complete` is true.
 The timing stops at the first visible mask. The checks that follow
 validate the result without extending the measured interval.
@@ -339,18 +366,41 @@ Run the following checks on AC and battery where available.
    and failed units with the release agent. Record firmware, loader,
    kernel and login times separately. Keep power-on and wake results apart.
 
-For a slow physical wake, compare the stopwatch result with the kernel's
-device timings. This read-only command filters the current boot's kernel
-journal. It does not monitor the keyboard or record the screen.
+## Diagnosing a slow wake
+
+After a slow wake, read the current boot's kernel markers and suspend
+service completions. The command needs journal read access. It never
+requests sleep, monitors input or records the screen. Only timing fields,
+sleep mode, exit status and broad driver categories appear in the report.
 
 ```sh
-journalctl --boot --dmesg --no-pager --output=short-monotonic \
-  --grep='PM: (suspend entry|Low-level resume complete|resume devices took|suspend exit)'
+python3 tools/desktop-vm/wake_report.py
 ```
 
-Keep the sleep mode with each sample. Some drivers and sleep modes omit
-these markers. A short device phase still leaves firmware, display
-power-up and KDE to check. A missing marker gives no duration.
+The VM runner writes the same kernel breakdown to `guest_kernel_wakes`
+in `result.json`. To replay an older VM capture, run this command.
+
+```sh
+python3 tools/desktop-vm/wake_report.py --log target/wake-01/serial.log
+```
+
+| Field | How to interpret it |
+| --- | --- |
+| `exit_seen` | The kernel logged suspend exit. An aborted suspend can also produce this marker. |
+| `devices_ms` | Kernel-reported device resume time. If high, check `slowest_reported_callback` when available. |
+| `kernel_after_low_level_ms` | Time from low-level resume completion to kernel suspend exit. Often absent with s2idle. |
+| `kernel_after_devices_ms` | Time from the end of device resume to kernel exit. Check task restart and EFI timings here. |
+| `task_restart_ms`, `efi_resync_ms` | Time spent restarting tasks and resynchronizing EFI variables. |
+| `service_after_kernel_ms` | Time from kernel exit to the successful systemd suspend job completion. A long gap warrants checking sleep hooks and scheduling. Available only from the journal. |
+
+These intervals overlap. Never add them together or subtract guest
+timestamps from host stopwatch results. A missing marker is `null`.
+The [33 archived VM sleeps](benchmarks/0.9.9-6-wake-phases.json)
+had a median device time of 50 ms and a median EFI resync of 407 ms.
+They predate the panel and Bluetooth fixes. No individual driver timing
+was available. If kernel times are short on a PC, check display power,
+keyboard readiness and the KDE prompt separately. Keep the physical
+wake-to-first-masked-character measurement as the release criterion.
 
 ## Scope and safeguards
 

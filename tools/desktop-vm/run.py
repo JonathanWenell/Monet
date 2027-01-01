@@ -14,6 +14,7 @@ import time
 
 from PIL import Image
 from build import build, DIGEST, HERE, run
+from wake_report import serial_events, summarize
 
 bench = runpy.run_path(str(HERE.parent / 'bench-boot.py'))
 MOK = '605dab50-e046-4300-abb6-3dd810dd8b23'
@@ -489,7 +490,7 @@ def main():
                         help='Use the lab password after the last wake and check the same desktop returns')
     parser.add_argument('--require-auto-prompt', action='store_true',
                         help='Start repeats at the idle clock, require focus without Shift and one input attempt')
-    parser.add_argument('--repeat-wakes', type=int, choices=range(6),
+    parser.add_argument('--repeat-wakes', type=int, choices=range(10),
                         help='Additional S3 cycles with the same locked session')
     parser.add_argument('--check-10s', action='store_true',
                         help='Require every wake under 10 seconds, one key each, then verify unlock. '
@@ -538,7 +539,9 @@ def main():
             os.chdir(origin)
             log = Path(temp) / 'serial.log'
             if log.is_file():
-                log.replace(output / 'serial.log')
+                saved = log.replace(output / 'serial.log')
+                with saved.open(errors='replace') as lines:
+                    result['guest_kernel_wakes'] = summarize(serial_events(lines))
             if args.check_10s:
                 result['requested_repeat_wakes'] = args.repeat_wakes
                 result['wake_target_met'] = wake_target_met(result, args.repeat_wakes)

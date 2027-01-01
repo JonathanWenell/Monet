@@ -16,6 +16,7 @@ TOOL = Path(__file__).resolve().parents[1] / 'tools' / 'desktop-vm'
 with patch.object(sys, 'path', [str(TOOL), *sys.path]), patch.dict(sys.modules):
     import build
     import run as desktop
+    import wake_report
 
 
 class GuestDisk(unittest.TestCase):
@@ -113,10 +114,90 @@ class GuestDisk(unittest.TestCase):
         self.assertEqual(files['var/home/lab'].info.mode, 0o700)
 
 
+class WakeReport(unittest.TestCase):
+    def test_guest_clock_is_measured_only_between_matching_kernel_markers(self):
+        # A trace excerpt from the last six-cycle TCG run.
+        lines = [
+            '[ 1882.454571] PM: suspend entry (deep)',
+            '[ 1882.789734] ACPI: PM: Low-level resume complete',
+            '[ 1883.195278] PM: resume devices took 0.097 seconds',
+            '[ 1883.250052] Restarting tasks: Starting',
+            '[ 1883.377006] Restarting tasks: Done',
+            '[ 1883.377225] efivarfs: resyncing variable state',
+            '[ 1885.576629] efivarfs: finished resyncing variable state',
+            '[ 1885.599665] PM: suspend exit',
+        ]
+        cycle, = wake_report.summarize(wake_report.serial_events(lines))
+        self.assertTrue(cycle['exit_seen'])
+        self.assertEqual(cycle['devices_ms'], 97)
+        self.assertEqual(cycle['kernel_after_low_level_ms'], 2809.931)
+        self.assertEqual(cycle['kernel_after_devices_ms'], 2404.387)
+        self.assertEqual(cycle['task_restart_ms'], 126.954)
+        self.assertEqual(cycle['efi_resync_ms'], 2199.404)
+        self.assertIsNone(cycle['service_after_kernel_ms'])
+        self.assertNotIn('wake_to_input_seconds', cycle)
+
+    def test_incomplete_and_out_of_order_records_never_inherit_an_earlier_wake(self):
+        lines = [
+            '[ 1.0] PM: suspend exit',
+            '[ 2.0] PM: suspend entry (deep)',
+            '[ 2.1] ACPI: PM: Low-level resume complete',
+            '[ 2.2] efivarfs: resyncing variable state',
+            '[ 3.0] PM: suspend entry (s2idle)',
+            '[ 3.1] efivarfs: finished resyncing variable state',
+            '[ 3.3] PM: resume devices took 0.012 seconds',
+            '[ 3.2] PM: suspend exit',
+            '[ 3.4] PM: resume devices took 0.900 seconds',
+        ]
+        partial, later = wake_report.summarize(wake_report.serial_events(lines))
+        self.assertFalse(partial['exit_seen'])
+        self.assertEqual(later['mode'], 's2idle')
+        self.assertEqual(later['devices_ms'], 12)
+        for field in ('kernel_after_low_level_ms', 'kernel_after_devices_ms', 'efi_resync_ms'):
+            self.assertIsNone(later[field])
+
+    def test_current_boot_uses_kernel_source_time_and_only_successful_suspend_job(self):
+        def kernel(stamp, message):
+            return dict(_TRANSPORT='kernel', MESSAGE=message, _SOURCE_MONOTONIC_TIMESTAMP=stamp,
+                        __MONOTONIC_TIMESTAMP='57000000')
+        done = dict(_PID='1', UNIT='systemd-suspend.service', JOB_TYPE='start', JOB_RESULT='done',
+                    __MONOTONIC_TIMESTAMP='5600000')
+        entries = [
+            kernel('1000000', 'PM: suspend entry (deep)'),
+            kernel('2000000', 'ACPI: PM: Low-level resume complete'),
+            kernel('2100000', 'usb 1-3: PM: usb_dev_resume returned 0 after 5070 usecs'),
+            kernel('2200000', 'amdgpu 0000:03:00.0: PM: pci_pm_resume+0x3/0x90 returned 0 after 70000 usecs'),
+            kernel('2500000', 'PM: suspend exit'),
+            dict(done, JOB_RESULT='failed', __MONOTONIC_TIMESTAMP='2600000'),
+            dict(done, UNIT='other.service', __MONOTONIC_TIMESTAMP='2700000'),
+            done,
+        ]
+        with patch.object(wake_report.subprocess, 'run') as command:
+            command.return_value.stdout = '\n'.join(map(json.dumps, entries))
+            cycle, = wake_report.read_journal()
+        self.assertIn('--boot', command.call_args.args[0])
+        self.assertEqual(cycle['kernel_after_low_level_ms'], 500)
+        self.assertEqual(cycle['service_after_kernel_ms'], 3100)
+        self.assertEqual(cycle['slowest_reported_callback'], dict(family='graphics', ms=70))
+        self.assertNotIn('0000:03', json.dumps(cycle))
+
+    def test_missing_source_time_never_uses_journal_receipt_time_or_reports_raw_text(self):
+        messages = ['PM: suspend entry (s2idle)', 'private-name: PM: net_resume returned 0 after 321 usecs',
+                    'PM: resume devices took 0.314 seconds', 'PM: suspend exit']
+        entries = [json.dumps(dict(_TRANSPORT='kernel', MESSAGE=msg, __MONOTONIC_TIMESTAMP=str(i)))
+                   for i, msg in enumerate(messages)]
+        cycle, = wake_report.summarize(wake_report.journal_events(entries))
+        self.assertEqual(cycle['devices_ms'], 314)
+        self.assertIsNone(cycle['kernel_after_devices_ms'])
+        self.assertEqual(cycle['slowest_reported_callback']['family'], 'other')
+        self.assertNotIn('private-name', json.dumps(cycle))
+
+
 class DesktopRun(unittest.TestCase):
     def test_check_10s_runs_strictly_and_keeps_measurements_on_a_miss(self):
         def first(accel, password, output, result, *, automatic):
             self.assertTrue(automatic)
+            Path('serial.log').write_text('[ 1.0] PM: suspend entry (deep)\n[ 2.0] PM: suspend exit\n')
             result.update(suspended=True, wake_lock_confirmed_seconds=2,
                           wake_prompt_verified_seconds=3, wake_to_input_seconds=10.2,
                           wake_reveal_presses=0, wake_input_attempts=1,
@@ -139,8 +220,16 @@ class DesktopRun(unittest.TestCase):
                     patch.object(desktop, 'verify_unlock', unlock):
                 with self.assertRaisesRegex(SystemExit, 'missed'):
                     desktop.main()
+                argv[1] = 'ten'
+                argv.extend(['--repeat-wakes', '9'])
+                with self.assertRaisesRegex(SystemExit, 'missed'):
+                    desktop.main()
+                ten = json.loads(Path('ten/result.json').read_text())
+                self.assertEqual(len(ten['repeat_wakes']), 9)
+                self.assertFalse(ten['wake_target_met'])
             result = json.loads(Path('run/result.json').read_text())
         self.assertEqual(len(result['repeat_wakes']), 5)
+        self.assertTrue(result['guest_kernel_wakes'][0]['exit_seen'])
         self.assertTrue(result['complete'] and result['same_session_unlocked'])
         self.assertFalse(result['wake_target_met'])
 
