@@ -192,9 +192,19 @@ class DesktopRun(unittest.TestCase):
         frames = TOOL.parents[1] / 'docs' / 'benchmarks' / 'desktop-vm'
         with Image.open(frames / 'lock-input.png') as response:
             self.assertTrue(desktop.lock_bullet(response))
+            self.assertEqual(desktop.lock_mask_count(response), 1)
+        with Image.open(frames / 'candidate-locked.png') as response:
+            self.assertEqual(desktop.lock_mask_count(response), 1)
+            x, top, _, bottom = desktop.lock_field(response)
+            y = (top + bottom) // 2
+            dot = response.crop((x+6, y-6, x+19, y+7))
+            for i in range(1, 15):
+                response.paste(dot, (x + 6 + round(15.5*i), y-6))
+                self.assertEqual(desktop.lock_mask_count(response), i+1)
         with Image.open(TOOL.parents[1] / 'tests/fixtures/monet-lock-empty.png') as empty:
             self.assertIsNotNone(desktop.lock_field(empty))
             self.assertFalse(desktop.lock_bullet(empty))
+            self.assertEqual(desktop.lock_mask_count(empty), 0)
 
     def test_cursor_and_unfocused_frames_do_not_count(self):
         image = Image.new('RGB', (480, 320), 'white')
@@ -236,15 +246,28 @@ class DesktopRun(unittest.TestCase):
         locked = start + 'MONET desktop c2 locked=yes screensaver=b true\nMONET locked\n'
         result = {}
         image = unittest.mock.Mock()
-        with patch.object(desktop, 'serial', side_effect=[start, locked, locked, locked, locked + login]), \
+        with patch.object(desktop, 'serial', side_effect=[start, locked, locked, locked, locked, locked + login]), \
                 patch.object(desktop, 'reveal_field'), patch.object(desktop, 'key') as keys, \
+                patch.object(desktop, 'shot'), patch.object(desktop, 'lock_mask_count', side_effect=[1, 2, 2]), \
                 patch.object(desktop, 'frame_when', return_value=image) as frames, \
                 patch.object(desktop.time, 'sleep'):
             desktop.verify_unlock('kvm', 'af', TOOL, result)
         self.assertEqual([call.args for call in keys.call_args_list], [('a',), ('f',), ('ret',)])
-        self.assertEqual([call.args[0] for call in frames.call_args_list],
-                         [desktop.lock_bullet, desktop.desktop_visible])
+        frames.assert_called_once_with(desktop.desktop_visible)
         self.assertTrue(result['same_session_unlocked'])
+
+    def test_unlock_stops_on_duplicate_key_or_changed_field_without_enter(self):
+        start = 'MONET desktop 2 locked=no screensaver=b false\nMONET suspending\n'
+        locked = start + 'MONET desktop 2 locked=yes screensaver=b true\nMONET locked\n'
+        for counts, expected in (([2], ['a']), ([1, 2, 0], ['a', 'f'])):
+            with self.subTest(counts=counts), \
+                    patch.object(desktop, 'serial', side_effect=[start, locked, locked, locked]), \
+                    patch.object(desktop, 'reveal_field'), patch.object(desktop, 'key') as keys, \
+                    patch.object(desktop, 'shot'), patch.object(desktop.time, 'sleep'), \
+                    patch.object(desktop, 'lock_mask_count', side_effect=counts):
+                with self.assertRaisesRegex(RuntimeError, 'extra character|changed before submission'):
+                    desktop.verify_unlock('tcg', 'af', TOOL, {})
+                self.assertEqual([call.args[0] for call in keys.call_args_list], expected)
 
     def test_no_password_sent_if_session_unlocked_while_waiting_for_focus(self):
         login = 'MONET desktop c2 locked=no screensaver=b false\n'
@@ -280,6 +303,22 @@ class DesktopRun(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, 'Automatic password prompt'):
                 desktop.wake(TOOL, {}, automatic=True)
             keys.assert_not_called()
+
+    def test_focused_but_unresponsive_prompt_keeps_evidence_and_fails(self):
+        sample = {}
+        before, timeout = unittest.mock.Mock(), unittest.mock.Mock()
+        with patch.object(desktop, 'serial', return_value=''), \
+                patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
+                patch.object(desktop, 'shot', return_value=timeout), \
+                patch.object(desktop, 'wait_for', side_effect=[
+                    True, before, TimeoutError('Masked character')]):
+            with self.assertRaisesRegex(TimeoutError, 'Masked character'):
+                desktop.wake(TOOL, sample, automatic=True)
+        keys.assert_called_once_with('a')
+        before.save.assert_called_once_with(TOOL / 'lock.png')
+        timeout.save.assert_called_once_with(TOOL / 'probe-timeout.png')
+        self.assertTrue(sample['wake_input_timed_out'])
+        self.assertNotIn('wake_to_input_seconds', sample)
 
     def test_retry_keeps_original_wakeup_time_and_counts_attempts(self):
         first = 'MONET locked\n'

@@ -35,7 +35,53 @@ guest. It records the SHA-256 of each in
 `local_startup_sha256`. Use a trusted checkout. The helper runs as root
 inside the guest. The public image cache remains unchanged.
 
-## Cloud test
+## Candidate results
+
+**Keep this experimental.** The [candidate run](benchmarks/0.9.9-6-startup-candidate.json)
+missed the ten-second goal and had an intermittent input timeout.
+The cloud host used QEMU software emulation. These times include guest
+and display delays and cannot predict performance on a PC.
+
+| Test on the full beta desktop | Observed time |
+| --- | --- |
+| Cold power-on to masked input at sign-in | 681.751 s |
+| Password submission to a responsive Plasma shell | 219.198 s |
+| First wake after KDE locked the session, with Shift assistance | 117.297 s |
+| Three wakes from the lock clock, one key each | 26.429 s, 30.272 s, 30.230 s |
+| Sleep key from the unlocked desktop, with Shift assistance on wake | 106.939 s |
+
+KDE locked before the first full desktop frame, so the initial time to
+a visible desktop is unknown. All three controlled repeats accepted
+[masked input](benchmarks/desktop-vm/candidate-locked.png) without a
+reveal key. The temporary password restored the
+[original desktop](benchmarks/desktop-vm/candidate-unlocked.png).
+
+In the additional Sleep key test the observer confirmed a locked session
+after wake, but did not capture a lock sample between the keypress and
+suspension. The first repeat accepted input at 21.043 seconds. The next
+showed a focused field at 15.525 seconds with no visible mask dot in the
+following 15 seconds. The test failed. The evidence cannot distinguish
+delayed rendering from lost input. Screen saver checks later timed out
+intermittently while logind continued reporting a locked session.
+A further repeat, after waking the blank display and returning to the
+idle clock, accepted input in 23.339 seconds. Across both sequences,
+five of six repeats passed the single-key check.
+
+On the subsequent unlock, the VM displayed 15 dots for the 14-character
+lab password and rejected the submission. In a separate recovery check,
+waiting for each dot before typing the next key restored the same visible
+desktop. The runner now checks for one new dot per key and aborts on an
+unexpected count before pressing Enter. This check is outside the timed
+wake and changes no KDE behavior.
+
+An earlier version with a shorter prompt timer reached 9.520 seconds
+once and also had timeouts. Neither version met the target consistently.
+The candidate applied the greeter defaults and skipped the brightness
+helper as expected on this external-only VM. Bootloader update, Greenboot,
+app setup, malware signature updates and hardware setup still failed.
+Retest these on an installed, networked image.
+
+## Earlier cloud tests
 
 The [software-emulated run](benchmarks/0.9.9-6-desktop-vm.json) reached
 [masked input](benchmarks/desktop-vm/login.png) after **708.592 seconds**
@@ -139,9 +185,12 @@ A timeout or failure is a regression even if the desktop eventually loads.
   waits for both a fresh lock and the automatic prompt before typing
   a single test character. No Shift or input retries are allowed in
   these repeats. A timeout preserves partial timings for diagnosis.
+  If the probe times out after focus, look for `wake_input_timed_out`
+  and compare `lock.png` with `probe-timeout.png` in the same directory.
   The initial wake still allows recovery keys.
 * With `--verify-unlock`, the lab looks for the same locked session through
-  the final input probe. It submits the temporary password once and sets
+  the final input probe. It checks the mask count as it types, submits
+  the temporary password at most once and sets
   `same_session_unlocked` only after observing both the original unlocked
   session and the visible desktop. The unlock is outside the wake time.
 
@@ -165,8 +214,9 @@ Run the following checks on AC and battery where available.
    never exposes the unlocked desktop. Measure from the wake action to
    the first visible masked character. Include any extra keypresses or
    retries, and record the time to a usable desktop after authentication
-   separately. The VM locks explicitly before sleeping and cannot validate
-   the hardware's automatic locking path.
+   separately. The standard VM runner starts sleep from a locked session.
+   The separate Sleep key experiment cannot validate the hardware's
+   automatic locking path.
 2. Lock manually, enter a few throwaway characters, turn on password
    reveal and sleep again. Check for an empty, masked field on resume.
    Check Escape, a failed password, then a successful sign-in to the same

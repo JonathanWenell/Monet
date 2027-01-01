@@ -1,0 +1,183 @@
+{
+  "image": "ghcr.io/jonathanwenell/monet-amd@sha256:c0dee2a741884e6ee65fbfef7d9c0afc7cd15a05d8882e38741437c4a62ca94e",
+  "release": "0.9.9-6 beta 1",
+  "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+  "qemu": "10.0.13",
+  "accelerator": "tcg",
+  "machine": "q35",
+  "vcpus": 3,
+  "memory_mib": 6144,
+  "network": "none",
+  "graphics": "Standard VGA with bochs-drm at 1280x800",
+  "firmware": "OVMF with Microsoft keys, Fedora shim, private Universal Blue MOK",
+  "secure_boot": true,
+  "lockdown": "integrity",
+  "selinux": "Enforcing",
+  "disk": "Temporary LUKS-encrypted qcow2 writes over a plain test image",
+  "power_states": "freeze mem",
+  "mem_sleep": "s2idle [deep]",
+  "kernel_hibernation_restricted": true,
+  "tested_revision": "8f5a11706bf57807c9107fd6166cef602b76fcf0",
+  "method": [
+    "Offline copy of the pinned ext4 guest with the five candidate files and the lab observer verified byte for byte. SELinux labels reapplied and e2fsck passed.",
+    "Called the runner functions directly so the guest remained available for a second sequence after the first successful unlock.",
+    "Wake timings include a fresh lock check. The initial wake in each sequence allows Shift to reveal the field. Repeats start from the idle lock clock and allow one character without Shift.",
+    "The guest has a synthetic password-protected account. No bootc deployment, TPM unlock, guest disk password or hardware acceleration.",
+    "An earlier concurrent boot under reduced scheduling priority stalled during device startup and was stopped. Timings below are from the next boot with a single guest."
+  ],
+  "boot_failures_observed": [
+    "bootloader-update",
+    "greenboot-healthcheck",
+    "monet-apps",
+    "monet-signatures",
+    "bazzite-hardware-setup"
+  ],
+  "brightness": {
+    "condition_result": false,
+    "result": "success",
+    "greeter_defaults_match": true,
+    "owner": "plasmalogin",
+    "group": "plasmalogin",
+    "mode": "0600"
+  },
+  "s3_resumes": 8,
+  "controlled_run": {
+    "accelerator": "tcg",
+    "image": "c0dee2a741884e6ee65fbfef7d9c0afc7cd15a05d8882e38741437c4a62ca94e",
+    "complete": true,
+    "local_startup_sha256": {
+      "usr/libexec/monet-login-brightness": "ce78289ebc94d62cf7dcad38fa0a0bdad1b595484317bdc6b269660e2c1e66f7",
+      "usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/MonetLockScreen.qml": "ca486a771222f3e9935b6f15ec869bec3999552b904fb2915ce2953bdc951a8d",
+      "usr/lib/systemd/system/monet-login-brightness.service": "f058843da178092c79726cf68ac17bffaeda012cc366b38dcf11274b49efb206",
+      "usr/lib/tmpfiles.d/monet-greeter-power.conf": "57ddfa4640fbebbb80cf16bc9da4494d635d910b60d731246fa912d42a55295c",
+      "usr/share/monet/greeter/powerdevilrc": "bbde5742c66e7d294a5f86ed2398f36150019ea19a70c3c325e11982ed50dc62",
+      "usr/libexec/monet-lab-status": "6e1920cc9f06544add49f4be737fd9a946da08d39aa91044f0435f8efe6ee3af"
+    },
+    "login_service_observed_seconds": 495.213,
+    "login_visible_seconds": 669.192,
+    "cold_to_input_seconds": 681.751,
+    "authentication_to_shell_seconds": 219.198,
+    "authentication_to_visible_desktop_seconds": null,
+    "suspended": true,
+    "wake_lock_confirmed_seconds": 7.997,
+    "wake_reveal_presses": 49,
+    "wake_input_attempts": 1,
+    "wake_to_input_seconds": 117.297,
+    "repeat_wakes": [
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 14.732,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 18.931,
+        "wake_input_attempts": 1,
+        "wake_to_input_seconds": 26.429
+      },
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 13.465,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 17.839,
+        "wake_input_attempts": 1,
+        "wake_to_input_seconds": 30.272
+      },
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 12.152,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 18.764,
+        "wake_input_attempts": 1,
+        "wake_to_input_seconds": 30.23
+      }
+    ],
+    "same_session_unlocked": true
+  },
+  "sleep_key_from_desktop": {
+    "complete": false,
+    "repeat_wakes": [
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 11.031,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 14.154,
+        "wake_input_attempts": 1,
+        "wake_to_input_seconds": 21.043
+      },
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 12.187,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 15.525,
+        "wake_input_attempts": 1,
+        "failure": "No mask dot within 15 seconds of the single test key. The field had appeared focused. Input loss and delayed rendering cannot be distinguished."
+      }
+    ],
+    "sleep_key_from_unlocked_session": true,
+    "suspended": true,
+    "wake_lock_confirmed_seconds": 9.441,
+    "wake_reveal_presses": 43,
+    "wake_input_attempts": 1,
+    "wake_to_input_seconds": 106.939,
+    "observed_locked_before_suspend": false,
+    "lock_observation": "No sample confirming both lock signals between Sleep and suspension. Fresh lock observed after wake. Later screen saver queries intermittently timed out while logind still reported locked.",
+    "separate_followup": {
+      "suspended": true,
+      "wake_lock_confirmed_seconds": 3.857,
+      "wake_reveal_presses": 0,
+      "wake_prompt_verified_seconds": 15.978,
+      "wake_input_attempts": 1,
+      "wake_to_input_seconds": 23.339
+    },
+    "followup_conditions": "The display blanked after the failure. Shift woke the display before the next cycle. The next cycle started from the idle clock and no Shift was sent during its timed wake.",
+    "unlock_attempt": "The emulated keyboard produced 15 mask dots for the 14-character synthetic password. KDE rejected the submission.",
+    "manual_recovery": "In a separate untimed check, waiting for each new mask dot before the next key allowed a successful unlock of the same visible desktop. The failed run remains incomplete.",
+    "recovered_same_session": true
+  },
+  "screenshots": [
+    "desktop-vm/candidate-locked.png",
+    "desktop-vm/candidate-unlocked.png"
+  ],
+  "earlier_experiment": {
+    "description": "Earlier 10-second prompt timer. Different runner iterations and polling windows. Only one wake reached masked input in under 10 seconds.",
+    "files": {
+      "tested-monet-login-brightness": "0dc2e16aa5da190b897354d7129fdf43d2e42ae8bb8e57bef2efb413d5d1c3a7",
+      "tested-MonetLockScreen.qml": "0bda3af6e605bdec5f7d41664c2d9b0d181a330f612c647285d7ac0d2435fb0c"
+    },
+    "prompt_probes": [
+      {
+        "lock_seconds": 5.178
+      },
+      {
+        "lock_seconds": 2.632,
+        "field_seconds": 8.239,
+        "input_seconds": 9.52,
+        "remained_locked": true
+      },
+      {
+        "lock_seconds": 5.927,
+        "field_seconds": 9.476,
+        "input_seconds": 10.862,
+        "remained_locked": true
+      },
+      {
+        "lock_seconds": 6.766,
+        "field_seconds": 9.782,
+        "input_seconds": 11.934,
+        "remained_locked": true
+      },
+      {
+        "lock_seconds": 5.631,
+        "field_seconds": 12.309
+      }
+    ],
+    "subsequent_strict_probe": {
+      "suspended": true,
+      "wake_lock_confirmed_seconds": 4.889,
+      "wake_reveal_presses": 0
+    },
+    "failures": [
+      "Probe 1 and the subsequent strict probe timed out waiting for the automatic field.",
+      "Probe 5 timed out waiting for the mask dot."
+    ],
+    "same_session_unlocked": true
+  }
+}

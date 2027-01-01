@@ -299,6 +299,23 @@ def lock_bullet(image):
             and width(0) <= 3 and width(16) <= 3)
 
 
+def lock_mask_count(image):
+    """Count the lab password's 14 mask dots and detect a surplus dot."""
+    field = lock_field(image)
+    if not field:
+        return None
+    if not lock_bullet(image):
+        return 0
+    # On the beta's default layout the first 15 dots fit in 242 px.
+    # Count solid runs through their centers, ignoring the thin caret
+    # and stopping short of the password reveal button.
+    x, top, _, bottom = field
+    y = (top + bottom) // 2
+    row = image.crop((x, y, x + 242, y + 1)).convert('L').tobytes()
+    ink = bytes(abs(pixel - row[1]) > 85 for pixel in row)
+    return len(re.findall(rb'\x01{7,}', ink))
+
+
 def locked_since(log, start, checkpoint):
     """Reject any observed unlock, even if the screen locked again by the last poll."""
     lines = log[start:]
@@ -338,6 +355,11 @@ def wake(output, result, accel='kvm', *, automatic=False):
             break
         except TimeoutError:
             if automatic or attempt == 3:
+                # Preserve both sides of the failed one-key probe. A rendered
+                # focus outline alone is insufficient proof of usable input.
+                result['wake_input_timed_out'] = True
+                before.save(output / 'lock.png')
+                shot().save(output / 'probe-timeout.png')
                 raise
             frame = reveal_field(lock_field, 'Return to the focused lock screen', 60)
             if lock_bullet(frame):
@@ -378,11 +400,21 @@ def verify_unlock(accel, password, output, result):
                        lambda: locked_session(serial(), offset), 60)
     reveal_field(lambda im: lock_field(im) and not lock_bullet(im),
                  'Empty password field after probe', 90)
-    locked_session(serial(), offset)
-    for char in password:
+    # A slow emulated keyboard can repeat or drop a key. Confirm each
+    # mask before continuing and never submit a known length mismatch.
+    def masked(expected):
+        count = lock_mask_count(shot())
+        if count is not None and count > expected:
+            raise RuntimeError('Unexpected extra character in the password field')
+        return count == expected
+
+    for index, char in enumerate(password, 1):
+        locked_session(serial(), offset)
         key(char)
+        wait_for('One new password mask dot', lambda: masked(index), 35)
         time.sleep(.28 if accel == 'tcg' else .12)
-    wait_for('Masked password before submission', lambda: frame_when(lock_bullet), 60)
+    if not masked(len(password)):
+        raise RuntimeError('Password field changed before submission')
     log = serial()
     locked_session(log, offset)
     key('ret')
