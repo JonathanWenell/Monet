@@ -224,7 +224,7 @@ boot
 
 
 def startup_files():
-    """Reproduce install.sh --image for this experiment's five installed files."""
+    """Reproduce install.sh --image for the local startup and wake changes."""
     root = HERE.parents[1] / 'linux'
     for dest, relative, mode in (
         ('usr/libexec/monet-login-brightness', 'libexec/monet-login-brightness', 0o755),
@@ -234,6 +234,8 @@ def startup_files():
          'systemd/monet-login-brightness.service', 0o644),
         ('usr/lib/tmpfiles.d/monet-greeter-power.conf', 'tmpfiles/monet-greeter-power.conf', 0o644),
         ('usr/share/monet/greeter/powerdevilrc', 'share/monet/greeter/powerdevilrc', 0o644),
+        ('usr/share/monet/monet_runtime/panel_wake.py', 'share/monet/monet_runtime/panel_wake.py', 0o644),
+        ('usr/share/monet/monet_runtime/bluetooth_sleep.py', 'share/monet/monet_runtime/bluetooth_sleep.py', 0o644),
     ):
         data = (root / relative).read_bytes().replace(b'@LIBEXECDIR@', b'/usr/libexec')
         yield dest, data, mode

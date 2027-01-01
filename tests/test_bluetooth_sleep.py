@@ -21,6 +21,68 @@ ADDRESS = "00:11:22:33:44:55"
 
 
 class BluetoothSleep(unittest.TestCase):
+    def test_adapter_power_can_replace_device_paths_before_reconnection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bus = Mock()
+            policy = sleep.SleepPolicy(bus, Path(directory)/"pending", lambda d: True, blocked=lambda _: False)
+            policy.remember({ADDRESS})
+            device = "AA:BB:CC:DD:EE:FF"
+            policy.inputs = {ADDRESS: {device}}
+
+            def snapshot(powered, name):
+                return ("owner", {"/radio": {sleep.ADAPTER: {"Address": ADDRESS, "Powered": powered}},
+                                  name: {sleep.DEVICE: {"Address": device, "Adapter": "/radio",
+                                                       "Connected": False}}})
+
+            bus.objects.side_effect = [snapshot(False, "/old"), snapshot(True, "/keyboard")]
+            bus.power.return_value = "ok"
+            policy.restore()
+            bus.connect_input.assert_called_once_with("owner", "/keyboard")
+
+    def test_incomplete_or_revoked_input_is_never_blindly_connected(self):
+        from tests.test_wireless_startup import inputs
+        with tempfile.TemporaryDirectory() as directory:
+            for change in ({"Trusted": False}, {"Blocked": True}, {"Paired": False},
+                           {"Connected": True}, {"Connected": None}, {"UUIDs": []}):
+                with self.subTest(change=change):
+                    bus = Mock()
+                    device = dict(Address="AA:BB:CC:DD:EE:FF", Adapter="/radio", Icon="input-keyboard",
+                                  Connected=False, Paired=True, Trusted=True, Blocked=False, UUIDs=list(inputs.INPUT_UUIDS))
+                    policy = sleep.SleepPolicy(bus, Path(directory)/"pending", inputs.known_input, blocked=lambda _: False)
+                    policy.inputs = {ADDRESS: {device["Address"]}}
+                    radio = {sleep.ADAPTER: {"Address": ADDRESS, "Powered": True}}
+                    bus.objects.return_value = ("owner", {"/radio": radio, "/kbd": {sleep.DEVICE: device | change}})
+                    policy.restore()
+                    bus.connect_input.assert_not_called()
+                    bus.objects.return_value = ("owner", {"/radio": radio, "/kbd": {sleep.DEVICE: device}})
+                    policy.restore()
+                    policy.restore()
+                    if change in ({"Connected": None}, {"UUIDs": []}):
+                        bus.connect_input.assert_called_once_with("owner", "/kbd")
+                    else:
+                        bus.connect_input.assert_not_called()
+
+    def test_device_events_accelerate_once_and_stop_at_the_deadline(self):
+        desktop = Mock()
+        desktop.bus.signal_subscribe.return_value = 7
+        policy = Mock(owed=set(), inputs={ADDRESS: {"keyboard"}})
+        worker = sleep.SleepWatcher(desktop, policy, None)
+        with patch.object(sleep.time, "monotonic", return_value=100) as now:
+            worker.recover()
+            message = Mock()
+            message.unpack.return_value = (sleep.DEVICE, {"RSSI": -5}, [])
+            worker.device_changed(None, None, None, None, None, message)
+            message.unpack.return_value = (sleep.DEVICE, {"UUIDs": []}, [])
+            for _ in range(10):
+                worker.device_changed(None, None, None, None, None, message)
+            self.assertEqual([x.args[0] for x in desktop.glib.timeout_add.call_args_list], [850, 40])
+            now.return_value = 110
+            worker.retry()
+            policy.restore.assert_called_once()
+            policy.expire.assert_called_once()
+            desktop.bus.signal_unsubscribe.assert_called_once_with(7)
+            self.assertFalse(worker.timer)
+
     def test_enable_failure_rolls_back_and_off_is_default(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, XDG_STATE_HOME=directory):
             config = Path(directory) / "mode"
@@ -100,7 +162,7 @@ class BluetoothSleep(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("gi") and importlib.util.find_spec("dbus"), "requires GLib and dbus-python")
 class SleepBus(unittest.TestCase):
-    def cycle(self, mode, inactive=False, interrupted=False):
+    def cycle(self, mode, inactive=False, interrupted=False, keyboard=False):
         with private_session() as env:
             env["DBUS_SYSTEM_BUS_ADDRESS"] = env["DBUS_SESSION_BUS_ADDRESS"]
             runtime = Path(env["XDG_RUNTIME_DIR"])
@@ -137,6 +199,8 @@ class SleepBus(unittest.TestCase):
                         proc = start_watcher()
                         if inactive:
                             action("background")
+                        if keyboard:
+                            action("keyboard")
                         self.assertIn("no", action("released"))
                         action("sleep")
                         wait_for(lambda: "yes" in action("released"))
@@ -146,6 +210,8 @@ class SleepBus(unittest.TestCase):
                             proc.kill()
                             proc.wait()
                         action("replug")
+                        if keyboard:
+                            action("incomplete")
                         action("wake")
                         if interrupted:
                             proc = start_watcher()
@@ -153,7 +219,12 @@ class SleepBus(unittest.TestCase):
                         expected = before + ["inhibit"]
                         if mode == "restore" and not inactive:
                             expected.append("/org/bluez/hci13 1")
-                            if not interrupted:
+                            if keyboard:
+                                wait_for(lambda: "/org/bluez/hci13 1" in events.read_text())
+                                self.assertNotIn("connect ", events.read_text())
+                                action("ready")
+                                expected.append("connect /org/bluez/hci13/dev_2")
+                            elif not interrupted:
                                 expected.append("connect /org/bluez/hci13/dev_1")
                         wait_for(lambda: len(events.read_text().splitlines()) >= len(expected))
                         self.assertEqual(events.read_text().splitlines(), expected)
@@ -166,6 +237,9 @@ class SleepBus(unittest.TestCase):
 
     def test_only_restore_previously_powered_adapter_and_its_connected_input(self):
         self.cycle("restore")
+
+    def test_keyboard_reappears_before_bluez_reports_its_input_service(self):
+        self.cycle("restore", keyboard=True)
 
     def test_stay_off(self):
         self.cycle("stay-off")

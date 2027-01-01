@@ -206,6 +206,8 @@ class SleepPolicy:
                 self.remember(self.owed - {ident})
                 self.inputs.pop(ident, None)
                 continue
+            wanted = self.inputs.get(ident, set())
+            devices = objects
             if ident in self.owed:
                 if not adapter.get("Powered"):
                     result = self.bus.power(owner, path, ident, True, time.monotonic() + 1)
@@ -214,18 +216,31 @@ class SleepPolicy:
                         self.inputs.pop(ident, None)
                     if result != "ok":
                         continue
+                    if wanted:
+                        # Cycling power can replace device paths and restore
+                        # connections before Set returns. Discard the old view.
+                        current_owner, devices = self.bus.objects()
+                        current = devices.get(path, {}).get(ADAPTER, {})
+                        if (current_owner != owner or address(current) != ident
+                                or current.get("Powered") is not True or not self.bus.active()):
+                            devices = {}
                 self.remember(self.owed - {ident})
             elif not adapter.get("Powered"):
                 # A new off choice after our restore takes precedence.
                 self.inputs.pop(ident, None)
                 continue
-            wanted = self.inputs.get(ident, set())
-            for device_path, item in objects.items():
+            for device_path, item in devices.items():
                 dev = item.get(DEVICE, {})
                 device = address(dev)
                 if dev.get("Adapter") == path and device in wanted:
-                    wanted.remove(device)
-                    if self.known_input(dev) and not dev.get("Connected"):
+                    # BlueZ may publish the object before its HID services.
+                    # Missing data never authorizes a connection. A revoked
+                    # trust decision or an existing connection ends recovery.
+                    if (dev.get("Connected") is True or dev.get("Blocked") is True
+                            or dev.get("Paired") is False or dev.get("Trusted") is False):
+                        wanted.remove(device)
+                    elif dev.get("Connected") is False and self.known_input(dev):
+                        wanted.remove(device)
                         self.bus.connect_input(owner, device_path)
 
 
@@ -301,6 +316,8 @@ class SleepWatcher:
         self.lock_fd = None
         self.sleeping = False
         self.timer = 0
+        self.early_retry = False
+        self.device_watch = None
         self.until = 0
         self.failed = False
 
@@ -314,28 +331,46 @@ class SleepWatcher:
             self.lock_fd = self.desktop.inhibit()
 
     def cancel_timer(self):
+        self.early_retry = False
         if self.timer:
             self.desktop.glib.source_remove(self.timer)
             self.timer = 0
 
+    def end_recovery(self):
+        self.cancel_timer()
+        self.until = 0
+        if self.device_watch is not None:
+            self.desktop.bus.signal_unsubscribe(self.device_watch)
+            self.device_watch = None
+
     def retry(self):
         self.timer = 0
-        if not self.sleeping:
-            try:
-                self.policy.restore()
-            except OSError as error:
-                print("Could not update Bluetooth restore state:", error, file=sys.stderr)
-            if self.policy.owed or any(self.policy.inputs.values()):
-                if time.monotonic() < self.until:
-                    self.timer = self.desktop.glib.timeout_add(850, self.retry)
-                else:
-                    # A radio attached days later must keep its owner's new choice.
-                    self.policy.expire()
+        self.early_retry = False
+        if self.sleeping:
+            return False
+        # A delayed callback must not restore a newly attached radio after
+        # the recovery window has closed.
+        if time.monotonic() >= self.until:
+            self.end_recovery()
+            self.policy.expire()
+            return False
+        try:
+            self.policy.restore()
+        except OSError as error:
+            print("Could not update Bluetooth restore state:", error, file=sys.stderr)
+        if self.policy.owed or any(self.policy.inputs.values()):
+            self.timer = self.desktop.glib.timeout_add(850, self.retry)
+        else:
+            self.end_recovery()
         return False
 
     def recover(self):
-        self.cancel_timer()
+        self.end_recovery()
         self.until = time.monotonic() + 10
+        if any(self.policy.inputs.values()):
+            self.device_watch = self.desktop.bus.signal_subscribe(
+                BLUEZ, PROPS, "PropertiesChanged", None, DEVICE,
+                self.desktop.gio.DBusSignalFlags.NONE, self.device_changed)
         self.retry()
 
     def preparing(self, bus, sender, path, iface, name, args):
@@ -344,7 +379,7 @@ class SleepWatcher:
             return
         self.sleeping = asleep
         if asleep:
-            self.cancel_timer()
+            self.end_recovery()
             try:
                 if self.lock_fd is not None:
                     self.policy.prepare(read_mode(self.path))
@@ -370,15 +405,26 @@ class SleepWatcher:
             self.failed = True
             self.loop.quit()
 
-    def radio_added(self, bus, sender, path, iface, name, args):
-        if self.sleeping or time.monotonic() >= self.until:
+    def retry_soon(self):
+        if self.sleeping or self.early_retry or time.monotonic() >= self.until:
             return
         if not self.policy.owed and not any(self.policy.inputs.values()):
             return
+        self.cancel_timer()
+        self.early_retry = True
+        self.timer = self.desktop.glib.timeout_add(40, self.retry)
+
+    def radio_added(self, bus, sender, path, iface, name, args):
         _, interfaces = args.unpack()
         if ADAPTER in interfaces or DEVICE in interfaces:
-            self.cancel_timer()
-            self.timer = self.desktop.glib.timeout_add(40, self.retry)
+            self.retry_soon()
+
+    def device_changed(self, bus, sender, path, iface, name, args):
+        if not any(self.policy.inputs.values()):
+            return
+        _, changed, _ = args.unpack()
+        if changed.keys() & {"UUIDs", "Icon", "Adapter", "Address", "Connected", "Paired", "Trusted", "Blocked"}:
+            self.retry_soon()
 
     def stop(self):
         self.unlock()
@@ -411,7 +457,7 @@ class SleepWatcher:
             self.loop.run()
         finally:
             self.unlock()
-            self.cancel_timer()
+            self.end_recovery()
             if read_mode(self.path) == "off":
                 self.policy.restore()
         return 1 if self.failed else 0

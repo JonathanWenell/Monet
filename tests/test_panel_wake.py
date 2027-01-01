@@ -10,7 +10,7 @@ from monet_runtime.panel_wake import PanelWake
 
 class PanelRecovery(unittest.TestCase):
     def setUp(self):
-        self.loop = Mock(PRIORITY_DEFAULT=0, IO_IN=1, IO_ERR=8, IO_HUP=16)
+        self.loop = Mock(PRIORITY_DEFAULT=0, IO_IN=1, IO_OUT=4, IO_ERR=8, IO_HUP=16)
         self.loop.timeout_add.return_value = 10
         self.loop.io_add_watch.return_value = 11
         self.allowed = Mock(return_value=True)
@@ -54,6 +54,44 @@ class PanelRecovery(unittest.TestCase):
         self.panel.lid_changed(True)
         self.assertIsNone(self.panel.timer)
         self.assertIsNone(self.panel.connection)
+
+    def test_replacement_does_not_inherit_the_dark_panels_pending_request(self):
+        self.outputs = [(2, b'eDP-1', 0)]
+        self.panel.sleep_changed(False)
+        self.outputs = [(5, b'eDP-1', 0)]
+        self.panel.dispatch(1, 1)
+        self.panel.dispatch(1, 1)
+        self.assertEqual([call.args[1] for call in self.send.call_args_list], [2, 5])
+        self.assertEqual(self.loop.timeout_add.call_count, 1)
+
+    def test_blocked_wayland_socket_flushes_on_writable_without_repeating_request(self):
+        self.outputs = [(2, b'eDP-1', 0)]
+        self.loop.io_add_watch.side_effect = [11, 12]
+        self.api.monet_power_flush.side_effect = [0, 0, 1]
+        self.panel.sleep_changed(False)
+        self.panel.check()
+        self.assertEqual(self.loop.io_add_watch.call_count, 2)
+        _, _, events, callback = self.loop.io_add_watch.call_args.args
+        self.assertTrue(events & self.loop.IO_OUT)
+        self.assertFalse(callback(1, self.loop.IO_OUT))
+        self.assertEqual(self.api.monet_power_flush.call_count, 3)
+        self.send.assert_called_once()
+        self.panel.stop()
+        self.api.monet_power_close.assert_called_once()
+
+    def test_blocked_request_is_discarded_on_lid_close_or_loss_of_session(self):
+        self.outputs = [(2, b'eDP-1', 0)]
+        self.loop.io_add_watch.side_effect = [11, 12, 13, 14]
+        self.api.monet_power_flush.return_value = 0
+        self.panel.sleep_changed(False)
+        self.panel.lid_changed(True)
+        self.loop.source_remove.assert_any_call(12)
+        self.panel.lid_changed(False)
+        self.allowed.return_value = False
+        callback = self.loop.io_add_watch.call_args.args[-1]
+        self.assertFalse(callback(1, self.loop.IO_OUT))
+        self.assertIsNone(self.panel.connection)
+        self.assertEqual(self.api.monet_power_flush.call_count, 2)
 
     def test_lid_report_after_resume_does_not_wait_for_the_retry_timer(self):
         self.allowed.return_value = False

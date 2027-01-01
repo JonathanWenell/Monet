@@ -80,6 +80,18 @@ class Login(dbus.service.Object):
             setup_adapters("hci13", False)
         elif action == "background":
             active = False
+        elif action == "keyboard":
+            # Only the keyboard was connected when we went to sleep.
+            objects["/org/bluez/hci12/dev_1"][DEVICE]["Connected"] = dbus.Boolean(False)
+            objects["/org/bluez/hci12/dev_2"][DEVICE]["Connected"] = dbus.Boolean(True)
+        elif action == "incomplete":
+            objects["/org/bluez/hci13/dev_2"][DEVICE].pop("UUIDs")
+        elif action == "ready":
+            for node in nodes:
+                if node.path.endswith("/dev_2"):
+                    uuids = dbus.Array(["00001812-0000-1000-8000-00805f9b34fb"], signature="s")
+                    objects[node.path][DEVICE]["UUIDs"] = uuids
+                    node.PropertiesChanged(DEVICE, {"UUIDs": uuids}, [])
         else:
             raise ValueError(action)
         return "ok"
@@ -137,6 +149,10 @@ class Device(dbus.service.Object):
                                  "Paired": dbus.Boolean(True), "Trusted": dbus.Boolean(True),
                                  "Blocked": dbus.Boolean(False), "Icon": icon, "Connected": dbus.Boolean(connected),
                                  "UUIDs": dbus.Array(["00001812-0000-1000-8000-00805f9b34fb"], signature="s")}}
+
+    @dbus.service.signal(PROPS, signature="sa{sv}as")
+    def PropertiesChanged(self, iface, changed, invalidated):
+        pass
 
     @dbus.service.method(DEVICE)
     def Connect(self):

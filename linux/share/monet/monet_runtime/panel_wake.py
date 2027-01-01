@@ -19,6 +19,7 @@ class PanelWake:
     def __init__(self, loop, allowed, protocol=load_protocol):
         self.loop, self.allowed, self.protocol = loop, allowed, protocol
         self.api = self.connection = self.timer = self.watch = None
+        self.write_watch = self.requested = None
         self.sleeping = False
 
     def sleep_changed(self, sleeping):
@@ -57,9 +58,11 @@ class PanelWake:
             self.stop()
             return False
         self.attempt += 1
-        self.requested = False
+        if self.write_watch is None:
+            self.requested = None
         self.timer = self.loop.timeout_add(RETRY_MS[self.attempt - 1], self.check)
         if not self.allowed():
+            self.disconnect()
             return False  # The session or lid state may still be catching up.
         if not self.connection:
             try:
@@ -85,6 +88,9 @@ class PanelWake:
         return bool(self.connection)
 
     def update(self):
+        if not self.allowed():
+            self.disconnect()
+            return
         panels = []
 
         @self.api.visitor_type
@@ -93,21 +99,48 @@ class PanelWake:
                 panels.append((identifier, name, on))
 
         self.api.monet_power_outputs(self.connection, visit)
-        if len(panels) == 1 and self.allowed():
+        if len(panels) == 1:
             identifier, name, on = panels[0]
+            panel = (identifier, name)
             if on:
                 # Allow time for an old output to disappear and be replaced.
-                if self.attempt >= 4 or self.requested:
+                if self.attempt >= 4 or self.requested == panel:
                     self.stop()
                     return
-            elif not self.requested:
+            elif self.requested != panel:
                 # A successful request is not an acknowledgement. Wait for
                 # the compositor's mode event or retry on the next timer.
-                self.requested = self.api.monet_power_set(self.connection, identifier, name, 1)
-        if self.api.monet_power_flush(self.connection) < 0:
+                if self.api.monet_power_set(self.connection, identifier, name, 1):
+                    self.requested = panel
+        self.flush()
+
+    def flush(self):
+        # A busy Wayland socket can return EAGAIN even on the last attempt.
+        # Drain the pending request as soon as KWin can read it.
+        status = self.api.monet_power_flush(self.connection)
+        if status < 0:
             self.disconnect()
+        elif status == 0 and self.write_watch is None:
+            self.write_watch = self.loop.io_add_watch(
+                self.api.monet_power_fd(self.connection), self.loop.PRIORITY_DEFAULT,
+                self.loop.IO_OUT | self.loop.IO_ERR | self.loop.IO_HUP, self.writable)
+        elif status > 0 and self.write_watch is not None:
+            self.loop.source_remove(self.write_watch)
+            self.write_watch = None
+
+    def writable(self, _fd, condition):
+        self.write_watch = None
+        if condition & (self.loop.IO_ERR | self.loop.IO_HUP) or not self.allowed():
+            self.disconnect()
+        else:
+            self.flush()
+        return False
 
     def disconnect(self):
+        self.requested = None
+        if self.write_watch is not None:
+            self.loop.source_remove(self.write_watch)
+            self.write_watch = None
         if self.watch is not None:
             self.loop.source_remove(self.watch)
             self.watch = None

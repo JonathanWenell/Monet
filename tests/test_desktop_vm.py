@@ -77,6 +77,8 @@ class GuestDisk(unittest.TestCase):
                 ('systemd/monet-login-brightness.service', 0o644),
             'usr/lib/tmpfiles.d/monet-greeter-power.conf': ('tmpfiles/monet-greeter-power.conf', 0o644),
             'usr/share/monet/greeter/powerdevilrc': ('share/monet/greeter/powerdevilrc', 0o644),
+            'usr/share/monet/monet_runtime/panel_wake.py': ('share/monet/monet_runtime/panel_wake.py', 0o644),
+            'usr/share/monet/monet_runtime/bluetooth_sleep.py': ('share/monet/monet_runtime/bluetooth_sleep.py', 0o644),
         })
         files = {}
         for dest, (_, mode) in targets.items():

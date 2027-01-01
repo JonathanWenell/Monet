@@ -484,7 +484,7 @@ def main():
     parser.add_argument('--vars', type=Path, required=True, help='OVMF template with Microsoft keys')
     parser.add_argument('--tcg', action='store_true', help='Use slow software emulation')
     parser.add_argument('--local-startup', action='store_true',
-                        help='Test the local Monet locker and brightness helper over the pinned image')
+                        help='Test local startup, lock screen, panel and Bluetooth wake changes over the pinned image')
     parser.add_argument('--verify-unlock', action='store_true',
                         help='Use the lab password after the last wake and check the same desktop returns')
     parser.add_argument('--require-auto-prompt', action='store_true',
