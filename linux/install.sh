@@ -440,6 +440,7 @@ put 644 "$SRC/systemd/user/monet-brightness.service" "$USERUNITDIR/monet-brightn
 put 644 "$SRC/systemd/user/monet-secure-boot-result.service" "$USERUNITDIR/monet-secure-boot-result.service"
 put 644 "$SRC/systemd/user/plasma-login-wayland.target.d/monet-brightness.conf" "$USERUNITDIR/plasma-login-wayland.target.d/monet-brightness.conf"
 put 644 "$SRC/systemd/user/plasma-powerdevil.service.d/monet-login.conf" "$USERUNITDIR/plasma-powerdevil.service.d/monet-login.conf"
+put 644 "$SRC/share/monet/greeter/powerdevilrc" "$DATADIR/monet/greeter/powerdevilrc"
 put 644 "$SRC/systemd/monet-login-brightness.service" "$UNITDIR/monet-login-brightness.service"
 put 644 "$SRC/share/krunner/dbusplugins/monet-utilities.desktop" "$DATADIR/krunner/dbusplugins/monet-utilities.desktop"
 put 644 "$SRC/share/dbus-1/services/org.monet.ToolSearch.service" "$DATADIR/dbus-1/services/org.monet.ToolSearch.service"
@@ -826,6 +827,7 @@ DEFAULTS
           printf '\n[General]\nfont=Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1\n\n[Icons]\nTheme=Monet\n'; } > "$DATADIR/monet/greeter/kdeglobals"
         printf '[Mouse]\ncursorTheme=Monet-cursors\n' > "$DATADIR/monet/greeter/kcminputrc"
         install -d /usr/lib/tmpfiles.d
+        put 644 "$SRC/tmpfiles/monet-greeter-power.conf" /usr/lib/tmpfiles.d/monet-greeter-power.conf
         cat > /usr/lib/tmpfiles.d/monet-greeter.conf <<TMP
 d /var/lib/plasmalogin/.config 0755 plasmalogin plasmalogin -
 L+ /var/lib/plasmalogin/.config/plasmarc - - - - $DATADIR/monet/greeter/plasmarc

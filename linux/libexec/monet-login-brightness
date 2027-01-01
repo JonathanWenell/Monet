@@ -1,106 +1,178 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -IS
 """Seed the separate greeter's brightness before its compositor starts.
 
 Run as a boot-time system unit, never from untrusted package/file actions.
 Only a validated numeric brightness and internal-display identity are copied;
 display modes, HDR, scaling and other greeter settings stay independent.
 """
-import json
-import configparser
-import io
-import math
 import os
-from pathlib import Path
 import pwd
-import tempfile
+import stat
 
 
-def atomic_text(path, text, uid, gid):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix='monet-brightness-', dir=path.parent)
+def read_config(path, limit, uid=None, *, directory=None):
+    # Opening an unchecked FIFO here can hold up the whole sign-in screen.
+    # Check the open descriptor, including the owner, before reading any data.
+    # Pin a regular inode first. Even opening an arbitrary device as root can
+    # have side effects. An O_PATH descriptor does not activate the device.
+    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW, dir_fd=directory)
     try:
-        with os.fdopen(fd, 'w') as stream:
-            stream.write(text)
-        os.chown(temporary, uid, gid)
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or (uid is not None and info.st_uid != uid):
+            raise ValueError('Expected a regular configuration file with the right owner')
+        if info.st_size > limit:
+            raise ValueError('Oversized configuration file')
+        with open(f'/proc/self/fd/{fd}', 'rb') as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError('Configuration grew during read')
+        return data, info.st_mtime_ns
     finally:
-        Path(temporary).unlink(missing_ok=True)
+        os.close(fd)
 
 
-def greeter_power(path, uid, gid):
-    policy = configparser.ConfigParser(interpolation=None, strict=False)
-    policy.optionxform = str
-    if path.exists(): policy.read(path)
-    for profile in ('AC','Battery','LowBattery'):
-        for suffix, values in [('Display',dict(UseProfileSpecificDisplayBrightness='false',DimDisplayWhenIdle='false',TurnOffDisplayWhenIdle='false')),
-                               ('SuspendAndShutdown',dict(AutoSuspendAction='0'))]:
-            group = profile+']['+suffix
-            if not policy.has_section(group): policy.add_section(group)
-            for key,value in values.items(): policy.set(group,key,value)
-    stream = io.StringIO(); policy.write(stream,space_around_delimiters=False)
-    if not path.exists() or path.read_text()!=stream.getvalue(): atomic_text(path,stream.getvalue(),uid,gid)
+def atomic_text(path, text, uid, gid, *, directory=None):
+    # The greeter owns this directory. Never chown or chmod by name.
+    temporary = os.path.join(os.path.dirname(path), 'monet-brightness-' + os.urandom(12).hex())
+    fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(text)
+            stream.flush()
+            os.fchown(fd, uid, gid)
+            os.fchmod(fd, 0o600)
+        os.replace(temporary, path, src_dir_fd=directory, dst_dir_fd=directory)
+    except BaseException:
+        os.unlink(temporary, dir_fd=directory)
+        raise
+
+
+def greeter_power(path, uid, gid, *, directory=None):
+    # The same template seeds a fresh image via systemd-tmpfiles. Keep
+    # non-image installations and customized greeters on the same policy.
+    template = os.path.join(os.path.dirname(__file__), '../share/monet/greeter/powerdevilrc')
+    with open(template, encoding='utf-8') as stream:
+        defaults = stream.read()
+    try:
+        current = read_config(path, 1024 * 1024, directory=directory)[0].decode()
+    except FileNotFoundError:
+        current = ''
+    if current.rstrip() == defaults.rstrip():
+        return
+    if current:
+        # Only a customized greeter needs an INI parser on the boot path.
+        import configparser
+        import io
+        policy = configparser.ConfigParser(interpolation=None, strict=False)
+        policy.optionxform = str
+        try:
+            policy.read_string(current)
+        except configparser.Error as error:
+            raise ValueError('Invalid greeter power settings') from error
+        policy.read_string(defaults)
+        stream = io.StringIO()
+        policy.write(stream, space_around_delimiters=False)
+        defaults = stream.getvalue()
+    if current != defaults:
+        atomic_text(path, defaults, uid, gid, directory=directory)
+
+
+def valid_level(value):
+    return type(value) in (int, float) and 0 <= value <= 1
+
+
+def internal_output(row):
+    name = row.get('connectorName') if isinstance(row, dict) else None
+    return isinstance(name, str) and name.startswith(('eDP-', 'LVDS-', 'DSI-'))
+
+
+def panels(profile):
+    for row in profile:
+        if isinstance(row, dict) and row.get('name') == 'outputs' and isinstance(row.get('data'), list):
+            return [screen for screen in row['data'] if internal_output(screen)]
+    return []
 
 
 def seed(profile, greeter, ratio):
-    if type(ratio) not in (int, float) or not math.isfinite(ratio) or not 0 <= ratio <= 1:
+    if not valid_level(ratio):
         return False
-    source = next((row.get('data', []) for row in profile if row.get('name') == 'outputs'), [])
-    internal = [row for row in source if str(row.get('connectorName', '')).startswith(('eDP-', 'LVDS-', 'DSI-'))]
+    internal = panels(profile)
     if not internal:
         return False
     outputs = next((row for row in greeter if row.get('name') == 'outputs'), None)
     if outputs is None:
         outputs = dict(name='outputs', data=[]); greeter.append(outputs)
+    if not isinstance(outputs.get('data'), list):
+        raise ValueError('Invalid greeter outputs')
+    targets = [row for row in outputs['data'] if internal_output(row)]
     changed = False
     for screen in internal:
         # Prefer EDID identity: connector numbering can change across boots.
-        match = next((row for row in outputs['data'] if screen.get('edidHash') and row.get('edidHash') == screen['edidHash']), None)
+        edid = screen.get('edidHash')
+        match = next((row for row in targets if edid and row.get('edidHash') == edid), None)
         if match is None:
-            match = next((row for row in outputs['data'] if row.get('connectorName') == screen.get('connectorName')), None)
+            match = next((row for row in targets if row.get('connectorName') == screen.get('connectorName')), None)
         if match is None:
-            match = {key:screen[key] for key in ('connectorName','edidHash','edidIdentifier','uuid') if key in screen}
+            match = {key: screen[key] for key in ('connectorName', 'edidHash', 'edidIdentifier', 'uuid')
+                     if isinstance(screen.get(key), str)}
+            targets.append(match)
             outputs['data'].append(match)
         if match.get('brightness') != ratio:
-            match['brightness'] = ratio; changed = True
+            match['brightness'] = ratio
+            changed = True
     return changed
+
+
+def restore(directory, greeter):
+    greeter_power('powerdevilrc', greeter.pw_uid, greeter.pw_gid, directory=directory)
+    latest = None
+    for user in pwd.getpwall():
+        if not 1000 <= user.pw_uid < 60000:
+            continue
+        try:
+            state = os.path.join(user.pw_dir, '.local/state/monet/brightness.json')
+            raw, modified = read_config(state, 4096, user.pw_uid)
+            if latest and modified <= latest[0]:
+                continue
+            # First boots and desktops with no saved panel level end above.
+            import json
+            data = json.loads(raw)
+            ratio = data.get('internal')
+            if data.get('version') != 1 or not valid_level(ratio):
+                continue
+            profile = os.path.join(user.pw_dir, '.config/kwinoutputconfig.json')
+            candidate = json.loads(read_config(profile, 1024 * 1024, user.pw_uid)[0])
+            if isinstance(candidate, list) and panels(candidate):
+                latest = modified, ratio, candidate
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+    if latest is None:
+        return
+    _, ratio, profile = latest
+    target = 'kwinoutputconfig.json'
+    try:
+        saved = json.loads(read_config(target, 1024 * 1024, directory=directory)[0])
+    except FileNotFoundError:
+        saved = []
+    if not isinstance(saved, list):
+        raise ValueError('Invalid greeter display profile')
+    if seed(profile, saved, ratio):
+        atomic_text(target, json.dumps(saved, indent=2) + '\n', greeter.pw_uid, greeter.pw_gid,
+                    directory=directory)
 
 
 def main():
     greeter = pwd.getpwnam('plasmalogin')
-    config = Path(greeter.pw_dir)/'.config'
-    if config.is_symlink(): return 1
-    config.mkdir(parents=True,exist_ok=True)
-    os.chown(config,greeter.pw_uid,greeter.pw_gid)
-    greeter_power(config/'powerdevilrc',greeter.pw_uid,greeter.pw_gid)
-    candidates = []
-    for user in pwd.getpwall():
-        if not 1000 <= user.pw_uid < 60000:
-            continue
-        home = Path(user.pw_dir)
-        state = home/'.local/state/monet/brightness.json'
-        profile = home/'.config/kwinoutputconfig.json'
-        try:
-            if state.is_symlink() or profile.is_symlink() or state.stat().st_uid != user.pw_uid or profile.stat().st_uid != user.pw_uid or state.stat().st_size > 4096 or profile.stat().st_size > 1024 * 1024:
-                continue
-            data = json.loads(state.read_text())
-            ratio = data.get('internal')
-            if data.get('version') != 1 or type(ratio) not in (int, float) or not math.isfinite(ratio) or not 0 <= ratio <= 1:
-                continue
-            candidate = json.loads(profile.read_text())
-            if isinstance(candidate, list): candidates.append((state.stat().st_mtime_ns, ratio, candidate))
-        except (OSError, ValueError, AttributeError):
-            continue
-    if not candidates:
-        return 0
-    _, ratio, profile = max(candidates, key=lambda item:item[0])
-    target = Path(greeter.pw_dir)/'.config/kwinoutputconfig.json'
+    config = os.path.join(greeter.pw_dir, '.config')
     try:
-        if target.parent.is_symlink(): return 1
-        saved = json.loads(target.read_text()) if target.exists() else []
-        if not isinstance(saved, list): return 1
-        if seed(profile, saved, ratio): atomic_text(target, json.dumps(saved,indent=2)+'\n', greeter.pw_uid, greeter.pw_gid)
-    except (OSError, ValueError, TypeError, AttributeError):
+        os.makedirs(config, mode=0o700, exist_ok=True)
+        directory = os.open(config, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fchown(directory, greeter.pw_uid, greeter.pw_gid)
+            restore(directory, greeter)
+        finally:
+            os.close(directory)
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
         return 1
     return 0
 

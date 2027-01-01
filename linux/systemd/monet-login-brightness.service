@@ -1,6 +1,16 @@
 [Unit]
 Description=Restore Monet sign-in screen brightness
-After=local-fs.target
+After=local-fs.target systemd-tmpfiles-setup.service
+# Only skip an external-only machine once tmpfiles has seeded its policy.
+# Keep the normal path when display discovery is incomplete or this is a
+# standalone installation. Any one of these conditions starts the helper.
+ConditionPathExists=|!/usr/lib/tmpfiles.d/monet-greeter-power.conf
+ConditionPathExists=|!/var/lib/plasmalogin/.config/powerdevilrc
+ConditionPathExistsGlob=|!/sys/class/drm/card*-*/status
+ConditionPathExistsGlob=|/sys/class/drm/card*-eDP-*
+ConditionPathExistsGlob=|/sys/class/drm/card*-LVDS-*
+ConditionPathExistsGlob=|/sys/class/drm/card*-DSI-*
+ConditionPathExistsGlob=|/sys/class/backlight/*
 Before=display-manager.service
 
 [Service]
