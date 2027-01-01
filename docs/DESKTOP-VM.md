@@ -17,10 +17,20 @@ after 0.133 seconds, but the display stayed inactive and the virtual GPU
 reported repeated errors. Plasma Shell crashed during a console switch
 attempt. There is **no valid wake-to-input time** from this run.
 
-The next version reserves the diagnostic console, uses the same standard
-VGA configuration as `tools/bench-boot.py` and allows more time for
-emulated rendering. Neither version changes a device or service on the
-physical computer.
+With standard VGA and the serial console reserved for diagnostics, the
+[second guest](benchmarks/0.9.9-6-desktop-vga.json) returned to a
+[locked input field](benchmarks/desktop-vm/lock-input.png). The fastest
+repeat was **10.398 seconds**. The first three repeats took 31.141, 10.398
+and 50.054 seconds. Sending Shift earlier in the next three tests took
+70.965, 46.886 and 21.637 seconds. Neither series met the target. Several
+samples included manual input retries, so these are observed upper bounds.
+The last repeat using the revised detector and original sequence took
+13.803 seconds with one keypress. The password then restored the
+[same desktop session](benchmarks/desktop-vm/unlocked.png). All eight S3
+resumes had a confirmed lock. The initial wake has no exact input time
+because the first detector missed the visible character. The runner
+keeps the normal sequence and counts retries from the same start time.
+Results from a shared emulator do not predict PC timings.
 
 The isolated boot also reported failures in login brightness, bootloader
 update, Greenboot health checks, app setup, malware signature updates and
@@ -40,7 +50,7 @@ qemu-system-x86_64 with standard VGA, SMM, LUKS and seccomp support.
 From the checkout on Fedora, use a fresh output directory for each run.
 
 ```sh
-python3 tools/desktop-vm/run.py target/startup-01 \
+python3 tools/desktop-vm/run.py target/startup-01 --repeat-wakes 3 \
   --code /usr/share/edk2/ovmf/OVMF_CODE.secboot.fd \
   --vars /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd
 ```
@@ -50,7 +60,7 @@ functional checks when KVM is unavailable. CPU emulation can take many
 minutes and the guest gets longer service startup timeouts in this mode.
 
 ```sh
-python3 tools/desktop-vm/run.py target/startup-02 \
+python3 tools/desktop-vm/run.py target/startup-02 --repeat-wakes 3 \
   --code /usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
   --vars /usr/share/OVMF/OVMF_VARS_4M.ms.fd --tcg
 ```
@@ -71,10 +81,15 @@ an idle host and report the median and range separately for each phase.
   before UEFI. It ends on the first masked character in the login field.
 * `authentication_to_shell_seconds` starts at Enter and ends when the
   signed-in Plasma shell answers D-Bus with KWin running and the session
-  unlocked. Review the desktop screenshot for first-run dialogs.
+  unlocked. `authentication_to_visible_desktop_seconds` also waits for
+  the default desktop clock, dock icons and status area. Inspect the screenshot for
+  first-run dialogs. The image checks expect the default 1280×800 layout.
 * `wake_to_input_seconds` starts at QEMU system_wakeup after actual guest
   suspend. It includes a fresh locked-session check, a focused password
   field and visible input. The guest must remain locked after that probe.
+  Each optional `repeat_wakes` entry covers another guest Sleep key
+  and wake cycle in the same locked session. Report these separately
+  from the first wake. Check `wake_input_attempts` for retries.
   Sleep uses power and preserves RAM, including secrets. Keep normal shutdown
   available for travel and other situations requiring power-off.
 

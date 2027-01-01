@@ -96,6 +96,17 @@ class DesktopRun(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             desktop.ready('\n'.join(lines + ['Key was rejected by service']))
 
+    def test_shell_activation_and_blank_frames_are_not_desktop_readiness(self):
+        frames = TOOL.parents[1] / 'docs' / 'benchmarks' / 'desktop-vm'
+        with Image.open(frames / 'desktop.png') as desktop_frame, \
+                Image.open(frames / 'login.png') as login:
+            self.assertTrue(desktop.desktop_visible(desktop_frame))
+            dock_only = desktop_frame.copy()
+            dock_only.paste('black', (0, 0, 1280, 700))
+            self.assertFalse(desktop.desktop_visible(dock_only))
+            self.assertFalse(desktop.desktop_visible(login))
+            self.assertFalse(desktop.desktop_visible(Image.new('RGB', (1280, 800))))
+
     def test_wait_for_real_login_controls_before_typing(self):
         fixtures = TOOL.parents[1] / 'tests' / 'fixtures'
         with Image.open(fixtures / 'boot-login-clock.png') as clock, \
@@ -109,19 +120,53 @@ class DesktopRun(unittest.TestCase):
             self.assertIs(desktop.reveal_field(desktop.empty_login, 'focus', 2), controls)
             key.assert_called_once_with('shift_r')
 
-    def test_cursor_and_stale_frames_do_not_count(self):
+    def test_visible_lock_input(self):
+        frames = TOOL.parents[1] / 'docs' / 'benchmarks' / 'desktop-vm'
+        with Image.open(frames / 'lock-input.png') as response:
+            self.assertTrue(desktop.lock_bullet(response))
+        with Image.open(TOOL.parents[1] / 'tests/fixtures/monet-lock-empty.png') as empty:
+            self.assertIsNotNone(desktop.lock_field(empty))
+            self.assertFalse(desktop.lock_bullet(empty))
+
+    def test_cursor_and_unfocused_frames_do_not_count(self):
         image = Image.new('RGB', (480, 320), 'white')
         self.assertIsNone(desktop.lock_field(image))
         draw = ImageDraw.Draw(image)
         draw.rounded_rectangle((70, 120, 330, 159), radius=12, outline='#4DB4A0', width=2)
         box = desktop.lock_field(image)
         self.assertIsNotNone(box)
-        before = image.copy()
-        self.assertFalse(desktop.input_changed(before, image, box))
-        draw.rectangle((83, 130, 84, 150), fill='black')
-        self.assertFalse(desktop.input_changed(before, image, box))
-        draw.rectangle((90, 130, 142, 150), fill='#777777')
-        self.assertTrue(desktop.input_changed(before, image, box))
+        self.assertFalse(desktop.lock_bullet(image))
+        x = box[0] + 10
+        draw.rectangle((x, 130, x+1, 150), fill='black')
+        self.assertFalse(desktop.lock_bullet(image))
+        draw.ellipse((x-3, 135, x+6, 144), fill='black')
+        self.assertTrue(desktop.lock_bullet(image))
+
+    def test_fresh_lock_cannot_hide_transient_unlock(self):
+        old = 'MONET locked\n'
+        checkpoint = len(old)
+        self.assertFalse(desktop.locked_since(old, 0, checkpoint))
+        self.assertTrue(desktop.locked_since(old + old, 0, checkpoint))
+        with self.assertRaises(RuntimeError):
+            desktop.locked_since('MONET desktop 2 locked=no\n' + old, 0, checkpoint)
+
+    def test_retry_keeps_original_wakeup_time_and_counts_attempts(self):
+        first = 'MONET locked\n'
+        sample = {}
+        image = unittest.mock.Mock()
+        with patch.object(desktop, 'serial', side_effect=['', first, first, first, first + first]), \
+                patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
+                patch.object(desktop, 'reveal_field', return_value=image), \
+                patch.object(desktop, 'lock_bullet', return_value=False), \
+                patch.object(desktop, 'frame_when', side_effect=[None, image]), \
+                patch.object(desktop.time, 'sleep'), \
+                patch.object(desktop.time, 'monotonic', side_effect=[
+                    0, 0, 0, 1, 1, 1, 17, 17, 17, 18, 18, 18]):
+            desktop.wake(TOOL, sample)
+        self.assertEqual(sample['wake_input_attempts'], 2)
+        self.assertEqual(sample['wake_to_input_seconds'], 18)
+        self.assertEqual([call.args[0] for call in keys.call_args_list],
+                         ['a', 'a', 'backspace', 'backspace'])
 
     def test_unlock_is_never_a_successful_wake(self):
         log = 'MONET locked\n'

@@ -1,0 +1,101 @@
+{
+  "image": "ghcr.io/jonathanwenell/monet-amd@sha256:c0dee2a741884e6ee65fbfef7d9c0afc7cd15a05d8882e38741437c4a62ca94e",
+  "release": "0.9.9-6 beta 1",
+  "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+  "qemu": "10.0.13",
+  "accelerator": "tcg",
+  "machine": "q35",
+  "vcpus": 3,
+  "memory_mib": 6144,
+  "network": "none",
+  "firmware": "OVMF with Microsoft keys, Fedora shim, private Universal Blue MOK",
+  "secure_boot": true,
+  "lockdown": "integrity",
+  "selinux": "Enforcing",
+  "disk": "Temporary LUKS-encrypted qcow2 writes over a plain test image",
+  "power_states": "freeze mem",
+  "mem_sleep": "s2idle [deep]",
+  "kernel_hibernation_restricted": true,
+  "boot_failures_observed": [
+    "monet-login-brightness",
+    "bootloader-update",
+    "greenboot-healthcheck",
+    "monet-apps",
+    "monet-signatures",
+    "bazzite-hardware-setup"
+  ],
+  "graphics": "Standard VGA with bochs-drm at 1280x800",
+  "starting_runner_commit": "2a1e6447bd7165ad34c1eda50d7e7dd3ee548259",
+  "limitations": [
+    "Single shared software emulator, flat ext4 image and synthetic account. Not a benchmark of installed bootc or physical hardware.",
+    "Manual key retry at login. First wake had a visible masked character by about 145 seconds, but the original detector missed it. Parallel inspection also interrupted a frame read. No exact first wake-to-input measurement.",
+    "The runner was refined during the experiment. Initial boot, manual checks and automated repeat wakes were separate steps. The new dock readiness gate was tested on captured images.",
+    "All repeat tests start with an already locked desktop. Durations include polling and any retries. Input probes never submit the test character as a password."
+  ],
+  "initial_run": {
+    "login_service_observed_seconds": 339.213,
+    "login_visible_seconds": 456.491,
+    "cold_to_input_seconds": 596.614,
+    "authentication_to_shell_seconds": 208.523,
+    "suspended": true,
+    "wake_lock_confirmed_seconds": 12.145,
+    "wake_to_input_seconds": null
+  },
+  "s3_resumes": 8,
+  "repeat_wakes": [
+    {
+      "cycle": 1,
+      "prompt_shift_before_check": false,
+      "manual_key_retry": false,
+      "wake_lock_confirmed_seconds": 8.569,
+      "wake_to_input_seconds": 31.141
+    },
+    {
+      "cycle": 2,
+      "prompt_shift_before_check": false,
+      "manual_key_retry": false,
+      "wake_lock_confirmed_seconds": 5.085,
+      "wake_to_input_seconds": 10.398
+    },
+    {
+      "cycle": 3,
+      "prompt_shift_before_check": false,
+      "manual_key_retry": true,
+      "wake_lock_confirmed_seconds": 8.826,
+      "wake_to_input_seconds": 50.054
+    },
+    {
+      "cycle": 4,
+      "prompt_shift_before_check": true,
+      "manual_key_retry": true,
+      "wake_lock_confirmed_seconds": 10.975,
+      "wake_to_input_seconds": 70.965
+    },
+    {
+      "cycle": 5,
+      "prompt_shift_before_check": true,
+      "manual_key_retry": true,
+      "wake_lock_confirmed_seconds": 7.724,
+      "wake_to_input_seconds": 46.886
+    },
+    {
+      "cycle": 6,
+      "prompt_shift_before_check": true,
+      "manual_key_retry": false,
+      "wake_lock_confirmed_seconds": 10.63,
+      "wake_to_input_seconds": 21.637
+    },
+    {
+      "cycle": 7,
+      "prompt_shift_before_check": false,
+      "manual_key_retry": false,
+      "wake_lock_confirmed_seconds": 6.921,
+      "wake_to_input_seconds": 13.803
+    }
+  ],
+  "verified_after_last_cycle": "The password unlocked session 2. Plasma reported locked=no and screensaver=b false and the desktop was visible.",
+  "screenshots": [
+    "desktop-vm/lock-input.png",
+    "desktop-vm/unlocked.png"
+  ]
+}

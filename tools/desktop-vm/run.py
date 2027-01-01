@@ -87,8 +87,9 @@ def machine(code, template, accel):
 
 
 def shot():
-    qmp('screendump', filename='frame.ppm')
-    with Image.open('frame.ppm') as image:
+    path = f'frame-{os.getpid()}.ppm'
+    qmp('screendump', filename=path)
+    with Image.open(path) as image:
         return image.convert('RGB')
 
 
@@ -144,6 +145,22 @@ def empty_login(image):
     return bench['login_controls'](image) and not bench['password_bullet'](image)
 
 
+def desktop_visible(image):
+    """Check for the default beta dock icons and status area at 1280x800."""
+    if image.size != (1280, 800):
+        return False
+    pixels = image.convert('RGB').resize((640, 400)).load()
+    dock = (pixels[x, y] for y in range(370, 396) for x in range(214, 430))
+    icons = sum(r > 155 and r > 1.6*b and r > 1.2*g for r, g, b in dock)
+    tray = [pixels[x, y] for y in range(370, 396) for x in range(452, 630)]
+    # The dock can appear over a black background while the widgets
+    # are still being laid out. Require the large clock in its corner.
+    clock = sum(min(pixels[x, y]) > 208 for x in range(18, 161) for y in range(61, 121))
+    tray_clock = sum(min(pixels[x, y]) > 175 for x in range(597, 630) for y in range(373, 397))
+    return (icons >= 60 and clock >= 200 and tray_clock >= 6
+            and sum(min(p) > 190 for p in tray) >= 30 and sum(max(p) < 75 for p in tray) >= 30)
+
+
 def measure(accel, password, output, result):
     start = time.monotonic()
     qmp('cont')
@@ -174,19 +191,36 @@ def measure(accel, password, output, result):
     wait_for('Plasma desktop',
              lambda: re.search(r'MONET desktop \S+ locked=no screensaver=b false', serial()), 900)
     result['authentication_to_shell_seconds'] = round(time.monotonic() - entered, 3)
-    time.sleep(3)
-    shot().save(output / 'desktop.png')
     print('Password accepted and Plasma responding', flush=True)
+    desktop = wait_for('Visible dock and status area',
+                       lambda: frame_when(desktop_visible), 600, .5)
+    result['authentication_to_visible_desktop_seconds'] = round(time.monotonic() - entered, 3)
+    desktop.save(output / 'desktop.png')
     key('meta_l', 'l')
     wait_for('Confirmed session lock', lambda: 'MONET suspending' in serial(),
              480 if accel == 'tcg' else 120)
-    wait_for('Guest S3', lambda: qmp('query-status')['status'] == 'suspended', 120)
+    sleep_cycle(output, result, accel)
+
+
+def sleep_cycle(output, result, accel):
+    wait_for('Guest S3', lambda: qmp('query-status')['status'] == 'suspended', 120, .1)
     result['suspended'] = True
     print('Reached guest suspend', flush=True)
-    time.sleep(2)
+    time.sleep(3)
     if qmp('query-status')['status'] != 'suspended':
         raise RuntimeError('Guest woke up unexpectedly')
     wake(output, result, accel)
+
+
+def repeat_wake(output, accel, sample):
+    # The guest observer checks both lock signals and security on each
+    # iteration. Require a new check immediately before sending Sleep.
+    output.mkdir()
+    offset = len(serial())
+    wait_for('Fresh lock confirmation before repeat',
+             lambda: locked_since(serial(), offset, offset), 60)
+    key('sleep')
+    sleep_cycle(output, sample, accel)
 
 
 def lock_field(image):
@@ -210,15 +244,30 @@ def lock_field(image):
     return None
 
 
-def input_changed(before, after, box):
-    """A blinking caret alone must not count as a key response."""
-    from PIL import ImageChops
-    if lock_field(after) != box:
+def lock_bullet(image):
+    """Recognize a filled mask dot independently of the prompt's fade animation."""
+    field = lock_field(image)
+    if field is None:
         return False
-    diff = ImageChops.difference(before.crop(box), after.crop(box)).convert('L')
-    pixels = diff.point(lambda v: 255 if v > 30 else 0)
-    bounds = pixels.getbbox()
-    return bool(bounds and bounds[2]-bounds[0] >= 22 and pixels.histogram()[255] >= 65)
+    x, top, _, bottom = field
+    y = (top + bottom) // 2
+    patch = image.crop((x, y-8, x+20, y+9)).convert('L')
+    background = patch.getpixel((1, 8))
+    # The first character is centered about 12px inside the straight
+    # focus edge. Exclude the blinking caret on either side of it.
+    def width(row):
+        return sum(abs(patch.getpixel((col, row)) - background) > 85
+                   for col in range(6, 18))
+    return (sum(width(row) >= 7 for row in range(5, 14)) >= 5
+            and width(0) <= 3 and width(16) <= 3)
+
+
+def locked_since(log, start, checkpoint):
+    """Reject any observed unlock, even if the screen locked again by the last poll."""
+    lines = log[start:]
+    if 'locked=no' in lines or 'screensaver=b false' in lines:
+        raise RuntimeError('Unlocked session during sleep test')
+    return 'MONET locked' in log[checkpoint:]
 
 
 def wake(output, result, accel='kvm'):
@@ -226,26 +275,37 @@ def wake(output, result, accel='kvm'):
     started = time.monotonic()
     qmp('system_wakeup')
 
-    def after_resume():
-        lines = serial()[offset:]
-        if 'locked=no' in lines or 'screensaver=b false' in lines:
-            raise RuntimeError('Unlocked session after wake')
-        return 'MONET locked' in lines
-
-    wait_for('Fresh post-resume lock confirmation', after_resume, 120)
+    wait_for('Fresh post-resume lock confirmation',
+             lambda: locked_since(serial(), offset, offset), 120)
     result['wake_lock_confirmed_seconds'] = round(time.monotonic()-started, 3)
 
-    before = reveal_field(lock_field, 'Focused Monet lock screen',
-                          480 if accel == 'tcg' else 120)
-    box = lock_field(before)
-    key('a')
-    after = wait_for('Change inside the focused password field',
-                     lambda: frame_when(lambda im: input_changed(before, im, box)),
-                     180 if accel == 'tcg' else 30, .1)
+    before = reveal_field(lambda im: lock_field(im) and not lock_bullet(im),
+                          'Focused empty Monet lock screen', 480 if accel == 'tcg' else 120)
+    # TCG may render a prompt that is already fading out. If a probe is
+    # lost, retain the original start time and count every attempt.
+    for attempt in range(1, 4):
+        result['wake_input_attempts'] = attempt
+        key('a')
+        try:
+            after = wait_for('Masked character in the lock screen',
+                             lambda: frame_when(lock_bullet), 15, .1)
+            break
+        except TimeoutError:
+            if attempt == 3:
+                raise
+            frame = reveal_field(lock_field, 'Return to the focused lock screen', 60)
+            if lock_bullet(frame):
+                after = frame
+                break
+            if not locked_since(serial(), offset, offset):
+                raise RuntimeError('No verified lock for retry')
     elapsed = round(time.monotonic()-started, 3)
-    key('backspace')
-    offset = len(serial())
-    wait_for('Still locked after input', after_resume, 60)
+    for _ in range(attempt):
+        key('backspace')
+        time.sleep(.12)
+    checkpoint = len(serial())
+    wait_for('Still locked after input',
+             lambda: locked_since(serial(), offset, checkpoint), 60)
     before.save(output / 'lock.png')
     after.save(output / 'lock-input.png')
     result['wake_to_input_seconds'] = elapsed
@@ -258,6 +318,8 @@ def main():
     parser.add_argument('--code', type=Path, required=True, help='OVMF Secure Boot firmware')
     parser.add_argument('--vars', type=Path, required=True, help='OVMF template with Microsoft keys')
     parser.add_argument('--tcg', action='store_true', help='Use slow software emulation')
+    parser.add_argument('--repeat-wakes', type=int, choices=range(6), default=0,
+                        help='Additional S3 cycles with the same locked session')
     args = parser.parse_args()
     if not os.geteuid():
         parser.error('Use a regular unprivileged account')
@@ -280,6 +342,11 @@ def main():
             build(cache, password, tcg=args.tcg)
             with machine(code, template, accel):
                 measure(accel, password, output, result)
+                result['repeat_wakes'] = []
+                for index in range(args.repeat_wakes):
+                    sample = {}
+                    result['repeat_wakes'].append(sample)
+                    repeat_wake(output / f'repeat-{index+1}', accel, sample)
             result['complete'] = True
         finally:
             os.chdir(origin)
