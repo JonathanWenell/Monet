@@ -99,6 +99,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 passwordBox.text = "x";
                 passwordBox.showPassword = true;
                 sessionManagement.aboutToSuspend();
+                lockScreenRoot.uiVisible = false;
                 sessionManagement.resumingFromSuspend();
             } else if (fixtureStage === 3 && PROMPT) {
                 console.log("MONET_LOCK_REQUEST_KEY");
@@ -113,6 +114,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 console.log("MONET_LOCK_STATE", JSON.stringify({prompt:lockScreenRoot.uiVisible,
                     passwordFocus:passwordBox.activeFocus, passwordCursor:passwordBox.cursorVisible,
                     passwordLength:passwordBox.length, passwordEnabled:passwordBox.enabled,
+                    extendedFade:fadeoutTimer.interval > 10000,
                     retryDelay:graceLockTimer.running}));
                 return;
             }
@@ -128,6 +130,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 passwordFocus:passwordBox.activeFocus, passwordCursor:passwordBox.cursorVisible,
                 consentFocus:openButton.activeFocus,
                 cleared:passwordBox.length === 0 && !passwordBox.showPassword,
+                fadeMs:fadeoutTimer.interval,
                 passwordX:passwordPoint.x, passwordY:passwordPoint.y, scale:monetLock.Screen.devicePixelRatio};
             monetLock.grabToImage(result => {
                 state.saved = result.saveToFile(SNAPSHOT);
@@ -224,7 +227,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
             else:
                 assert state['sheetY'] >= 0 and state['sheetY'] + state['sheetHeight'] <= height, state
                 if resume:
-                    assert not key_sent and state['cleared'], state
+                    assert not key_sent and state['cleared'] and state['fadeMs'] == 25000, state
                 else:
                     assert key_sent, state
                 if consent or os.environ.get('MONET_LOCK_TEST_PASSWORDLESS') == '1':
@@ -250,7 +253,9 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                     while time.monotonic() < deadline:
                         text = (folder / 'greeter.log').read_text()
                         states = [json.loads(line.split('MONET_LOCK_STATE ', 1)[1]) for line in text.splitlines() if 'MONET_LOCK_STATE ' in line]
-                        if states and states[-1]['prompt'] and states[-1]['passwordLength'] == 1: break
+                        if states and states[-1]['prompt'] and states[-1]['passwordLength'] == 1:
+                            assert not states[-1]['extendedFade'], states[-1]
+                            break
                         time.sleep(.04)
                     else: raise AssertionError(('Pointer movement interrupted password typing', text))
                 send_input(env, 'Escape')

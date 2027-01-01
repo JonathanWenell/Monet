@@ -159,6 +159,7 @@ Item {
             passwordBox.showPassword = false;
             if (authenticator.unlocked || (!activeScreenMonitor.active && Qt.application.screens.length !== 1))
                 return;
+            lockScreenRoot.resumePrompt = true;
             lockScreenRoot.uiVisible = true;
             if (!lockScreenRoot.blockUI) fadeoutTimer.restart();
             Qt.callLater(monetLock.focusPassword);
@@ -189,6 +190,7 @@ Item {
 
         property bool uiVisible: false
         property bool seenPositionChange: false
+        property bool resumePrompt: false
         // PasswordSync also updates inactive screens. Only the screen in use
         // should stay open, including when typing without moving the mouse.
         readonly property bool blockUI: (containsMouse || passwordBox.activeFocus)
@@ -199,7 +201,10 @@ Item {
         hoverEnabled: true
         cursorShape: uiVisible ? Qt.ArrowCursor : Qt.BlankCursor
         drag.filterChildren: true
-        onPressed: uiVisible = true;
+        onPressed: {
+            resumePrompt = false;
+            uiVisible = true;
+        }
         onPositionChanged: {
             if (seenPositionChange) uiVisible = true;
             seenPositionChange = true;
@@ -209,6 +214,7 @@ Item {
                 Window.window.requestActivate();
                 Qt.callLater(monetLock.focusPassword);
             } else {
+                resumePrompt = false;
                 passwordBox.showPassword = false;
             }
 
@@ -221,6 +227,7 @@ Item {
         }
         onBlockUIChanged: {
             if (blockUI) {
+                resumePrompt = false;
                 fadeoutTimer.running = false;
                 uiVisible = true;
             } else {
@@ -251,6 +258,7 @@ Item {
             }
         }
         Keys.onPressed: event => {
+            resumePrompt = false;
             uiVisible = true;
             if (!blockUI) fadeoutTimer.restart();
             event.accepted = false;
@@ -259,7 +267,11 @@ Item {
         Timer {
             // MediaControls.qml stops this one by its id while you use it.
             id: fadeoutTimer
-            interval: 10000
+            // Resume can arrive well before KWin has a display to paint on.
+            // Allow extra time only for the untouched, masked wake prompt.
+            // This timer hides the sheet. KDE owns the lock and authentication.
+            interval: lockScreenRoot.resumePrompt && !passwordBox.showPassword
+                      && passwordBox.length === 0 ? 25000 : 10000
             onTriggered: {
                 if (!lockScreenRoot.blockUI) {
                     passwordBox.showPassword = false;
