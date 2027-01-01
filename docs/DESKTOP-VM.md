@@ -31,6 +31,9 @@ These use a disposable home, private display and the greeter's testing mode.
 python3 tools/test.py tests.test_lock_screen
 ```
 
+Check the summary for six checks with zero skips. A missing native
+greeter or a passwordless test account can skip keyboard coverage.
+
 In the [native greeter trials](benchmarks/0.9.9-6-keyboard-wake.json), one
 letter at the clock produced zero characters before the fix and one masked
 character after it. Two sets of six simulated resume signals per version
@@ -290,6 +293,19 @@ Run the following checks on AC and battery where available.
    the disk unlock flow and login. Check the brightness service result
    and failed units with the release agent. Record firmware, loader,
    kernel and login times separately. Keep power-on and wake results apart.
+
+For a slow physical wake, compare the stopwatch result with the kernel's
+device timings. This read-only command filters the current boot's kernel
+journal. It does not monitor the keyboard or record the screen.
+
+```sh
+journalctl --boot --dmesg --no-pager --output=short-monotonic \
+  --grep='PM: (suspend entry|Low-level resume complete|resume devices took|suspend exit)'
+```
+
+Keep the sleep mode with each sample. Some drivers and sleep modes omit
+these markers. A short device phase still leaves firmware, display
+power-up and KDE to check. A missing marker gives no duration.
 
 ## Scope and safeguards
 

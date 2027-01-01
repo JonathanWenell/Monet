@@ -203,10 +203,21 @@ class DesktopRun(unittest.TestCase):
 
     def test_idle_clock_is_distinct_from_the_desktop_and_open_prompt(self):
         frames = TOOL.parents[1] / 'docs/benchmarks/desktop-vm'
-        for name in ('idle-lock', 'desktop', 'login', 'lock-input', 'unlocked'):
+        clocks = ('idle-lock', 'idle-lock-2002')
+        for name in (*clocks, 'desktop', 'login', 'lock-input', 'unlocked',
+                     'candidate-locked', 'candidate-unlocked'):
             with self.subTest(frame=name), Image.open(frames / (name + '.png')) as frame:
-                self.assertEqual(desktop.idle_lock(frame), name == 'idle-lock')
-        self.assertFalse(desktop.idle_lock(Image.new('RGB', (1280, 800))))
+                self.assertEqual(desktop.idle_lock(frame), name in clocks)
+        for color in ('black', 'white', '#13202e'):
+            self.assertFalse(desktop.idle_lock(Image.new('RGB', (1280, 800), color)))
+
+    def test_midday_placard_requires_all_three_text_rows(self):
+        frame = Image.new('RGB', (1280, 800), '#e4dab8')
+        for region in [(55, 440, 95, 445), (55, 480, 160, 484)]:
+            frame.paste('#13202e', region)
+            self.assertFalse(desktop.idle_lock(frame))
+        frame.paste('#13202e', (60, 545, 290, 570))
+        self.assertTrue(desktop.idle_lock(frame))
 
     def test_idle_lock_before_first_desktop_does_not_deadlock_or_fake_readiness(self):
         result = {}

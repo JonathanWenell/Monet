@@ -239,15 +239,23 @@ def sleep_cycle(output, result, accel, *, automatic=False):
 
 
 def idle_lock(image):
-    """Check for the bright clock and date above it on the beta's idle lock."""
+    """Look for the idle placard in the default 1280x800 beta layout."""
     if image.size != (1280, 800) or lock_field(image):
         return False
-    pixels = image.convert('RGB').resize((320, 200)).load()
+    # A thin slice through the digits missed 20:02. Cover the whole time
+    # and both small text rows, which shift when the sheet opens. The
+    # placard uses white or dark blue ink depending on the time of day.
+    rgb = image.convert('RGB')
+    def placard(ink):
+        def count(box):
+            return sum(ink(*pixel) for pixel in rgb.crop(box).getdata())
 
-    def bright(x0, y0, x1, y1):
-        return sum(min(pixels[x, y]) > 185 for x in range(x0, x1) for y in range(y0, y1))
+        return (45 <= count((48, 437, 137, 462)) <= 420
+                and 120 <= count((45, 470, 230, 504)) <= 1600
+                and 3000 <= count((48, 524, 427, 644)) <= 18000)
 
-    return bright(10, 106, 92, 136) >= 35 and bright(10, 142, 48, 150) >= 40
+    return placard(lambda r, g, b: min(r, g, b) > 185) or placard(
+        lambda r, g, b: abs(r-19) <= 6 and abs(g-32) <= 6 and abs(b-46) <= 6)
 
 
 def repeat_wake(output, accel, sample, *, automatic=False):
