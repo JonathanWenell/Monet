@@ -42,7 +42,7 @@ def command(code, accel, fd):
         '-device', 'virtio-blk-pci,drive=esp,bootindex=1',
         '-object', key_object(fd),
         '-drive', 'file=overlay.qcow2,if=none,id=disk,format=qcow2,encrypt.key-secret=sec0',
-        '-device', 'virtio-blk-pci,drive=disk', '-device', 'virtio-vga',
+        '-device', 'virtio-blk-pci,drive=disk', '-device', 'VGA,edid=on,xres=1280,yres=800,vgamem_mb=32',
         '-device', 'virtio-rng-pci',
         '-sandbox', 'on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny',
     ]

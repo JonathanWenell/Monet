@@ -5,6 +5,29 @@ This is a test tool for the AMD/Intel 0.9.9-6 beta 1 image. It changes no host
 boot entries, Secure Boot keys, swap settings, login policy or installed OS.
 Run it as a regular user. An accessible /dev/kvm is needed for useful timings.
 
+## Cloud test
+
+The [software-emulated run](benchmarks/0.9.9-6-desktop-vm.json) reached
+[masked input](benchmarks/desktop-vm/login.png) after **708.592 seconds**
+and signed into the [full Plasma desktop](benchmarks/desktop-vm/desktop.png).
+This run used virtio-vga. A serial getty interrupted the observer log, so
+the desktop was checked visually and the lock shortcut sent through QMP.
+The kernel confirmed ACPI S3 entry and resume. QEMU reported running CPUs
+after 0.133 seconds, but the display stayed inactive and the virtual GPU
+reported repeated errors. Plasma Shell crashed during a console switch
+attempt. There is **no valid wake-to-input time** from this run.
+
+The next version reserves the diagnostic console, uses the same standard
+VGA configuration as `tools/bench-boot.py` and allows more time for
+emulated rendering. Neither version changes a device or service on the
+physical computer.
+
+The isolated boot also reported failures in login brightness, bootloader
+update, Greenboot health checks, app setup, malware signature updates and
+hardware setup. This machine is offline and lacks a deployed bootc system.
+Check those services separately on an installed, networked image before
+drawing conclusions about release readiness.
+
 ## Run
 
 Allow 40 GiB of free space on a local disk, 8 GiB of available RAM, and a
@@ -12,7 +35,7 @@ Allow 40 GiB of free space on a local disk, 8 GiB of available RAM, and a
 Pillow, skopeo, gzip, OpenSSL, a C compiler, libext2fs and libselinux headers
 and libraries, e2fsprogs with tar input support for mke2fs (tested with
 1.47.2), dosfstools, mtools, virt-fw-vars, OVMF, qemu-img and
-qemu-system-x86_64 with virtio-vga, SMM, LUKS and seccomp support.
+qemu-system-x86_64 with standard VGA, SMM, LUKS and seccomp support.
 
 From the checkout on Fedora, use a fresh output directory for each run.
 
