@@ -96,6 +96,19 @@ class DesktopRun(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             desktop.ready('\n'.join(lines + ['Key was rejected by service']))
 
+    def test_wait_for_real_login_controls_before_typing(self):
+        fixtures = TOOL.parents[1] / 'tests' / 'fixtures'
+        with Image.open(fixtures / 'boot-login-clock.png') as clock, \
+                Image.open(fixtures / 'boot-login-controls.png') as controls, \
+                patch.object(desktop, 'shot', side_effect=[clock, controls]), \
+                patch.object(desktop, 'key') as key:
+            self.assertFalse(desktop.empty_login(clock))
+            self.assertFalse(desktop.empty_login(controls))
+            controls.paste('#322f2b', (815, 449, 830, 464))
+            self.assertTrue(desktop.empty_login(controls))
+            self.assertIs(desktop.reveal_field(desktop.empty_login, 'focus', 2), controls)
+            key.assert_called_once_with('shift_r')
+
     def test_cursor_and_stale_frames_do_not_count(self):
         image = Image.new('RGB', (480, 320), 'white')
         self.assertIsNone(desktop.lock_field(image))

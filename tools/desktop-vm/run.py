@@ -125,6 +125,25 @@ def frame_when(predicate):
     return image if predicate(image) else None
 
 
+def reveal_field(predicate, description, timeout):
+    """Shift reveals the prompt without editing or submitting a password."""
+    next_press = 0
+
+    def focused():
+        nonlocal next_press
+        frame = frame_when(predicate)
+        if frame is None and time.monotonic() >= next_press:
+            key('shift_r')
+            next_press = time.monotonic() + 2
+        return frame
+
+    return wait_for(description, focused, timeout)
+
+
+def empty_login(image):
+    return bench['login_controls'](image) and not bench['password_bullet'](image)
+
+
 def measure(accel, password, output, result):
     start = time.monotonic()
     qmp('cont')
@@ -135,7 +154,8 @@ def measure(accel, password, output, result):
         lambda im: bench['login_controls'](im) or bench['login_clock'](im)), 480)
     result['login_visible_seconds'] = round(time.monotonic() - start, 3)
     login.save(output / 'login.png')
-    key('spc')
+    reveal_field(empty_login, 'Empty login field', 240 if accel == 'tcg' else 60)
+    key('a')
     response = wait_for('Masked keyboard input', lambda: frame_when(
         lambda im: bench['login_controls'](im) and bench['password_bullet'](im)),
         240 if accel == 'tcg' else 60)
@@ -144,9 +164,7 @@ def measure(accel, password, output, result):
     print('Cold boot to masked input', result['cold_to_input_seconds'], flush=True)
     key('backspace')
     delay = .25 if accel == 'tcg' else .12
-    wait_for('Clear input probe', lambda: frame_when(
-        lambda im: bench['login_controls'](im) and not bench['password_bullet'](im)),
-        180 if accel == 'tcg' else 30)
+    reveal_field(empty_login, 'Clear input probe', 180 if accel == 'tcg' else 30)
     for char in password:
         time.sleep(delay)
         key(char)
@@ -217,15 +235,8 @@ def wake(output, result, accel='kvm'):
     wait_for('Fresh post-resume lock confirmation', after_resume, 120)
     result['wake_lock_confirmed_seconds'] = round(time.monotonic()-started, 3)
 
-    def lock():
-        key('shift_r')
-        time.sleep(.15)
-        image = shot()
-        if lock_field(image):
-            return image
-        return None
-
-    before = wait_for('Focused Monet lock screen', lock, 480 if accel == 'tcg' else 120, .4)
+    before = reveal_field(lock_field, 'Focused Monet lock screen',
+                          480 if accel == 'tcg' else 120)
     box = lock_field(before)
     key('a')
     after = wait_for('Change inside the focused password field',
