@@ -21,6 +21,17 @@ ADDRESS = "00:11:22:33:44:55"
 
 
 class BluetoothSleep(unittest.TestCase):
+    def test_second_sleep_clears_unfinished_keyboard_recovery_even_when_bluez_is_down(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bus = Mock()
+            bus.objects.return_value = (None, {})
+            policy = sleep.SleepPolicy(bus, Path(directory)/"pending", lambda d: True)
+            for active in (True, False):
+                bus.active.return_value = active
+                policy.inputs = {ADDRESS: {"AA:BB:CC:DD:EE:FF"}}
+                policy.prepare("restore")
+                self.assertFalse(policy.inputs)
+
     def test_adapter_power_can_replace_device_paths_before_reconnection(self):
         with tempfile.TemporaryDirectory() as directory:
             bus = Mock()
@@ -38,6 +49,15 @@ class BluetoothSleep(unittest.TestCase):
             bus.power.return_value = "ok"
             policy.restore()
             bus.connect_input.assert_called_once_with("owner", "/keyboard")
+
+            # A seat change while powering the radio must prevent the call.
+            bus.connect_input.reset_mock()
+            bus.active.side_effect = [True, False]
+            bus.objects.side_effect = [snapshot(False, "/old"), snapshot(True, "/keyboard")]
+            policy.remember({ADDRESS})
+            policy.inputs = {ADDRESS: {device}}
+            policy.restore()
+            bus.connect_input.assert_not_called()
 
     def test_incomplete_or_revoked_input_is_never_blindly_connected(self):
         from tests.test_wireless_startup import inputs

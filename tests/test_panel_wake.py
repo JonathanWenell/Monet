@@ -1,5 +1,7 @@
 """Resume and lid-open recovery with no real sleep, display or keyboard events."""
+import importlib.util
 from pathlib import Path
+import socket
 import sys
 import unittest
 from unittest.mock import Mock
@@ -92,6 +94,29 @@ class PanelRecovery(unittest.TestCase):
         self.assertFalse(callback(1, self.loop.IO_OUT))
         self.assertIsNone(self.panel.connection)
         self.assertEqual(self.api.monet_power_flush.call_count, 2)
+
+    @unittest.skipUnless(importlib.util.find_spec("gi"), "requires GLib socket watches")
+    def test_native_write_watch_drains_once_and_is_removed(self):
+        from gi.repository import GLib
+        self.outputs = [(2, b'eDP-1', 0)]
+        panel = PanelWake(GLib, self.allowed, lambda: self.api)
+        sender, receiver = socket.socketpair()
+        with sender, receiver:
+            self.api.monet_power_fd.return_value = sender.fileno()
+            self.api.monet_power_flush.side_effect = [0, 1]
+            try:
+                panel.sleep_changed(False)
+                context = GLib.MainContext.default()
+                watch = panel.write_watch
+                self.assertIsNotNone(context.find_source_by_id(watch))
+                for _ in range(5):
+                    context.iteration(False)
+                self.assertIsNone(context.find_source_by_id(watch))
+                self.assertIsNone(panel.write_watch)
+                self.assertEqual(self.api.monet_power_flush.call_count, 2)
+                self.send.assert_called_once()
+            finally:
+                panel.stop()
 
     def test_lid_report_after_resume_does_not_wait_for_the_retry_timer(self):
         self.allowed.return_value = False

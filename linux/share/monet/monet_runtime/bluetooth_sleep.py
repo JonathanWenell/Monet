@@ -146,6 +146,9 @@ class SleepPolicy:
             self.owed = set(addresses)
 
     def prepare(self, mode):
+        # A second suspend can interrupt discovery. Only inputs confirmed
+        # connected for this sleep are candidates for the next wake.
+        self.inputs.clear()
         if mode == "off" or not self.bus.active():
             return
         with locked(self.pending):
@@ -156,7 +159,6 @@ class SleepPolicy:
         owner, objects = self.bus.objects()
         if not owner:
             return
-        self.inputs.clear()
         # A fresh sleep starts with the state the user actually chose.
         self.remember(set())
         deadline = time.monotonic() + 1.5
