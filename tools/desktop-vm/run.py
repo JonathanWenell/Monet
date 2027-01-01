@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Measure a real, password-protected Monet desktop in an isolated VM."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import secrets
+import subprocess
+import tempfile
+import time
+
+from PIL import Image
+from build import build, DIGEST, HERE, run
+
+bench = runpy.run_path(str(HERE.parent / 'bench-boot.py'))
+MOK = '605dab50-e046-4300-abb6-3dd810dd8b23'
+
+
+def qmp(command, **args):
+    return bench['qmp']('qmp', command, **args)
+
+
+def command(code, accel):
+    return [
+        'qemu-system-x86_64', '-S', '-name', 'MonetDesktop',
+        '-smbios', 'type=1,product=MonetDesktopLab',
+        '-machine', f'q35,accel={accel},smm=on', '-cpu', 'host' if accel == 'kvm' else 'max',
+        '-smp', '3', '-m', '6144', '-nodefaults', '-nic', 'none', '-no-reboot',
+        '-display', 'none', '-monitor', 'none', '-qmp', 'unix:qmp,server=on,wait=off',
+        '-serial', 'file:serial.log',
+        '-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={code}',
+        '-drive', 'if=pflash,format=raw,unit=1,file=private.fd',
+        '-global', 'driver=cfi.pflash01,property=secure,value=on',
+        '-drive', 'if=none,id=esp,format=raw,file=esp.img,readonly=on',
+        '-device', 'virtio-blk-pci,drive=esp,bootindex=1',
+        '-object', 'secret,id=sec0,file=secret',
+        '-drive', 'file=overlay.qcow2,if=none,id=disk,format=qcow2,encrypt.key-secret=sec0',
+        '-device', 'virtio-blk-pci,drive=disk', '-device', 'virtio-vga',
+        '-device', 'virtio-rng-pci',
+        '-sandbox', 'on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny',
+    ]
+
+
+def prepare(template):
+    run('virt-fw-vars', '-i', template, '-o', 'private.fd', '--add-mok', MOK, 'key.der')
+    Path('secret').write_text(secrets.token_hex(32))
+    run('qemu-img', 'create', '-f', 'qcow2', '-F', 'raw', '-b', 'base.raw',
+        '--object', 'secret,id=sec0,file=secret',
+        '-o', 'encrypt.format=luks,encrypt.key-secret=sec0', 'overlay.qcow2')
+
+
+@contextmanager
+def machine(code, accel):
+    with subprocess.Popen(command(code, accel)) as vm:
+        try:
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if vm.poll() is not None:
+                    raise RuntimeError('QEMU startup failed')
+                try:
+                    if qmp('query-status')['status'] == 'prelaunch':
+                        break
+                except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
+                    pass
+                time.sleep(.1)
+            else:
+                raise TimeoutError('Waiting for QEMU')
+            yield vm
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+                try:
+                    vm.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+
+
+def shot():
+    qmp('screendump', filename='frame.ppm')
+    with Image.open('frame.ppm') as image:
+        return image.convert('RGB')
+
+
+def key(*keys):
+    qmp('send-key', keys=[{'type': 'qcode', 'data': k} for k in keys], **{'hold-time': 60})
+
+
+def serial():
+    return Path('serial.log').read_text(errors='replace')
+
+
+def wait_for(description, check, timeout, interval=.2):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
+        time.sleep(interval)
+    raise TimeoutError(description)
+
+
+def ready(log):
+    if 'MONET verified' not in log or 'MONET greeter' not in log:
+        return False
+    if 'Secure boot enabled' not in log or 'Kernel is locked down' not in log:
+        return False
+    if re.search('key was rejected by service|module verification failed', log, re.I):
+        raise RuntimeError('Kernel module trust check failed')
+    return True
+
+
+def frame_when(predicate):
+    image = shot()
+    return image if predicate(image) else None
+
+
+def measure(accel, password, output, result):
+    start = time.monotonic()
+    qmp('cont')
+    wait_for('Verified boot and Plasma Login', lambda: ready(serial()), 1500, .5)
+    login = wait_for('Focused login screen',
+                     lambda: frame_when(bench['login_controls']), 480)
+    result['login_visible_seconds'] = round(time.monotonic() - start, 3)
+    login.save(output / 'login.png')
+    key('a')
+    response = wait_for('Masked keyboard input',
+                        lambda: frame_when(bench['password_bullet']), 60)
+    result['cold_to_input_seconds'] = round(time.monotonic() - start, 3)
+    response.save(output / 'login-input.png')
+    print('Cold boot to masked input', result['cold_to_input_seconds'], flush=True)
+    key('backspace')
+    delay = .25 if accel == 'tcg' else .12
+    wait_for('Clear input probe', lambda: not bench['password_bullet'](shot()), 30)
+    for char in password:
+        time.sleep(delay)
+        key(char)
+    time.sleep(delay)
+    entered = time.monotonic()
+    key('ret')
+    wait_for('Plasma desktop',
+             lambda: re.search(r'MONET desktop \S+ locked=no screensaver=b false', serial()), 900)
+    result['authentication_to_shell_seconds'] = round(time.monotonic() - entered, 3)
+    time.sleep(3)
+    shot().save(output / 'desktop.png')
+    print('Password accepted and Plasma responding', flush=True)
+    key('meta_l', 'l')
+    wait_for('Confirmed session lock', lambda: 'MONET suspending' in serial(), 120)
+    wait_for('Guest S3', lambda: qmp('query-status')['status'] == 'suspended', 120)
+    result['suspended'] = True
+    print('Reached guest suspend', flush=True)
+    time.sleep(2)
+    if qmp('query-status')['status'] != 'suspended':
+        raise RuntimeError('Guest woke up unexpectedly')
+    wake(output, result)
+
+
+def lock_field(image):
+    """Locate the two teal focus edges from MonetLockScreen.qml."""
+    from PIL import ImageChops
+    r, g, b = image.convert('RGB').split()
+    mask = ImageChops.multiply(r.point(lambda v: 255 if abs(v-77) <= 10 else 0),
+                               g.point(lambda v: 255 if abs(v-180) <= 10 else 0))
+    mask = ImageChops.multiply(mask, b.point(lambda v: 255 if abs(v-160) <= 10 else 0))
+    # Two parallel horizontal spans approximately 40 pixels apart.
+    rows = mask.tobytes()
+    width, height = image.size
+    spans = {}
+    for y in range(height):
+        for edge in re.finditer(rb'\xff{120,}', rows[y*width:(y+1)*width]):
+            x = edge.start()
+            for h in range(36, 41):
+                if (y-h, x) in spans and abs(spans[y-h, x]-edge.end()) <= 3:
+                    return x, y-h+6, x+105, y-6
+            spans[y, x] = edge.end()
+    return None
+
+
+def input_changed(before, after, box):
+    """A blinking caret alone must not count as a key response."""
+    from PIL import ImageChops
+    if lock_field(after) != box:
+        return False
+    diff = ImageChops.difference(before.crop(box), after.crop(box)).convert('L')
+    pixels = diff.point(lambda v: 255 if v > 30 else 0)
+    bounds = pixels.getbbox()
+    return bool(bounds and bounds[2]-bounds[0] >= 22 and pixels.histogram()[255] >= 65)
+
+
+def wake(output, result):
+    offset = len(serial())
+    started = time.monotonic()
+    qmp('system_wakeup')
+
+    def after_resume():
+        lines = serial()[offset:]
+        if 'locked=no' in lines or 'screensaver=b false' in lines:
+            raise RuntimeError('Unlocked session after wake')
+        return 'MONET locked' in lines
+
+    wait_for('Fresh post-resume lock confirmation', after_resume, 120)
+    result['wake_lock_confirmed_seconds'] = round(time.monotonic()-started, 3)
+
+    def lock():
+        key('shift_r')
+        time.sleep(.15)
+        image = shot()
+        if lock_field(image):
+            return image
+        return None
+
+    before = wait_for('Focused Monet lock screen', lock, 120, .4)
+    box = lock_field(before)
+    key('a')
+    after = wait_for('Change inside the focused password field',
+                     lambda: frame_when(lambda im: input_changed(before, im, box)), 30, .1)
+    elapsed = round(time.monotonic()-started, 3)
+    key('backspace')
+    offset = len(serial())
+    wait_for('Still locked after input', after_resume, 60)
+    before.save(output / 'lock.png')
+    after.save(output / 'lock-input.png')
+    result['wake_to_input_seconds'] = elapsed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path, help='New directory for screenshots, log and result')
+    parser.add_argument('--cache', type=Path, default=Path('target/desktop-vm-cache'))
+    parser.add_argument('--code', type=Path, required=True, help='OVMF Secure Boot firmware')
+    parser.add_argument('--vars', type=Path, required=True, help='OVMF template with Microsoft keys')
+    parser.add_argument('--tcg', action='store_true', help='Use slow software emulation')
+    args = parser.parse_args()
+    if not os.geteuid():
+        parser.error('Use a regular unprivileged account')
+    if not args.tcg and not os.access('/dev/kvm', os.R_OK | os.W_OK):
+        parser.error('KVM unavailable. Use --tcg only for functional checks')
+    os.umask(0o077)
+    output, cache = args.output.resolve(), args.cache.resolve()
+    code, template = args.code.resolve(strict=True), args.vars.resolve(strict=True)
+    if not code.is_file() or not template.is_file() or ',' in str(code):
+        parser.error('Expected regular firmware files without commas')
+    output.mkdir(parents=True, exist_ok=False)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    accel = 'tcg' if args.tcg else 'kvm'
+    result = dict(accelerator=accel, image=DIGEST, complete=False)
+    password = secrets.token_hex(7)
+    origin = Path.cwd()
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        os.chdir(temp)
+        try:
+            build(cache, password, tcg=args.tcg)
+            prepare(template)
+            with machine(code, accel):
+                measure(accel, password, output, result)
+            result['complete'] = True
+        finally:
+            os.chdir(origin)
+            log = Path(temp) / 'serial.log'
+            if log.is_file():
+                log.replace(output / 'serial.log')
+            (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+            print(json.dumps(result, indent=2))
+
+
+if __name__ == '__main__':
+    main()

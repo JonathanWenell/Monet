@@ -1,5 +1,9 @@
 # Monet fast startup experiment
 
+For the full Plasma desktop and locked suspend test, see [Desktop startup lab](DESKTOP-VM.md).
+
+## Minimal hibernation guest
+
 This VM answers a narrow question. Can the kernel shipped in **Monet
 0.9.9-6 beta 1** write its state to a disk, power off, and recover that state
 on a new boot? The guest has the release kernel, original initramfs,

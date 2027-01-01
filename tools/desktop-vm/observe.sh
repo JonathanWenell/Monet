@@ -1,0 +1,49 @@
+#!/bin/bash
+# Injected into a throwaway QEMU disk only. No listener or serial shell.
+set -u
+export LC_ALL=C
+[[ $(systemd-detect-virt --vm) =~ ^(kvm|qemu)$ ]] || exit 1
+[[ $(cat /sys/class/dmi/id/product_name) == MonetDesktopLab ]] || exit 1
+
+security() {
+    [[ $(getenforce) == Enforcing &&
+       $(cat /sys/kernel/security/lockdown) == *'[integrity]'* &&
+       $(mokutil --sb-state) == 'SecureBoot enabled' ]]
+}
+
+session_bus() {
+    runuser -u lab -- env XDG_RUNTIME_DIR=/run/user/1000 \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+        busctl --user --timeout=3 --auto-start=no call "$@"
+}
+
+echo "MONET security $(getenforce) $(cat /sys/kernel/security/lockdown) $(cat /sys/power/state) $(mokutil --sb-state)"
+echo "MONET sleep $(cat /sys/power/mem_sleep)"
+security || exit 1
+echo MONET verified
+attempted=0
+while true; do
+    if systemctl is-active --quiet plasmalogin; then
+        echo MONET greeter
+    fi
+    if pgrep -u 1000 -x plasmashell >/dev/null && pgrep -u 1000 -x kwin_wayland >/dev/null; then
+        session=$(loginctl show-user 1000 -p Display --value)
+        if [[ -n "$session" ]]; then
+            locked=$(loginctl show-session "$session" -p LockedHint --value)
+            active=$(session_bus org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver GetActive)
+            if session_bus org.kde.plasmashell /PlasmaShell org.freedesktop.DBus.Peer Ping; then
+                echo "MONET desktop $session locked=$locked screensaver=$active"
+                if [[ $locked == yes && "$active" == 'b true' ]] && security; then
+                    if (( !attempted )); then
+                        attempted=1
+                        echo MONET suspending
+                        systemctl suspend || exit 1
+                    else
+                        echo MONET locked
+                    fi
+                fi
+            fi
+        fi
+    fi
+    sleep 1
+done
