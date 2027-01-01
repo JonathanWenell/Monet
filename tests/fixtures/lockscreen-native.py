@@ -63,6 +63,7 @@ assert os.environ['HOME'].startswith('/tmp/monet-tests-')
 width, height = map(int, sys.argv[1:3])
 consent = sys.argv[3] == 'consent'
 retry = sys.argv[3] == 'retry'
+resume = sys.argv[3] == 'resume'
 prompt = sys.argv[3] != 'clock'
 cleaning = sys.argv[3].removeprefix('clean-') if sys.argv[3].startswith('clean-') else ''
 with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
@@ -93,7 +94,15 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
             }
             // Let native output/activation events settle before opening the prompt.
             if (fixtureStage === 3 && CONSENT) block.open = true;
-            if (fixtureStage === 3 && PROMPT) console.log("MONET_LOCK_REQUEST_KEY");
+            if (fixtureStage === 3 && RESUME) {
+                // Exercise the real session signal connections without sleeping the host.
+                passwordBox.text = "x";
+                passwordBox.showPassword = true;
+                sessionManagement.aboutToSuspend();
+                sessionManagement.resumingFromSuspend();
+            } else if (fixtureStage === 3 && PROMPT) {
+                console.log("MONET_LOCK_REQUEST_KEY");
+            }
             if (fixtureStage > 6) {
                 if (RETRY && !fixtureRejected) {
                     fixtureRejected = true;
@@ -118,6 +127,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 sheetY:rise.y, sheetHeight:sheet.height,
                 passwordFocus:passwordBox.activeFocus, passwordCursor:passwordBox.cursorVisible,
                 consentFocus:openButton.activeFocus,
+                cleared:passwordBox.length === 0 && !passwordBox.showPassword,
                 passwordX:passwordPoint.x, passwordY:passwordPoint.y, scale:monetLock.Screen.devicePixelRatio};
             monetLock.grabToImage(result => {
                 state.saved = result.saveToFile(SNAPSHOT);
@@ -125,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
             });
         }
     }
-'''.replace('WIDTH', str(width)).replace('HEIGHT', str(height)).replace('PROMPT', str(prompt).lower()).replace('CONSENT', str(consent).lower()).replace('RETRY', str(retry).lower()).replace('SNAPSHOT', json.dumps(str(folder / 'screen.png')))
+'''.replace('WIDTH', str(width)).replace('HEIGHT', str(height)).replace('PROMPT', str(prompt).lower()).replace('CONSENT', str(consent).lower()).replace('RETRY', str(retry).lower()).replace('RESUME', str(resume).lower()).replace('SNAPSHOT', json.dumps(str(folder / 'screen.png')))
     main.write_text(source[:source.rfind('}')] + instrumentation + '}\n')
     if cleaning:
         from PySide6.QtCore import QSettings
@@ -213,7 +223,10 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 assert not state['passwordFocus'] and not state['passwordCursor'], state
             else:
                 assert state['sheetY'] >= 0 and state['sheetY'] + state['sheetHeight'] <= height, state
-                assert key_sent, state
+                if resume:
+                    assert not key_sent and state['cleared'], state
+                else:
+                    assert key_sent, state
                 if consent or os.environ.get('MONET_LOCK_TEST_PASSWORDLESS') == '1':
                     assert state['consentFocus'] and not state['passwordFocus'] and not state['passwordCursor'], state
                 else:

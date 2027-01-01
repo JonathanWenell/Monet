@@ -153,6 +153,16 @@ Item {
         function onAboutToSuspend() {
             root.clearPassword();
         }
+        function onResumingFromSuspend() {
+            // KScreenLocker already owns the session. Show the empty prompt
+            // on one screen without a throwaway keypress or a new lock.
+            passwordBox.showPassword = false;
+            if (authenticator.unlocked || (!activeScreenMonitor.active && Qt.application.screens.length !== 1))
+                return;
+            lockScreenRoot.uiVisible = true;
+            if (!lockScreenRoot.blockUI) fadeoutTimer.restart();
+            Qt.callLater(monetLock.focusPassword);
+        }
     }
 
     RejectPasswordAnimation {
@@ -179,7 +189,10 @@ Item {
 
         property bool uiVisible: false
         property bool seenPositionChange: false
-        property bool blockUI: containsMouse && (passwordBox.text.length > 0 || Keyboards.KWinVirtualKeyboard.visible)
+        // PasswordSync also updates inactive screens. Only the screen in use
+        // should stay open, including when typing without moving the mouse.
+        readonly property bool blockUI: (containsMouse || passwordBox.activeFocus)
+            && (passwordBox.text.length > 0 || Keyboards.KWinVirtualKeyboard.visible)
         focus: !uiVisible
 
         anchors.fill: parent
@@ -195,6 +208,8 @@ Item {
             if (uiVisible) {
                 Window.window.requestActivate();
                 Qt.callLater(monetLock.focusPassword);
+            } else {
+                passwordBox.showPassword = false;
             }
 
             if (blockUI) {
@@ -220,6 +235,7 @@ Item {
             onTriggered: authenticator.startAuthenticating()
         }
         ScreenLocker.ActiveScreenMonitor {
+            id: activeScreenMonitor
             lockscreenState: ScreenLocker.LockscreenState
             window: lockScreenRoot.Window.window
             onActiveChanged: if (!active) lockScreenRoot.uiVisible = false
@@ -412,8 +428,10 @@ Item {
             focus: lockScreenRoot.uiVisible
             onVisibleChanged: if (visible) Qt.callLater(monetLock.focusPassword)
 
-            // this isn't implicit, otherwise items still get processed for the scenegraph
-            visible: opacity > 0
+            // Accept focus at the start of the fade, even before the first
+            // animation frame. Keep the hidden stack out of the scene graph.
+            visible: lockScreenRoot.uiVisible || opacity > 0
+            enabled: lockScreenRoot.uiVisible
             opacity: lockScreenRoot.uiVisible ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Math.round(380 * monetLock.speed); easing.type: Easing.OutCubic } }
 
@@ -621,6 +639,7 @@ Item {
                                     Connections {
                                         target: root
                                         function onClearPassword() {
+                                            passwordBox.showPassword = false;
                                             monetLock.focusPassword()
                                             passwordBox.text = "";
                                             passwordBox.text = Qt.binding(() => PasswordSync.password);

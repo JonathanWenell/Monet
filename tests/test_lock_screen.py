@@ -10,6 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(Path('/usr/libexec/kscreenlocker_greet').is_file(), 'native KDE greeter')
 class LockScreen(unittest.TestCase):
+    @unittest.skipIf(os.environ.get('MONET_LOCK_TEST_PASSWORDLESS') == '1', 'password prompt required')
+    def test_resume_clears_and_masks_input_then_focuses_without_a_key(self):
+        subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/lockscreen-native.py'),
+                        '960', '540', 'resume'], check=True, timeout=20)
+
     def test_failed_password_allows_another_attempt(self):
         subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/lockscreen-native.py'),
                         '960', '540', 'retry'], check=True, timeout=25)
