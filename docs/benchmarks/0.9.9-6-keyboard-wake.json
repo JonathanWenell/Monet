@@ -162,6 +162,46 @@
           }
         ]
       ]
+    },
+    "final_candidate": {
+      "version": "80e91615",
+      "median_mask_ms": 95.0,
+      "range_mask_ms": [
+        42,
+        181
+      ],
+      "cycles": [
+        {
+          "cycle": 1,
+          "focus_ms": 151,
+          "mask_ms": 181
+        },
+        {
+          "cycle": 2,
+          "focus_ms": 122,
+          "mask_ms": 153
+        },
+        {
+          "cycle": 3,
+          "focus_ms": 45,
+          "mask_ms": 94
+        },
+        {
+          "cycle": 4,
+          "focus_ms": 22,
+          "mask_ms": 42
+        },
+        {
+          "cycle": 5,
+          "focus_ms": 66,
+          "mask_ms": 96
+        },
+        {
+          "cycle": 6,
+          "focus_ms": 67,
+          "mask_ms": 93
+        }
+      ]
     }
   },
   "candidate_files_sha256": {
@@ -171,5 +211,183 @@
     "usr/lib/tmpfiles.d/monet-greeter-power.conf": "57ddfa4640fbebbb80cf16bc9da4494d635d910b60d731246fa912d42a55295c",
     "usr/share/monet/greeter/powerdevilrc": "bbde5742c66e7d294a5f86ed2398f36150019ea19a70c3c325e11982ed50dc62"
   },
-  "guest_observer_sha256": "e006740b0a82efc6a82e231171d6a1ee3a18b5831b443a0430f2f0873f3b324b"
+  "guest_observer_sha256": "e006740b0a82efc6a82e231171d6a1ee3a18b5831b443a0430f2f0873f3b324b",
+  "early_activity_native_greeter": {
+    "scope": "UI only. Same native greeter setup. Before the simulated resume notification, set the prompt visible as an early pointer event would. Wait for a fully opaque focused frame, then one synthetic key and a masked frame. The shared host was also emulating the full guest.",
+    "previous": "17f59540",
+    "candidate": "80e91615",
+    "candidate_qml_sha256": "1c91778e99c287dac6a7607c0c53c47b0ffa44abcc5c3e394ff6e3894cb56ab3",
+    "prepare_at_resume": {
+      "median_mask_ms": 454.0,
+      "range_mask_ms": [
+        438,
+        494
+      ],
+      "cycles": [
+        {
+          "cycle": 1,
+          "focus_ms": 405,
+          "mask_ms": 458
+        },
+        {
+          "cycle": 2,
+          "focus_ms": 414,
+          "mask_ms": 438
+        },
+        {
+          "cycle": 3,
+          "focus_ms": 413,
+          "mask_ms": 494
+        },
+        {
+          "cycle": 4,
+          "focus_ms": 413,
+          "mask_ms": 441
+        },
+        {
+          "cycle": 5,
+          "focus_ms": 457,
+          "mask_ms": 487
+        },
+        {
+          "cycle": 6,
+          "focus_ms": 420,
+          "mask_ms": 450
+        }
+      ]
+    },
+    "prepare_at_suspend": {
+      "median_mask_ms": 48.0,
+      "range_mask_ms": [
+        30,
+        80
+      ],
+      "cycles": [
+        {
+          "cycle": 1,
+          "focus_ms": 47,
+          "mask_ms": 80
+        },
+        {
+          "cycle": 2,
+          "focus_ms": 29,
+          "mask_ms": 49
+        },
+        {
+          "cycle": 3,
+          "focus_ms": 15,
+          "mask_ms": 30
+        },
+        {
+          "cycle": 4,
+          "focus_ms": 27,
+          "mask_ms": 53
+        },
+        {
+          "cycle": 5,
+          "focus_ms": 13,
+          "mask_ms": 30
+        },
+        {
+          "cycle": 6,
+          "focus_ms": 22,
+          "mask_ms": 47
+        }
+      ]
+    }
+  },
+  "full_desktop_vm": {
+    "accelerator": "tcg",
+    "complete": false,
+    "login_service_observed_seconds": 483.9,
+    "login_visible_seconds": 652.345,
+    "cold_to_input_seconds": 666.628,
+    "authentication_to_shell_seconds": 232.833,
+    "authentication_to_visible_desktop_seconds": null,
+    "suspended": true,
+    "wake_lock_confirmed_seconds": 8.382,
+    "wake_reveal_presses": 60,
+    "wake_prompt_verified_seconds": 136.074,
+    "wake_input_attempts": 1,
+    "wake_mask_count": 1,
+    "wake_probe_cleared": true,
+    "wake_to_input_seconds": 143.532,
+    "scope": "Full 0.9.9-6 beta 1 Plasma desktop using candidate_files_sha256. Includes the first-key fix and resume-time effects change. Predates preparing effects at suspend. Standard VGA at 1280x800, 3 vCPUs, 6144 MiB RAM. No KVM or physical PC. The shared host also ran native UI tests during some repeats.",
+    "candidate": "17f59540",
+    "repeat_runner": "49f6d3fc",
+    "procedure": "One guest. The initial assisted run stopped before the first repeat because the idle detector missed the clock. After correcting that detector, resume testing continued in the same locked session. Blank display and fresh lock timeouts before sleep are excluded from cycle counts. Shift was used between tests to unblank the screen. Each repeat began at a visible idle clock with a fresh lock check. No reveal key or retries during measured repeats. Testing continued manually after timeouts. This was not an uninterrupted --check-10s run.",
+    "security": "Signed kernel, Secure Boot, integrity lockdown and enforcing SELinux. No NIC. Normal login and a disposable non-admin account. The observer checked logind and the screen saver together with security on each confirmed lock. Some screen saver queries timed out. A LUKS overlay protected VM writes. Guest disk unlock and TPM were not exercised.",
+    "kernel_device_resume_seconds_guest_clock": [
+      0.074,
+      0.081,
+      0.053,
+      0.097,
+      0.031,
+      0.04
+    ],
+    "device_timing_scope": "Kernel device phase in the guest only. Do not compare guest clock intervals directly to host wall time under emulation.",
+    "repeat_wakes": [
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 5.28,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 12.209,
+        "wake_input_attempts": 1,
+        "wake_input_timed_out": true,
+        "late_mask_seen_after_display_was_reawakened": true
+      },
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 4.326,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 14.616,
+        "wake_input_attempts": 1,
+        "wake_mask_count": 1,
+        "wake_probe_cleared": true,
+        "wake_to_input_seconds": 19.151
+      },
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 11.794,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 24.102,
+        "wake_input_attempts": 1,
+        "wake_mask_count": 1,
+        "wake_probe_cleared": true,
+        "wake_to_input_seconds": 31.4
+      },
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 8.495,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 20.136,
+        "wake_input_attempts": 1,
+        "wake_input_timed_out": true,
+        "timeout": "Masked character in the lock screen",
+        "late_mask_seen": true,
+        "seconds_after_timeout": 13.551
+      },
+      {
+        "suspended": true,
+        "wake_lock_confirmed_seconds": 23.023,
+        "wake_reveal_presses": 0,
+        "wake_prompt_verified_seconds": 23.105,
+        "wake_input_attempts": 1,
+        "wake_mask_count": 1,
+        "wake_probe_cleared": true,
+        "wake_to_input_seconds": 29.53
+      }
+    ],
+    "timeouts": "Repeat 1 showed a dot when the blank display was reawakened later. Exact appearance time unknown. Repeat 4 showed one dot 13.551 seconds after the 15-second deadline without further input. These failures have no successful wake-to-input measurement.",
+    "same_session_unlocked": true,
+    "wake_target_met": false,
+    "boot": "KDE locked before the whole desktop was visible. The brightness service skipped this external-only virtual display. Greeter power defaults were installed.",
+    "failed_units_in_offline_flattened_image": [
+      "bootloader-update",
+      "greenboot-healthcheck",
+      "monet-apps",
+      "monet-signatures",
+      "bazzite-hardware-setup"
+    ]
+  }
 }

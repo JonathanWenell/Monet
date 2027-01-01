@@ -17,11 +17,14 @@ does not copy, filter repeated letters or replay the password. Escape,
 Return, authentication delays and the consent button retain their normal
 behavior.
 
-On resume the sheet opens without a slide, fade, full-screen blur or
-drop shadows. A stronger tint keeps the sheet readable over the lock
-wallpaper. This lasts until the clock returns, so typing and retrying
-do not bring back expensive effects mid-entry. The idle clock and
-ordinary sign-in keep their usual appearance.
+At suspend, the lock screen prepares to open the password sheet without
+a slide, fade, full-screen blur or drop shadows. This covers pointer
+activity that starts opening the sheet before KDE announces resume.
+The resume handler also sets this mode for a newly created lock screen.
+A stronger tint keeps the sheet readable over the lock wallpaper. This
+lasts until the clock returns, so typing and retrying do not bring back
+expensive effects mid-entry. The idle clock and ordinary sign-in keep
+their usual appearance.
 
 On a Monet test machine with Xvfb, libXtst, PySide6 and the KDE greeter
 installed, run the focused keyboard tests without suspending the machine.
@@ -31,7 +34,7 @@ These use a disposable home, private display and the greeter's testing mode.
 python3 tools/test.py tests.test_lock_screen
 ```
 
-Check the summary for six checks with zero skips. A missing native
+Check the summary for seven checks with zero skips. A missing native
 greeter or a passwordless test account can skip keyboard coverage.
 
 In the [native greeter trials](benchmarks/0.9.9-6-keyboard-wake.json), one
@@ -44,10 +47,47 @@ gave the following frame timings on a shared cloud host.
 | Previous lock screen | 479 ms | 437–533 ms |
 | Early focus and immediate wake prompt | 75 ms | 45–499 ms |
 
+A separate set of six trials per version opened the sheet just before
+the resume signal. The slide and fade kept running if they had already
+started. Preparing the lighter presentation at suspend brought the
+median time to a masked frame from 454 ms to 48 ms in this case.
+The final version also passed six ordinary simulated resumes with a
+95 ms median and a range of 42–181 ms.
+
 These are UI timings only. The test waits for a fully visible, focused
 field, types one synthetic character and observes a frame with one
 masked character. This excludes real sleep, display power-up and kernel
 resume. Use the full VM and PC checks below for the ten-second goal.
+
+### Full desktop check of the first-key fix
+
+**The ten-second target remains unverified on hardware.** None of six
+S3 wakes met it under QEMU software emulation. This run used the
+first-key fix and disabled effects at resume. The later change to
+prepare at suspend has only been measured in the native greeter.
+
+| Wake | Fresh lock | Focused prompt | First masked character |
+| --- | ---: | ---: | ---: |
+| Initial, 60 Shift presses | 8.382 s | 136.074 s | 143.532 s |
+| Repeat 1 | 5.280 s | 12.209 s | Timed out |
+| Repeat 2 | 4.326 s | 14.616 s | 19.151 s |
+| Repeat 3 | 11.794 s | 24.102 s | 31.400 s |
+| Repeat 4 | 8.495 s | 20.136 s | Timed out |
+| Repeat 5 | 23.023 s | 23.105 s | 29.530 s |
+
+Each column measures host time from wake. The test continued in the
+same guest after a missed idle clock and input timeouts. Each repeat
+started at the clock, with one key and no assistance during the timed
+wake. The first timeout left a dot visible when the blank display was
+awakened later. On repeat 4 a single dot appeared 13.551 seconds after
+the input deadline with no further keypress. Both remain failures.
+Some screen saver queries also timed out. The guest confirmed the lock
+on every wake. The lab entered the disposable password once after the
+last wake and verified that the original visible desktop returned.
+The offline, flattened guest reported failures in bootloader update,
+Greenboot, app setup, malware signature updates and hardware setup.
+These require a separate check on an installed, networked PC. See the
+[measured results and limitations](benchmarks/0.9.9-6-keyboard-wake.json).
 
 ### Greeter power policy
 
@@ -248,6 +288,11 @@ A timeout or failure is a regression even if the desktop eventually loads.
   these repeats. A timeout preserves partial timings for diagnosis.
   If the probe times out after focus, look for `wake_input_timed_out`
   and compare `lock.png` with `probe-timeout.png` in the same directory.
+  On an automatic wake the lab observes for another 25 seconds after
+  the 15-second input deadline without sending another key. If a dot
+  appears, `probe-late.png` and `wake_late_mask_seconds` record the late
+  frame and its time from wake. The test still fails. No dot in that
+  window leaves the cause unresolved.
   The initial wake allows recovery keys unless `--check-10s` is set.
   QEMU queues key-down and key-up together to avoid a virtual release
   timer. Compare `wake_mask_count` with `wake_input_attempts` and check
