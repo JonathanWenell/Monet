@@ -7,6 +7,24 @@ Run it as a regular user. An accessible /dev/kvm is needed for useful timings.
 
 ## Testing the proposed changes
 
+### Keyboard and wake
+
+The previous lock screen could lose the first letter typed at the clock.
+Qt had already picked the clock as the key's destination when Monet moved
+focus. The new handler focuses the native password field during Qt's
+shortcut check, before the original printable key is delivered. Monet
+does not copy, filter repeated letters or replay the password. Escape,
+Return, authentication delays and the consent button retain their normal
+behavior.
+
+On resume the sheet opens without a slide, fade, full-screen blur or
+drop shadows. A stronger tint keeps the sheet readable over the lock
+wallpaper. This lasts until the clock returns, so typing and retrying
+do not bring back expensive effects mid-entry. The idle clock and
+ordinary sign-in keep their usual appearance.
+
+### Greeter power policy
+
 On a fresh system, systemd-tmpfiles copies the sign-in screen’s power
 policy into the greeter account. An existing file is preserved. When DRM
 reports only external connectors, no backlight is present and the policy
@@ -35,7 +53,7 @@ guest. It records the SHA-256 of each in
 `local_startup_sha256`. Use a trusted checkout. The helper runs as root
 inside the guest. The public image cache remains unchanged.
 
-## Candidate results
+## Earlier candidate results
 
 **Keep this experimental.** The [candidate run](benchmarks/0.9.9-6-startup-candidate.json)
 missed the ten-second goal and had an intermittent input timeout.
@@ -136,6 +154,23 @@ python3 tools/desktop-vm/run.py target/candidate-01 --local-startup --repeat-wak
   --vars /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd
 ```
 
+For a strict check on a Fedora KVM host use this command.
+
+```sh
+python3 tools/desktop-vm/run.py target/wake-01 --local-startup --check-10s \
+  --code /usr/share/edk2/ovmf/OVMF_CODE.secboot.fd \
+  --vars /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd
+```
+
+The first wake and all five repeats must each take less than ten seconds
+to show exactly one masked character from one key, with no Shift, retries
+or intervening unlock. The probe must clear, and the same desktop must
+unlock with the lab password at the end. Use `--repeat-wakes N` to select
+one to five repeats. The command exits unsuccessfully on a miss.
+Check `wake_target_met` in `result.json` even if `complete` is true.
+The timing stops at the first visible mask. The checks that follow
+validate the result without extending the measured interval.
+
 On Debian 13 use the matching firmware pair below. Add `--tcg` only for
 functional checks when KVM is unavailable. CPU emulation can take many
 minutes and the guest gets longer service startup timeouts in this mode.
@@ -187,7 +222,10 @@ A timeout or failure is a regression even if the desktop eventually loads.
   these repeats. A timeout preserves partial timings for diagnosis.
   If the probe times out after focus, look for `wake_input_timed_out`
   and compare `lock.png` with `probe-timeout.png` in the same directory.
-  The initial wake still allows recovery keys.
+  The initial wake allows recovery keys unless `--check-10s` is set.
+  QEMU queues key-down and key-up together to avoid a virtual release
+  timer. Compare `wake_mask_count` with `wake_input_attempts` and check
+  `wake_probe_cleared` before using a sample.
 * With `--verify-unlock`, the lab looks for the same locked session through
   the final input probe. It checks the mask count as it types, submits
   the temporary password at most once and sets
@@ -221,6 +259,10 @@ Run the following checks on AC and battery where available.
    reveal and sleep again. Check for an empty, masked field on resume.
    Check Escape, a failed password, then a successful sign-in to the same
    session. Repeat with a dock and the pointer on another screen.
+   At the idle clock, type a single letter without a preliminary click
+   or keypress. Confirm one dot, repeat the letter, then press Backspace.
+   Confirm one dot remains. Press Escape to discard the test and confirm
+   the next prompt is empty. Never record a real password during testing.
 3. At cold boot, verify the internal panel brightness, external displays,
    the disk unlock flow and login. Check the brightness service result
    and failed units with the release agent. Record firmware, loader,

@@ -1,6 +1,7 @@
 """Offline checks for the disposable, Secure Boot desktop benchmark."""
 import hashlib
 import io
+import json
 from contextlib import chdir
 from pathlib import Path
 import sys
@@ -111,6 +112,68 @@ class GuestDisk(unittest.TestCase):
 
 
 class DesktopRun(unittest.TestCase):
+    def test_check_10s_runs_strictly_and_keeps_measurements_on_a_miss(self):
+        def first(accel, password, output, result, *, automatic):
+            self.assertTrue(automatic)
+            result.update(suspended=True, wake_lock_confirmed_seconds=2,
+                          wake_prompt_verified_seconds=3, wake_to_input_seconds=10.2,
+                          wake_reveal_presses=0, wake_input_attempts=1,
+                          wake_mask_count=1, wake_probe_cleared=True)
+
+        def repeat(output, accel, sample, *, automatic):
+            first(accel, None, output, sample, automatic=automatic)
+            sample['wake_to_input_seconds'] = 4
+
+        def unlock(accel, password, output, result):
+            result['same_session_unlocked'] = True
+
+        with tempfile.TemporaryDirectory() as temp, chdir(temp):
+            Path('firmware').touch()
+            argv = ['run.py', 'run', '--code', 'firmware', '--vars', 'firmware', '--tcg', '--check-10s']
+            with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', io.StringIO()), \
+                    patch.object(desktop.os, 'geteuid', return_value=1000), patch.object(desktop.os, 'umask'), \
+                    patch.object(desktop, 'build', return_value={}), patch.object(desktop, 'machine'), \
+                    patch.object(desktop, 'measure', first), patch.object(desktop, 'repeat_wake', repeat), \
+                    patch.object(desktop, 'verify_unlock', unlock):
+                with self.assertRaisesRegex(SystemExit, 'missed'):
+                    desktop.main()
+            result = json.loads(Path('run/result.json').read_text())
+        self.assertEqual(len(result['repeat_wakes']), 5)
+        self.assertTrue(result['complete'] and result['same_session_unlocked'])
+        self.assertFalse(result['wake_target_met'])
+
+    def test_ten_second_check_includes_first_wake_every_repeat_and_unlock(self):
+        cycle = dict(suspended=True, wake_lock_confirmed_seconds=1.5,
+                     wake_prompt_verified_seconds=3.0, wake_to_input_seconds=9.999,
+                     wake_reveal_presses=0, wake_input_attempts=1,
+                     wake_mask_count=1, wake_probe_cleared=True)
+        clean = dict(cycle, repeat_wakes=[cycle, cycle], complete=True, same_session_unlocked=True)
+        self.assertTrue(desktop.wake_target_met(clean, 2))
+        self.assertFalse(desktop.wake_target_met(clean, 3))
+        self.assertFalse(desktop.wake_target_met({}, 2))
+        for field in ('complete', 'same_session_unlocked'):
+            self.assertFalse(desktop.wake_target_met({**clean, field: False}, 2))
+        for change in (dict(wake_to_input_seconds=10), dict(wake_to_input_seconds=1),
+                       dict(wake_reveal_presses=1), dict(wake_input_attempts=2),
+                       dict(wake_mask_count=2), dict(wake_probe_cleared=False)):
+            with self.subTest(change=change):
+                self.assertFalse(desktop.wake_target_met({**clean, **change}, 2))
+                bad = dict(clean, repeat_wakes=[{**cycle, **change}, cycle])
+                self.assertFalse(desktop.wake_target_met(bad, 2))
+
+    def test_key_edges_are_paired_without_a_virtual_hold_timer(self):
+        with patch.object(desktop, 'qmp') as qmp:
+            desktop.key('meta_l', 'l')
+            desktop.key('a')
+            desktop.key('a')
+        self.assertEqual(len(qmp.call_args_list), 3)
+        for call, names in zip(qmp.call_args_list, [('meta_l', 'l'), ('a',), ('a',)]):
+            events = [{'type': 'key', 'data': {'down': True, 'key': {'type': 'qcode', 'data': k}}}
+                      for k in names]
+            events += [{'type': 'key', 'data': {'down': False, 'key': {'type': 'qcode', 'data': k}}}
+                       for k in reversed(names)]
+            self.assertEqual(call, unittest.mock.call('input-send-event', events=events))
+
     def test_no_network_and_encrypted_overlay(self):
         args = desktop.command('/firmware', 'kvm', 42)
         self.assertEqual(args[args.index('-nic')+1], 'none')
@@ -286,13 +349,28 @@ class DesktopRun(unittest.TestCase):
         with patch.object(desktop, 'serial', side_effect=['', log, log, log + log]), \
                 patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
                 patch.object(desktop, 'reveal_field', side_effect=AssertionError('unexpected Shift')), \
-                patch.object(desktop, 'frame_when', side_effect=[None, image, image]), \
+                patch.object(desktop, 'frame_when', side_effect=[None, image, image, image]), \
+                patch.object(desktop, 'lock_mask_count', return_value=1), \
                 patch.object(desktop.time, 'sleep'):
             desktop.wake(TOOL, sample, automatic=True)
         self.assertEqual([call.args for call in keys.call_args_list], [('a',), ('backspace',)])
         self.assertEqual(sample['wake_reveal_presses'], 0)
         self.assertEqual(sample['wake_input_attempts'], 1)
+        self.assertTrue(sample['wake_probe_cleared'])
         self.assertGreaterEqual(sample['wake_to_input_seconds'], sample['wake_prompt_verified_seconds'])
+
+    def test_duplicate_wake_probe_is_a_failure_even_if_masked(self):
+        sample = {}
+        frame = unittest.mock.Mock()
+        with patch.object(desktop, 'serial', side_effect=['', 'MONET locked\n']), \
+                patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
+                patch.object(desktop, 'frame_when', return_value=frame), \
+                patch.object(desktop, 'lock_mask_count', return_value=2):
+            with self.assertRaisesRegex(RuntimeError, 'number of masked characters'):
+                desktop.wake(TOOL, sample, automatic=True)
+        keys.assert_called_once_with('a')
+        self.assertEqual(sample['wake_mask_count'], 2)
+        self.assertNotIn('wake_to_input_seconds', sample)
 
     def test_no_automatic_prompt_is_a_failure_without_input(self):
         with patch.object(desktop, 'serial', side_effect=['', 'MONET locked\n']), \
@@ -328,15 +406,16 @@ class DesktopRun(unittest.TestCase):
                 patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
                 patch.object(desktop, 'reveal_field', return_value=image), \
                 patch.object(desktop, 'lock_bullet', return_value=False), \
-                patch.object(desktop, 'frame_when', side_effect=[None, image]), \
+                patch.object(desktop, 'lock_mask_count', return_value=1), \
+                patch.object(desktop, 'frame_when', side_effect=[None, image, image]), \
                 patch.object(desktop.time, 'sleep'), \
                 patch.object(desktop.time, 'monotonic', side_effect=[
-                    0, 0, 0, 1, 1, 1, 17, 17, 17, 18, 18, 18]):
+                    0, 0, 0, 1, 1, 1, 1, 17, 17, 17, 18, 18, 18, 18, 18]):
             desktop.wake(TOOL, sample)
         self.assertEqual(sample['wake_input_attempts'], 2)
         self.assertEqual(sample['wake_to_input_seconds'], 18)
         self.assertEqual([call.args[0] for call in keys.call_args_list],
-                         ['a', 'a', 'backspace', 'backspace'])
+                         ['a', 'a', 'backspace'])
 
     def test_unlock_is_never_a_successful_wake(self):
         log = 'MONET locked\n'

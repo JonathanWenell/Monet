@@ -12,7 +12,10 @@ security() {
 }
 
 session_bus() {
-    runuser -u lab -- env XDG_RUNTIME_DIR=/run/user/1000 \
+    # Query the existing session as the unprivileged lab user. Starting
+    # two PAM sessions per poll adds load during login and resume.
+    setpriv --reuid=lab --regid=lab --clear-groups --no-new-privs \
+        env XDG_RUNTIME_DIR=/run/user/1000 \
         DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
         busctl --user --timeout=3 --auto-start=no call "$@"
 }
@@ -24,15 +27,13 @@ echo MONET verified
 attempted=0
 reported=0
 while true; do
-    if systemctl is-active --quiet plasmalogin; then
+    if (( !reported )) && systemctl is-active --quiet plasmalogin; then
         echo MONET greeter
-        if (( !reported )); then
-            reported=1
-            unit=monet-login-brightness.service
-            echo "MONET brightness $(systemctl show "$unit" -p Result -p ConditionResult -p ExecMainStatus | xargs)"
-            if cmp -s /usr/share/monet/greeter/powerdevilrc /var/lib/plasmalogin/.config/powerdevilrc; then
-                echo "MONET greeter power defaults $(stat -c '%U %G %a' /var/lib/plasmalogin/.config/powerdevilrc)"
-            fi
+        reported=1
+        unit=monet-login-brightness.service
+        echo "MONET brightness $(systemctl show "$unit" -p Result -p ConditionResult -p ExecMainStatus | xargs)"
+        if cmp -s /usr/share/monet/greeter/powerdevilrc /var/lib/plasmalogin/.config/powerdevilrc; then
+            echo "MONET greeter power defaults $(stat -c '%U %G %a' /var/lib/plasmalogin/.config/powerdevilrc)"
         fi
     fi
     if pgrep -u 1000 -x plasmashell >/dev/null && pgrep -u 1000 -x kwin_wayland >/dev/null; then

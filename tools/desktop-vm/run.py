@@ -94,7 +94,13 @@ def shot():
 
 
 def key(*keys):
-    qmp('send-key', keys=[{'type': 'qcode', 'data': k} for k in keys], **{'hold-time': 60})
+    # A virtual-time release timer can leave a key held while the guest
+    # compositor stalls. Queue both edges together, releasing modifiers last.
+    events = [{'type': 'key', 'data': {'down': down,
+                                      'key': {'type': 'qcode', 'data': name}}}
+              for down, names in ((True, keys), (False, reversed(keys)))
+              for name in names]
+    qmp('input-send-event', events=events)
 
 
 def serial():
@@ -165,7 +171,7 @@ def desktop_visible(image):
             and sum(min(p) > 190 for p in tray) >= 30 and sum(max(p) < 75 for p in tray) >= 30)
 
 
-def measure(accel, password, output, result):
+def measure(accel, password, output, result, *, automatic=False):
     start = time.monotonic()
     qmp('cont')
     wait_for('Verified boot and Plasma Login', lambda: ready(serial()), 1500, .5)
@@ -197,7 +203,7 @@ def measure(accel, password, output, result):
     result['authentication_to_shell_seconds'] = round(time.monotonic() - entered, 3)
     print('Password accepted and Plasma responding', flush=True)
     wait_for_desktop_or_sleep(entered, output, result, accel)
-    sleep_cycle(output, result, accel)
+    sleep_cycle(output, result, accel, automatic=automatic)
 
 
 def wait_for_desktop_or_sleep(entered, output, result, accel):
@@ -340,10 +346,10 @@ def wake(output, result, accel='kvm', *, automatic=False):
     if automatic:
         result['wake_reveal_presses'] = 0
         before = wait_for('Automatic password prompt', lambda: frame_when(empty), 60)
-        result['wake_prompt_verified_seconds'] = round(time.monotonic()-started, 3)
     else:
         before = reveal_field(empty, 'Focused empty Monet lock screen',
                               480 if accel == 'tcg' else 120, result=result)
+    result['wake_prompt_verified_seconds'] = round(time.monotonic()-started, 3)
     # TCG may render a prompt that is already fading out. If a probe is
     # lost, retain the original start time and count every attempt.
     for attempt in range(1, 4):
@@ -368,14 +374,20 @@ def wake(output, result, accel='kvm', *, automatic=False):
             if not locked_since(serial(), offset, offset):
                 raise RuntimeError('No verified lock for retry')
     elapsed = round(time.monotonic()-started, 3)
-    for _ in range(attempt):
+    count = lock_mask_count(after)
+    result['wake_mask_count'] = count
+    before.save(output / 'lock.png')
+    after.save(output / 'lock-input.png')
+    if not count or count > attempt:
+        raise RuntimeError('Unexpected number of masked characters after wake')
+    for _ in range(count):
         key('backspace')
         time.sleep(.12)
+    wait_for('Empty field after clearing the wake probe', lambda: frame_when(empty), 30)
+    result['wake_probe_cleared'] = True
     checkpoint = len(serial())
     wait_for('Still locked after input',
              lambda: locked_since(serial(), offset, checkpoint), 60)
-    before.save(output / 'lock.png')
-    after.save(output / 'lock-input.png')
     result['wake_to_input_seconds'] = elapsed
 
 
@@ -425,6 +437,22 @@ def verify_unlock(accel, password, output, result):
     result['same_session_unlocked'] = True
 
 
+def wake_target_met(result, repeats):
+    """Include the first wake and every requested repeat, even on failure."""
+    cycles = [result, *result.get('repeat_wakes', [])]
+    if not result.get('complete') or not result.get('same_session_unlocked'):
+        return False
+    if len(cycles) != repeats + 1:
+        return False
+    return all(cycle.get('suspended') and cycle.get('wake_probe_cleared')
+               and cycle.get('wake_reveal_presses') == 0
+               and cycle.get('wake_input_attempts') == cycle.get('wake_mask_count') == 1
+               and 0 <= cycle.get('wake_lock_confirmed_seconds', -1)
+               <= cycle.get('wake_prompt_verified_seconds', -1)
+               <= cycle.get('wake_to_input_seconds', -1) < 10
+               for cycle in cycles)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='New directory for screenshots, log and result')
@@ -438,9 +466,16 @@ def main():
                         help='Use the lab password after the last wake and check the same desktop returns')
     parser.add_argument('--require-auto-prompt', action='store_true',
                         help='Start repeats at the idle clock, require focus without Shift and one input attempt')
-    parser.add_argument('--repeat-wakes', type=int, choices=range(6), default=0,
+    parser.add_argument('--repeat-wakes', type=int, choices=range(6),
                         help='Additional S3 cycles with the same locked session')
+    parser.add_argument('--check-10s', action='store_true',
+                        help='Require every wake under 10 seconds, one key each, then verify unlock. '
+                             'Defaults to five additional wakes')
     args = parser.parse_args()
+    if args.repeat_wakes is None:
+        args.repeat_wakes = 5 if args.check_10s else 0
+    if args.check_10s:
+        args.require_auto_prompt = args.verify_unlock = True
     if args.require_auto_prompt and not args.repeat_wakes:
         parser.error('--require-auto-prompt needs at least one repeat wake')
     if not os.geteuid():
@@ -464,7 +499,7 @@ def main():
             result['local_startup_sha256'] = build(cache, password, tcg=args.tcg,
                                                    local_startup=args.local_startup)
             with machine(code, template, accel):
-                measure(accel, password, output, result)
+                measure(accel, password, output, result, automatic=args.check_10s)
                 result['repeat_wakes'] = []
                 for index in range(args.repeat_wakes):
                     sample = {}
@@ -481,8 +516,13 @@ def main():
             log = Path(temp) / 'serial.log'
             if log.is_file():
                 log.replace(output / 'serial.log')
+            if args.check_10s:
+                result['requested_repeat_wakes'] = args.repeat_wakes
+                result['wake_target_met'] = wake_target_met(result, args.repeat_wakes)
             (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
             print(json.dumps(result, indent=2))
+    if args.check_10s and not result['wake_target_met']:
+        raise SystemExit('One or more wakes missed the ten-second or first-key requirement')
 
 
 if __name__ == '__main__':
