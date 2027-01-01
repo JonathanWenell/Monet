@@ -64,6 +64,7 @@ width, height = map(int, sys.argv[1:3])
 consent = sys.argv[3] == 'consent'
 retry = sys.argv[3] == 'retry'
 resume = sys.argv[3] == 'resume'
+typing = sys.argv[3] == 'typing'
 prompt = sys.argv[3] != 'clock'
 cleaning = sys.argv[3].removeprefix('clean-') if sys.argv[3].startswith('clean-') else ''
 with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
@@ -84,6 +85,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
     instrumentation = '''
     property int fixtureStage: 0
     property bool fixtureRejected: false
+    property bool fixtureWakeReady: false
     Timer {
         interval: 250; running: true; repeat: true
         onTriggered: {
@@ -101,6 +103,9 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 sessionManagement.aboutToSuspend();
                 lockScreenRoot.uiVisible = false;
                 sessionManagement.resumingFromSuspend();
+                fixtureWakeReady = mainStack.opacity === 1 && passwordBox.activeFocus
+                    && passwordBox.enabled && !passwordBox.showPassword
+                    && !monetLock.effects && !monetLock.blurred;
             } else if (fixtureStage === 3 && PROMPT) {
                 console.log("MONET_LOCK_REQUEST_KEY");
             }
@@ -114,6 +119,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 console.log("MONET_LOCK_STATE", JSON.stringify({prompt:lockScreenRoot.uiVisible,
                     passwordFocus:passwordBox.activeFocus, passwordCursor:passwordBox.cursorVisible,
                     passwordLength:passwordBox.length, passwordEnabled:passwordBox.enabled,
+                    wakePresentation:lockScreenRoot.wakePresentation,
                     extendedFade:fadeoutTimer.interval > 10000,
                     retryDelay:graceLockTimer.running}));
                 return;
@@ -130,6 +136,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 passwordFocus:passwordBox.activeFocus, passwordCursor:passwordBox.cursorVisible,
                 consentFocus:openButton.activeFocus,
                 cleared:passwordBox.length === 0 && !passwordBox.showPassword,
+                typed:passwordBox.length, masked:!passwordBox.showPassword, wakeReady:fixtureWakeReady,
                 fadeMs:fadeoutTimer.interval,
                 passwordX:passwordPoint.x, passwordY:passwordPoint.y, scale:monetLock.Screen.devicePixelRatio};
             monetLock.grabToImage(result => {
@@ -202,7 +209,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
             while time.monotonic() < deadline:
                 text = (folder / 'greeter.log').read_text()
                 if prompt and not key_sent and 'MONET_LOCK_REQUEST_KEY' in text:
-                    send_input(env, 'Return'); key_sent = True
+                    send_input(env, 'x' if typing else 'Return'); key_sent = True
                 lines = [line.split('MONET_LOCK_READY ', 1)[1] for line in text.splitlines() if 'MONET_LOCK_READY ' in line]
                 if lines:
                     state = json.loads(lines[-1]); break
@@ -228,12 +235,15 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 assert state['sheetY'] >= 0 and state['sheetY'] + state['sheetHeight'] <= height, state
                 if resume:
                     assert not key_sent and state['cleared'] and state['fadeMs'] == 25000, state
+                    assert state['wakeReady'], state
                 else:
                     assert key_sent, state
                 if consent or os.environ.get('MONET_LOCK_TEST_PASSWORDLESS') == '1':
                     assert state['consentFocus'] and not state['passwordFocus'] and not state['passwordCursor'], state
                 else:
                     assert state['passwordFocus'] and state['passwordCursor'], state
+                    if typing:
+                        assert state['typed'] == 1 and state['masked'], state
                     if retry:
                         deadline = time.monotonic() + 6
                         saw_delay = False
@@ -247,14 +257,23 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                             time.sleep(.05)
                         else:
                             raise AssertionError(('Password input did not recover after a failed attempt', text))
-                    send_input(env, point=(state['passwordX']*state['scale'], state['passwordY']*state['scale']))
-                    send_input(env, 'x')
+                    if typing or resume:
+                        # Keep the pointer away from the prompt. Two deliberate
+                        # identical keys must both arrive, followed by one edit.
+                        for key in ('x', 'x', 'BackSpace', 'y'):
+                            send_input(env, key)
+                        length = 3 if typing else 2
+                    else:
+                        send_input(env, point=(state['passwordX']*state['scale'], state['passwordY']*state['scale']))
+                        send_input(env, 'x')
+                        length = 1
                     deadline = time.monotonic() + 3
                     while time.monotonic() < deadline:
                         text = (folder / 'greeter.log').read_text()
                         states = [json.loads(line.split('MONET_LOCK_STATE ', 1)[1]) for line in text.splitlines() if 'MONET_LOCK_STATE ' in line]
-                        if states and states[-1]['prompt'] and states[-1]['passwordLength'] == 1:
+                        if states and states[-1]['prompt'] and states[-1]['passwordLength'] == length:
                             assert not states[-1]['extendedFade'], states[-1]
+                            assert states[-1]['wakePresentation'] == resume, states[-1]
                             break
                         time.sleep(.04)
                     else: raise AssertionError(('Pointer movement interrupted password typing', text))

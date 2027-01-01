@@ -37,7 +37,8 @@ Item {
     readonly property bool softwareRendering: GraphicsInfo.api === GraphicsInfo.Software
     // Nor with glass switched off (monet-light leaves glass-off), where blurring the
     // whole screen would be the slowest thing about unlocking.
-    readonly property bool blurred: !softwareRendering && glassOff.count === 0
+    readonly property bool effects: !softwareRendering && !lockScreenRoot.wakePresentation
+    readonly property bool blurred: effects && glassOff.count === 0
     FolderListModel {
         id: glassOff
         folder: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/monet"
@@ -159,8 +160,13 @@ Item {
             passwordBox.showPassword = false;
             if (authenticator.unlocked || (!activeScreenMonitor.active && Qt.application.screens.length !== 1))
                 return;
+            // KWin may still be bringing the outputs back. Paint the usable
+            // sheet in one frame, without an animated full-screen blur.
+            lockScreenRoot.wakePresentation = true;
+            if (launchAnimation.running) launchAnimation.complete();
             lockScreenRoot.resumePrompt = true;
             lockScreenRoot.uiVisible = true;
+            monetLock.focusPassword();
             if (!lockScreenRoot.blockUI) fadeoutTimer.restart();
             Qt.callLater(monetLock.focusPassword);
         }
@@ -190,6 +196,9 @@ Item {
 
         property bool uiVisible: false
         property bool seenPositionChange: false
+        // Keep the cheaper rendering path for the whole wake interaction,
+        // including the first character and any authentication retries.
+        property bool wakePresentation: false
         property bool resumePrompt: false
         // PasswordSync also updates inactive screens. Only the screen in use
         // should stay open, including when typing without moving the mouse.
@@ -214,6 +223,7 @@ Item {
                 Window.window.requestActivate();
                 Qt.callLater(monetLock.focusPassword);
             } else {
+                wakePresentation = false;
                 resumePrompt = false;
                 passwordBox.showPassword = false;
             }
@@ -256,6 +266,17 @@ Item {
                     Keyboards.KWinVirtualKeyboard.active = false;
                 root.clearPassword();
             }
+        }
+        Keys.onShortcutOverride: event => {
+            // Qt delivers this before choosing the target for KeyPress.
+            // Give the native field focus without copying or replaying text.
+            if (uiVisible || block.open || authenticator.unlocked || authenticator.graceLocked
+                    || graceLockTimer.running || (!activeScreenMonitor.active && Qt.application.screens.length !== 1)
+                    || event.key < Qt.Key_Space || event.key >= Qt.Key_Escape
+                    || (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)))
+                return;
+            uiVisible = true;
+            monetLock.focusPassword();
         }
         Keys.onPressed: event => {
             resumePrompt = false;
@@ -317,14 +338,14 @@ Item {
             blur: 1
             saturation: 0.2
             opacity: lockScreenRoot.uiVisible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Math.round(380 * monetLock.speed); easing.type: Easing.Bezier; easing.bezierCurve: [0.2, 0.9, 0.25, 1.08, 1, 1] } }
+            Behavior on opacity { enabled: !lockScreenRoot.wakePresentation; NumberAnimation { duration: Math.round(380 * monetLock.speed); easing.type: Easing.Bezier; easing.bezierCurve: [0.2, 0.9, 0.25, 1.08, 1, 1] } }
         }
         Rectangle {
             anchors.fill: parent
             readonly property color tone: monetLock.smoke ? "#14131A" : "#F3F1EC"
             color: Qt.rgba(tone.r, tone.g, tone.b, !monetLock.blurred ? 0.7 : (monetLock.smoke ? 0.3 : 0.22))
             opacity: lockScreenRoot.uiVisible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Math.round(380 * monetLock.speed) } }
+            Behavior on opacity { enabled: !lockScreenRoot.wakePresentation; NumberAnimation { duration: Math.round(380 * monetLock.speed) } }
         }
 
         // At rest: the placard, as on the desktop, low on the left.
@@ -341,8 +362,8 @@ Item {
             spacing: 0
             visible: monetLock.settings.alwaysShowClock && !monetLock.settings.hideClockWhenIdle && opacity > 0
             opacity: lockScreenRoot.uiVisible && !monetLock.widePrompt ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: Math.round(380 * monetLock.speed) } }
-            layer.enabled: !monetLock.softwareRendering
+            Behavior on opacity { enabled: !lockScreenRoot.wakePresentation; NumberAnimation { duration: Math.round(380 * monetLock.speed) } }
+            layer.enabled: monetLock.effects
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: placard.ink ? "#B0FFFFFF" : "#9914102A"
@@ -445,7 +466,7 @@ Item {
             visible: lockScreenRoot.uiVisible || opacity > 0
             enabled: lockScreenRoot.uiVisible
             opacity: lockScreenRoot.uiVisible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Math.round(380 * monetLock.speed); easing.type: Easing.OutCubic } }
+            Behavior on opacity { enabled: !lockScreenRoot.wakePresentation; NumberAnimation { duration: Math.round(380 * monetLock.speed); easing.type: Easing.OutCubic } }
 
             initialItem: FocusScope {
                 id: block
@@ -474,7 +495,7 @@ Item {
                     y: Math.round((parent.height - height) / 2) + (lockScreenRoot.uiVisible ? 0 : Kirigami.Units.gridUnit * 1.5)
                     width: sheet.width
                     height: sheet.height
-                    Behavior on y { NumberAnimation { duration: Math.round(380 * monetLock.speed); easing.type: Easing.Bezier; easing.bezierCurve: [0.2, 0.9, 0.25, 1.08, 1, 1] } }
+                    Behavior on y { enabled: !lockScreenRoot.wakePresentation; NumberAnimation { duration: Math.round(380 * monetLock.speed); easing.type: Easing.Bezier; easing.bezierCurve: [0.2, 0.9, 0.25, 1.08, 1, 1] } }
 
                     Rectangle {
                         id: sheet
@@ -485,7 +506,7 @@ Item {
                         color: monetLock.glass
                         border.width: 1
                         border.color: monetLock.hairline
-                        layer.enabled: !monetLock.softwareRendering
+                        layer.enabled: monetLock.effects
                         layer.effect: MultiEffect {
                             shadowEnabled: true
                             shadowColor: monetLock.smoke ? "#99000000" : "#661C1B19"
@@ -852,7 +873,7 @@ Item {
             spacing: Kirigami.Units.smallSpacing
             opacity: lockScreenRoot.uiVisible ? 1 : 0
             visible: opacity > 0
-            Behavior on opacity { NumberAnimation { duration: Math.round(380 * monetLock.speed) } }
+            Behavior on opacity { enabled: !lockScreenRoot.wakePresentation; NumberAnimation { duration: Math.round(380 * monetLock.speed) } }
 
             PlasmaComponents3.ToolButton {
                 id: virtualKeyboardButton
