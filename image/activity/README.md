@@ -6,6 +6,14 @@ signals and KWin's per-output DPMS protocol. It never requests locking, sleep or
 a display power change. Unsupported display state stays usable rather than
 guessing that the screen is off.
 
+On resume, login1 can signal wake before the locker signals that the screen
+is locked. A confirmed lock keeps widgets paused. Otherwise the observer
+discards the pre-sleep unlock and shares one asynchronous `GetActive` request
+across views if the locker is present. A newer signal, owner change or sleep
+cycle invalidates the reply. A missing locker or a failed request (two-second
+timeout) allows ordinary widgets to run with `lockKnown` false. Views that
+require a confirmed unlock stay unavailable. KDE handles authentication.
+
 `NotchAccess` supplies per-window obstruction geometry to Monet's own frames.
 It authenticates the native Wayland surface through the existing KWin resolver
 and local geometry bridge; neither process IDs alone nor QWindow positions are
@@ -13,12 +21,12 @@ used to guess the window. It clears stale geometry on disconnect/fullscreen and
 reconnects visible surfaces without polling once connected. Frames move their
 controls and title within the existing header, without reserving screen space.
 
-Power consumers share UPower snapshots and property-change subscriptions. No
-timer polls hardware; subscriptions stop when no active view needs them. Resume
-reads a fresh snapshot. Generations and unique bus owners reject stale replies.
-Unavailable readings retain the previous complete battery list with a separate
-availability flag; they do not become zero percent. Widget timers, sensors and
-nonessential reads use this state; user writes and active file jobs continue.
+Power consumers share UPower snapshots and property-change subscriptions.
+No timer polls hardware. Subscriptions stop when no active view needs them.
+The first active consumer after wake triggers a fresh snapshot. Generations
+and unique bus owners reject stale replies. Hidden widgets keep the previous
+complete battery list and mark it as inactive. Widget timers, sensors and
+nonessential reads pause while user writes and active file jobs continue.
 
 The image captures Qt, KWayland and transitive runtime package identities before
 adding build headers, then verifies them before building and installing. It

@@ -139,6 +139,12 @@ private:
     static bool active(QObject *object) { return object->property("active").toBool(); }
     static bool ready(QObject *object) { return object->property("powerReady").toBool(); }
     static QVariantMap state(QObject *object) { return object->property("batteryState").toMap(); }
+    void prepareForSleep(bool sleeping) {
+        auto message = QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/login1"),
+            QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("PrepareForSleep"));
+        message << sleeping;
+        QVERIFY(power->bus.send(message));
+    }
 private Q_SLOTS:
     void initTestCase() {
         QVERIFY(runtime.isValid()); qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8()); qputenv("WAYLAND_DISPLAY", "monet-activity-test");
@@ -237,16 +243,122 @@ private Q_SLOTS:
     }
     void suspendAndResumeRefreshWithoutChangingPowerPolicy() {
         auto object = create(QStringLiteral("eDP-1"), true); QTRY_VERIFY(ready(object));
-        const auto signal = [](bool sleeping) {
-            auto message = QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/login1"),
-                QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("PrepareForSleep"));
-            message << sleeping; return message;
-        };
-        power->bus.send(signal(true)); QTRY_VERIFY(!active(object));
+        prepareForSleep(true); QTRY_VERIFY(!active(object));
         power->change(DisplayDevice, {{"Percentage", 60.0}});
         QTest::qWait(60); QCOMPARE(power->enumerations, 1);
-        power->bus.send(signal(false)); QTRY_VERIFY(active(object)); QTRY_VERIFY(ready(object));
+        prepareForSleep(false); QTRY_VERIFY(active(object)); QTRY_VERIFY(ready(object));
         QCOMPARE(power->enumerations, 2); QCOMPARE(state(object).value(QStringLiteral("battery")).toInt(), 60);
+    }
+    void wakeDoesNotStartHiddenWidgetReadsBeforeLockConfirmation() {
+        auto a = create(QStringLiteral("eDP-1"), true);
+        auto b = create(QStringLiteral("HDMI-A-1"), true);
+        QTRY_VERIFY(ready(a) && ready(b));
+        prepareForSleep(true); QTRY_VERIFY(!active(a) && !active(b));
+        QSignalSpy activations(a, SIGNAL(activeChanged()));
+        // The system bus can announce wake before the session bus delivers
+        // the lock signal. Simulate a delayed GetActive reply as well.
+        locker->active = true;
+        locker->defer = true;
+        prepareForSleep(false);
+        QTRY_COMPARE(locker->held.size(), 1);
+        QCOMPARE(power->enumerations, 1);
+        QCOMPARE(activations.count(), 0);
+        QVERIFY(!a->property("lockKnown").toBool());
+        QCOMPARE(locker->reads, 2);
+        locker->release();
+        QTRY_VERIFY(a->property("locked").toBool());
+        QVERIFY(!active(a) && !active(b));
+        QCOMPARE(activations.count(), 0);
+        locker->setActive(false);
+        QTRY_VERIFY(ready(a) && ready(b));
+        QCOMPARE(activations.count(), 1);
+        QCOMPARE(power->enumerations, 2);
+    }
+    void resumedLockSignalBeatsStaleUnlockedReply() {
+        auto object = create(QStringLiteral("eDP-1"), true);
+        QTRY_VERIFY(ready(object));
+        prepareForSleep(true); QTRY_VERIFY(!active(object));
+        QVERIFY(!object->property("lockKnown").toBool());
+        locker->defer = true;
+        prepareForSleep(false); QTRY_COMPARE(locker->held.size(), 1);
+        locker->setActive(true); QTRY_VERIFY(object->property("locked").toBool());
+        locker->release(); QTest::qWait(50);
+        QVERIFY(!active(object));
+        QCOMPARE(power->enumerations, 1);
+        // A confirmed lock already keeps widgets quiet. Repeated wakes
+        // should add neither power refreshes nor more locker queries.
+        prepareForSleep(true); prepareForSleep(false);
+        QTest::qWait(100);
+        QCOMPARE(locker->reads, 2); QCOMPARE(power->enumerations, 1);
+        locker->setActive(false); QTRY_VERIFY(ready(object));
+    }
+    void secondSleepInvalidatesUnfinishedWakeQuery() {
+        auto object = create(QStringLiteral("eDP-1"), true);
+        QTRY_VERIFY(ready(object));
+        locker->defer = true;
+        prepareForSleep(true); QTRY_VERIFY(!active(object));
+        QSignalSpy activations(object, SIGNAL(activeChanged()));
+        prepareForSleep(false); QTRY_COMPARE(locker->held.size(), 1);
+        prepareForSleep(true);
+        locker->active = true;
+        prepareForSleep(false); QTRY_COMPARE(locker->held.size(), 2);
+        // The first wake's unlocked reply arrives just before the second
+        // wake's locked reply. Even a transient activation is a regression.
+        locker->release();
+        QTRY_VERIFY(object->property("locked").toBool());
+        QCOMPARE(activations.count(), 0);
+        QCOMPARE(power->enumerations, 1);
+        locker->setActive(false); QTRY_VERIFY(ready(object));
+        QCOMPARE(activations.count(), 1);
+    }
+    void missingResumeReplyKeepsSensitiveViewsUnavailable() {
+        auto object = create(QStringLiteral("eDP-1"), true);
+        QTRY_VERIFY(ready(object));
+        prepareForSleep(true); QTRY_VERIFY(!active(object));
+        locker->defer = true;
+        prepareForSleep(false); QTRY_COMPARE(locker->held.size(), 1);
+        QTRY_VERIFY(active(object));
+        QVERIFY(!object->property("lockKnown").toBool());
+        locker->release(); QTest::qWait(50);
+        QVERIFY(!object->property("lockKnown").toBool());
+        locker->setActive(true); QTRY_VERIFY(!active(object));
+    }
+    void repeatedWakesWithDelayedLockSignals() {
+        auto laptop = create(QStringLiteral("eDP-1"), true);
+        auto external = create(QStringLiteral("HDMI-A-1"), true);
+        QTRY_VERIFY(ready(laptop) && ready(external));
+        const auto propertyReads = [this] {
+            int count = 0;
+            for (int reads : std::as_const(power->reads)) count += reads;
+            return count;
+        };
+        constexpr int cycles = 10;
+        int earlyStarts = 0, earlyScans = 0, earlyReads = 0, unlockScans = 0;
+        locker->defer = true;
+        for (int i = 0; i < cycles; ++i) {
+            prepareForSleep(true); QTRY_VERIFY(!active(laptop) && !active(external));
+            const int scans = power->enumerations, reads = propertyReads();
+            locker->active = true;
+            prepareForSleep(false);
+            // Hold both forms of lock confirmation while the desktop processes wake.
+            QTest::qWait(120);
+            earlyStarts += int(active(laptop)) + int(active(external));
+            locker->setActive(true); QTRY_VERIFY(laptop->property("locked").toBool());
+            locker->release();
+            earlyScans += power->enumerations - scans;
+            earlyReads += propertyReads() - reads;
+            const int beforeUnlock = power->enumerations;
+            locker->setActive(false);
+            QTRY_VERIFY(active(laptop) && active(external) && ready(laptop) && ready(external));
+            unlockScans += power->enumerations - beforeUnlock;
+        }
+        qInfo("Over %d wakes: %d early active views, %d early power scans, %d early property reads, %d unlock scans",
+              cycles, earlyStarts, earlyScans, earlyReads, unlockScans);
+        QCOMPARE(earlyStarts, 0);
+        QCOMPARE(earlyScans, 0);
+        QCOMPARE(earlyReads, 0);
+        QCOMPARE(unlockScans, cycles);
+        QCOMPARE(locker->reads, 1 + cycles);
     }
     void unavailableReadingsKeepTheLastSnapshotInsteadOfZero() {
         auto object = create(QStringLiteral("eDP-1"), true); QTRY_VERIFY(ready(object));

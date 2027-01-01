@@ -20,7 +20,7 @@ public:
     ~DesktopMonitor() override;
     bool activeFor(const QString &output) const;
     bool locked() const { return m_locked; }
-    bool lockKnown() const { return m_lockKnown; }
+    bool lockKnown() const { return m_lockKnown && (!m_sleeping || m_locked); }
     bool displayKnown(const QString &output) const;
     QVariantMap displays() const;
     void setPowerConsumer(Activity *consumer, bool active);
@@ -33,6 +33,7 @@ private Q_SLOTS:
     void preparingForSleep(bool sleeping);
 private:
     void lockerOwner(const QString &owner);
+    void queryLock();
     void setLock(bool active, bool known, bool pending = false);
     void setupWayland();
     void clearWayland(bool alive);

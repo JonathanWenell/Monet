@@ -167,7 +167,8 @@ print(json.dumps(result))
     sensors = {'system': '[cpu,cpuHeat,memory,memoryUsed,download,upload,gpu0,gpu1,gpuHeat0,gpuHeat1]',
                'network': '[download,upload,downloaded,uploaded]'}
     extra = {
-        'batteries': 'state.levels = root.batteries.map(b => b.level); state.ready = activity.powerReady;',
+        'batteries': '''state.levels = root.batteries.map(b => b.level);
+            state.ready = activity.powerReady; state.loading = activity.powerLoading;''',
         'brightness': 'state.label = root.controlLabel; state.keyboard = root.info.keyboard?.level;',
         'nightlight': 'state.night = root.info.night; state.page = root.optionsPage;',
         'quick': '''state.battery = root.info.battery; state.power = activity.observePower;
@@ -315,6 +316,7 @@ print(json.dumps(result))
 
             def paused():
                 state = until(lambda s: s['native'] and s['known'] and not s['active'])
+                if name == 'batteries': assert not state['ready'] and not state['loading'], state
                 if name in sensors: assert not any(state['sensors']), state
                 if name in ('clock','placard','frame'): assert not state['tick'], state
                 if name in ('clock','calendar'): assert not state['notes'], state

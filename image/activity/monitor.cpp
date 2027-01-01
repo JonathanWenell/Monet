@@ -76,13 +76,19 @@ void DesktopMonitor::lockerOwner(const QString &owner)
     if (!m_lockerOwner.isEmpty()) m_session.disconnect(m_lockerOwner, LockerPath, Locker, QStringLiteral("ActiveChanged"),
                                                        this, SLOT(lockerSignal(bool,QDBusMessage)));
     m_lockerOwner = owner;
-    const auto revision = ++m_lockRevision;
+    ++m_lockRevision;
     // Do not begin nonessential reads before the initial lock query returns.
     // If that query fails or the locker is absent, remain usable after the
     // bounded async attempt rather than treating an unknown state as locked.
     setLock(false, false, !owner.isEmpty());
     if (owner.isEmpty()) return;
     m_session.connect(owner, LockerPath, Locker, QStringLiteral("ActiveChanged"), this, SLOT(lockerSignal(bool,QDBusMessage)));
+    if (!m_sleeping) queryLock();
+}
+void DesktopMonitor::queryLock()
+{
+    const auto owner = m_lockerOwner;
+    const auto revision = m_lockRevision;
     auto message = QDBusMessage::createMethodCall(owner, LockerPath, Locker, QStringLiteral("GetActive"));
     auto pending = new QDBusPendingCallWatcher(m_session.asyncCall(message, 2000), this);
     connect(pending, &QDBusPendingCallWatcher::finished, this, [this, owner, revision](QDBusPendingCallWatcher *call) {
@@ -110,7 +116,17 @@ bool DesktopMonitor::activeFor(const QString &name) const
 void DesktopMonitor::preparingForSleep(bool sleeping)
 {
     if (m_sleeping == sleeping) return;
-    m_sleeping = sleeping; Q_EMIT contextChanged();
+    m_sleeping = sleeping;
+    ++m_lockRevision;
+    // login1 and the locker use separate buses. Wake can arrive before
+    // ActiveChanged. Never restart every widget on a pre-sleep unlock.
+    // A confirmed lock already keeps them paused until the unlock signal.
+    if (!sleeping && !m_locked && !m_lockerOwner.isEmpty()) {
+        m_lockKnown = false;
+        m_lockPending = true;
+        queryLock();
+    }
+    Q_EMIT contextChanged();
 }
 bool DesktopMonitor::displayKnown(const QString &name) const
 {
@@ -152,6 +168,9 @@ void DesktopMonitor::setupWayland()
         attachDpms();
     });
     m_registry->create(m_connection); m_registry->setup();
+    // The event loop may stay busy throughout output discovery. Send
+    // requests now without waiting for aboutToBlock or a round trip.
+    m_connection->flush();
 }
 void DesktopMonitor::attachDpms()
 {
@@ -162,6 +181,7 @@ void DesktopMonitor::attachDpms()
         connect(display.dpms, &W::Dpms::modeChanged, this, &DesktopMonitor::contextChanged);
         connect(display.dpms, &W::Dpms::supportedChanged, this, &DesktopMonitor::contextChanged);
     }
+    m_connection->flush();
 }
 void DesktopMonitor::clearWayland(bool alive)
 {

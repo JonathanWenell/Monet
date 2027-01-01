@@ -15,8 +15,10 @@ Item {
     readonly property bool windowVisible: embeddedHost || !Window.window || (Window.window.visible && Window.window.visibility !== Window.Minimized)
     readonly property bool nativeReady: nativeState !== null
     readonly property bool active: initialized && viewVisible && windowVisible && (!nativeReady || nativeState.active)
-    readonly property bool powerReady: nativeReady && nativeState.powerReady
-    readonly property bool powerLoading: nativeReady && nativeState.powerLoading
+    // Hidden views stop receiving power notifications. Keep their cached
+    // readings, but only report live status while subscribed.
+    readonly property bool powerReady: active && observePower && nativeReady && nativeState.powerReady
+    readonly property bool powerLoading: active && observePower && nativeReady && nativeState.powerLoading
     readonly property var batteries: nativeReady ? nativeState.batteries : []
     readonly property var batteryState: nativeReady ? nativeState.batteryState : ({})
 

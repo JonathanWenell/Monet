@@ -115,6 +115,37 @@ D-Bus service. They never suspend the host or connect to its devices.
 python3 tools/test.py tests.test_panel_wake tests.test_bluetooth_sleep
 ```
 
+### Background activity during wake
+
+The shared desktop monitor now checks the current lock state before
+restarting optional widget work after an unlocked session sleeps.
+An already confirmed lock needs no extra query. Display discovery sends
+Wayland requests immediately, even when the desktop event loop is busy.
+This observer never changes display power or asks KDE to unlock.
+
+The [native monitor test](../image/activity/tests/activity-test.cpp)
+`repeatedWakesWithDelayedLockSignals` runs ten simulated wakes with two
+views in separate QML engines. It withholds both lock notifications and
+query replies for 120 ms on each wake. The totals below come from private
+D-Bus and Wayland services with Qt 6.8.2.
+
+| Across ten simulated wakes | Before (`2d53c3b9`) | With the fix |
+| --- | ---: | ---: |
+| Views active before lock confirmation | 20 | 0 |
+| UPower device scans before lock confirmation | 10 | 0 |
+| UPower property reads before lock confirmation | 40 | 0 |
+| UPower device scans after unlock | 10 | 10 |
+
+These counts measure background work. They do not measure keyboard latency
+or time to the first masked character. Follow the [native test instructions](../image/activity/README.md)
+to reproduce the checks. Use `ctest --test-dir build -V` to see the totals.
+
+**Build a fresh image from this branch to test the widget changes.**
+`--local-startup` keeps the pinned image's desktop widgets and native
+module. The normal image build compiles the module against the matching
+Qt and KWayland libraries. On the rebuilt image, include sleep from an
+unlocked session and check that battery readings refresh after unlock.
+
 ### Greeter power policy
 
 On a fresh system, systemd-tmpfiles copies the sign-in screen’s power
