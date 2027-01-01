@@ -138,6 +138,33 @@ class DesktopRun(unittest.TestCase):
             self.assertFalse(desktop.desktop_visible(login))
             self.assertFalse(desktop.desktop_visible(Image.new('RGB', (1280, 800))))
 
+    def test_idle_clock_is_distinct_from_the_desktop_and_open_prompt(self):
+        frames = TOOL.parents[1] / 'docs/benchmarks/desktop-vm'
+        for name in ('idle-lock', 'desktop', 'login', 'lock-input', 'unlocked'):
+            with self.subTest(frame=name), Image.open(frames / (name + '.png')) as frame:
+                self.assertEqual(desktop.idle_lock(frame), name == 'idle-lock')
+        self.assertFalse(desktop.idle_lock(Image.new('RGB', (1280, 800))))
+
+    def test_idle_lock_before_first_desktop_does_not_deadlock_or_fake_readiness(self):
+        result = {}
+        with patch.object(desktop, 'serial', return_value='MONET suspending\n'), \
+                patch.object(desktop, 'shot') as shot, patch.object(desktop, 'key') as keys:
+            desktop.wait_for_desktop_or_sleep(0, TOOL, result, 'tcg')
+        self.assertIsNone(result['authentication_to_visible_desktop_seconds'])
+        keys.assert_not_called()
+        shot.assert_not_called()
+
+    def test_visible_desktop_is_saved_before_requesting_the_lock(self):
+        result = {}
+        frame = unittest.mock.Mock()
+        with patch.object(desktop, 'serial', side_effect=['', 'MONET suspending\n']), \
+                patch.object(desktop, 'frame_when', return_value=frame), \
+                patch.object(desktop, 'key') as keys:
+            desktop.wait_for_desktop_or_sleep(0, TOOL, result, 'tcg')
+        self.assertIsNotNone(result['authentication_to_visible_desktop_seconds'])
+        frame.save.assert_called_once_with(TOOL / 'desktop.png')
+        keys.assert_called_once_with('meta_l', 'l')
+
     def test_wait_for_real_login_controls_before_typing(self):
         fixtures = TOOL.parents[1] / 'tests' / 'fixtures'
         with Image.open(fixtures / 'boot-login-clock.png') as clock, \
@@ -227,6 +254,31 @@ class DesktopRun(unittest.TestCase):
                 patch.object(desktop, 'reveal_field'), patch.object(desktop, 'key') as keys:
             with self.assertRaisesRegex(RuntimeError, 'Unlocked'):
                 desktop.verify_unlock('tcg', 'af', TOOL, {})
+            keys.assert_not_called()
+
+    def test_automatic_prompt_never_sends_reveal_key_or_retries_input(self):
+        log = 'MONET locked\n'
+        sample = {}
+        image = unittest.mock.Mock()
+        with patch.object(desktop, 'serial', side_effect=['', log, log, log + log]), \
+                patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
+                patch.object(desktop, 'reveal_field', side_effect=AssertionError('unexpected Shift')), \
+                patch.object(desktop, 'frame_when', side_effect=[None, image, image]), \
+                patch.object(desktop.time, 'sleep'):
+            desktop.wake(TOOL, sample, automatic=True)
+        self.assertEqual([call.args for call in keys.call_args_list], [('a',), ('backspace',)])
+        self.assertEqual(sample['wake_reveal_presses'], 0)
+        self.assertEqual(sample['wake_input_attempts'], 1)
+        self.assertGreaterEqual(sample['wake_to_input_seconds'], sample['wake_prompt_verified_seconds'])
+
+    def test_no_automatic_prompt_is_a_failure_without_input(self):
+        with patch.object(desktop, 'serial', side_effect=['', 'MONET locked\n']), \
+                patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
+                patch.object(desktop, 'frame_when', return_value=None), \
+                patch.object(desktop.time, 'sleep'), \
+                patch.object(desktop.time, 'monotonic', side_effect=[0, 0, 0, 1, 1, 2, 65]):
+            with self.assertRaisesRegex(TimeoutError, 'Automatic password prompt'):
+                desktop.wake(TOOL, {}, automatic=True)
             keys.assert_not_called()
 
     def test_retry_keeps_original_wakeup_time_and_counts_attempts(self):

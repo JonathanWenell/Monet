@@ -196,35 +196,68 @@ def measure(accel, password, output, result):
              lambda: re.search(r'MONET desktop \S+ locked=no screensaver=b false', serial()), 900)
     result['authentication_to_shell_seconds'] = round(time.monotonic() - entered, 3)
     print('Password accepted and Plasma responding', flush=True)
-    desktop = wait_for('Visible dock and status area',
-                       lambda: frame_when(desktop_visible), 600, .5)
+    wait_for_desktop_or_sleep(entered, output, result, accel)
+    sleep_cycle(output, result, accel)
+
+
+def wait_for_desktop_or_sleep(entered, output, result, accel):
+    # With slow graphics, KDE's idle lock can fire before the first full
+    # desktop frame. The observer already suspends on a confirmed lock.
+    # Do not keep polling a suspended VM or count a lock as a desktop.
+    def desktop_or_sleep():
+        if 'MONET suspending' in serial():
+            return 'suspending'
+        return frame_when(desktop_visible)
+
+    desktop = wait_for('Visible dock and status area or confirmed sleep',
+                       desktop_or_sleep, 600, .5)
+    if desktop == 'suspending':
+        result['authentication_to_visible_desktop_seconds'] = None
+        print('Locked before a complete desktop frame', flush=True)
+        return
     result['authentication_to_visible_desktop_seconds'] = round(time.monotonic() - entered, 3)
     desktop.save(output / 'desktop.png')
     key('meta_l', 'l')
     wait_for('Confirmed session lock', lambda: 'MONET suspending' in serial(),
              480 if accel == 'tcg' else 120)
-    sleep_cycle(output, result, accel)
 
 
-def sleep_cycle(output, result, accel):
+def sleep_cycle(output, result, accel, *, automatic=False):
     wait_for('Guest S3', lambda: qmp('query-status')['status'] == 'suspended', 120, .1)
     result['suspended'] = True
     print('Reached guest suspend', flush=True)
     time.sleep(3)
     if qmp('query-status')['status'] != 'suspended':
         raise RuntimeError('Guest woke up unexpectedly')
-    wake(output, result, accel)
+    wake(output, result, accel, automatic=automatic)
 
 
-def repeat_wake(output, accel, sample):
+def idle_lock(image):
+    """Check for the bright clock and date above it on the beta's idle lock."""
+    if image.size != (1280, 800) or lock_field(image):
+        return False
+    pixels = image.convert('RGB').resize((320, 200)).load()
+
+    def bright(x0, y0, x1, y1):
+        return sum(min(pixels[x, y]) > 185 for x in range(x0, x1) for y in range(y0, y1))
+
+    return bright(10, 106, 92, 136) >= 35 and bright(10, 142, 48, 150) >= 40
+
+
+def repeat_wake(output, accel, sample, *, automatic=False):
     # The guest observer checks both lock signals and security on each
     # iteration. Require a new check immediately before sending Sleep.
     output.mkdir()
+    if automatic:
+        # Let the previous probe fade naturally. A lingering prompt would
+        # make the next test pass even without a resume notification.
+        clock = wait_for('Idle lock screen', lambda: frame_when(idle_lock), 90)
+        clock.save(output / 'before-sleep.png')
     offset = len(serial())
     wait_for('Fresh lock confirmation before repeat',
              lambda: locked_since(serial(), offset, offset), 60)
     key('sleep')
-    sleep_cycle(output, sample, accel)
+    sleep_cycle(output, sample, accel, automatic=automatic)
 
 
 def lock_field(image):
@@ -274,7 +307,7 @@ def locked_since(log, start, checkpoint):
     return 'MONET locked' in log[checkpoint:]
 
 
-def wake(output, result, accel='kvm'):
+def wake(output, result, accel='kvm', *, automatic=False):
     offset = len(serial())
     started = time.monotonic()
     qmp('system_wakeup')
@@ -284,9 +317,16 @@ def wake(output, result, accel='kvm'):
     result['wake_lock_confirmed_seconds'] = round(time.monotonic()-started, 3)
     # A previous framebuffer can linger in QEMU during S3. Check focus
     # only after the guest has reported a fresh lock on the resumed system.
-    before = reveal_field(lambda im: lock_field(im) and not lock_bullet(im),
-                          'Focused empty Monet lock screen', 480 if accel == 'tcg' else 120,
-                          result=result)
+    def empty(im):
+        return lock_field(im) and not lock_bullet(im)
+
+    if automatic:
+        result['wake_reveal_presses'] = 0
+        before = wait_for('Automatic password prompt', lambda: frame_when(empty), 60)
+        result['wake_prompt_verified_seconds'] = round(time.monotonic()-started, 3)
+    else:
+        before = reveal_field(empty, 'Focused empty Monet lock screen',
+                              480 if accel == 'tcg' else 120, result=result)
     # TCG may render a prompt that is already fading out. If a probe is
     # lost, retain the original start time and count every attempt.
     for attempt in range(1, 4):
@@ -297,7 +337,7 @@ def wake(output, result, accel='kvm'):
                              lambda: frame_when(lock_bullet), 15, .1)
             break
         except TimeoutError:
-            if attempt == 3:
+            if automatic or attempt == 3:
                 raise
             frame = reveal_field(lock_field, 'Return to the focused lock screen', 60)
             if lock_bullet(frame):
@@ -364,9 +404,13 @@ def main():
                         help='Test the local Monet locker and brightness helper over the pinned image')
     parser.add_argument('--verify-unlock', action='store_true',
                         help='Use the lab password after the last wake and check the same desktop returns')
+    parser.add_argument('--require-auto-prompt', action='store_true',
+                        help='Start repeats at the idle clock, require focus without Shift and one input attempt')
     parser.add_argument('--repeat-wakes', type=int, choices=range(6), default=0,
                         help='Additional S3 cycles with the same locked session')
     args = parser.parse_args()
+    if args.require_auto_prompt and not args.repeat_wakes:
+        parser.error('--require-auto-prompt needs at least one repeat wake')
     if not os.geteuid():
         parser.error('Use a regular unprivileged account')
     if not args.tcg and not os.access('/dev/kvm', os.R_OK | os.W_OK):
@@ -393,9 +437,12 @@ def main():
                 for index in range(args.repeat_wakes):
                     sample = {}
                     result['repeat_wakes'].append(sample)
-                    repeat_wake(output / f'repeat-{index+1}', accel, sample)
+                    repeat_wake(output / f'repeat-{index+1}', accel, sample,
+                                automatic=args.require_auto_prompt)
                 if args.verify_unlock:
                     verify_unlock(accel, password, output, result)
+                elif result['authentication_to_visible_desktop_seconds'] is None:
+                    raise RuntimeError('No complete desktop seen before sleep. Retry with --verify-unlock')
             result['complete'] = True
         finally:
             os.chdir(origin)

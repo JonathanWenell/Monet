@@ -21,8 +21,10 @@ When KDE reports resume to an already locked Monet screen, the screen
 opens the password prompt on the active display. Clearing a password
 also turns off password reveal. The field can receive focus as the sheet
 appears, and keyboard focus keeps a partially typed password from fading
-when the pointer is elsewhere. The normal clock, Escape, authentication
-retry delay, cleaning mode and KDE fallback stay in place. The code
+when the pointer is elsewhere. The untouched, masked prompt has up to
+25 seconds on resume because the compositor can take most of the usual
+10 seconds just to paint it. This timer returns the UI to the clock.
+Escape, authentication retry delay, cleaning mode and KDE fallback stay in place. The code
 does not change who can unlock, when KDE locks or which power action runs.
 
 For a comparison, run the lab once with the pinned beta and once with
@@ -82,7 +84,8 @@ python3 tools/desktop-vm/run.py target/startup-01 --repeat-wakes 3 --verify-unlo
   --code /usr/share/edk2/ovmf/OVMF_CODE.secboot.fd \
   --vars /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd
 
-python3 tools/desktop-vm/run.py target/candidate-01 --local-startup --repeat-wakes 3 --verify-unlock \
+python3 tools/desktop-vm/run.py target/candidate-01 --local-startup --repeat-wakes 3 \
+  --require-auto-prompt --verify-unlock \
   --code /usr/share/edk2/ovmf/OVMF_CODE.secboot.fd \
   --vars /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd
 ```
@@ -119,6 +122,9 @@ A timeout or failure is a regression even if the desktop eventually loads.
   unlocked. `authentication_to_visible_desktop_seconds` also waits for
   the default desktop clock, dock icons and status area. Inspect the screenshot for
   first-run dialogs. The image checks expect the default 1280×800 layout.
+  If KDE locks before that frame, the duration is null. The lab tests
+  the resulting sleep and requires a visible desktop after authentication
+  with `--verify-unlock` to finish successfully.
 * `wake_to_input_seconds` starts at QEMU system_wakeup after actual guest
   suspend. It includes a fresh locked-session check, a focused password
   field and visible input. The guest must remain locked after that probe.
@@ -128,6 +134,12 @@ A timeout or failure is a regression even if the desktop eventually loads.
   `wake_reveal_presses` counts Shift presses to reveal the initial field.
   Zero means the prompt was already visible at the first check after
   lock confirmation. A repeat can inherit a prompt from the last cycle.
+* Use `--require-auto-prompt` on a candidate to start every repeat at
+  the [idle lock clock](benchmarks/desktop-vm/idle-lock.png). The lab
+  waits for both a fresh lock and the automatic prompt before typing
+  a single test character. No Shift or input retries are allowed in
+  these repeats. A timeout preserves partial timings for diagnosis.
+  The initial wake still allows recovery keys.
 * With `--verify-unlock`, the lab looks for the same locked session through
   the final input probe. It submits the temporary password once and sets
   `same_session_unlocked` only after observing both the original unlocked
