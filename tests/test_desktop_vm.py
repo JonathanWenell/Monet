@@ -1,5 +1,6 @@
 """Offline checks for the disposable, Secure Boot desktop benchmark."""
 import io
+from contextlib import chdir
 from pathlib import Path
 import sys
 import tarfile
@@ -16,6 +17,16 @@ with patch.object(sys, 'path', [str(TOOL), *sys.path]), patch.dict(sys.modules):
 
 
 class GuestDisk(unittest.TestCase):
+    def test_only_graphical_login_owns_input(self):
+        # A serial getty hangs up the observer's tty on startup.
+        with tempfile.TemporaryDirectory() as temp, chdir(temp), patch.object(build, 'run'):
+            build.esp()
+            grub = Path('grub.cfg').read_text()
+        self.assertIn('lockdown=integrity', grub)
+        self.assertIn('enforcing=1', grub)
+        self.assertIn('systemd.getty_auto=no', grub)
+        self.assertNotIn('autologin', grub)
+
     def test_digest_checked_before_unpack(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)

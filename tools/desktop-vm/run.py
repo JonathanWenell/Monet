@@ -129,20 +129,24 @@ def measure(accel, password, output, result):
     start = time.monotonic()
     qmp('cont')
     wait_for('Verified boot and Plasma Login', lambda: ready(serial()), 1500, .5)
+    result['login_service_observed_seconds'] = round(time.monotonic() - start, 3)
     # The native greeter can show only a clock until the first keystroke.
     login = wait_for('Monet login screen', lambda: frame_when(
         lambda im: bench['login_controls'](im) or bench['login_clock'](im)), 480)
     result['login_visible_seconds'] = round(time.monotonic() - start, 3)
+    login.save(output / 'login.png')
     key('spc')
     response = wait_for('Masked keyboard input', lambda: frame_when(
-        lambda im: bench['login_controls'](im) and bench['password_bullet'](im)), 60)
+        lambda im: bench['login_controls'](im) and bench['password_bullet'](im)),
+        240 if accel == 'tcg' else 60)
     result['cold_to_input_seconds'] = round(time.monotonic() - start, 3)
-    login.save(output / 'login.png')
     response.save(output / 'login-input.png')
     print('Cold boot to masked input', result['cold_to_input_seconds'], flush=True)
     key('backspace')
     delay = .25 if accel == 'tcg' else .12
-    wait_for('Clear input probe', lambda: not bench['password_bullet'](shot()), 30)
+    wait_for('Clear input probe', lambda: frame_when(
+        lambda im: bench['login_controls'](im) and not bench['password_bullet'](im)),
+        180 if accel == 'tcg' else 30)
     for char in password:
         time.sleep(delay)
         key(char)
@@ -156,14 +160,15 @@ def measure(accel, password, output, result):
     shot().save(output / 'desktop.png')
     print('Password accepted and Plasma responding', flush=True)
     key('meta_l', 'l')
-    wait_for('Confirmed session lock', lambda: 'MONET suspending' in serial(), 120)
+    wait_for('Confirmed session lock', lambda: 'MONET suspending' in serial(),
+             480 if accel == 'tcg' else 120)
     wait_for('Guest S3', lambda: qmp('query-status')['status'] == 'suspended', 120)
     result['suspended'] = True
     print('Reached guest suspend', flush=True)
     time.sleep(2)
     if qmp('query-status')['status'] != 'suspended':
         raise RuntimeError('Guest woke up unexpectedly')
-    wake(output, result)
+    wake(output, result, accel)
 
 
 def lock_field(image):
@@ -198,7 +203,7 @@ def input_changed(before, after, box):
     return bool(bounds and bounds[2]-bounds[0] >= 22 and pixels.histogram()[255] >= 65)
 
 
-def wake(output, result):
+def wake(output, result, accel='kvm'):
     offset = len(serial())
     started = time.monotonic()
     qmp('system_wakeup')
@@ -220,11 +225,12 @@ def wake(output, result):
             return image
         return None
 
-    before = wait_for('Focused Monet lock screen', lock, 120, .4)
+    before = wait_for('Focused Monet lock screen', lock, 480 if accel == 'tcg' else 120, .4)
     box = lock_field(before)
     key('a')
     after = wait_for('Change inside the focused password field',
-                     lambda: frame_when(lambda im: input_changed(before, im, box)), 30, .1)
+                     lambda: frame_when(lambda im: input_changed(before, im, box)),
+                     180 if accel == 'tcg' else 30, .1)
     elapsed = round(time.monotonic()-started, 3)
     key('backspace')
     offset = len(serial())

@@ -207,9 +207,11 @@ def disk(files):
 def esp():
     with open('esp.img', 'xb') as image:
         image.truncate(650 * 1024**2)
+    # A serial getty issues TTYVHangup on startup, invalidating the
+    # observer's output descriptor. This console is for measurements only.
     Path('grub.cfg').write_text("""echo MONET_GRUB
 search --no-floppy --label MONETQA --set=root
-linux /vmlinuz console=tty0 console=ttyS0,115200 root=LABEL=MONETROOT rootfstype=ext4 rw lockdown=integrity enforcing=1 rd.plymouth=0 plymouth.enable=0
+linux /vmlinuz console=tty0 console=ttyS0,115200 root=LABEL=MONETROOT rootfstype=ext4 rw lockdown=integrity enforcing=1 systemd.getty_auto=no rd.plymouth=0 plymouth.enable=0
 initrd /initramfs.img
 boot
 """)
