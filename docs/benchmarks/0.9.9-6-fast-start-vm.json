@@ -1,0 +1,33 @@
+{
+  "scope": "One diagnostic pair and a control using the Monet 0.9.9-6 beta 1 kernel, initramfs and CLI with a minimal guest root. No desktop or hardware timings.",
+  "qemu": "10.0.13",
+  "vcpus": 2,
+  "ram_mib": 2560,
+  "virtual_swap_mib": 3072,
+  "firmware": "OVMF with a test-only trust store and the Universal Blue kernel signer",
+  "image": "ghcr.io/jonathanwenell/monet-amd@sha256:c0dee2a741884e6ee65fbfef7d9c0afc7cd15a05d8882e38741437c4a62ca94e",
+  "secure_boot": {
+    "guest": "Monet 0.9.9-6 beta 1 minimal test root",
+    "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+    "acceleration": "tcg",
+    "secure_boot": true,
+    "boot_id": "c17e84b0-ca73-4646-a066-6667d604c636",
+    "cold_seconds": 78.325,
+    "policy": "PROBE KERNEL 7.3.9-ogc1.1.fc45.x86_64 lockdown=[none] integrity confidentiality state=freeze mem disk",
+    "allocated_swap_mib": 385.0,
+    "result": "restored with original boot ID and verified sample",
+    "resume_seconds": 31.757,
+    "module_key_rejections": 11
+  },
+  "secure_boot_with_integrity_lockdown": {
+    "guest": "Monet 0.9.9-6 beta 1 minimal test root",
+    "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+    "acceleration": "tcg",
+    "secure_boot": true,
+    "boot_id": "a30dbed9-db9a-454a-b5d7-7c9ded773d10",
+    "cold_seconds": 62.936,
+    "policy": "PROBE KERNEL 7.3.9-ogc1.1.fc45.x86_64 lockdown=none [integrity] confidentiality state=freeze mem",
+    "module_key_rejections": 11,
+    "result": "disk hibernation unavailable"
+  }
+}
