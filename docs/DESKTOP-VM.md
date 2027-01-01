@@ -5,6 +5,34 @@ This is a test tool for the AMD/Intel 0.9.9-6 beta 1 image. It changes no host
 boot entries, Secure Boot keys, swap settings, login policy or installed OS.
 Run it as a regular user. An accessible /dev/kvm is needed for useful timings.
 
+## Testing the proposed changes
+
+On a fresh system, systemd-tmpfiles copies the sign-in screen’s power
+policy into the greeter account. An existing file is preserved. When DRM
+reports only external connectors, no backlight is present and the policy
+file exists, systemd can skip the brightness helper. It still runs if there
+are no connectors yet, an internal panel or backlight exists, the policy
+is missing, or the system lacks the image’s tmpfiles rule. The helper
+checks file type, size and user ownership before reading saved brightness
+and display profiles. It avoids unnecessary imports and retains its
+five-second service deadline.
+
+When KDE reports resume to an already locked Monet screen, the screen
+opens the password prompt on the active display. Clearing a password
+also turns off password reveal. The field can receive focus as the sheet
+appears, and keyboard focus keeps a partially typed password from fading
+when the pointer is elsewhere. The normal clock, Escape, authentication
+retry delay, cleaning mode and KDE fallback stay in place. The code
+does not change who can unlock, when KDE locks or which power action runs.
+
+For a comparison, run the lab once with the pinned beta and once with
+`--local-startup` in a new output directory. Both runs use the same release
+kernel and desktop. The second run stages the lock screen, brightness
+helper, systemd unit, tmpfiles rule and policy template in the temporary
+guest. It records the SHA-256 of each in
+`local_startup_sha256`. Use a trusted checkout. The helper runs as root
+inside the guest. The public image cache remains unchanged.
+
 ## Cloud test
 
 The [software-emulated run](benchmarks/0.9.9-6-desktop-vm.json) reached
@@ -50,7 +78,11 @@ qemu-system-x86_64 with standard VGA, SMM, LUKS and seccomp support.
 From the checkout on Fedora, use a fresh output directory for each run.
 
 ```sh
-python3 tools/desktop-vm/run.py target/startup-01 --repeat-wakes 3 \
+python3 tools/desktop-vm/run.py target/startup-01 --repeat-wakes 3 --verify-unlock \
+  --code /usr/share/edk2/ovmf/OVMF_CODE.secboot.fd \
+  --vars /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd
+
+python3 tools/desktop-vm/run.py target/candidate-01 --local-startup --repeat-wakes 3 --verify-unlock \
   --code /usr/share/edk2/ovmf/OVMF_CODE.secboot.fd \
   --vars /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd
 ```
@@ -76,6 +108,9 @@ An existing cache must contain the pinned skopeo directory format image.
 
 Read `result.json`, the PNGs and `serial.log`. Use at least three runs on
 an idle host and report the median and range separately for each phase.
+In a fresh external-only guest, look for `MONET brightness` with
+`ConditionResult=no` and `MONET greeter power defaults plasmalogin plasmalogin 600`.
+A timeout or failure is a regression even if the desktop eventually loads.
 
 * `cold_to_input_seconds` starts with QEMU releasing the virtual CPUs
   before UEFI. It ends on the first masked character in the login field.
@@ -90,13 +125,44 @@ an idle host and report the median and range separately for each phase.
   Each optional `repeat_wakes` entry covers another guest Sleep key
   and wake cycle in the same locked session. Report these separately
   from the first wake. Check `wake_input_attempts` for retries.
-  Sleep uses power and preserves RAM, including secrets. Keep normal shutdown
-  available for travel and other situations requiring power-off.
+  `wake_reveal_presses` counts Shift presses to reveal the initial field.
+  Zero means the prompt was already visible at the first check after
+  lock confirmation. A repeat can inherit a prompt from the last cycle.
+* With `--verify-unlock`, the lab looks for the same locked session through
+  the final input probe. It submits the temporary password once and sets
+  `same_session_unlocked` only after observing both the original unlocked
+  session and the visible desktop. The unlock is outside the wake time.
+
+Sleep uses power and preserves RAM, including secrets. Keep normal shutdown
+available for travel and other situations requiring power-off.
 
 A VM wake under ten seconds would only establish that specific wake result.
 The recorded [ThinkPad P16s boot](benchmarks/p16s-cold-boot-20261127.json)
 spent 13.565 seconds in firmware alone. Measure that phase independently
 before setting an end-to-end cold startup target on hardware.
+
+## Release checks on a physical PC
+
+Use a test installation with the beta changes baked into the image.
+Keep disk encryption, Secure Boot, SELinux, the normal login flow and
+**Ask for the password after sleep** enabled. Verify the setting in **Power & Sleep**.
+Run the following checks on AC and battery where available.
+
+1. From an unlocked session, use the normal **Sleep** action. On a
+   laptop, repeat by closing and opening the lid. Confirm that waking
+   never exposes the unlocked desktop. Measure from the wake action to
+   the first visible masked character. Include any extra keypresses or
+   retries, and record the time to a usable desktop after authentication
+   separately. The VM locks explicitly before sleeping and cannot validate
+   the hardware's automatic locking path.
+2. Lock manually, enter a few throwaway characters, turn on password
+   reveal and sleep again. Check for an empty, masked field on resume.
+   Check Escape, a failed password, then a successful sign-in to the same
+   session. Repeat with a dock and the pointer on another screen.
+3. At cold boot, verify the internal panel brightness, external displays,
+   the disk unlock flow and login. Check the brightness service result
+   and failed units with the release agent. Record firmware, loader,
+   kernel and login times separately. Keep power-on and wake results apart.
 
 ## Scope and safeguards
 

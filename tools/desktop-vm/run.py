@@ -126,15 +126,19 @@ def frame_when(predicate):
     return image if predicate(image) else None
 
 
-def reveal_field(predicate, description, timeout):
+def reveal_field(predicate, description, timeout, *, result=None):
     """Shift reveals the prompt without editing or submitting a password."""
     next_press = 0
+    if result is not None:
+        result['wake_reveal_presses'] = 0
 
     def focused():
         nonlocal next_press
         frame = frame_when(predicate)
         if frame is None and time.monotonic() >= next_press:
             key('shift_r')
+            if result is not None:
+                result['wake_reveal_presses'] += 1
             next_press = time.monotonic() + 2
         return frame
 
@@ -278,9 +282,11 @@ def wake(output, result, accel='kvm'):
     wait_for('Fresh post-resume lock confirmation',
              lambda: locked_since(serial(), offset, offset), 120)
     result['wake_lock_confirmed_seconds'] = round(time.monotonic()-started, 3)
-
+    # A previous framebuffer can linger in QEMU during S3. Check focus
+    # only after the guest has reported a fresh lock on the resumed system.
     before = reveal_field(lambda im: lock_field(im) and not lock_bullet(im),
-                          'Focused empty Monet lock screen', 480 if accel == 'tcg' else 120)
+                          'Focused empty Monet lock screen', 480 if accel == 'tcg' else 120,
+                          result=result)
     # TCG may render a prompt that is already fading out. If a probe is
     # lost, retain the original start time and count every attempt.
     for attempt in range(1, 4):
@@ -311,6 +317,42 @@ def wake(output, result, accel='kvm'):
     result['wake_to_input_seconds'] = elapsed
 
 
+def locked_session(log, checkpoint):
+    """Require the original lab session to have stayed locked across all cycles."""
+    before, marker, after = log.partition('MONET suspending')
+    login = re.search(r'MONET desktop (\S+) locked=no screensaver=b false', before)
+    if not marker or not login:
+        raise RuntimeError('No initial desktop and lock')
+    session = login[1]
+    if any(other != session for other in re.findall(r'MONET desktop (\S+) locked=', after)):
+        raise RuntimeError('Session changed during sleep')
+    if locked_since(log, len(before), checkpoint):
+        return session
+    return None
+
+
+def verify_unlock(accel, password, output, result):
+    """After the last timed wake, enter the disposable password exactly once."""
+    offset = len(serial())
+    session = wait_for('Fresh lock before authentication',
+                       lambda: locked_session(serial(), offset), 60)
+    reveal_field(lambda im: lock_field(im) and not lock_bullet(im),
+                 'Empty password field after probe', 90)
+    locked_session(serial(), offset)
+    for char in password:
+        key(char)
+        time.sleep(.28 if accel == 'tcg' else .12)
+    wait_for('Masked password before submission', lambda: frame_when(lock_bullet), 60)
+    log = serial()
+    locked_session(log, offset)
+    key('ret')
+    message = f'MONET desktop {session} locked=no screensaver=b false'
+    wait_for('Unlock of the original session', lambda: message in serial()[len(log):], 180)
+    desktop = wait_for('Visible desktop after unlock', lambda: frame_when(desktop_visible), 180)
+    desktop.save(output / 'unlocked.png')
+    result['same_session_unlocked'] = True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='New directory for screenshots, log and result')
@@ -318,6 +360,10 @@ def main():
     parser.add_argument('--code', type=Path, required=True, help='OVMF Secure Boot firmware')
     parser.add_argument('--vars', type=Path, required=True, help='OVMF template with Microsoft keys')
     parser.add_argument('--tcg', action='store_true', help='Use slow software emulation')
+    parser.add_argument('--local-startup', action='store_true',
+                        help='Test the local Monet locker and brightness helper over the pinned image')
+    parser.add_argument('--verify-unlock', action='store_true',
+                        help='Use the lab password after the last wake and check the same desktop returns')
     parser.add_argument('--repeat-wakes', type=int, choices=range(6), default=0,
                         help='Additional S3 cycles with the same locked session')
     args = parser.parse_args()
@@ -339,7 +385,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=output) as temp:
         os.chdir(temp)
         try:
-            build(cache, password, tcg=args.tcg)
+            result['local_startup_sha256'] = build(cache, password, tcg=args.tcg,
+                                                   local_startup=args.local_startup)
             with machine(code, template, accel):
                 measure(accel, password, output, result)
                 result['repeat_wakes'] = []
@@ -347,6 +394,8 @@ def main():
                     sample = {}
                     result['repeat_wakes'].append(sample)
                     repeat_wake(output / f'repeat-{index+1}', accel, sample)
+                if args.verify_unlock:
+                    verify_unlock(accel, password, output, result)
             result['complete'] = True
         finally:
             os.chdir(origin)

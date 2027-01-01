@@ -22,9 +22,18 @@ echo "MONET sleep $(cat /sys/power/mem_sleep)"
 security || exit 1
 echo MONET verified
 attempted=0
+reported=0
 while true; do
     if systemctl is-active --quiet plasmalogin; then
         echo MONET greeter
+        if (( !reported )); then
+            reported=1
+            unit=monet-login-brightness.service
+            echo "MONET brightness $(systemctl show "$unit" -p Result -p ConditionResult -p ExecMainStatus | xargs)"
+            if cmp -s /usr/share/monet/greeter/powerdevilrc /var/lib/plasmalogin/.config/powerdevilrc; then
+                echo "MONET greeter power defaults $(stat -c '%U %G %a' /var/lib/plasmalogin/.config/powerdevilrc)"
+            fi
+        fi
     fi
     if pgrep -u 1000 -x plasmashell >/dev/null && pgrep -u 1000 -x kwin_wayland >/dev/null; then
         session=$(loginctl show-user 1000 -p Display --value)

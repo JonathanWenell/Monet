@@ -1,4 +1,5 @@
 """Offline checks for the disposable, Secure Boot desktop benchmark."""
+import hashlib
 import io
 from contextlib import chdir
 from pathlib import Path
@@ -64,6 +65,36 @@ class GuestDisk(unittest.TestCase):
             self.assertEqual(result.getnames(), ['boot', 'efi'])
             self.assertEqual(result.extractfile('efi').read(), b'abcd')
 
+    def test_local_startup_files_have_recorded_hashes_and_preserve_modes(self):
+        targets = {
+            'usr/libexec/monet-login-brightness': ('libexec/monet-login-brightness', 0o755),
+            'usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/MonetLockScreen.qml':
+                ('share/monet/lockscreen/MonetLockScreen.qml', 0o644),
+        }
+        targets.update({
+            'usr/lib/systemd/system/monet-login-brightness.service':
+                ('systemd/monet-login-brightness.service', 0o644),
+            'usr/lib/tmpfiles.d/monet-greeter-power.conf': ('tmpfiles/monet-greeter-power.conf', 0o644),
+            'usr/share/monet/greeter/powerdevilrc': ('share/monet/greeter/powerdevilrc', 0o644),
+        })
+        files = {}
+        for dest, (_, mode) in targets.items():
+            info = tarfile.TarInfo(dest)
+            info.mode = mode
+            files[dest] = build.Entry(info, io.BytesIO())
+        hashes = build.stage_startup(files)
+        self.assertEqual(set(files), set(targets))
+        for dest, (relative, mode) in targets.items():
+            source = (TOOL.parents[1] / 'linux' / relative).read_bytes()
+            source = source.replace(b'@LIBEXECDIR@', b'/usr/libexec')
+            self.assertEqual(files[dest].read(), source)
+            self.assertEqual(files[dest].info.mode, mode)
+            self.assertEqual(hashes[dest], hashlib.sha256(source).hexdigest())
+        first = next(iter(files.values()))
+        first.info.type = tarfile.SYMTYPE
+        with self.assertRaises(ValueError):
+            build.stage_startup(files)
+
     def test_unprivileged_account_no_login_bypass(self):
         files = {}
         for name in ('etc/group', 'etc/gshadow', 'etc/passwd', 'etc/shadow'):
@@ -120,6 +151,16 @@ class DesktopRun(unittest.TestCase):
             self.assertIs(desktop.reveal_field(desktop.empty_login, 'focus', 2), controls)
             key.assert_called_once_with('shift_r')
 
+    def test_resume_distinguishes_automatic_focus_from_shift_fallback(self):
+        result = {}
+        frame = object()
+        for sequence in ([frame], [None, frame]):
+            with patch.object(desktop, 'frame_when', side_effect=sequence), \
+                    patch.object(desktop, 'key') as keys, patch.object(desktop.time, 'sleep'):
+                self.assertIs(desktop.reveal_field(bool, 'focus', 2, result=result), frame)
+                self.assertEqual(result['wake_reveal_presses'], len(sequence) - 1)
+                self.assertEqual(keys.call_count, len(sequence) - 1)
+
     def test_visible_lock_input(self):
         frames = TOOL.parents[1] / 'docs' / 'benchmarks' / 'desktop-vm'
         with Image.open(frames / 'lock-input.png') as response:
@@ -149,6 +190,44 @@ class DesktopRun(unittest.TestCase):
         self.assertTrue(desktop.locked_since(old + old, 0, checkpoint))
         with self.assertRaises(RuntimeError):
             desktop.locked_since('MONET desktop 2 locked=no\n' + old, 0, checkpoint)
+
+    def test_unlock_check_rejects_replaced_session_or_transient_unlock(self):
+        login = 'MONET desktop 2 locked=no screensaver=b false\n'
+        start = login + 'MONET suspending\n'
+        locked = 'MONET desktop 2 locked=yes screensaver=b true\nMONET locked\n'
+        checkpoint = len(start + locked)
+        self.assertIsNone(desktop.locked_session(start + locked, checkpoint))
+        self.assertEqual(desktop.locked_session(start + locked * 2, checkpoint), '2')
+        for log in (login, 'MONET suspending\n' + locked,
+                    start + login + locked, start + locked.replace('desktop 2', 'desktop 3')):
+            with self.subTest(log=log), self.assertRaises(RuntimeError):
+                desktop.locked_session(log, 0)
+
+    def test_verify_unlock_requires_fresh_lock_and_masked_field_before_enter(self):
+        login = 'MONET desktop c2 locked=no screensaver=b false\n'
+        start = login + 'MONET suspending\n'
+        locked = start + 'MONET desktop c2 locked=yes screensaver=b true\nMONET locked\n'
+        result = {}
+        image = unittest.mock.Mock()
+        with patch.object(desktop, 'serial', side_effect=[start, locked, locked, locked, locked + login]), \
+                patch.object(desktop, 'reveal_field'), patch.object(desktop, 'key') as keys, \
+                patch.object(desktop, 'frame_when', return_value=image) as frames, \
+                patch.object(desktop.time, 'sleep'):
+            desktop.verify_unlock('kvm', 'af', TOOL, result)
+        self.assertEqual([call.args for call in keys.call_args_list], [('a',), ('f',), ('ret',)])
+        self.assertEqual([call.args[0] for call in frames.call_args_list],
+                         [desktop.lock_bullet, desktop.desktop_visible])
+        self.assertTrue(result['same_session_unlocked'])
+
+    def test_no_password_sent_if_session_unlocked_while_waiting_for_focus(self):
+        login = 'MONET desktop c2 locked=no screensaver=b false\n'
+        start = login + 'MONET suspending\n'
+        locked = start + 'MONET desktop c2 locked=yes screensaver=b true\nMONET locked\n'
+        with patch.object(desktop, 'serial', side_effect=[start, locked, locked + login]), \
+                patch.object(desktop, 'reveal_field'), patch.object(desktop, 'key') as keys:
+            with self.assertRaisesRegex(RuntimeError, 'Unlocked'):
+                desktop.verify_unlock('tcg', 'af', TOOL, {})
+            keys.assert_not_called()
 
     def test_retry_keeps_original_wakeup_time_and_counts_attempts(self):
         first = 'MONET locked\n'

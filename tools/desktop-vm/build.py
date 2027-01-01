@@ -223,7 +223,37 @@ boot
     run('mcopy', '-i', 'esp.img', 'vmlinuz', 'initramfs.img', '::/')
 
 
-def build(cache, password, tcg=False):
+def startup_files():
+    """Reproduce install.sh --image for this experiment's five installed files."""
+    root = HERE.parents[1] / 'linux'
+    for dest, relative, mode in (
+        ('usr/libexec/monet-login-brightness', 'libexec/monet-login-brightness', 0o755),
+        ('usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/MonetLockScreen.qml',
+         'share/monet/lockscreen/MonetLockScreen.qml', 0o644),
+        ('usr/lib/systemd/system/monet-login-brightness.service',
+         'systemd/monet-login-brightness.service', 0o644),
+        ('usr/lib/tmpfiles.d/monet-greeter-power.conf', 'tmpfiles/monet-greeter-power.conf', 0o644),
+        ('usr/share/monet/greeter/powerdevilrc', 'share/monet/greeter/powerdevilrc', 0o644),
+    ):
+        data = (root / relative).read_bytes().replace(b'@LIBEXECDIR@', b'/usr/libexec')
+        yield dest, data, mode
+
+
+def stage_startup(files):
+    hashes = {}
+    for dest, data, mode in startup_files():
+        if dest in files:
+            original = files[dest].info
+            if not original.isfile() or original.uid != 0 or original.mode & 0o7022:
+                raise ValueError(f'Unexpected startup file in image: {dest}')
+        info = tarfile.TarInfo(dest)
+        info.mode, info.size = mode, len(data)
+        files[dest] = Entry(info, io.BytesIO(data))
+        hashes[dest] = hashlib.sha256(data).hexdigest()
+    return hashes
+
+
+def build(cache, password, tcg=False, local_startup=False):
     if not os.geteuid():
         raise PermissionError('Run the VM as a regular user')
     run('cc', '-Wall', '-o', 'label', HERE / 'label.c', '-lext2fs', '-lselinux')
@@ -238,6 +268,8 @@ def build(cache, password, tcg=False):
                 raise ValueError(f'Invalid image file {dest}')
             Path(dest).write_bytes(item.read())
         provision(files, password, tcg)
+        changes = stage_startup(files) if local_startup else {}
         print(f'Building offline ext4 image from {len(files)} entries', flush=True)
         disk(files)
     esp()
+    return changes
