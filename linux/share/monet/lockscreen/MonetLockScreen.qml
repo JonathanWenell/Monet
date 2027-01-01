@@ -153,13 +153,18 @@ Item {
         target: sessionManagement
         function onAboutToSuspend() {
             root.clearPassword();
+            // The first input event may open the prompt before the resume
+            // signal. Avoid starting effects that would delay that frame.
+            lockScreenRoot.wakePresentation = true;
         }
         function onResumingFromSuspend() {
             // KScreenLocker already owns the session. Show the empty prompt
             // on one screen without a throwaway keypress or a new lock.
             passwordBox.showPassword = false;
-            if (authenticator.unlocked || (!activeScreenMonitor.active && Qt.application.screens.length !== 1))
+            if (authenticator.unlocked || (!activeScreenMonitor.active && Qt.application.screens.length !== 1)) {
+                lockScreenRoot.wakePresentation = false;
                 return;
+            }
             // KWin may still be bringing the outputs back. Paint the usable
             // sheet in one frame, without an animated full-screen blur.
             lockScreenRoot.wakePresentation = true;

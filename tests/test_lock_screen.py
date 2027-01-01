@@ -25,6 +25,11 @@ class LockScreen(unittest.TestCase):
         subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/lockscreen-native.py'),
                         '960', '540', 'resume'], check=True, timeout=20)
 
+    @unittest.skipIf(os.environ.get('MONET_LOCK_TEST_PASSWORDLESS') == '1', 'password prompt required')
+    def test_resume_while_prompt_opens_is_immediately_ready(self):
+        subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/lockscreen-native.py'),
+                        '960', '540', 'resume-early'], check=True, timeout=20)
+
     def test_failed_password_allows_another_attempt(self):
         subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/lockscreen-native.py'),
                         '960', '540', 'retry'], check=True, timeout=25)

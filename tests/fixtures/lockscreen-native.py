@@ -131,7 +131,8 @@ assert os.environ['HOME'].startswith('/tmp/monet-tests-')
 width, height = map(int, sys.argv[1:3])
 consent = sys.argv[3] == 'consent'
 retry = sys.argv[3] == 'retry'
-resume = sys.argv[3] == 'resume'
+early_activity = sys.argv[3] == 'resume-early'
+resume = sys.argv[3] == 'resume' or early_activity
 typing = sys.argv[3] == 'typing'
 cycles = sys.argv[3] == 'cycles'
 prompt = sys.argv[3] != 'clock'
@@ -170,7 +171,9 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
                 passwordBox.text = "x";
                 passwordBox.showPassword = true;
                 sessionManagement.aboutToSuspend();
-                lockScreenRoot.uiVisible = false;
+                // Pointer activity can begin opening the sheet before the
+                // compositor delivers the resume notification.
+                lockScreenRoot.uiVisible = EARLY_ACTIVITY;
                 sessionManagement.resumingFromSuspend();
                 fixtureWakeReady = mainStack.opacity === 1 && passwordBox.activeFocus
                     && passwordBox.enabled && !passwordBox.showPassword
@@ -215,6 +218,7 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
         }
     }
 '''.replace('WIDTH', str(width)).replace('HEIGHT', str(height)).replace('PROMPT', str(prompt).lower()).replace('CONSENT', str(consent).lower()).replace('RETRY', str(retry).lower()).replace('RESUME', str(resume).lower()).replace('SNAPSHOT', json.dumps(str(folder / 'screen.png')))
+    instrumentation = instrumentation.replace('EARLY_ACTIVITY', str(early_activity).lower())
     if cycles:
         instrumentation = CYCLES.replace('WIDTH', str(width)).replace('HEIGHT', str(height))
     main.write_text(source[:source.rfind('}')] + instrumentation + '}\n')
