@@ -59,12 +59,81 @@ def private_display(env, folder):
             os.close(read_fd)
             stop(server)
 
+
+# This instrumentation runs only inside the private greeter. Drive a new
+# resume after Escape has actually restored the clock and cleared the field.
+CYCLES = '''
+    property int idleTicks: 0
+    property int cycle: 0
+    property string phase: "size"
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: {
+            if (!monetLock.Window.window) return;
+            if (phase === "size") {
+                monetLock.Window.window.width = WIDTH;
+                monetLock.Window.window.height = HEIGHT;
+                phase = "idle";
+            }
+            if (phase === "clear" && !lockScreenRoot.uiVisible && passwordBox.length === 0) {
+                phase = "idle";
+                idleTicks = 0;
+                console.log("MONET_CYCLE_CLEAR", cycle);
+            }
+            if (phase !== "idle" || lockScreenRoot.uiVisible || ++idleTicks < 12) return;
+            cycle++;
+            phase = "focus";
+            sessionManagement.aboutToSuspend();
+            console.log("MONET_CYCLE_BEGIN", cycle);
+            sessionManagement.resumingFromSuspend();
+        }
+    }
+    Connections {
+        target: monetLock.Window.window
+        function onFrameSwapped() {
+            if (mainStack.opacity < 1 || !passwordBox.activeFocus
+                    || passwordBox.showPassword || !passwordBox.enabled) return;
+            if (phase === "focus" && passwordBox.length === 0) {
+                phase = "input";
+                console.log("MONET_CYCLE_FOCUS", cycle);
+            } else if (phase === "input" && passwordBox.length === 1) {
+                phase = "clear";
+                console.log("MONET_CYCLE_INPUT", cycle);
+            }
+        }
+    }
+'''
+
+
+def check_cycles(env, process, path):
+    def observe(label, cycle):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            log = path.read_text()
+            if f'MONET_CYCLE_{label} {cycle}' in log:
+                return time.monotonic()
+            assert process.poll() is None, log
+            time.sleep(.002)
+        raise AssertionError((label, cycle, log))
+
+    for cycle in range(1, 7):
+        start = observe('BEGIN', cycle)
+        focus = observe('FOCUS', cycle)
+        send_input(env, 'x')
+        masked = observe('INPUT', cycle)
+        send_input(env, 'Escape')
+        observe('CLEAR', cycle)
+        print(json.dumps(dict(cycle=cycle, focus_ms=round((focus-start)*1000),
+                              mask_ms=round((masked-start)*1000))), flush=True)
+
+
 assert os.environ['HOME'].startswith('/tmp/monet-tests-')
 width, height = map(int, sys.argv[1:3])
 consent = sys.argv[3] == 'consent'
 retry = sys.argv[3] == 'retry'
 resume = sys.argv[3] == 'resume'
 typing = sys.argv[3] == 'typing'
+cycles = sys.argv[3] == 'cycles'
 prompt = sys.argv[3] != 'clock'
 cleaning = sys.argv[3].removeprefix('clean-') if sys.argv[3].startswith('clean-') else ''
 with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
@@ -146,6 +215,8 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
         }
     }
 '''.replace('WIDTH', str(width)).replace('HEIGHT', str(height)).replace('PROMPT', str(prompt).lower()).replace('CONSENT', str(consent).lower()).replace('RETRY', str(retry).lower()).replace('RESUME', str(resume).lower()).replace('SNAPSHOT', json.dumps(str(folder / 'screen.png')))
+    if cycles:
+        instrumentation = CYCLES.replace('WIDTH', str(width)).replace('HEIGHT', str(height))
     main.write_text(source[:source.rfind('}')] + instrumentation + '}\n')
     if cleaning:
         from PySide6.QtCore import QSettings
@@ -176,6 +247,9 @@ with tempfile.TemporaryDirectory(prefix='monet-lockscreen-') as temporary:
         process = subprocess.Popen(['/usr/libexec/kscreenlocker_greet', '--testing', '--immediateLock', '--shell', shell_id],
                                    env=env, stdout=log, stderr=log, start_new_session=True)
         try:
+            if cycles:
+                check_cycles(env, process, folder / 'greeter.log')
+                sys.exit(0)
             if cleaning and cleaning != "missing" and 0 < window_ms <= 120000:
                 def cleaning_state(esc=0):
                     end = time.monotonic() + 5

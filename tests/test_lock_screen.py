@@ -11,6 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 @unittest.skipUnless(Path('/usr/libexec/kscreenlocker_greet').is_file(), 'native KDE greeter')
 class LockScreen(unittest.TestCase):
     @unittest.skipIf(os.environ.get('MONET_LOCK_TEST_PASSWORDLESS') == '1', 'password prompt required')
+    def test_six_resume_signals_accept_one_masked_key_each(self):
+        subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/lockscreen-native.py'),
+                        '1280', '800', 'cycles'], check=True, timeout=60)
+
+    @unittest.skipIf(os.environ.get('MONET_LOCK_TEST_PASSWORDLESS') == '1', 'password prompt required')
     def test_idle_clock_accepts_first_printable_key_once(self):
         subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/lockscreen-native.py'),
                         '960', '540', 'typing'], check=True, timeout=20)

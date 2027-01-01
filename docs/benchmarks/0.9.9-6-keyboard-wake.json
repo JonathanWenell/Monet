@@ -1,0 +1,175 @@
+{
+  "release": "Monet 0.9.9-6 beta 1",
+  "image": "ghcr.io/jonathanwenell/monet-amd@sha256:c0dee2a741884e6ee65fbfef7d9c0afc7cd15a05d8882e38741437c4a62ca94e",
+  "previous": "973eddce",
+  "candidate": "17f59540",
+  "test_runner": "e8f8c9b7",
+  "native_greeter": {
+    "scope": "UI only. Simulated KDE suspend and resume signals, running the beta kscreenlocker_greet in testing mode with Xvfb, a private D-Bus session and software rendering. No system sleep, device startup or real credentials.",
+    "first_printable_key_at_idle_clock": {
+      "previous_mask_count": 0,
+      "candidate_mask_count": 1,
+      "width": 960,
+      "height": 540
+    },
+    "method": "At 1280x800, wait for a frame with a fully opaque sheet and a focused empty field, send one XTest key, observe a frame with a one-character masked field, then clear with Escape. Host monotonic timings measure observed fixture log markers, including polling and event delivery. No pixel or hardware timing guarantee.",
+    "series": [
+      "Prototype of the repeated signal test, shared host during disk construction.",
+      "Committed test with explicit confirmation of clearing after Escape, shared host during VM startup."
+    ],
+    "previous": {
+      "median_mask_ms": 479.0,
+      "range_mask_ms": [
+        437,
+        533
+      ],
+      "series": [
+        [
+          {
+            "cycle": 1,
+            "focus_ms": 488,
+            "mask_ms": 513
+          },
+          {
+            "cycle": 2,
+            "focus_ms": 420,
+            "mask_ms": 461
+          },
+          {
+            "cycle": 3,
+            "focus_ms": 435,
+            "mask_ms": 464
+          },
+          {
+            "cycle": 4,
+            "focus_ms": 456,
+            "mask_ms": 501
+          },
+          {
+            "cycle": 5,
+            "focus_ms": 496,
+            "mask_ms": 520
+          },
+          {
+            "cycle": 6,
+            "focus_ms": 443,
+            "mask_ms": 478
+          }
+        ],
+        [
+          {
+            "cycle": 1,
+            "focus_ms": 443,
+            "mask_ms": 480
+          },
+          {
+            "cycle": 2,
+            "focus_ms": 446,
+            "mask_ms": 473
+          },
+          {
+            "cycle": 3,
+            "focus_ms": 492,
+            "mask_ms": 532
+          },
+          {
+            "cycle": 4,
+            "focus_ms": 411,
+            "mask_ms": 437
+          },
+          {
+            "cycle": 5,
+            "focus_ms": 423,
+            "mask_ms": 446
+          },
+          {
+            "cycle": 6,
+            "focus_ms": 494,
+            "mask_ms": 533
+          }
+        ]
+      ]
+    },
+    "candidate": {
+      "median_mask_ms": 75.0,
+      "range_mask_ms": [
+        45,
+        499
+      ],
+      "series": [
+        [
+          {
+            "cycle": 1,
+            "focus_ms": 121,
+            "mask_ms": 163
+          },
+          {
+            "cycle": 2,
+            "focus_ms": 40,
+            "mask_ms": 59
+          },
+          {
+            "cycle": 3,
+            "focus_ms": 21,
+            "mask_ms": 45
+          },
+          {
+            "cycle": 4,
+            "focus_ms": 444,
+            "mask_ms": 499
+          },
+          {
+            "cycle": 5,
+            "focus_ms": 48,
+            "mask_ms": 76
+          },
+          {
+            "cycle": 6,
+            "focus_ms": 62,
+            "mask_ms": 131
+          }
+        ],
+        [
+          {
+            "cycle": 1,
+            "focus_ms": 59,
+            "mask_ms": 100
+          },
+          {
+            "cycle": 2,
+            "focus_ms": 46,
+            "mask_ms": 74
+          },
+          {
+            "cycle": 3,
+            "focus_ms": 22,
+            "mask_ms": 51
+          },
+          {
+            "cycle": 4,
+            "focus_ms": 26,
+            "mask_ms": 48
+          },
+          {
+            "cycle": 5,
+            "focus_ms": 22,
+            "mask_ms": 50
+          },
+          {
+            "cycle": 6,
+            "focus_ms": 57,
+            "mask_ms": 109
+          }
+        ]
+      ]
+    }
+  },
+  "candidate_files_sha256": {
+    "usr/libexec/monet-login-brightness": "ce78289ebc94d62cf7dcad38fa0a0bdad1b595484317bdc6b269660e2c1e66f7",
+    "usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/MonetLockScreen.qml": "f6676a888796d1741ceb52da1e5ebb997d996a6c36a31a23a94987a2a61a466a",
+    "usr/lib/systemd/system/monet-login-brightness.service": "f058843da178092c79726cf68ac17bffaeda012cc366b38dcf11274b49efb206",
+    "usr/lib/tmpfiles.d/monet-greeter-power.conf": "57ddfa4640fbebbb80cf16bc9da4494d635d910b60d731246fa912d42a55295c",
+    "usr/share/monet/greeter/powerdevilrc": "bbde5742c66e7d294a5f86ed2398f36150019ea19a70c3c325e11982ed50dc62"
+  },
+  "guest_observer_sha256": "e006740b0a82efc6a82e231171d6a1ee3a18b5831b443a0430f2f0873f3b324b"
+}

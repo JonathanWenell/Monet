@@ -23,6 +23,29 @@ wallpaper. This lasts until the clock returns, so typing and retrying
 do not bring back expensive effects mid-entry. The idle clock and
 ordinary sign-in keep their usual appearance.
 
+On a Monet test machine with Xvfb, libXtst, PySide6 and the KDE greeter
+installed, run the focused keyboard tests without suspending the machine.
+These use a disposable home, private display and the greeter's testing mode.
+
+```sh
+python3 tools/test.py tests.test_lock_screen
+```
+
+In the [native greeter trials](benchmarks/0.9.9-6-keyboard-wake.json), one
+letter at the clock produced zero characters before the fix and one masked
+character after it. Two sets of six simulated resume signals per version
+gave the following frame timings on a shared cloud host.
+
+| Version | Median to masked frame | Range |
+| --- | ---: | ---: |
+| Previous lock screen | 479 ms | 437–533 ms |
+| Early focus and immediate wake prompt | 75 ms | 45–499 ms |
+
+These are UI timings only. The test waits for a fully visible, focused
+field, types one synthetic character and observes a frame with one
+masked character. This excludes real sleep, display power-up and kernel
+resume. Use the full VM and PC checks below for the ten-second goal.
+
 ### Greeter power policy
 
 On a fresh system, systemd-tmpfiles copies the sign-in screen’s power
