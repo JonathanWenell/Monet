@@ -155,7 +155,8 @@ class DesktopRun(unittest.TestCase):
             self.assertFalse(desktop.wake_target_met({**clean, field: False}, 2))
         for change in (dict(wake_to_input_seconds=10), dict(wake_to_input_seconds=1),
                        dict(wake_reveal_presses=1), dict(wake_input_attempts=2),
-                       dict(wake_mask_count=2), dict(wake_probe_cleared=False)):
+                       dict(wake_mask_count=2), dict(wake_probe_cleared=False),
+                       dict(wake_input_timed_out=True)):
             with self.subTest(change=change):
                 self.assertFalse(desktop.wake_target_met({**clean, **change}, 2))
                 bad = dict(clean, repeat_wakes=[{**cycle, **change}, cycle])
@@ -400,13 +401,33 @@ class DesktopRun(unittest.TestCase):
                 patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
                 patch.object(desktop, 'shot', return_value=timeout), \
                 patch.object(desktop, 'wait_for', side_effect=[
-                    True, before, TimeoutError('Masked character')]):
+                    True, before, TimeoutError('Masked character'), TimeoutError('Late mask')]):
             with self.assertRaisesRegex(TimeoutError, 'Masked character'):
                 desktop.wake(TOOL, sample, automatic=True)
         keys.assert_called_once_with('a')
         before.save.assert_called_once_with(TOOL / 'lock.png')
         timeout.save.assert_called_once_with(TOOL / 'probe-timeout.png')
         self.assertTrue(sample['wake_input_timed_out'])
+        self.assertFalse(sample['wake_late_mask_seen'])
+        self.assertNotIn('wake_to_input_seconds', sample)
+
+    def test_late_mask_is_recorded_without_retrying_or_passing_the_probe(self):
+        sample = {}
+        before, late = unittest.mock.Mock(), unittest.mock.Mock()
+        with patch.object(desktop, 'serial', side_effect=['', 'MONET locked\n']), \
+                patch.object(desktop, 'qmp'), patch.object(desktop, 'key') as keys, \
+                patch.object(desktop.time, 'monotonic', side_effect=[10, 12, 14, 33]), \
+                patch.object(desktop, 'shot'), patch.object(desktop, 'lock_mask_count', return_value=1), \
+                patch.object(desktop, 'wait_for', side_effect=[
+                    True, before, TimeoutError('Masked character'), late]):
+            with self.assertRaisesRegex(TimeoutError, 'Masked character'):
+                desktop.wake(TOOL, sample, automatic=True)
+        keys.assert_called_once_with('a')
+        late.save.assert_called_once_with(TOOL / 'probe-late.png')
+        self.assertTrue(sample['wake_input_timed_out'])
+        self.assertTrue(sample['wake_late_mask_seen'])
+        self.assertEqual(sample['wake_late_mask_count'], 1)
+        self.assertEqual(sample['wake_late_mask_seconds'], 23)
         self.assertNotIn('wake_to_input_seconds', sample)
 
     def test_retry_keeps_original_wakeup_time_and_counts_attempts(self):

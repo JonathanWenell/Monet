@@ -374,6 +374,20 @@ def wake(output, result, accel='kvm', *, automatic=False):
                 result['wake_input_timed_out'] = True
                 before.save(output / 'lock.png')
                 shot().save(output / 'probe-timeout.png')
+                if automatic:
+                    # Preserve the failure. Observe without sending anything
+                    # else so a late frame can be tied to the original key.
+                    try:
+                        late = wait_for('Late masked character',
+                                        lambda: frame_when(lock_bullet), 25)
+                    except TimeoutError:
+                        result['wake_late_mask_seen'] = False
+                    else:
+                        result['wake_late_mask_seen'] = True
+                        result['wake_late_mask_seconds'] = round(time.monotonic()-started, 3)
+                        result['wake_late_mask_count'] = lock_mask_count(late)
+                        late.save(output / 'probe-late.png')
+                    locked_since(serial(), offset, offset)
                 raise
             frame = reveal_field(lock_field, 'Return to the focused lock screen', 60)
             if lock_bullet(frame):
@@ -453,6 +467,7 @@ def wake_target_met(result, repeats):
     if len(cycles) != repeats + 1:
         return False
     return all(cycle.get('suspended') and cycle.get('wake_probe_cleared')
+               and not cycle.get('wake_input_timed_out')
                and cycle.get('wake_reveal_presses') == 0
                and cycle.get('wake_input_attempts') == cycle.get('wake_mask_count') == 1
                and 0 <= cycle.get('wake_lock_confirmed_seconds', -1)
