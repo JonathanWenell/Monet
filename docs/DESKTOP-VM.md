@@ -71,9 +71,10 @@ no NIC, shared directories or physical disks. Its temporary non-admin
 account has a random password and uses the normal login flow. Only a
 confirmed lock from logind and the screen saver can request guest suspend.
 
-The writable qcow2 overlay uses LUKS with a disposable key. The public image,
+The writable qcow2 overlay uses LUKS with a disposable key passed through a
+Linux memory file descriptor. The public image,
 synthetic account hash and EFI partition are on the unencrypted test base.
 This setup does not exercise a bootc deployment, TPM unlock, guest LUKS
-prompt, dual boot or physical device initialization. The VM's private key
-file, disks and firmware variables are removed on normal exit. Use a
+prompt, dual boot or physical device initialization. The VM's private
+disks and firmware variables are removed on normal exit. Use a
 trusted, private local filesystem. No hibernation image is created.

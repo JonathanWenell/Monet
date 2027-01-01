@@ -23,7 +23,11 @@ def qmp(command, **args):
     return bench['qmp']('qmp', command, **args)
 
 
-def command(code, accel):
+def key_object(fd):
+    return f'secret,id=sec0,file=/proc/self/fd/{fd}'
+
+
+def command(code, accel, fd):
     return [
         'qemu-system-x86_64', '-S', '-name', 'MonetDesktop',
         '-smbios', 'type=1,product=MonetDesktopLab',
@@ -36,7 +40,7 @@ def command(code, accel):
         '-global', 'driver=cfi.pflash01,property=secure,value=on',
         '-drive', 'if=none,id=esp,format=raw,file=esp.img,readonly=on',
         '-device', 'virtio-blk-pci,drive=esp,bootindex=1',
-        '-object', 'secret,id=sec0,file=secret',
+        '-object', key_object(fd),
         '-drive', 'file=overlay.qcow2,if=none,id=disk,format=qcow2,encrypt.key-secret=sec0',
         '-device', 'virtio-blk-pci,drive=disk', '-device', 'virtio-vga',
         '-device', 'virtio-rng-pci',
@@ -44,38 +48,42 @@ def command(code, accel):
     ]
 
 
-def prepare(template):
+def prepare(template, fd):
     run('virt-fw-vars', '-i', template, '-o', 'private.fd', '--add-mok', MOK, 'key.der')
-    Path('secret').write_text(secrets.token_hex(32))
+    os.write(fd, secrets.token_hex(32).encode())
     run('qemu-img', 'create', '-f', 'qcow2', '-F', 'raw', '-b', 'base.raw',
-        '--object', 'secret,id=sec0,file=secret',
-        '-o', 'encrypt.format=luks,encrypt.key-secret=sec0', 'overlay.qcow2')
+        '--object', key_object(fd),
+        '-o', 'encrypt.format=luks,encrypt.key-secret=sec0', 'overlay.qcow2', pass_fds=(fd,))
 
 
 @contextmanager
-def machine(code, accel):
-    with subprocess.Popen(command(code, accel)) as vm:
-        try:
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                if vm.poll() is not None:
-                    raise RuntimeError('QEMU startup failed')
-                try:
-                    if qmp('query-status')['status'] == 'prelaunch':
-                        break
-                except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
-                    pass
-                time.sleep(.1)
-            else:
-                raise TimeoutError('Waiting for QEMU')
-            yield vm
-        finally:
-            if vm.poll() is None:
-                vm.terminate()
-                try:
-                    vm.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    vm.kill()
+def machine(code, template, accel):
+    # Only the two QEMU processes inherit the disposable overlay key.
+    with os.fdopen(os.memfd_create('monet-overlay'), 'w+b') as secret:
+        fd = secret.fileno()
+        prepare(template, fd)
+        with subprocess.Popen(command(code, accel, fd), pass_fds=(fd,)) as vm:
+            try:
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    if vm.poll() is not None:
+                        raise RuntimeError('QEMU startup failed')
+                    try:
+                        if qmp('query-status')['status'] == 'prelaunch':
+                            break
+                    except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
+                        pass
+                    time.sleep(.1)
+                else:
+                    raise TimeoutError('Waiting for QEMU')
+                yield vm
+            finally:
+                if vm.poll() is None:
+                    vm.terminate()
+                    try:
+                        vm.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        vm.kill()
 
 
 def shot():
@@ -121,14 +129,15 @@ def measure(accel, password, output, result):
     start = time.monotonic()
     qmp('cont')
     wait_for('Verified boot and Plasma Login', lambda: ready(serial()), 1500, .5)
-    login = wait_for('Focused login screen',
-                     lambda: frame_when(bench['login_controls']), 480)
+    # The native greeter can show only a clock until the first keystroke.
+    login = wait_for('Monet login screen', lambda: frame_when(
+        lambda im: bench['login_controls'](im) or bench['login_clock'](im)), 480)
     result['login_visible_seconds'] = round(time.monotonic() - start, 3)
-    login.save(output / 'login.png')
-    key('a')
-    response = wait_for('Masked keyboard input',
-                        lambda: frame_when(bench['password_bullet']), 60)
+    key('spc')
+    response = wait_for('Masked keyboard input', lambda: frame_when(
+        lambda im: bench['login_controls'](im) and bench['password_bullet'](im)), 60)
     result['cold_to_input_seconds'] = round(time.monotonic() - start, 3)
+    login.save(output / 'login.png')
     response.save(output / 'login-input.png')
     print('Cold boot to masked input', result['cold_to_input_seconds'], flush=True)
     key('backspace')
@@ -252,8 +261,7 @@ def main():
         os.chdir(temp)
         try:
             build(cache, password, tcg=args.tcg)
-            prepare(template)
-            with machine(code, accel):
+            with machine(code, template, accel):
                 measure(accel, password, output, result)
             result['complete'] = True
         finally:

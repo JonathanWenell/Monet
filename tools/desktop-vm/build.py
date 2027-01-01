@@ -141,7 +141,7 @@ def provision(files, password, tcg=False):
         # BPF verification alone can outlast the normal service timeout on
         # emulated CPUs. Give it time to finish, retaining every policy.
         put('etc/systemd/system.conf.d/zz-monet-lab.conf',
-            b'[Manager]\nDefaultTimeoutStartSec=5min\n')
+            b'[Manager]\nDefaultTimeoutStartSec=5min\nDefaultDeviceTimeoutSec=5min\n')
         directory = units + 'systemd-sysusers.service.d'
         if directory not in files:
             put(directory, mode=0o755, kind=tarfile.DIRTYPE)

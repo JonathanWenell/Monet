@@ -70,8 +70,9 @@ class GuestDisk(unittest.TestCase):
 
 class DesktopRun(unittest.TestCase):
     def test_no_network_and_encrypted_overlay(self):
-        args = desktop.command('/firmware', 'kvm')
+        args = desktop.command('/firmware', 'kvm', 42)
         self.assertEqual(args[args.index('-nic')+1], 'none')
+        self.assertIn('secret,id=sec0,file=/proc/self/fd/42', args)
         self.assertIn('q35,accel=kvm,smm=on', args)
         self.assertTrue(any('encrypt.key-secret=' in arg for arg in args))
         self.assertFalse(any('/dev/' in arg or 'base.raw' in arg for arg in args))
