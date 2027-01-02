@@ -111,6 +111,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "monet-find"
+version = "0.9.9-6"
+
+[[package]]
 name = "monet-setup-check"
 version = "0.9.9-6"
 dependencies = [

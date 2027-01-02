@@ -3,6 +3,7 @@ from collections import deque
 from contextlib import contextmanager
 import errno
 from functools import lru_cache
+from operator import itemgetter
 import os
 from pathlib import Path
 import re
@@ -19,6 +20,7 @@ SCAN_BUDGET = 60000
 PATH_BUDGET = 8 * 1024 * 1024
 FIRST_PAGE = 200
 SCAN_SECONDS = 4
+NATIVE_RANK_MIN = 4096
 
 
 def folded(text):
@@ -138,6 +140,36 @@ def natural(text):
     return tuple(int(part) if i % 2 else part for i, part in enumerate(re.split(r'(\d+)', text.casefold())))
 
 
+@lru_cache(maxsize=1)
+def _native_ranker():
+    # Only load the library shipped beside this worker, never from the
+    # folder being searched. Older or source-only installations still work.
+    try:
+        import ctypes
+        rank = ctypes.CDLL(str(Path(__file__).resolve().with_name('libmonet_find.so'))).monet_find_ranks_v1
+    except (ImportError, OSError, AttributeError):
+        return None
+    rank.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]
+    rank.restype = ctypes.c_bool
+    return rank
+
+
+def _ranks(labels):
+    # Keep previews and small searches free of native loading costs.
+    if len(labels) >= NATIVE_RANK_MIN and (rank := _native_ranker()) is not None:
+        import ctypes
+        ordered = sorted(labels)  # Original spelling breaks ties in the stable sort.
+        text = '\0'.join(ordered).casefold()
+        if not text.isascii():
+            # Match Python's \d and int() for mixed decimal scripts too.
+            text = re.sub(r'[^\D0-9]', lambda m: str(unicodedata.decimal(m[0])), text)
+        data = text.encode('utf-8', 'surrogatepass')
+        ranks = (ctypes.c_uint32 * len(ordered))()
+        if rank(data, len(data), ranks, len(ranks)):
+            return dict(zip(ordered, ranks))
+    return {text: i for i, text in enumerate(sorted(labels, key=lambda text: (natural(text), text)))}
+
+
 def snapshot(folder, matches):
     """Sort near matches first. Compute natural sort ranks off the UI thread
     so changing a column is just an integer sort over the same snapshot."""
@@ -146,11 +178,19 @@ def snapshot(folder, matches):
     for path, directory, size, modified in matches:
         parent, _, name = path.removeprefix(prefix).rpartition(os.sep)
         rows.append([name, parent, directory, size, modified])
-    for column in (0, 1):
-        labels = sorted({row[column] for row in rows}, key=lambda text: (natural(text), text))
-        ranks = {text: rank for rank, text in enumerate(labels)}
+    names = _ranks({row[0] for row in rows})
+    locations = _ranks({row[1] for row in rows})
+    for row in rows:
+        row.append(names[row[0]])
+        row.append(locations[row[1]])
+    if len(locations) == 1 and len(names) == len(rows):
+        # In a single folder the name ranks already form a permutation.
+        # Reuse it, then keep directories first without building tuple keys.
+        ordered = [None] * len(rows)
         for row in rows:
-            row.append(ranks[row[column]])
+            ordered[row[5]] = row
+        ordered.sort(key=itemgetter(2), reverse=True)
+        return ordered
     rows.sort(key=lambda row: (row[1].count(os.sep) if row[1] else -1, not row[2], row[5], row[6]))
     return rows
 

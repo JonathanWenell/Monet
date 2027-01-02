@@ -1,0 +1,10 @@
+[package]
+name = "monet-find"
+description = "Natural sort ranks for Monet Files search snapshots"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]

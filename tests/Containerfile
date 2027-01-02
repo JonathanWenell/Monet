@@ -41,7 +41,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 RUN rustup toolchain install \
- && cargo build --locked --release -p monet --bin monet-measure
+ && cargo build --locked --release -p monet --bin monet-measure \
+ && cargo build --locked --release -p monet-find
 
 FROM desktop-runtime AS wallet
 COPY image/wallet /src/wallet
@@ -107,6 +108,8 @@ RUN cmake -S /src/quick-options-test -B /tmp/quick-options-test -DCMAKE_BUILD_TY
 FROM desktop-runtime
 COPY --from=measurements /src/target/release/monet-measure /opt/monet-test-measure/monet-measure
 ENV MONET_TEST_MEASURE=/opt/monet-test-measure/monet-measure
+COPY --from=measurements /src/target/release/libmonet_find.so /opt/monet-test-find/libmonet_find.so
+ENV MONET_TEST_FIND_LIBRARY=/opt/monet-test-find/libmonet_find.so
 COPY --from=wallet /out/ /usr/
 COPY tools/agenda-requirements.txt /tmp/agenda-requirements.txt
 RUN dnf -y install python3-pip && dnf clean all \

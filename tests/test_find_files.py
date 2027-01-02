@@ -1,7 +1,12 @@
 """Find by name in the source tree or the account-local Files preview."""
 import errno
+import importlib.util
+import json
 import os
 from pathlib import Path
+import random
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -10,6 +15,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get('MONET_FIND_TEST_SOURCE', str(ROOT / 'linux/share/monet')))
+from monet_files import find
 from monet_files.find import search, snapshot
 
 try:
@@ -19,6 +25,88 @@ try:
     from monet_files.find_window import Find, Search
 except ImportError:
     Find = None
+
+
+class Ranking(unittest.TestCase):
+    def test_preview_avoids_loading_the_library(self):
+        hits = [(f'/folder/item {i}', False, i, 1) for i in reversed(range(find.FIRST_PAGE))]
+        with patch.object(find, '_native_ranker', side_effect=AssertionError):
+            self.assertEqual(snapshot('/folder', hits)[2][0], 'item 2')
+
+    def test_missing_or_incompatible_library_keeps_python_order(self):
+        labels = {f'item {i}' for i in range(find.NATIVE_RANK_MIN)}
+        with patch.object(find, '_native_ranker', return_value=None):
+            expected = find._ranks(labels)
+        with patch.object(find, '_native_ranker', return_value=Mock(return_value=False)) as loader:
+            self.assertEqual(find._ranks(labels), expected)
+            loader.return_value.assert_called_once()
+
+    def test_single_folder_reuses_ranks_and_keeps_directories_first(self):
+        hits = [('/base/v10', True, None, 1), ('/base/v02', False, 2, 0),
+                ('/base/v2', True, None, 1), ('/base/v1', False, 1, 0)]
+        rows = snapshot('/base', hits)
+        self.assertEqual([(row[0], row[5], row[6]) for row in rows],
+                         [('v2', 2, 0), ('v10', 3, 0), ('v1', 0, 0), ('v02', 1, 0)])
+        # A duplicate hit cannot overwrite the other result with the same rank.
+        self.assertEqual(len(snapshot('/base', hits + hits)), 8)
+
+
+class NativeRanking(unittest.TestCase):
+    def setUp(self):
+        name = 'libmonet_find.so'
+        library = Path(os.environ.get('MONET_TEST_FIND_LIBRARY', ROOT/'target/release'/name))
+        if not library.is_file() and 'MONET_TEST_FIND_LIBRARY' not in os.environ:
+            self.skipTest('build with cargo build --release -p monet-find')
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.script = self.root / 'find.py'
+        shutil.copyfile(find.__file__, self.script)
+        shutil.copyfile(library, self.root / name)
+        spec = importlib.util.spec_from_file_location('fixture_find', self.script)
+        self.worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.worker)
+        self.assertIsNotNone(self.worker._native_ranker())
+
+    def test_native_ranks_match_both_columns_including_unicode_and_ties(self):
+        names = ['ß2', 'SS02', 'ss2', 'İ', 'i\u0307', 'x١2', 'x９', 'x٠00', 'x०',
+                 'x', 'x!9', 'x0a', 'x0', 'x000', 'Ångström', 'raw\udcff', '7' * 255]
+        rng = random.Random(24)
+        names += [''.join(rng.choices('aA.béß٢๐０1₂!- ㊀', k=15))
+                  for _ in range(find.NATIVE_RANK_MIN + 100)]
+        hits = [(f'/base/{i % 7}/folder {i}/{name}', False, i, -i) for i, name in enumerate(names)]
+        hits += [(f'/base/{name}', True, None, 1) for name in names[:30]]
+        hits += [('/base/z', False, 2, 0), ('/base/dir/z', False, 1, 0)]
+        rng.shuffle(hits)
+        with patch.object(find, '_native_ranker', return_value=None):
+            expected = snapshot('/base', hits)
+        # Both columns have enough unique labels to exercise the Rust path.
+        with patch.object(self.worker, 'natural', side_effect=AssertionError):
+            self.assertEqual(self.worker.snapshot('/base', hits), expected)
+
+    def test_isolated_worker_keeps_preview_batches_and_final_snapshot(self):
+        folder = self.root / 'results'
+        folder.mkdir()
+        sub = folder / 'sub'
+        sub.mkdir()
+        count = 4600
+        for i in range(count):
+            ((sub if i % 2 else folder) / f'Print {i}.pdf').touch()
+        (folder / 'Print link').symlink_to(sub)
+        (folder / '.Print hidden').touch()
+        request = [str(folder), 'print', True, 'all']
+        hits, state = search(*request, details=True, limit=find.SCAN_BUDGET)
+        self.assertEqual((len(hits), state), (count, 'done'))
+        with patch.object(find, '_native_ranker', return_value=None):
+            expected = snapshot(folder, hits)
+        result = subprocess.run([sys.executable, '-I', '-S', str(self.script)],
+                                input=json.dumps(request), text=True, capture_output=True, check=True, timeout=10)
+        preview, *batches, done = map(json.loads, result.stdout.splitlines())
+        self.assertEqual(preview[0], 'preview')
+        self.assertTrue(0 < len(preview[1]) <= find.FIRST_PAGE)
+        self.assertEqual(done, ['done', 'done'])
+        self.assertTrue(all(tag == 'rows' and 0 < len(rows) <= 512 for tag, rows in batches))
+        self.assertEqual([row for _, rows in batches for row in rows], expected)
 
 
 class Names(unittest.TestCase):
@@ -665,7 +753,9 @@ print('["rows", [["Incomplete", "", false, 0, 0, 0, 0]]]')
 
     @unittest.skipUnless(Find, 'Qt Widgets')
     def test_large_search_sorts_the_full_snapshot_and_keeps_the_chosen_copy(self):
-        for i in range(650):
+        # Cross the native ranking threshold on installed or packaged builds.
+        count = find.NATIVE_RANK_MIN + 1
+        for i in range(count):
             (self.root / f'Print {i}.pdf').touch()
         target = self.sub / 'Print 10.pdf'
         target.write_bytes(b'PDF')
@@ -674,10 +764,10 @@ print('["rows", [["Incomplete", "", false, 0, 0, 0, 0]]]')
         self.assertEqual(window.delay.interval(), 200)
         window.kind.setCurrentIndex(window.kind.findData('Documents'))
         self.assertEqual(window.delay.interval(), 0)
-        wait(651)
+        wait(count + 1)
         results = window.results
         window.reload()
-        wait(651)
+        wait(count + 1)
         window.sort_by(2)
         self.assertEqual(window.selected_path(), str(target))
         self.assertEqual(results.currentIndex().row(), 0)
@@ -686,7 +776,7 @@ print('["rows", [["Incomplete", "", false, 0, 0, 0, 0]]]')
         QTest.keyClick(results, Qt.Key_Down)
         QTest.keyClick(results, Qt.Key_Up)
         window.sort_by(2)
-        self.assertEqual(results.currentIndex().row(), 650)
+        self.assertEqual(results.currentIndex().row(), count)
         self.assertEqual(window.selected_path(), str(target))
         self.assertTrue(results.viewport().rect().intersects(results.visualRect(results.currentIndex())))
         window.sort_by(1)
@@ -698,7 +788,7 @@ print('["rows", [["Incomplete", "", false, 0, 0, 0, 0]]]')
             start.assert_called_once_with(['dolphin', '--select', str(target)], start_new_session=True)
         QTest.keyClick(results, Qt.Key_F5)
         self.assertEqual(window.delay.interval(), 0)
-        wait(651)
+        wait(count + 1)
         self.assertEqual(window.selected_path(), str(target))
 
     @unittest.skipUnless(Find, 'Qt Widgets')

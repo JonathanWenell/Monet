@@ -23,6 +23,9 @@ if [ "$KIND" = linux ]; then
         echo "Build the monet package to include its measurement calculator." >&2
         exit 1
     fi
+    # Files loads this library into the system Python worker. Build it
+    # against the Linux builder's glibc even when the CLI uses static musl.
+    cargo build --locked --release -p monet-find --manifest-path "$ROOT/Cargo.toml" --target-dir "$ROOT/target"
 fi
 
 rm -rf "$OUT"
@@ -36,6 +39,7 @@ case "$KIND" in
             --library "$OUT/share/monet/games/paintings"
         python3 "$ROOT/tools/prepare-spotify-theme.py" --bundle-source "$OUT/share/monet/spotify/source"
         install -m 755 "$(dirname "$BIN")/monet-measure" "$OUT/libexec/monet-measure"
+        install -m 755 "$ROOT/target/release/libmonet_find.so" "$OUT/share/monet/monet_files/libmonet_find.so"
         # The same offline calendar reader ships in both the image and the portable package.
         python3 -m pip download --disable-pip-version-check --no-deps --only-binary=:all: \
             --require-hashes --dest "$OUT/share/monet/agenda-wheels" -r "$ROOT/tools/agenda-requirements.txt"
